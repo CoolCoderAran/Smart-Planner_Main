@@ -419,7 +419,7 @@ def query_terra_ai(user_query, task_context, user_tz=timezone.utc, tone="balance
     if not api_key:
         raise RuntimeError("OPENAI_API_KEY is not configured on the server.")
 
-    model = os.environ.get("OPENAI_MODEL", "gpt-4o-mini").strip()
+    model = os.environ.get("OPENAI_MODEL", "gpt-6-luna").strip()
     if not model:
         raise RuntimeError("OPENAI_MODEL is empty; configure a valid model ID.")
 
