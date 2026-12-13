@@ -148,7 +148,7 @@ def ai_chat():
     except Exception:
         current_app.logger.exception("AI request failed")
         return _json_error(
-            "Terra could not process that request. Please try again.",
+            "SmartPlanner could not process that request. Please try again.",
             "AI_ERROR",
             500,
         )
@@ -330,7 +330,7 @@ def query_terra_ai(user_query, task_context):
     api_key = os.environ.get("OPENAI_API_KEY")
     if not api_key:
         return {
-            "message": "Terra is not configured yet. Please try again later.",
+            "message": "SmartPlanner Intelligence is not configured yet. Please try again later.",
             "suggested_actions": [],
             "proposed_schedule": None,
             "proposed_task": None,
@@ -346,7 +346,7 @@ def query_terra_ai(user_query, task_context):
     iso_date_str = now_utc.strftime("%Y-%m-%d")
 
     system_instructions = (
-        f"You are Terra, an intelligent, dedicated study and scheduling assistant embedded in Smart Planner.\n"
+        f"You are SmartPlanner Intelligence, an intelligent, dedicated study and scheduling assistant embedded in Smart Planner.\n"
         f"CURRENT DATE ANCHOR: Today is {today_str} ({iso_date_str}).\n\n"
         
         "CRITICAL SCHEDULING RULES:\n"
@@ -398,9 +398,9 @@ def query_terra_ai(user_query, task_context):
         return _validate_ai_payload(json.loads(raw_content))
 
     except Exception:
-        current_app.logger.exception("Terra model request failed")
+        current_app.logger.exception("SmartPlanner model request failed")
         return {
-            "message": "Terra could not process that request. Please try again.",
+            "message": "SmartPlanner could not process that request. Please try again.",
             "suggested_actions": [],
             "proposed_schedule": None,
             "proposed_task": None,
