@@ -2,12 +2,10 @@ let editingTaskId = null;
 let currentFilter = "all";
 const selectedTaskIds = new Set();
 
-// Extract CSRF Token safely from meta tags
 function getCsrfToken() {
     return document.querySelector('meta[name="csrf-token"]')?.content || "";
 }
 
-// Universal API fetch wrapper
 async function apiRequest(url, method = "GET", payload = null) {
     const csrfToken = getCsrfToken();
     if (["POST", "PUT", "PATCH", "DELETE"].includes(method) && !csrfToken) {
@@ -86,7 +84,6 @@ function closeModal() {
     editingTaskId = null;
 }
 
-// Safe Task Editing trigger invoked by button click
 function editTask(id, title, subject, minutes, priority, dueDate, dueTime, notes = "") {
     editingTaskId = id;
     const modal = document.getElementById("taskModal");
