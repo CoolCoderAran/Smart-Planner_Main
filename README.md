@@ -1,6 +1,6 @@
 # Smart Planner 🎓
 
-> An intelligent, full-stack student productivity suite featuring natural language task shortcuts, automated study scheduling via Terra AI, custom focus sessions, and bidirectional Google Calendar integration. Built for the Congressional App Challenge.
+> An intelligent, full-stack student productivity suite featuring natural language task shortcuts, automated study scheduling via SmartPlanner AI, custom focus sessions, and bidirectional Google Calendar integration. Built for the Congressional App Challenge.
 
 ---
 
@@ -18,7 +18,7 @@ Managing academic deadlines, extra-curriculars, and study schedules can quickly 
 ## ✨ Key Features
 
 - **⚡ Fast Task Entry & Shortcuts**: Enter tasks using natural language shortcuts (e.g., `p1 tomorrow` for high-priority tasks due the next day).
-- **🤖 Terra AI Assistant**: Multi-turn conversational planning assistant powered by OpenAI (`gpt-6-luna`) that breaks down complex homework assignments and proposes schedule blocks.
+- **🤖 SmartPlanner AI Assistant**: Multi-turn conversational planning assistant powered by OpenAI (`gpt-6-luna`) that breaks down complex homework assignments and proposes schedule blocks.
 - **⏱️ Focus Mode & Soundscapes**: Built-in Pomodoro, Deep Work, and Exam Crunch focus timers with persistent state restoration across browser reloads.
 - **📅 Google Calendar Sync**: OAuth 2.0 integration to sync focus blocks and deadlines directly with Google Calendar.
 - **🎮 Gamification & Achievements**: Dynamic achievement tracking for study streaks, session counts, and focus time milestones.
@@ -40,7 +40,7 @@ Managing academic deadlines, extra-curriculars, and study schedules can quickly 
 ```text
 Smart-Planner_Main/
 ├── backend/
-│   ├── ai.py               # Terra AI route handlers & prompt logic
+│   ├── ai.py               # SmartPlanner Intelligence AI route handlers & prompt logic
 │   ├── app.py              # Flask app factory & core blueprint registration
 │   ├── auth.py             # User authentication & session management
 │   ├── db.py               # Canonical database schema & connection helper
@@ -48,7 +48,7 @@ Smart-Planner_Main/
 │   ├── planner.py          # Task CRUD & subtask recursive logic
 │   └── validator.py        # Schedule payload validation
 ├── static/
-│   ├── ai.js               # Terra AI frontend chat controller
+│   ├── ai.js               # SmartPlanner Intelligence AI frontend chat controller
 │   ├── focus.js            # Focus session timer & audio controls
 │   ├── hub.css             # Main stylesheet & theme definitions
 │   └── planner.js          # Task manager frontend controller
