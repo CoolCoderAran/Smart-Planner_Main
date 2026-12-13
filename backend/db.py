@@ -262,7 +262,7 @@ def insert_achievements(conn) -> None:
         ("account_1", "Welcome Aboard", "Have an active account for 1 day", "🌱", "account_age", 1),
         ("account_30", "One Month Veteran", "Have an active account for 30 days", "🌳", "account_age", 30),
     ]
-    conn.executemany(
+    cur.executemany(
         """INSERT INTO achievements
            (id, title, description, icon, requirement_type, requirement_value)
            VALUES (%s, %s, %s, %s, %s, %s)
