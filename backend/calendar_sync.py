@@ -888,8 +888,8 @@ def google_connect(user_id):
     }
 
     return redirect(
-        f"{GOOGLE_AUTH_ENDPOINT}%s{urlencode(params)}"
-    )
+    f"{GOOGLE_AUTH_ENDPOINT}?{urlencode(params)}"
+)
 
 
 @calendar_bp.route("/google/callback", methods=["GET"])
