@@ -28,7 +28,7 @@ Managing academic deadlines, extra-curriculars, and study schedules can quickly 
 
 ## 🛠️ Tech Stack
 
-- **Backend**: Python 3.12+, Flask, SQLite (PRAGMA foreign keys enabled)
+- **Backend**: Python 3.12+, Flask, PostgreSQL, Psycopg 3 connection pooling
 - **Frontend**: Vanilla JavaScript (ES6+), Modern CSS (`hub.css`), Jinja2 Templates, Lucide Icons
 - **APIs & Integrations**: OpenAI API, Google Calendar API (OAuth 2.0)
 - **Deployment & Hosting**: Render
@@ -92,12 +92,13 @@ Smart-Planner_Main/
    ```bash
    cp .env.example .env
    ```
-   Edit `.env` to include your Flask `SECRET_KEY`, `OPENAI_API_KEY`, and Google OAuth credentials.
+   Edit `.env` to include your Flask `SECRET_KEY`, PostgreSQL `DATABASE_URL`, `OPENAI_API_KEY`, and Google OAuth credentials.
 
-5. **Initialize the canonical database:**
+5. **Create a PostgreSQL database** and set `DATABASE_URL` to its connection URL. Then apply versioned schema migrations:
    ```bash
    flask init-db
    ```
+   The application requires PostgreSQL; there is no SQLite fallback. Back up and migrate any existing SQLite data before switching production traffic.
 
 6. **Run the development server:**
    ```bash
