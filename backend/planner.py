@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import re
-from flask import Blueprint, jsonify, render_template, request, redirect
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from flask import Blueprint, current_app, jsonify, render_template, request, redirect
 
 import achievements
 from auth import require_auth, require_owned_row
@@ -11,15 +12,45 @@ MAX_BATCH_TASKS = 100
 MAX_TITLE_LENGTH = 255
 
 
-def _utc_today():
-    return datetime.now(timezone.utc).date().isoformat()
+def _get_user_timezone(user_id):
+    row = get_db().execute(
+        "SELECT timezone FROM users WHERE id = %s",
+        (user_id,),
+    ).fetchone()
+    try:
+        return ZoneInfo(row["timezone"] if row and row["timezone"] else "UTC")
+    except ZoneInfoNotFoundError:
+        return timezone.utc
+
+
+def _user_today_date(user_id=None):
+    tz = _get_user_timezone(user_id) if user_id else timezone.utc
+    return datetime.now(tz).date()
+
+
+def _utc_today(user_id=None):
+    return _user_today_date(user_id).isoformat()
 
 
 def api_error(message, code, status):
     return jsonify({"error": message, "code": code}), status
 
 
-def parse_natural_language_input(title_str):
+def _check_achievements_safely(user_id):
+    """Evaluate achievements without failing an already-committed task action."""
+    try:
+        if hasattr(achievements, "check_achievements"):
+            achievements.check_achievements(user_id)
+        elif hasattr(achievements, "check_and_award"):
+            achievements.check_and_award(user_id)
+    except Exception:
+        current_app.logger.exception(
+            "Achievement evaluation failed after planner action; user_id=%s",
+            user_id,
+        )
+
+
+def parse_natural_language_input(title_str, user_id=None):
     """
     Parses Todoist-style shortcuts inside task titles:
     - Priority: p1 (High), p2 (Medium), p3 (Low)
@@ -35,7 +66,7 @@ def parse_natural_language_input(title_str):
         title_str = re.sub(r'\b[pP][1-3]\b', '', title_str)
 
     lower_title = title_str.lower()
-    today_dt = datetime.now(timezone.utc).date()
+    today_dt = _user_today_date(user_id)
     if "today" in lower_title:
         due_date = today_dt.isoformat()
         title_str = re.sub(r'\btoday\b', '', title_str, flags=re.IGNORECASE)
@@ -47,12 +78,16 @@ def parse_natural_language_input(title_str):
     return clean_title, priority, due_date, due_time
 
 
-def validate_task_input(data):
+def validate_task_input(data, user_id=None):
     raw_title = str(data.get("title", "")).strip()
     if not raw_title:
         return None, "Task title cannot be empty or whitespace."
 
-    clean_title, parsed_prio, parsed_date, parsed_time = parse_natural_language_input(raw_title)
+    clean_title, parsed_prio, parsed_date, parsed_time = parse_natural_language_input(
+        raw_title, user_id=user_id
+    )
+    if not clean_title:
+        return None, "Task title cannot be empty after shortcuts are removed."
 
     if len(clean_title) > MAX_TITLE_LENGTH:
         return None, f"Task title exceeds maximum length of {MAX_TITLE_LENGTH} characters."
@@ -107,7 +142,7 @@ def _get_subtasks_recursive(conn, parent_id, user_id):
            ORDER BY completed ASC, priority ASC, id ASC""",
         (parent_id, user_id),
     ).fetchall()
-    
+
     subtasks = []
     for row in rows:
         st = dict(row)
@@ -144,7 +179,7 @@ def planner_index(user_id):
     ).fetchall()
 
     tasks = []
-    today = _utc_today()
+    today = _utc_today(user_id)
     for task in raw_tasks:
         item = dict(task)
         item["is_overdue"] = bool(
@@ -172,7 +207,7 @@ def planner_index(user_id):
 @require_auth
 def add_task(user_id):
     payload = request.get_json(silent=True) or {}
-    validated, error = validate_task_input(payload)
+    validated, error = validate_task_input(payload, user_id=user_id)
     if error:
         return api_error(error, "VALIDATION_ERROR", 400)
 
@@ -182,14 +217,22 @@ def add_task(user_id):
         """INSERT INTO planner_tasks
            (user_id, title, subject, due_date, due_time, estimated_minutes, priority, notes, completed, is_deleted)
            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 0, 0)
-RETURNING id""",
-        (user_id, validated["title"], validated["subject"], validated["due_date"],
-         validated["due_time"], validated["estimated_minutes"], validated["priority"], validated["notes"]),
+           RETURNING id""",
+        (
+            user_id,
+            validated["title"],
+            validated["subject"],
+            validated["due_date"],
+            validated["due_time"],
+            validated["estimated_minutes"],
+            validated["priority"],
+            validated["notes"],
+        ),
     )
     task_id = cursor.fetchone()["id"]
     conn.commit()
 
-    achievements.check_achievements(user_id)
+    _check_achievements_safely(user_id)
     return jsonify({"success": True, "task": _task_response(conn, task_id, user_id)}), 201
 
 
@@ -203,7 +246,7 @@ def update_task(user_id, task_id):
     if not row or row["is_deleted"]:
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
 
-    validated, error = validate_task_input(payload)
+    validated, error = validate_task_input(payload, user_id=user_id)
     if error:
         return api_error(error, "VALIDATION_ERROR", 400)
 
@@ -212,9 +255,17 @@ def update_task(user_id, task_id):
            SET title = %s, subject = %s, due_date = %s, due_time = %s,
                estimated_minutes = %s, priority = %s, notes = %s, updated_at = CURRENT_TIMESTAMP
            WHERE id = %s AND user_id = %s AND is_deleted = 0""",
-        (validated["title"], validated["subject"], validated["due_date"],
-         validated["due_time"], validated["estimated_minutes"], validated["priority"],
-         validated["notes"], task_id, user_id),
+        (
+            validated["title"],
+            validated["subject"],
+            validated["due_date"],
+            validated["due_time"],
+            validated["estimated_minutes"],
+            validated["priority"],
+            validated["notes"],
+            task_id,
+            user_id,
+        ),
     )
     conn.commit()
     return jsonify({"success": True, "task": _task_response(conn, task_id, user_id)})
@@ -237,23 +288,22 @@ def toggle_task(user_id, task_id):
            WHERE id = %s AND user_id = %s AND is_deleted = 0""",
         (new_status, completed_at, task_id, user_id),
     )
-    
+
     conn.execute(
         """UPDATE planner_tasks
            SET completed = %s, completed_at = %s, updated_at = CURRENT_TIMESTAMP
            WHERE parent_id = %s AND user_id = %s AND is_deleted = 0""",
         (new_status, completed_at, task_id, user_id),
     )
-    
-    conn.commit()
-    achievements.check_achievements(user_id)
 
-    # Return JSON for AJAX requests
+    conn.commit()
+    _check_achievements_safely(user_id)
+
     if request.is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
         return jsonify({"success": True, "task": _task_response(conn, task_id, user_id)})
 
-    # Redirect to referrer page or explicit dashboard route for standard HTML form posts
     return redirect(request.referrer or "/dashboard")
+
 
 @planner_bp.route("/delete/<int:task_id>", methods=["POST", "DELETE"])
 @require_auth
@@ -297,7 +347,9 @@ def add_subtask(user_id):
     if not parent:
         return api_error("Parent task not found.", "PARENT_TASK_NOT_FOUND", 404)
 
-    clean_title, priority, due_date, due_time = parse_natural_language_input(title)
+    clean_title, priority, due_date, due_time = parse_natural_language_input(
+        title, user_id=user_id
+    )
     if not clean_title:
         return api_error("Subtask title cannot be empty after shortcuts are removed.", "TITLE_REQUIRED", 400)
     if len(clean_title) > MAX_TITLE_LENGTH:
@@ -312,9 +364,16 @@ def add_subtask(user_id):
             user_id, parent_id, title, subject, due_date, due_time,
             estimated_minutes, priority, completed, is_deleted
         ) VALUES (%s, %s, %s, %s, %s, %s, 15, %s, 0, 0)
-RETURNING id""",
-        (user_id, parent_id, clean_title, parent["subject"], 
-         due_date or parent["due_date"], due_time or parent["due_time"], priority),
+        RETURNING id""",
+        (
+            user_id,
+            parent_id,
+            clean_title,
+            parent["subject"],
+            due_date or parent["due_date"],
+            due_time or parent["due_time"],
+            priority,
+        ),
     )
     conn.commit()
     return jsonify({"success": True, "task": _task_response(conn, cursor.fetchone()["id"], user_id)}), 201
@@ -333,6 +392,9 @@ def batch_tasks(user_id):
     if not isinstance(task_ids, list) or not task_ids:
         return api_error("At least one task ID is required.", "TASK_IDS_REQUIRED", 400)
 
+    if len(task_ids) > MAX_BATCH_TASKS:
+        return api_error(f"Maximum {MAX_BATCH_TASKS} tasks per batch.", "BATCH_TOO_LARGE", 400)
+
     try:
         task_ids = list({int(tid) for tid in task_ids})
     except (TypeError, ValueError):
@@ -349,10 +411,12 @@ def batch_tasks(user_id):
     if len(owned_rows) != len(task_ids):
         return api_error("One or more tasks were not found.", "TASK_NOT_FOUND", 404)
 
+    now_utc_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
     if action == "complete":
         conn.execute(
-            f"UPDATE planner_tasks SET completed = 1, completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s AND id IN ({placeholders})",
-            [user_id, *task_ids],
+            f"UPDATE planner_tasks SET completed = 1, completed_at = %s, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s AND id IN ({placeholders})",
+            [now_utc_str, user_id, *task_ids],
         )
     elif action == "delete":
         conn.execute(
@@ -362,9 +426,9 @@ def batch_tasks(user_id):
     elif action == "shift_today":
         conn.execute(
             f"UPDATE planner_tasks SET due_date = %s, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s AND id IN ({placeholders})",
-            [_utc_today(), user_id, *task_ids],
+            [_utc_today(user_id), user_id, *task_ids],
         )
 
     conn.commit()
-    achievements.check_achievements(user_id)
+    _check_achievements_safely(user_id)
     return jsonify({"success": True, "action": action, "updated": len(task_ids)})
