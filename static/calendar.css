@@ -381,3 +381,28 @@
         display: inline !important;
     }
 }
+
+
+
+/* Calendar events (manual, AI-scheduled, Google-synced) */
+.calendar-event-badge {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: .4rem;
+    width: 100%;
+    padding: .3rem .45rem;
+    border: 0;
+    border-left: 3px solid var(--accent, #6366f1);
+    border-radius: 6px;
+    background: var(--accent-soft, rgba(99, 102, 241, .14));
+    color: var(--text-main, inherit);
+    font: inherit;
+    font-size: .72rem;
+    text-align: left;
+    cursor: pointer;
+}
+.calendar-event-badge:hover { transform: translateY(-1px); }
+.calendar-event-badge:focus-visible { outline: 2px solid var(--accent, #6366f1); outline-offset: 1px; }
+.calendar-event-badge .badge-title { min-width: 0; overflow-wrap: anywhere; }
+.calendar-event-badge .badge-time { flex: 0 0 auto; font-size: .66rem; opacity: .8; }
