@@ -1,5 +1,5 @@
 // ==========================================
-// TERRA AI ASSISTANT FRONTEND CONTROLLER
+// SMARTPLANNER AI ASSISTANT FRONTEND CONTROLLER
 // Handles UI state, proposals, AJAX & user-scoped localStorage persistence
 // ==========================================
 
@@ -83,7 +83,7 @@ function appendToStoredHistory(msgObj) {
  * Clears saved chat history for the active user from localStorage and resets UI.
  */
 function clearChatHistory() {
-    if (confirm("Are you sure you want to clear your chat history with Terra?")) {
+    if (confirm("Are you sure you want to clear your chat history with SmartPlanner Intelligence?")) {
         const key = getStorageKey();
         localStorage.removeItem(key);
         const chatContainer = document.getElementById("chatMessages");
@@ -322,7 +322,7 @@ async function handleChatSubmit(event) {
         renderProposals(data);
     } catch (err) {
         console.error("Chat request failed:", err);
-        appendTerraBubbleUI({ message: err.message || "Could not connect to Terra AI. Please check your connection.", suggested_actions: [] }, true);
+        appendTerraBubbleUI({ message: err.message || "Could not connect to SmartPlanner AI. Please check your connection.", suggested_actions: [] }, true);
     } finally {
         inputArea.disabled = false;
         if (sendBtn) sendBtn.disabled = false;
