@@ -59,18 +59,14 @@ app.config.update(
     SESSION_COOKIE_SECURE=os.environ.get("FLASK_ENV") == "production",
 )
 
-# Initialize the database and register all feature Blueprints.
+# Initialize PostgreSQL, register teardown/CLI hooks, and apply migrations.
+db.init_app(app)
 db.init_db()
 
 app.register_blueprint(planner.planner_bp)
 app.register_blueprint(calendar_sync.calendar_bp)
 app.register_blueprint(ai.ai_bp)
 app.register_blueprint(focus.focus_bp)
-
-
-@app.teardown_appcontext
-def close_database(exception=None):
-    db.close_db(exception)
 
 
 @app.context_processor
@@ -248,7 +244,7 @@ def _user_row(user_id):
     return db.get_db().execute(
         """SELECT id, username, password_hash, display_name,
                   default_focus_mins, break_mins, ai_tone, timezone
-           FROM users WHERE id = ?""",
+           FROM users WHERE id = %s""",
         (user_id,),
     ).fetchone()
 
@@ -344,7 +340,7 @@ def signup():
         conn = db.get_db()
         try:
             cursor = conn.execute(
-                "INSERT INTO users (username, email, password_hash, timezone) VALUES (?, ?, ?, ?)",
+                "INSERT INTO users (username, email, password_hash, timezone) VALUES (%s, %s, %s, %s)\nRETURNING id",
                 (username, email, generate_password_hash(password), tz_name),
             )
             conn.commit()
@@ -357,7 +353,7 @@ def signup():
 
         session.clear()
         session.permanent = True
-        session["user_id"] = cursor.lastrowid
+        session["user_id"] = cursor.fetchone()["id"]
         session["username"] = username
         session["csrf_token"] = secrets.token_urlsafe(32)
 
@@ -380,7 +376,7 @@ def login():
         password = str(data.get("password", ""))
 
         row = db.get_db().execute(
-            "SELECT id, username, password_hash FROM users WHERE username = ?",
+            "SELECT id, username, password_hash FROM users WHERE username = %s",
             (username,),
         ).fetchone()
 
@@ -438,7 +434,7 @@ def settings():
                 return _json_error("Invalid timezone provided.", "INVALID_TIMEZONE", 400)
 
             conn.execute(
-                "UPDATE users SET display_name = ?, timezone = ? WHERE id = ?",
+                "UPDATE users SET display_name = %s, timezone = %s WHERE id = %s",
                 (display_name or None, tz_name, user_id),
             )
         elif action == "save_focus_preferences":
@@ -448,8 +444,8 @@ def settings():
                 return _json_error("Invalid timer preference.", "INVALID_PREFERENCE", 400)
             conn.execute(
                 """UPDATE users
-                   SET default_focus_mins = ?, break_mins = ?
-                   WHERE id = ?""",
+                   SET default_focus_mins = %s, break_mins = %s
+                   WHERE id = %s""",
                 (focus, break_mins, user_id),
             )
         elif action == "save_ai_preferences":
@@ -458,8 +454,8 @@ def settings():
                 return _json_error("Invalid AI tone.", "INVALID_PREFERENCE", 400)
             conn.execute(
                 """UPDATE users
-                   SET ai_tone = ?
-                   WHERE id = ?""",
+                   SET ai_tone = %s
+                   WHERE id = %s""",
                 (tone, user_id),
             )
         else:
@@ -506,7 +502,7 @@ def dashboard():
 
     tasks = conn.execute(
         """SELECT * FROM planner_tasks
-           WHERE user_id = ? AND is_deleted = 0 AND parent_id IS NULL
+           WHERE user_id = %s AND is_deleted = 0 AND parent_id IS NULL
            ORDER BY completed ASC,
                     COALESCE(due_date, '9999-12-31') ASC,
                     priority ASC,
@@ -520,7 +516,7 @@ def dashboard():
         dict(row) for row in conn.execute(
             """SELECT id, title, start_time, end_time, is_all_day
                FROM events
-              WHERE user_id = ? AND is_deleted = 0 AND start_time >= ?
+              WHERE user_id = %s AND is_deleted = 0 AND start_time >= %s
               ORDER BY start_time ASC LIMIT 10""",
             (user_id, start_utc),
         ).fetchall()
@@ -530,8 +526,8 @@ def dashboard():
     for row in conn.execute(
         """SELECT id, title, start_time, end_time, is_all_day
            FROM events
-          WHERE user_id = ? AND is_deleted = 0 
-            AND start_time >= ? AND start_time < ?
+          WHERE user_id = %s AND is_deleted = 0 
+            AND start_time >= %s AND start_time < %s
           ORDER BY start_time ASC""",
         (user_id, start_utc, end_utc),
     ).fetchall():
@@ -551,8 +547,8 @@ def dashboard():
     focus_today = conn.execute(
         """SELECT COALESCE(SUM(duration_minutes), 0) AS minutes
            FROM focus_sessions
-          WHERE user_id = ? AND status = 'completed'
-            AND completed_at >= ? AND completed_at < ?""",
+          WHERE user_id = %s AND status = 'completed'
+            AND completed_at >= %s AND completed_at < %s""",
         (user_id, start_utc, end_utc),
     ).fetchone()["minutes"]
 
@@ -616,7 +612,7 @@ def calendar_page():
         """SELECT id, title, subject, due_date, due_time,
                   estimated_minutes, priority, completed, is_deleted
            FROM planner_tasks
-          WHERE user_id = ? AND is_deleted = 0 AND parent_id IS NULL
+          WHERE user_id = %s AND is_deleted = 0 AND parent_id IS NULL
           ORDER BY completed ASC,
                    COALESCE(due_date, '9999-12-31') ASC,
                    priority ASC,
@@ -655,13 +651,13 @@ def get_analytics_data(user_id):
     tasks = conn.execute(
         """SELECT id, subject, priority, due_date, estimated_minutes, completed, completed_at
            FROM planner_tasks
-          WHERE user_id = ? AND is_deleted = 0""",
+          WHERE user_id = %s AND is_deleted = 0""",
         (user_id,),
     ).fetchall()
     sessions = conn.execute(
         """SELECT task_id, completed_at, duration_minutes
            FROM focus_sessions
-          WHERE user_id = ? AND status = 'completed'""",
+          WHERE user_id = %s AND status = 'completed'""",
         (user_id,),
     ).fetchall()
 

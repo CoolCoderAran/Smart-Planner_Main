@@ -72,7 +72,7 @@ def get_user_tasks_from_db(user_id):
         """SELECT id, title, subject, priority, due_date,
                   estimated_minutes, completed
              FROM planner_tasks
-            WHERE user_id = ? AND is_deleted = 0
+            WHERE user_id = %s AND is_deleted = 0
             ORDER BY completed ASC,
                      COALESCE(due_date, '9999-12-31') ASC,
                      priority ASC,
@@ -123,8 +123,8 @@ def ai_chat():
                 owned_task = conn.execute(
                     """SELECT 1
                          FROM planner_tasks
-                        WHERE id = ?
-                          AND user_id = ?
+                        WHERE id = %s
+                          AND user_id = %s
                           AND is_deleted = 0""",
                     (task_id, user_id),
                 ).fetchone()
@@ -180,7 +180,8 @@ def accept_proposed_task():
                user_id, title, subject, due_date, due_time,
                estimated_minutes, priority, completed, is_deleted
            )
-           VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0)""",
+           VALUES (%s, %s, %s, %s, %s, %s, %s, 0, 0)
+RETURNING id""",
         (
             user_id,
             validated["title"],
@@ -197,7 +198,7 @@ def accept_proposed_task():
 
     return jsonify({
         "success": True,
-        "task_id": cursor.lastrowid,
+        "task_id": cursor.fetchone()["id"],
         "message": "Task added successfully from AI response.",
     }), 201
 
@@ -241,7 +242,7 @@ def apply_proposed_schedule():
             owned_task = conn.execute(
                 """SELECT 1
                      FROM planner_tasks
-                    WHERE id = ? AND user_id = ? AND is_deleted = 0""",
+                    WHERE id = %s AND user_id = %s AND is_deleted = 0""",
                 (task_id, user_id),
             ).fetchone()
 
@@ -262,10 +263,11 @@ def apply_proposed_schedule():
             """INSERT INTO events (
                    user_id, title, start_time, end_time, planner_task_id
                )
-               VALUES (?, ?, ?, ?, ?)""",
+               VALUES (%s, %s, %s, %s, %s)
+RETURNING id""",
             (user_id, title, start_time, end_time, task_id),
         )
-        created_events.append(cursor.lastrowid)
+        created_events.append(cursor.fetchone()["id"])
 
     conn.commit()
 
@@ -416,7 +418,7 @@ def check_rate_limit(user_id):
     daily = conn.execute(
         """SELECT COUNT(*) AS n
              FROM ai_request_log
-            WHERE user_id = ? AND requested_at >= ?""",
+            WHERE user_id = %s AND requested_at >= %s""",
         (user_id, day_start),
     ).fetchone()["n"]
 
@@ -428,9 +430,9 @@ def check_rate_limit(user_id):
     recent_rows = conn.execute(
         """SELECT requested_at
              FROM ai_request_log
-            WHERE user_id = ?
+            WHERE user_id = %s
             ORDER BY requested_at DESC
-            LIMIT ?""",
+            LIMIT %s""",
         (user_id, MAX_SHORT_TERM_REQUESTS),
     ).fetchall()
 
@@ -453,7 +455,7 @@ def check_rate_limit(user_id):
         )
 
     conn.execute(
-        "INSERT INTO ai_request_log (user_id, requested_at) VALUES (?, ?)",
+        "INSERT INTO ai_request_log (user_id, requested_at) VALUES (%s, %s)",
         (user_id, now.isoformat(timespec="seconds")),
     )
     conn.commit()

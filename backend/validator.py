@@ -49,5 +49,3 @@ def validate_schedule(proposed_schedule, existing_tasks=None):
         })
 
     return True, sanitized, None
-
-

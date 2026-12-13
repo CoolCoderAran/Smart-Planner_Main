@@ -4,11 +4,11 @@ import streaks
 
 
 def unlock(conn, user_id, achievement_id):
-    """Grant an achievement idempotently (INSERT OR IGNORE)."""
+    """Grant an achievement idempotently using PostgreSQL ON CONFLICT."""
     conn.execute(
-        """INSERT OR IGNORE INTO user_achievements
+        """INSERT INTO user_achievements
            (user_id, achievement_id, earned_at)
-           VALUES (?, ?, ?)""",
+           VALUES (%s, %s, %s) ON CONFLICT (user_id, achievement_id) DO NOTHING""",
         (user_id, achievement_id, datetime.now(timezone.utc).isoformat(timespec="seconds")),
     )
 
@@ -37,17 +37,17 @@ def check_achievements(user_id):
             if req_type == "sessions":
                 unlocked = (
                     conn.execute(
-                        "SELECT COUNT(*) FROM focus_sessions WHERE user_id = ? AND status = 'completed'",
+                        "SELECT COUNT(*) AS value FROM focus_sessions WHERE user_id = %s AND status = 'completed'",
                         (user_id,),
-                    ).fetchone()[0] >= req_value
+                    ).fetchone()["value"] >= req_value
                 )
 
             elif req_type == "minutes":
                 unlocked = (
                     conn.execute(
-                        "SELECT COALESCE(SUM(duration_minutes), 0) FROM focus_sessions WHERE user_id = ? AND status = 'completed'",
+                        "SELECT COALESCE(SUM(duration_minutes), 0) AS value FROM focus_sessions WHERE user_id = %s AND status = 'completed'",
                         (user_id,),
-                    ).fetchone()[0] >= req_value
+                    ).fetchone()["value"] >= req_value
                 )
 
             elif req_type == "streak":
@@ -56,71 +56,71 @@ def check_achievements(user_id):
             elif req_type == "tasks":
                 unlocked = (
                     conn.execute(
-                        "SELECT COUNT(*) FROM planner_tasks WHERE user_id = ? AND is_deleted = 0",
+                        "SELECT COUNT(*) AS value FROM planner_tasks WHERE user_id = %s AND is_deleted = 0",
                         (user_id,),
-                    ).fetchone()[0] >= req_value
+                    ).fetchone()["value"] >= req_value
                 )
 
             elif req_type in {"pomodoro", "deepwork", "quickburst", "examcrunch"}:
                 unlocked = (
                     conn.execute(
-                        "SELECT COUNT(*) FROM focus_sessions WHERE user_id = ? AND status = 'completed' AND mode = ?",
+                        "SELECT COUNT(*) AS value FROM focus_sessions WHERE user_id = %s AND status = 'completed' AND mode = %s",
                         (user_id, req_type),
-                    ).fetchone()[0] >= req_value
+                    ).fetchone()["value"] >= req_value
                 )
 
             elif req_type == "early":
                 unlocked = (
                     conn.execute(
-                        """SELECT COUNT(*) FROM focus_sessions
-                           WHERE user_id = ? AND status = 'completed'
-                             AND CAST(strftime('%H', completed_at) AS INTEGER) < 8""",
+                        """SELECT COUNT(*) AS value FROM focus_sessions
+                           WHERE user_id = %s AND status = 'completed'
+                             AND EXTRACT(HOUR FROM completed_at) < 8""",
                         (user_id,),
-                    ).fetchone()[0] >= req_value
+                    ).fetchone()["value"] >= req_value
                 )
 
             elif req_type == "night":
                 unlocked = (
                     conn.execute(
-                        """SELECT COUNT(*) FROM focus_sessions
-                           WHERE user_id = ? AND status = 'completed'
-                             AND CAST(strftime('%H', completed_at) AS INTEGER) >= 22""",
+                        """SELECT COUNT(*) AS value FROM focus_sessions
+                           WHERE user_id = %s AND status = 'completed'
+                             AND EXTRACT(HOUR FROM completed_at) >= 22""",
                         (user_id,),
-                    ).fetchone()[0] >= req_value
+                    ).fetchone()["value"] >= req_value
                 )
 
             elif req_type == "dailyminutes":
                 unlocked = (
                     conn.execute(
-                        """SELECT COALESCE(MAX(total), 0) FROM (
+                        """SELECT COALESCE(MAX(total), 0) AS value FROM (
                                SELECT SUM(duration_minutes) AS total
                                  FROM focus_sessions
-                                WHERE user_id = ? AND status = 'completed'
-                                GROUP BY DATE(completed_at)
+                                WHERE user_id = %s AND status = 'completed'
+                                GROUP BY completed_at::date
                            )""",
                         (user_id,),
-                    ).fetchone()[0] >= req_value
+                    ).fetchone()["value"] >= req_value
                 )
 
             elif req_type == "dailysessions":
                 unlocked = (
                     conn.execute(
-                        """SELECT COALESCE(MAX(total), 0) FROM (
+                        """SELECT COALESCE(MAX(total), 0) AS value FROM (
                                SELECT COUNT(*) AS total
                                  FROM focus_sessions
-                                WHERE user_id = ? AND status = 'completed'
-                                GROUP BY DATE(completed_at)
+                                WHERE user_id = %s AND status = 'completed'
+                                GROUP BY completed_at::date
                            )""",
                         (user_id,),
-                    ).fetchone()[0] >= req_value
+                    ).fetchone()["value"] >= req_value
                 )
 
             elif req_type == "account_age":
                 first = conn.execute(
-                    "SELECT DATE(created_at) FROM users WHERE id = ?", (user_id,)
+                    "SELECT created_at::date AS created_date FROM users WHERE id = %s", (user_id,)
                 ).fetchone()
-                if first and first[0]:
-                    first_dt = datetime.strptime(first[0], "%Y-%m-%d").date()
+                if first and first["created_date"]:
+                    first_dt = first["created_date"]
                     unlocked = (datetime.now(timezone.utc).date() - first_dt).days >= req_value
 
             if unlocked:
@@ -138,7 +138,7 @@ def get_user_achievements(user_id):
         """SELECT a.id, a.title, a.description, a.icon, ua.earned_at
            FROM achievements a
            LEFT JOIN user_achievements ua 
-                  ON a.id = ua.achievement_id AND ua.user_id = ?
+                  ON a.id = ua.achievement_id AND ua.user_id = %s
           ORDER BY (ua.earned_at IS NULL) ASC, ua.earned_at DESC, a.id ASC""",
         (user_id,),
     ).fetchall()

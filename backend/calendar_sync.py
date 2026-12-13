@@ -50,7 +50,7 @@ def api_error(message, code, status):
 
 def _user_timezone(conn, user_id):
     row = conn.execute(
-        "SELECT timezone FROM users WHERE id = ?",
+        "SELECT timezone FROM users WHERE id = %s",
         (user_id,),
     ).fetchone()
 
@@ -215,10 +215,10 @@ def get_feed(user_id):
             google_event_id,
             'event' AS entity_type
         FROM events
-        WHERE user_id = ?
+        WHERE user_id = %s
           AND is_deleted = 0
-          AND datetime(start_time) < datetime(?)
-          AND datetime(end_time) > datetime(?)
+          AND start_time < %s
+          AND end_time > %s
         """,
         (user_id, end_bound, start_bound),
     )
@@ -254,7 +254,7 @@ def get_feed(user_id):
             completed,
             'task' AS entity_type
         FROM planner_tasks
-        WHERE user_id = ?
+        WHERE user_id = %s
           AND is_deleted = 0
           AND due_date IS NOT NULL
         """,
@@ -368,8 +368,8 @@ def add_calendar_event(user_id):
             """
             SELECT id
             FROM planner_tasks
-            WHERE id = ?
-              AND user_id = ?
+            WHERE id = %s
+              AND user_id = %s
               AND is_deleted = 0
             """,
             (planner_task_id, user_id),
@@ -383,7 +383,7 @@ def add_calendar_event(user_id):
             )
 
     username_row = conn.execute(
-        "SELECT username FROM users WHERE id = ?",
+        "SELECT username FROM users WHERE id = %s",
         (user_id,),
     ).fetchone()
 
@@ -410,8 +410,8 @@ def add_calendar_event(user_id):
             is_all_day,
             source
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'calendar')
-        """,
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'calendar')
+RETURNING id""",
         (
             user_id,
             username,
@@ -426,7 +426,7 @@ def add_calendar_event(user_id):
         ),
     )
 
-    event_id = cursor.lastrowid
+    event_id = cursor.fetchone()["id"]
 
     conn.commit()
 
@@ -464,8 +464,8 @@ def update_calendar_event(user_id, event_id):
         """
         SELECT id
         FROM events
-        WHERE id = ?
-          AND user_id = ?
+        WHERE id = %s
+          AND user_id = %s
           AND is_deleted = 0
         """,
         (event_id, user_id),
@@ -482,16 +482,16 @@ def update_calendar_event(user_id, event_id):
         """
         UPDATE events
         SET
-            title = ?,
-            description = ?,
-            location = ?,
-            category = ?,
-            start_time = ?,
-            end_time = ?,
-            is_all_day = ?,
+            title = %s,
+            description = %s,
+            location = %s,
+            category = %s,
+            start_time = %s,
+            end_time = %s,
+            is_all_day = %s,
             updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-          AND user_id = ?
+        WHERE id = %s
+          AND user_id = %s
         """,
         (
             data["title"],
@@ -529,8 +529,8 @@ def delete_calendar_event(user_id, event_id):
         SET
             is_deleted = 1,
             updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-          AND user_id = ?
+        WHERE id = %s
+          AND user_id = %s
           AND is_deleted = 0
         """,
         (event_id, user_id),
@@ -577,7 +577,7 @@ def apply_schedule(user_id):
     user_tz = _user_timezone(conn, user_id)
 
     username_row = conn.execute(
-        "SELECT username FROM users WHERE id = ?",
+        "SELECT username FROM users WHERE id = %s",
         (user_id,),
     ).fetchone()
 
@@ -602,8 +602,8 @@ def apply_schedule(user_id):
                     """
                     SELECT id
                     FROM planner_tasks
-                    WHERE id = ?
-                      AND user_id = ?
+                    WHERE id = %s
+                      AND user_id = %s
                       AND is_deleted = 0
                     """,
                     (task_id, user_id),
@@ -647,8 +647,8 @@ def apply_schedule(user_id):
                 is_all_day,
                 source
             )
-            VALUES (?, ?, ?, ?, '', '', 'AI Schedule', ?, ?, 0, 'ai')
-            """,
+            VALUES (%s, %s, %s, %s, '', '', 'AI Schedule', %s, %s, 0, 'ai')
+RETURNING id""",
             (
                 user_id,
                 username,
@@ -659,7 +659,7 @@ def apply_schedule(user_id):
             ),
         )
 
-        created_ids.append(cursor.lastrowid)
+        created_ids.append(cursor.fetchone()["id"])
 
     conn.commit()
 
@@ -680,7 +680,7 @@ def _get_google_account(conn, user_id):
         """
         SELECT *
         FROM google_calendar_accounts
-        WHERE user_id = ?
+        WHERE user_id = %s
         """,
         (user_id,),
     ).fetchone()
@@ -706,11 +706,11 @@ def _save_google_tokens(
             """
             UPDATE google_calendar_accounts
             SET
-                access_token = ?,
-                refresh_token = COALESCE(?, refresh_token),
-                token_expiry = ?,
-                google_calendar_id = ?
-            WHERE user_id = ?
+                access_token = %s,
+                refresh_token = COALESCE(%s, refresh_token),
+                token_expiry = %s,
+                google_calendar_id = %s
+            WHERE user_id = %s
             """,
             (
                 access_token,
@@ -731,7 +731,7 @@ def _save_google_tokens(
                 token_expiry,
                 google_calendar_id
             )
-            VALUES (?, ?, ?, ?, ?)
+            VALUES (%s, %s, %s, %s, %s)
             """,
             (
                 user_id,
@@ -888,7 +888,7 @@ def google_connect(user_id):
     }
 
     return redirect(
-        f"{GOOGLE_AUTH_ENDPOINT}?{urlencode(params)}"
+        f"{GOOGLE_AUTH_ENDPOINT}%s{urlencode(params)}"
     )
 
 
@@ -938,7 +938,7 @@ def google_callback(user_id):
     conn = db.get_db()
 
     user = conn.execute(
-        "SELECT id FROM users WHERE id = ?",
+        "SELECT id FROM users WHERE id = %s",
         (user_id,),
     ).fetchone()
 
@@ -1022,7 +1022,7 @@ def google_disconnect(user_id):
     conn.execute(
         """
         DELETE FROM google_calendar_accounts
-        WHERE user_id = ?
+        WHERE user_id = %s
         """,
         (user_id,),
     )
@@ -1104,7 +1104,7 @@ def sync_google_events_to_planner(cursor, user_id, google_events):
     Guarantees every synced event maps strictly to an independent top-level task (never a subtask).
     """
     # Verify user exists in database to maintain integrity
-    user_check = cursor.execute("SELECT id FROM users WHERE id = ?", (user_id,)).fetchone()
+    user_check = cursor.execute("SELECT id FROM users WHERE id = %s", (user_id,)).fetchone()
     if not user_check:
         return
 
@@ -1134,7 +1134,7 @@ def sync_google_events_to_planner(cursor, user_id, google_events):
 
         cursor.execute("""
             SELECT id, planner_task_id FROM events 
-            WHERE user_id = ? AND google_event_id = ? AND is_deleted = 0
+            WHERE user_id = %s AND google_event_id = %s AND is_deleted = 0
         """, (user_id, google_event_id))
         existing_event = cursor.fetchone()
 
@@ -1146,20 +1146,20 @@ def sync_google_events_to_planner(cursor, user_id, google_events):
                 cursor.execute("""
                     INSERT INTO planner_tasks 
                         (user_id, parent_id, title, notes, due_date, due_time, subject, priority, completed, is_deleted)
-                    VALUES (?, NULL, ?, ?, ?, ?, 'Google Calendar', 2, 0, 0)
-                """, (user_id, title, description, start_date_str, start_time_str))
+                    VALUES (%s, NULL, %s, %s, %s, %s, 'Google Calendar', 2, 0, 0)
+RETURNING id""", (user_id, title, description, start_date_str, start_time_str))
                 
-                new_task_id = cursor.lastrowid
+                new_task_id = cursor.fetchone()["id"]
 
                 cursor.execute("""
-                    UPDATE events SET planner_task_id = ? WHERE id = ?
+                    UPDATE events SET planner_task_id = %s WHERE id = %s
                 """, (new_task_id, event_id))
             else:
                 # Ensure existing task remains top-level (parent_id = NULL)
                 cursor.execute("""
                     UPDATE planner_tasks 
-                    SET title = ?, notes = ?, due_date = ?, due_time = ?, parent_id = NULL
-                    WHERE id = ? AND user_id = ?
+                    SET title = %s, notes = %s, due_date = %s, due_time = %s, parent_id = NULL
+                    WHERE id = %s AND user_id = %s
                 """, (title, description, start_date_str, start_time_str, planner_task_id, user_id))
 
         else:
@@ -1167,16 +1167,16 @@ def sync_google_events_to_planner(cursor, user_id, google_events):
             cursor.execute("""
                 INSERT INTO planner_tasks 
                     (user_id, parent_id, title, notes, due_date, due_time, subject, priority, completed, is_deleted)
-                VALUES (?, NULL, ?, ?, ?, ?, 'Google Calendar', 2, 0, 0)
-            """, (user_id, title, description, start_date_str, start_time_str))
+                VALUES (%s, NULL, %s, %s, %s, %s, 'Google Calendar', 2, 0, 0)
+RETURNING id""", (user_id, title, description, start_date_str, start_time_str))
             
-            new_task_id = cursor.lastrowid
+            new_task_id = cursor.fetchone()["id"]
 
             cursor.execute("""
                 INSERT INTO events 
                     (user_id, planner_task_id, title, description, start_time, end_time, google_event_id, source)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'google')
-            """, (
+                VALUES (%s, %s, %s, %s, %s, %s, %s, 'google')
+RETURNING id""", (
                 user_id, 
                 new_task_id, 
                 title, 
@@ -1307,8 +1307,8 @@ def google_sync(user_id):
                         """
                         UPDATE events
                         SET is_deleted = 1
-                        WHERE user_id = ?
-                          AND google_event_id = ?
+                        WHERE user_id = %s
+                          AND google_event_id = %s
                         """,
                         (
                             user_id,
@@ -1332,8 +1332,8 @@ def google_sync(user_id):
                     """
                     SELECT id
                     FROM events
-                    WHERE user_id = ?
-                      AND google_event_id = ?
+                    WHERE user_id = %s
+                      AND google_event_id = %s
                     """,
                     (
                         user_id,
@@ -1346,15 +1346,15 @@ def google_sync(user_id):
                         """
                         UPDATE events
                         SET
-                            title = ?,
-                            description = ?,
-                            location = ?,
-                            start_time = ?,
-                            end_time = ?,
-                            is_all_day = ?,
+                            title = %s,
+                            description = %s,
+                            location = %s,
+                            start_time = %s,
+                            end_time = %s,
+                            is_all_day = %s,
                             is_deleted = 0,
                             updated_at = CURRENT_TIMESTAMP
-                        WHERE id = ?
+                        WHERE id = %s
                         """,
                         (
                             mapped["title"],
@@ -1382,8 +1382,8 @@ def google_sync(user_id):
                             source,
                             google_event_id
                         )
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'google', ?)
-                        """,
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'google', %s)
+RETURNING id""",
                         (
                             user_id,
                             mapped["title"],
@@ -1418,7 +1418,7 @@ def google_sync(user_id):
             """
             SELECT *
             FROM events
-            WHERE user_id = ?
+            WHERE user_id = %s
               AND is_deleted = 0
               AND source = 'calendar'
               AND google_event_id IS NULL
@@ -1485,8 +1485,8 @@ def google_sync(user_id):
             conn.execute(
                 """
                 UPDATE events
-                SET google_event_id = ?
-                WHERE id = ?
+                SET google_event_id = %s
+                WHERE id = %s
                 """,
                 (
                     google_id,
@@ -1508,8 +1508,8 @@ def google_sync(user_id):
     conn.execute(
         """
         UPDATE google_calendar_accounts
-        SET last_synced_at = ?
-        WHERE user_id = ?
+        SET last_synced_at = %s
+        WHERE user_id = %s
         """,
         (
             datetime.now(timezone.utc).isoformat(

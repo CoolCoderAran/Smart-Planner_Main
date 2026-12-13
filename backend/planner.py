@@ -103,7 +103,7 @@ def validate_task_input(data):
 def _get_subtasks_recursive(conn, parent_id, user_id):
     rows = conn.execute(
         """SELECT * FROM planner_tasks
-           WHERE parent_id = ? AND user_id = ? AND is_deleted = 0
+           WHERE parent_id = %s AND user_id = %s AND is_deleted = 0
            ORDER BY completed ASC, priority ASC, id ASC""",
         (parent_id, user_id),
     ).fetchall()
@@ -118,7 +118,7 @@ def _get_subtasks_recursive(conn, parent_id, user_id):
 
 def _task_response(conn, task_id, user_id):
     row = conn.execute(
-        "SELECT * FROM planner_tasks WHERE id = ? AND user_id = ?",
+        "SELECT * FROM planner_tasks WHERE id = %s AND user_id = %s",
         (task_id, user_id),
     ).fetchone()
     if not row:
@@ -134,7 +134,7 @@ def planner_index(user_id):
     conn = get_db()
     raw_tasks = conn.execute(
         """SELECT * FROM planner_tasks
-           WHERE user_id = ? AND is_deleted = 0 AND parent_id IS NULL
+           WHERE user_id = %s AND is_deleted = 0 AND parent_id IS NULL
            ORDER BY completed ASC,
                     COALESCE(due_date, '9999-12-31') ASC,
                     priority ASC,
@@ -158,7 +158,7 @@ def planner_index(user_id):
     if request.headers.get("X-Requested-With") == "XMLHttpRequest" or request.args.get("json") == "1":
         return jsonify({"tasks": tasks})
 
-    username_row = conn.execute("SELECT username FROM users WHERE id = ?", (user_id,)).fetchone()
+    username_row = conn.execute("SELECT username FROM users WHERE id = %s", (user_id,)).fetchone()
     username = username_row["username"] if username_row else ""
     return render_template(
         "planner.html",
@@ -181,11 +181,12 @@ def add_task(user_id):
     cursor.execute(
         """INSERT INTO planner_tasks
            (user_id, title, subject, due_date, due_time, estimated_minutes, priority, notes, completed, is_deleted)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0)""",
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 0, 0)
+RETURNING id""",
         (user_id, validated["title"], validated["subject"], validated["due_date"],
          validated["due_time"], validated["estimated_minutes"], validated["priority"], validated["notes"]),
     )
-    task_id = cursor.lastrowid
+    task_id = cursor.fetchone()["id"]
     conn.commit()
 
     achievements.check_achievements(user_id)
@@ -208,9 +209,9 @@ def update_task(user_id, task_id):
 
     conn.execute(
         """UPDATE planner_tasks
-           SET title = ?, subject = ?, due_date = ?, due_time = ?,
-               estimated_minutes = ?, priority = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
-           WHERE id = ? AND user_id = ? AND is_deleted = 0""",
+           SET title = %s, subject = %s, due_date = %s, due_time = %s,
+               estimated_minutes = %s, priority = %s, notes = %s, updated_at = CURRENT_TIMESTAMP
+           WHERE id = %s AND user_id = %s AND is_deleted = 0""",
         (validated["title"], validated["subject"], validated["due_date"],
          validated["due_time"], validated["estimated_minutes"], validated["priority"],
          validated["notes"], task_id, user_id),
@@ -231,12 +232,12 @@ def toggle_task(user_id, task_id):
     completed_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S") if new_status else None
 
     conn.execute(
-        "UPDATE planner_tasks SET completed = ?, completed_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        "UPDATE planner_tasks SET completed = %s, completed_at = %s, updated_at = CURRENT_TIMESTAMP WHERE id = %s",
         (new_status, completed_at, task_id),
     )
     
     conn.execute(
-        "UPDATE planner_tasks SET completed = ?, completed_at = ? WHERE parent_id = ?",
+        "UPDATE planner_tasks SET completed = %s, completed_at = %s WHERE parent_id = %s",
         (new_status, completed_at, task_id),
     )
     
@@ -259,7 +260,7 @@ def delete_task(user_id, task_id):
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
 
     conn.execute(
-        "UPDATE planner_tasks SET is_deleted = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ? OR parent_id = ?",
+        "UPDATE planner_tasks SET is_deleted = 1, updated_at = CURRENT_TIMESTAMP WHERE id = %s OR parent_id = %s",
         (task_id, task_id),
     )
     conn.commit()
@@ -283,7 +284,7 @@ def add_subtask(user_id):
 
     conn = get_db()
     parent = conn.execute(
-        "SELECT id, subject, due_date, due_time, priority FROM planner_tasks WHERE id = ? AND user_id = ? AND is_deleted = 0",
+        "SELECT id, subject, due_date, due_time, priority FROM planner_tasks WHERE id = %s AND user_id = %s AND is_deleted = 0",
         (parent_id, user_id),
     ).fetchone()
 
@@ -296,12 +297,13 @@ def add_subtask(user_id):
         """INSERT INTO planner_tasks (
             user_id, parent_id, title, subject, due_date, due_time,
             estimated_minutes, priority, completed, is_deleted
-        ) VALUES (?, ?, ?, ?, ?, ?, 15, ?, 0, 0)""",
+        ) VALUES (%s, %s, %s, %s, %s, %s, 15, %s, 0, 0)
+RETURNING id""",
         (user_id, parent_id, clean_title, parent["subject"], 
          due_date or parent["due_date"], due_time or parent["due_time"], priority),
     )
     conn.commit()
-    return jsonify({"success": True, "task": _task_response(conn, cursor.lastrowid, user_id)}), 201
+    return jsonify({"success": True, "task": _task_response(conn, cursor.fetchone()["id"], user_id)}), 201
 
 
 @planner_bp.route("/batch", methods=["POST"])
@@ -323,10 +325,10 @@ def batch_tasks(user_id):
         return api_error("Task IDs must be integers.", "INVALID_TASK_IDS", 400)
 
     conn = get_db()
-    placeholders = ",".join("?" for _ in task_ids)
+    placeholders = ",".join("%s" for _ in task_ids)
 
     owned_rows = conn.execute(
-        f"SELECT id FROM planner_tasks WHERE user_id = ? AND is_deleted = 0 AND id IN ({placeholders})",
+        f"SELECT id FROM planner_tasks WHERE user_id = %s AND is_deleted = 0 AND id IN ({placeholders})",
         [user_id, *task_ids],
     ).fetchall()
 
@@ -335,17 +337,17 @@ def batch_tasks(user_id):
 
     if action == "complete":
         conn.execute(
-            f"UPDATE planner_tasks SET completed = 1, completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE user_id = ? AND id IN ({placeholders})",
+            f"UPDATE planner_tasks SET completed = 1, completed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s AND id IN ({placeholders})",
             [user_id, *task_ids],
         )
     elif action == "delete":
         conn.execute(
-            f"UPDATE planner_tasks SET is_deleted = 1, updated_at = CURRENT_TIMESTAMP WHERE user_id = ? AND id IN ({placeholders})",
+            f"UPDATE planner_tasks SET is_deleted = 1, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s AND id IN ({placeholders})",
             [user_id, *task_ids],
         )
     elif action == "shift_today":
         conn.execute(
-            f"UPDATE planner_tasks SET due_date = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ? AND id IN ({placeholders})",
+            f"UPDATE planner_tasks SET due_date = %s, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s AND id IN ({placeholders})",
             [_utc_today(), user_id, *task_ids],
         )
 

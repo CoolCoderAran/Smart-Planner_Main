@@ -32,8 +32,6 @@ def require_owned_row(conn, table, row_id, user_id, *, include_deleted=False):
         raise ValueError("Unsupported ownership table")
     deleted_clause = "" if include_deleted else " AND is_deleted = 0"
     return conn.execute(
-        f"SELECT * FROM {table} WHERE id = ? AND user_id = ?{deleted_clause}",
+        f"SELECT * FROM {table} WHERE id = %s AND user_id = %s{deleted_clause}",
         (row_id, user_id),
     ).fetchone()
-
-

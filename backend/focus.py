@@ -70,7 +70,7 @@ def _user_row(user_id):
         """SELECT id, username, password_hash, display_name,
                   default_focus_mins, break_mins, ai_tone, timezone
              FROM users
-            WHERE id = ?""",
+            WHERE id = %s""",
         (user_id,),
     ).fetchone()
 
@@ -139,7 +139,7 @@ def study():
     rows = db.get_db().execute(
         """SELECT id, title, subject
              FROM planner_tasks
-            WHERE user_id = ?
+            WHERE user_id = %s
               AND is_deleted = 0
               AND completed = 0
             ORDER BY COALESCE(due_date, '9999-12-31') ASC,
@@ -173,7 +173,7 @@ def get_active_focus_session():
     row = conn.execute(
         """SELECT id, started_at, paused_at, total_paused_seconds, mode, task_id
              FROM focus_sessions
-            WHERE user_id = ? AND status = 'active'
+            WHERE user_id = %s AND status = 'active'
             LIMIT 1""",
         (user_id,),
     ).fetchone()
@@ -222,8 +222,8 @@ def start_focus():
         owned_task = db.get_db().execute(
             """SELECT id
                  FROM planner_tasks
-                WHERE id = ?
-                  AND user_id = ?
+                WHERE id = %s
+                  AND user_id = %s
                   AND is_deleted = 0
                   AND completed = 0""",
             (task_id, user_id),
@@ -240,7 +240,7 @@ def start_focus():
     active = conn.execute(
         """SELECT id
              FROM focus_sessions
-            WHERE user_id = ? AND status = 'active'
+            WHERE user_id = %s AND status = 'active'
             LIMIT 1""",
         (user_id,),
     ).fetchone()
@@ -257,14 +257,15 @@ def start_focus():
         """INSERT INTO focus_sessions
                (user_id, task_id, started_at, completed_at,
                 duration_minutes, status, mode)
-           VALUES (?, ?, ?, NULL, 0, 'active', ?)""",
+           VALUES (%s, %s, %s, NULL, 0, 'active', %s)
+RETURNING id""",
         (user_id, task_id, now_iso, mode),
     )
     conn.commit()
 
     return jsonify({
         "success": True,
-        "session_id": cursor.lastrowid,
+        "session_id": cursor.fetchone()["id"],
         "started_at": now_iso,
     })
 
@@ -295,9 +296,9 @@ def pause_focus():
 
     changed = conn.execute(
         """UPDATE focus_sessions
-              SET paused_at = ?
-            WHERE id = ?
-              AND user_id = ?
+              SET paused_at = %s
+            WHERE id = %s
+              AND user_id = %s
               AND status = 'active'
               AND paused_at IS NULL""",
         (now_iso, session_id, user_id),
@@ -352,7 +353,7 @@ def complete_focus():
         """SELECT id, started_at, status, paused_at,
                   total_paused_seconds, duration_minutes
              FROM focus_sessions
-            WHERE id = ? AND user_id = ?""",
+            WHERE id = %s AND user_id = %s""",
         (session_id, user_id),
     ).fetchone()
 
@@ -417,13 +418,13 @@ def complete_focus():
 
     updated = conn.execute(
         """UPDATE focus_sessions
-              SET completed_at = ?,
-                  duration_minutes = ?,
+              SET completed_at = %s,
+                  duration_minutes = %s,
                   status = 'completed',
                   paused_at = NULL,
-                  note = COALESCE(NULLIF(?, ''), note)
-            WHERE id = ?
-              AND user_id = ?
+                  note = COALESCE(NULLIF(%s, ''), note)
+            WHERE id = %s
+              AND user_id = %s
               AND status = 'active'""",
         (now_iso, elapsed_minutes, note, session_id, user_id),
     ).rowcount
@@ -472,10 +473,10 @@ def abandon_focus():
     changed = conn.execute(
         """UPDATE focus_sessions
               SET status = 'abandoned',
-                  completed_at = ?,
+                  completed_at = %s,
                   paused_at = NULL
-            WHERE id = ?
-              AND user_id = ?
+            WHERE id = %s
+              AND user_id = %s
               AND status = 'active'""",
         (
             _utc_now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -487,7 +488,7 @@ def abandon_focus():
 
     if not changed:
         existing = conn.execute(
-            "SELECT status FROM focus_sessions WHERE id = ? AND user_id = ?",
+            "SELECT status FROM focus_sessions WHERE id = %s AND user_id = %s",
             (session_id, user_id),
         ).fetchone()
 
@@ -539,8 +540,8 @@ def resume_focus():
     row = conn.execute(
         """SELECT id, paused_at
              FROM focus_sessions
-            WHERE id = ?
-              AND user_id = ?
+            WHERE id = %s
+              AND user_id = %s
               AND status = 'active'""",
         (session_id, user_id),
     ).fetchone()
@@ -577,9 +578,9 @@ def resume_focus():
         """UPDATE focus_sessions
               SET paused_at = NULL,
                   total_paused_seconds =
-                      COALESCE(total_paused_seconds, 0) + ?
-            WHERE id = ?
-              AND user_id = ?
+                      COALESCE(total_paused_seconds, 0) + %s
+            WHERE id = %s
+              AND user_id = %s
               AND status = 'active'""",
         (paused_seconds, session_id, user_id),
     )
@@ -600,7 +601,7 @@ def get_focus_notes():
         return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
 
     row = db.get_db().execute(
-        "SELECT focus_notes FROM users WHERE id = ?",
+        "SELECT focus_notes FROM users WHERE id = %s",
         (user_id,),
     ).fetchone()
 
@@ -630,7 +631,7 @@ def save_focus_notes():
 
     conn = db.get_db()
     conn.execute(
-        "UPDATE users SET focus_notes = ? WHERE id = ?",
+        "UPDATE users SET focus_notes = %s WHERE id = %s",
         (note, user_id),
     )
     conn.commit()
@@ -651,7 +652,7 @@ def focus_session_note(session_id):
     row = conn.execute(
         """SELECT id, note
              FROM focus_sessions
-            WHERE id = ? AND user_id = ?""",
+            WHERE id = %s AND user_id = %s""",
         (session_id, user_id),
     ).fetchone()
 
@@ -684,8 +685,8 @@ def focus_session_note(session_id):
 
     conn.execute(
         """UPDATE focus_sessions
-              SET note = ?
-            WHERE id = ? AND user_id = ?""",
+              SET note = %s
+            WHERE id = %s AND user_id = %s""",
         (note, session_id, user_id),
     )
     conn.commit()
@@ -720,7 +721,7 @@ def get_study_stats():
                COALESCE(
                    SUM(
                        CASE
-                           WHEN completed_at >= ? AND completed_at < ?
+                           WHEN completed_at >= %s AND completed_at < %s
                            THEN duration_minutes ELSE 0
                        END
                    ), 0
@@ -728,7 +729,7 @@ def get_study_stats():
                COALESCE(
                    SUM(
                        CASE
-                           WHEN completed_at >= ?
+                           WHEN completed_at >= %s
                            THEN duration_minutes ELSE 0
                        END
                    ), 0
@@ -736,7 +737,7 @@ def get_study_stats():
                COUNT(*) AS total_sessions,
                COALESCE(SUM(duration_minutes), 0) AS total_minutes
              FROM focus_sessions
-            WHERE user_id = ? AND status = 'completed'""",
+            WHERE user_id = %s AND status = 'completed'""",
         (today_start_utc, today_end_utc, week_start_utc, user_id),
     ).fetchone()
 
@@ -770,7 +771,7 @@ def get_recent_sessions():
              FROM focus_sessions fs
              LEFT JOIN planner_tasks pt
                ON pt.id = fs.task_id AND pt.user_id = fs.user_id
-            WHERE fs.user_id = ? AND fs.status = 'completed'
+            WHERE fs.user_id = %s AND fs.status = 'completed'
             ORDER BY fs.completed_at DESC
             LIMIT 5""",
         (user_id,),

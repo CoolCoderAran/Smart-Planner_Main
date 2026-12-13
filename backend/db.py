@@ -1,178 +1,110 @@
+"""PostgreSQL connection management and versioned schema migrations."""
+from __future__ import annotations
+
 import os
-import sqlite3
-import click
 from pathlib import Path
-from flask import g
 
-DATABASE = os.environ.get("DATABASE_PATH", str(Path(__file__).with_name("database.db")))
+import click
+from flask import current_app, g
+from psycopg.rows import dict_row
+from psycopg.pq import TransactionStatus
+from psycopg_pool import ConnectionPool
+
+BASE_DIR = Path(__file__).resolve().parent
+MIGRATIONS_DIR = BASE_DIR / "migrations"
+
+_pool: ConnectionPool | None = None
 
 
-def _connect():
-    conn = sqlite3.connect(DATABASE)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+def _database_url() -> str:
+    url = os.environ.get("DATABASE_URL", "").strip()
+    if not url:
+        raise RuntimeError(
+            "DATABASE_URL is required. Configure a PostgreSQL connection URL; "
+            "SQLite is no longer supported."
+        )
+    # Render and several providers may supply the legacy postgres:// scheme.
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
+    return url
+
+
+def init_pool(*, min_size: int = 1, max_size: int = 10) -> ConnectionPool:
+    """Create the process-wide pool once, with dictionary-style rows."""
+    global _pool
+    if _pool is None:
+        _pool = ConnectionPool(
+            conninfo=_database_url(),
+            min_size=min_size,
+            max_size=max_size,
+            kwargs={"row_factory": dict_row},
+            open=False,
+            name="smart-planner-postgres",
+        )
+        _pool.open(wait=True)
+    return _pool
+
+
+def get_pool() -> ConnectionPool:
+    return _pool or init_pool()
 
 
 def get_db():
+    """Return the request-scoped pooled PostgreSQL connection."""
     if "db" not in g:
-        g.db = _connect()
+        g.db = get_pool().getconn()
     return g.db
 
 
-def close_db(e=None):
+def close_db(exception=None) -> None:
+    """Return the request connection to the pool after clearing open work."""
     connection = g.pop("db", None)
-    if connection is not None:
-        connection.close()
+    if connection is None:
+        return
+    if connection.info.transaction_status != TransactionStatus.IDLE:
+        connection.rollback()
+    if _pool is not None:
+        _pool.putconn(connection)
 
 
-def init_db():
-    """Initialize the canonical database schema for fresh installations.
+def _execute_migration(connection, sql: str) -> None:
+    """Execute a plain SQL migration statement-by-statement."""
+    for statement in sql.split(";"):
+        statement = statement.strip()
+        if statement:
+            connection.execute(statement)
 
-    UTC is the storage policy for timestamp fields. Date-only deadlines remain
-    date strings (YYYY-MM-DD). due_date is nullable — a NULL value means
-    the task is unscheduled.
-    """
-    connection = _connect()
-    cursor = connection.cursor()
-    try:
-        cursor.executescript("""
-            CREATE TABLE IF NOT EXISTS users (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                username TEXT UNIQUE NOT NULL,
-                email TEXT,
-                password_hash TEXT NOT NULL,
-                display_name TEXT,
-                default_focus_mins INTEGER DEFAULT 25,
-                break_mins INTEGER DEFAULT 5,
-                ai_tone TEXT DEFAULT 'balanced',
-                timezone TEXT DEFAULT 'UTC',
-                focus_notes TEXT DEFAULT NULL,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            );
 
-            CREATE TABLE IF NOT EXISTS planner_tasks (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                username TEXT,
-                user_id INTEGER NOT NULL,
-                parent_id INTEGER DEFAULT NULL,
-                title TEXT NOT NULL,
-                subject TEXT DEFAULT 'General',
-                notes TEXT DEFAULT '',
-                due_date TEXT DEFAULT NULL,
-                due_time TEXT DEFAULT NULL,
-                estimated_minutes INTEGER DEFAULT 30,
-                priority INTEGER DEFAULT 2 CHECK(priority IN (1, 2, 3)),
-                completed INTEGER DEFAULT 0,
-                completed_at TIMESTAMP,
-                is_deleted INTEGER DEFAULT 0,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY(parent_id) REFERENCES planner_tasks(id) ON DELETE CASCADE,
-                FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
-            );
-
-            CREATE TABLE IF NOT EXISTS focus_sessions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL,
-                username TEXT,
-                task_id INTEGER,
-                started_at TIMESTAMP NOT NULL,
-                completed_at TIMESTAMP,
-                duration_minutes INTEGER NOT NULL DEFAULT 0,
-                status TEXT NOT NULL DEFAULT 'completed'
-                    CHECK(status IN ('active', 'completed', 'abandoned')),
-                mode TEXT DEFAULT 'pomodoro',
-                paused_at TIMESTAMP,
-                total_paused_seconds INTEGER NOT NULL DEFAULT 0,
-                note TEXT DEFAULT NULL,
-                FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
-                FOREIGN KEY(task_id) REFERENCES planner_tasks(id) ON DELETE SET NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS events (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL,
-                username TEXT,
-                planner_task_id INTEGER DEFAULT NULL,
-                title TEXT NOT NULL,
-                description TEXT DEFAULT '',
-                location TEXT DEFAULT '',
-                category TEXT DEFAULT 'General',
-                start_time TEXT NOT NULL,
-                end_time TEXT NOT NULL,
-                is_all_day INTEGER DEFAULT 0,
-                source TEXT DEFAULT 'calendar',
-                google_event_id TEXT DEFAULT NULL,
-                is_deleted INTEGER DEFAULT 0,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
-                FOREIGN KEY(planner_task_id) REFERENCES planner_tasks(id) ON DELETE CASCADE
-            );
-
-            CREATE TABLE IF NOT EXISTS ai_request_log (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id INTEGER NOT NULL,
-                requested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
-            );
-
-            CREATE TABLE IF NOT EXISTS google_calendar_accounts (
-                user_id INTEGER PRIMARY KEY,
-                access_token TEXT NOT NULL,
-                refresh_token TEXT,
-                token_expiry TIMESTAMP,
-                google_calendar_id TEXT DEFAULT 'primary',
-                last_synced_at TIMESTAMP,
-                FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
-            );
-
-            CREATE TABLE IF NOT EXISTS achievements (
-                id TEXT PRIMARY KEY,
-                title TEXT NOT NULL,
-                description TEXT NOT NULL,
-                icon TEXT NOT NULL,
-                requirement_type TEXT,
-                requirement_value INTEGER
-            );
-
-            CREATE TABLE IF NOT EXISTS user_achievements (
-                user_id INTEGER NOT NULL,
-                achievement_id TEXT NOT NULL,
-                earned_at TIMESTAMP NOT NULL,
-                PRIMARY KEY(user_id, achievement_id),
-                FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
-                FOREIGN KEY(achievement_id) REFERENCES achievements(id) ON DELETE CASCADE
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_planner_user_status
-                ON planner_tasks(user_id, completed, is_deleted);
-            CREATE INDEX IF NOT EXISTS idx_planner_due_date
-                ON planner_tasks(user_id, due_date);
-            CREATE INDEX IF NOT EXISTS idx_focus_user_completed
-                ON focus_sessions(user_id, completed_at);
-            CREATE INDEX IF NOT EXISTS idx_focus_active
-                ON focus_sessions(user_id, status);
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_one_active_focus
-                ON focus_sessions(user_id) WHERE status = 'active';
-            CREATE INDEX IF NOT EXISTS idx_events_user_time
-                ON events(user_id, start_time, end_time);
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_events_google_id
-                ON events(google_event_id) WHERE google_event_id IS NOT NULL;
-            CREATE INDEX IF NOT EXISTS idx_ai_request_user_time
-                ON ai_request_log(user_id, requested_at);
-        """)
-
+def init_db() -> None:
+    """Apply unapplied SQL migrations and seed the canonical achievements."""
+    pool = get_pool()
+    with pool.connection() as connection:
+        # Serialize startup migrations across concurrent Gunicorn workers.
+        connection.execute("SELECT pg_advisory_xact_lock(741852963)")
+        connection.execute(
+            """CREATE TABLE IF NOT EXISTS schema_migrations (
+                   version TEXT PRIMARY KEY,
+                   applied_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+               )"""
+        )
+        for migration_path in sorted(MIGRATIONS_DIR.glob("[0-9][0-9][0-9]_*.sql")):
+            version = migration_path.name
+            applied = connection.execute(
+                "SELECT 1 FROM schema_migrations WHERE version = %s",
+                (version,),
+            ).fetchone()
+            if applied:
+                continue
+            _execute_migration(connection, migration_path.read_text(encoding="utf-8"))
+            connection.execute(
+                "INSERT INTO schema_migrations (version) VALUES (%s)",
+                (version,),
+            )
         insert_achievements(connection)
-        connection.commit()
-    finally:
-        connection.close()
 
 
-def insert_achievements(conn):
+def insert_achievements(conn) -> None:
     achievements = [
-        # Session Count Milestones (10)
         ("first_session", "First Step", "Complete your first focus session", "🎉", "sessions", 1),
         ("sessions_5", "Getting Started", "Complete 5 focus sessions", "📘", "sessions", 5),
         ("sessions_10", "Building Momentum", "Complete 10 focus sessions", "📗", "sessions", 10),
@@ -183,8 +115,6 @@ def insert_achievements(conn):
         ("sessions_150", "Focus Veteran", "Complete 150 focus sessions", "🎖️", "sessions", 150),
         ("sessions_200", "Grandmaster", "Complete 200 focus sessions", "👑", "sessions", 200),
         ("sessions_500", "Legendary Scholar", "Complete 500 focus sessions", "🌟", "sessions", 500),
-
-        # Total Minutes Logged (10)
         ("mins_30", "Half Hour Focus", "Log 30 total minutes of focus time", "⏱️", "minutes", 30),
         ("mins_100", "Century Club", "Log 100 total minutes of focus time", "⌚", "minutes", 100),
         ("mins_300", "Time Master", "Log 300 total minutes (5 hours) of focus time", "🕒", "minutes", 300),
@@ -195,8 +125,6 @@ def insert_achievements(conn):
         ("mins_12000", "Time Lord", "Log 12,000 total minutes (200 hours) of focus time", "🌌", "minutes", 12000),
         ("mins_30000", "Focus Sage", "Log 30,000 total minutes (500 hours) of focus time", "🧙‍♂️", "minutes", 30000),
         ("mins_60000", "1,000 Hour Master", "Log 60,000 total minutes (1,000 hours) of focus time", "💎", "minutes", 60000),
-
-        # Streak Milestones (7)
         ("streak_2", "Duo", "Maintain a 2-day study streak", "🔥", "streak", 2),
         ("streak_3", "Building Habits", "Maintain a 3-day study streak", "🔥", "streak", 3),
         ("streak_7", "Unstoppable", "Maintain a 7-day study streak", "⚡", "streak", 7),
@@ -204,8 +132,6 @@ def insert_achievements(conn):
         ("streak_30", "Monthly Consistency", "Maintain a 30-day study streak", "🗓️", "streak", 30),
         ("streak_60", "Iron Will", "Maintain a 60-day study streak", "🛡️", "streak", 60),
         ("streak_100", "Centennial Streak", "Maintain a 100-day study streak", "🌋", "streak", 100),
-
-        # Mode Specific Challenges (8)
         ("pomo_1", "Pomodoro Novice", "Complete 1 Pomodoro session", "🍅", "pomodoro", 1),
         ("pomo_10", "Pomodoro Pro", "Complete 10 Pomodoro sessions", "🍅", "pomodoro", 10),
         ("pomo_50", "Pomodoro Master", "Complete 50 Pomodoro sessions", "🍅", "pomodoro", 50),
@@ -214,58 +140,50 @@ def insert_achievements(conn):
         ("quick_10", "Speed Learner", "Complete 10 Quick Burst sessions", "⚡", "quickburst", 10),
         ("exam_10", "Exam Warrior", "Complete 10 Exam Crunch sessions", "📖", "examcrunch", 10),
         ("exam_25", "Exam Conqueror", "Complete 25 Exam Crunch sessions", "🎓", "examcrunch", 25),
-
-        # Daily Peak Milestones (5)
         ("daily_60", "Hour of Power", "Log 60+ focus minutes in a single day", "⚡", "dailyminutes", 60),
         ("daily_180", "Marathoner", "Log 180+ focus minutes (3 hrs) in a single day", "🏃", "dailyminutes", 180),
         ("daily_300", "Iron Focus", "Log 300+ focus minutes (5 hrs) in a single day", "🏋️", "dailyminutes", 300),
         ("daily_sessions_5", "High Output", "Complete 5+ focus sessions in a single day", "📊", "dailysessions", 5),
         ("daily_sessions_10", "Session Machine", "Complete 10+ focus sessions in a single day", "🤖", "dailysessions", 10),
-
-        # Time-of-Day Challenges (4)
         ("early_1", "Early Bird", "Complete a focus session before 8:00 AM", "🌅", "early", 1),
         ("early_5", "Morning Routine", "Complete 5 focus sessions before 8:00 AM", "☕", "early", 5),
         ("night_1", "Night Owl", "Complete a focus session after 10:00 PM", "🌙", "night", 1),
         ("night_5", "Midnight Oil", "Complete 5 focus sessions after 10:00 PM", "🦉", "night", 5),
-
-        # Tasks Created in Planner (4)
         ("first_task", "Getting Started", "Create your first task in the planner", "🎯", "tasks", 1),
         ("planner_5", "Task Organizer", "Create 5 active tasks in the planner", "📋", "tasks", 5),
         ("planner_pro", "Master Planner", "Create 10 active tasks in the planner", "📑", "tasks", 10),
         ("planner_50", "Planner Overlord", "Create 50 active tasks in the planner", "🗂️", "tasks", 50),
-
-        # Account Longevity (2)
         ("account_1", "Welcome Aboard", "Have an active account for 1 day", "🌱", "account_age", 1),
         ("account_30", "One Month Veteran", "Have an active account for 30 days", "🌳", "account_age", 30),
     ]
-
     conn.executemany(
         """INSERT INTO achievements
            (id, title, description, icon, requirement_type, requirement_value)
-           VALUES (?, ?, ?, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET
-               title = excluded.title,
-               description = excluded.description,
-               icon = excluded.icon,
-               requirement_type = excluded.requirement_type,
-               requirement_value = excluded.requirement_value""",
+           VALUES (%s, %s, %s, %s, %s, %s)
+           ON CONFLICT (id) DO UPDATE SET
+               title = EXCLUDED.title,
+               description = EXCLUDED.description,
+               icon = EXCLUDED.icon,
+               requirement_type = EXCLUDED.requirement_type,
+               requirement_value = EXCLUDED.requirement_value""",
         achievements,
     )
 
 
 @click.command("init-db")
-def init_db_command():
-    """Clear existing data and create fresh tables."""
+def init_db_command() -> None:
+    """Apply any pending PostgreSQL schema migrations."""
     init_db()
-    click.echo("Initialized the database schema.")
+    click.echo("PostgreSQL schema is up to date.")
 
 
-def init_app(app):
-    """Registers database teardown hooks and CLI commands with Flask."""
+def init_app(app) -> None:
     app.teardown_appcontext(close_db)
     app.cli.add_command(init_db_command)
 
 
-if __name__ == "__main__":
-    init_db()
-    print("Database initialized successfully.")
+def close_pool() -> None:
+    global _pool
+    if _pool is not None:
+        _pool.close()
+        _pool = None
