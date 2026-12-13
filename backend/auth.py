@@ -19,8 +19,8 @@ def require_auth(f):
             ):
                 return jsonify({"error": "Unauthorized access.", "code": "AUTH_REQUIRED"}), 401
             
-            # Redirect unauthenticated browser GET page requests to signup
-            return redirect(url_for("signup"))
+            # Unauthenticated browser page requests go to the login page
+            return redirect(url_for("login"))
 
         return f(user_id, *args, **kwargs)
 
@@ -35,3 +35,5 @@ def require_owned_row(conn, table, row_id, user_id, *, include_deleted=False):
         f"SELECT * FROM {table} WHERE id = %s AND user_id = %s{deleted_clause}",
         (row_id, user_id),
     ).fetchone()
+
+

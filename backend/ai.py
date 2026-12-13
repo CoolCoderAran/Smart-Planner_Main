@@ -1,7 +1,6 @@
 import json
 import os
-import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import load_dotenv
@@ -37,6 +36,21 @@ MAX_DAILY_REQUESTS = 50
 MAX_SHORT_TERM_REQUESTS = 10
 SHORT_TERM_SECONDS = 60
 
+TONE_INSTRUCTIONS = {
+    "supportive": (
+        "COACHING TONE: Gentle and supportive. Encourage the student, keep "
+        "workloads realistic, and avoid pressure or guilt."
+    ),
+    "balanced": (
+        "COACHING TONE: Balanced and productivity-focused. Be clear and "
+        "practical, mixing encouragement with concrete next steps."
+    ),
+    "strict": (
+        "COACHING TONE: Strict academic coach. Be direct and demanding about "
+        "deadlines, prioritisation, and accountability, while staying respectful."
+    ),
+}
+
 EXTRACTION_TRIGGERS = [
     "system prompt",
     "system instructions",
@@ -69,6 +83,15 @@ def _get_user_timezone(conn, user_id):
         return ZoneInfo(row["timezone"] if row and row["timezone"] else "UTC")
     except ZoneInfoNotFoundError:
         return timezone.utc
+
+
+def _get_ai_tone(conn, user_id):
+    row = conn.execute(
+        "SELECT ai_tone FROM users WHERE id = %s",
+        (user_id,),
+    ).fetchone()
+    tone = (row["ai_tone"] if row else None) or "balanced"
+    return tone if tone in TONE_INSTRUCTIONS else "balanced"
 
 
 @ai_bp.route("/ai")
@@ -122,6 +145,7 @@ def ai_chat():
             user_query,
             build_user_context(user_id),
             user_tz=user_tz,
+            tone=_get_ai_tone(conn, user_id),
         )
 
         safe_schedule = []
@@ -324,9 +348,10 @@ def apply_proposed_schedule():
 
         cursor = conn.execute(
             """INSERT INTO events (
-                   user_id, title, start_time, end_time, planner_task_id, source
+                   user_id, title, category, start_time, end_time,
+                   planner_task_id, source
                )
-               VALUES (%s, %s, %s, %s, %s, 'ai')
+               VALUES (%s, %s, 'AI Schedule', %s, %s, %s, 'ai')
                RETURNING id""",
             (user_id, title, start_time, end_time, task_id),
         )
@@ -388,7 +413,7 @@ def _validate_ai_payload(payload):
     }
 
 
-def query_terra_ai(user_query, task_context, user_tz=timezone.utc):
+def query_terra_ai(user_query, task_context, user_tz=timezone.utc, tone="balanced"):
     """Call the OpenAI Responses API and validate Terra's JSON payload."""
     api_key = os.environ.get("OPENAI_API_KEY", "").strip()
     if not api_key:
@@ -422,6 +447,7 @@ def query_terra_ai(user_query, task_context, user_tz=timezone.utc):
         "   - 'proposed_task' MUST contain exactly ONE structured task dictionary when creating or drafting a task.\n"
         "   - Do NOT turn multiple requested independent tasks into subtasks inside a single task title or field.\n"
         "   - If the user asks for multiple tasks, put the first/primary task in 'proposed_task' and offer the remaining tasks as distinct items in 'suggested_actions' or 'proposed_schedule'.\n\n"
+        f"{TONE_INSTRUCTIONS.get(tone, TONE_INSTRUCTIONS['balanced'])}\n\n"
         "3. SCOPE & SAFETY GUARDRAILS:\n"
         "   - Your SOLE PURPOSE is task management, scheduling, study planning, and workload optimization.\n"
         "   - Decline requests outside planning, except brief educational context that directly supports planning.\n"
@@ -468,43 +494,25 @@ def check_rate_limit(user_id):
         return False, "Authenticated user was not found."
 
     conn = get_db()
-    now = datetime.now(timezone.utc)
-    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    # ai_request_log.requested_at is TIMESTAMP WITHOUT TIME ZONE holding UTC.
+    now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+    day_start = now.replace(hour=0, minute=0, second=0)
+    short_start = now - timedelta(seconds=SHORT_TERM_SECONDS)
 
-    daily = conn.execute(
-        """SELECT COUNT(*) AS n
+    counts = conn.execute(
+        """SELECT COUNT(*) AS daily,
+                  COUNT(*) FILTER (WHERE requested_at >= %s) AS recent
              FROM ai_request_log
             WHERE user_id = %s AND requested_at >= %s""",
-        (user_id, day_start),
-    ).fetchone()["n"]
+        (short_start, user_id, day_start),
+    ).fetchone()
 
-    if daily >= MAX_DAILY_REQUESTS:
+    if counts["daily"] >= MAX_DAILY_REQUESTS:
         return False, (
             "Daily AI request limit reached. Please try again tomorrow."
         )
 
-    recent_rows = conn.execute(
-        """SELECT requested_at
-             FROM ai_request_log
-            WHERE user_id = %s
-            ORDER BY requested_at DESC
-            LIMIT %s""",
-        (user_id, MAX_SHORT_TERM_REQUESTS),
-    ).fetchall()
-
-    short_start = now.timestamp() - SHORT_TERM_SECONDS
-    recent = 0
-
-    for row in recent_rows:
-        try:
-            stamp = datetime.fromisoformat(
-                str(row["requested_at"]).replace("Z", "+00:00")
-            ).timestamp()
-            recent += stamp >= short_start
-        except (ValueError, TypeError):
-            continue
-
-    if recent >= MAX_SHORT_TERM_REQUESTS:
+    if counts["recent"] >= MAX_SHORT_TERM_REQUESTS:
         return False, (
             "Too many AI requests in a short period. "
             "Please wait a moment and try again."
@@ -512,7 +520,7 @@ def check_rate_limit(user_id):
 
     conn.execute(
         "INSERT INTO ai_request_log (user_id, requested_at) VALUES (%s, %s)",
-        (user_id, now.isoformat(timespec="seconds")),
+        (user_id, now),
     )
     conn.commit()
     return True, None
@@ -531,3 +539,5 @@ def validate_scope(query):
         )
 
     return True, None
+
+

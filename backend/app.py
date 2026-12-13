@@ -1,5 +1,6 @@
+import csv
+import io
 from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
 import os
 import secrets
 from pathlib import Path
@@ -9,6 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from dotenv import load_dotenv
 from flask import (
     Flask,
+    Response,
     flash,
     jsonify,
     redirect,
@@ -17,6 +19,7 @@ from flask import (
     session,
     url_for,
 )
+from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash, generate_password_hash
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -82,6 +85,26 @@ def inject_csrf_token():
     return {"csrf_token": csrf_token}
 
 
+_NAV_SECTIONS = (
+    ("/planner", "planner"),
+    ("/calendar", "calendar"),
+    ("/ai", "ai"),
+    ("/study", "focus"),
+    ("/focus", "focus"),
+    ("/analytics", "analytics"),
+)
+
+
+@app.context_processor
+def inject_active_page():
+    """Tell navbar.html which pill to highlight."""
+    path = request.path
+    for prefix, name in _NAV_SECTIONS:
+        if path == prefix or path.startswith(prefix + "/"):
+            return {"active_page": name}
+    return {"active_page": None}
+
+
 def csrf_token():
     token = session.get("csrf_token")
     if not token:
@@ -128,9 +151,17 @@ def add_security_headers(response):
 # Error handlers
 # ---------------------------------------------------------------------------
 
+def _wants_json():
+    return (
+        request.path.startswith("/api/")
+        or request.is_json
+        or request.headers.get("X-Requested-With") == "XMLHttpRequest"
+    )
+
+
 @app.errorhandler(404)
 def not_found(e):
-    if request.path.startswith("/api/") or request.is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
+    if _wants_json():
         return jsonify({"error": "Not found.", "code": "NOT_FOUND"}), 404
     return render_template("404.html"), 404
 
@@ -138,15 +169,25 @@ def not_found(e):
 @app.errorhandler(500)
 def internal_error(e):
     app.logger.exception("Unhandled server error")
-    if request.path.startswith("/api/") or request.is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
+    if _wants_json():
         return jsonify({"error": "An internal server error occurred.", "code": "INTERNAL_ERROR"}), 500
     return render_template("500.html"), 500
 
 
 @app.errorhandler(Exception)
 def handle_unexpected_error(e):
+    # Let Flask answer normal HTTP errors (405, 413, ...) with the right status
+    # instead of turning them into a generic 500.
+    if isinstance(e, HTTPException):
+        if _wants_json():
+            return jsonify({
+                "error": e.description,
+                "code": e.name.upper().replace(" ", "_"),
+            }), e.code
+        return e
+
     app.logger.exception("Unexpected error")
-    if request.path.startswith("/api/") or request.is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
+    if _wants_json():
         return jsonify({"error": "An unexpected error occurred.", "code": "UNEXPECTED_ERROR"}), 500
     return render_template("500.html"), 500
 
@@ -312,7 +353,7 @@ def signup():
         return redirect(url_for("dashboard"))
 
     if request.method == "POST":
-        data = request.get_json(silent=True) if request.is_json else request.form
+        data = (request.get_json(silent=True) if request.is_json else request.form) or {}
         username = str(data.get("username", "")).strip()
         email = str(data.get("email", "")).strip().lower()
         password = str(data.get("password", ""))
@@ -379,7 +420,7 @@ def login():
         return redirect(url_for("dashboard"))
 
     if request.method == "POST":
-        data = request.get_json(silent=True) if request.is_json else request.form
+        data = (request.get_json(silent=True) if request.is_json else request.form) or {}
         username = str(data.get("username", "")).strip()
         password = str(data.get("password", ""))
 
@@ -429,16 +470,20 @@ def settings():
     conn = db.get_db()
     if request.method == "POST":
         # Support JSON modal requests and standard Form posts
-        data = request.get_json(silent=True) if request.is_json else request.form
+        data = (request.get_json(silent=True) if request.is_json else request.form) or {}
         action = data.get("action")
 
         if action == "save_profile":
             display_name = str(data.get("display_name", "")).strip()[:100]
-            tz_name = str(data.get("timezone", "UTC")).strip()
-            
+            current = _user_row(user_id)
+            # Keep the saved timezone unless the form explicitly supplies one.
+            tz_name = str(
+                data.get("timezone") or (current["timezone"] if current else "UTC") or "UTC"
+            ).strip()
+
             try:
                 ZoneInfo(tz_name)
-            except ZoneInfoNotFoundError:
+            except (ZoneInfoNotFoundError, ValueError):
                 return _json_error("Invalid timezone provided.", "INVALID_TIMEZONE", 400)
 
             conn.execute(
@@ -492,6 +537,34 @@ def settings():
 # Dashboard
 # ---------------------------------------------------------------------------
 
+PRIORITY_LABELS = {1: "high", 2: "medium", 3: "low"}
+
+
+def _localize_event(row, user_tz, today_str):
+    """Attach local start datetime / date label to an events row for display."""
+    event = dict(row)
+    event["start_dt"] = None
+    event["date_str"] = None
+
+    start_raw = str(event["start_time"] or "")
+    try:
+        if event["is_all_day"]:
+            local_date = datetime.strptime(start_raw[:10], "%Y-%m-%d").date()
+        else:
+            parsed = datetime.fromisoformat(start_raw.replace("Z", "+00:00").replace(" ", "T"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            local = parsed.astimezone(user_tz)
+            event["start_dt"] = local
+            local_date = local.date()
+    except (TypeError, ValueError):
+        return event
+
+    if local_date.isoformat() != today_str:
+        event["date_str"] = local_date.strftime("%a, %b %d")
+    return event
+
+
 @app.route("/dashboard")
 def dashboard():
     user_id = get_authenticated_user_id()
@@ -504,7 +577,7 @@ def dashboard():
     greeting_time = "morning" if now.hour < 12 else "afternoon" if now.hour < 18 else "evening"
     current_date_str = now.strftime("%A, %b %d")
     today_str = now.strftime("%Y-%m-%d")
-    
+
     start_utc, end_utc = _user_day_utc_bounds(user_id, today_str)
     conn = db.get_db()
 
@@ -518,39 +591,41 @@ def dashboard():
         (user_id,),
     ).fetchall()
     task_dicts = [dict(row) for row in tasks]
+    for task in task_dicts:
+        task["priority_label"] = PRIORITY_LABELS.get(task.get("priority"), "medium")
     active_tasks = [task for task in task_dicts if not task["completed"]]
 
+    # Everything due today or already overdue.
+    due_now = [
+        task for task in active_tasks
+        if task.get("due_date") and task["due_date"] <= today_str
+    ]
+
     upcoming_events = [
-        dict(row) for row in conn.execute(
+        _localize_event(row, user_tz, today_str)
+        for row in conn.execute(
             """SELECT id, title, start_time, end_time, is_all_day
                FROM events
-              WHERE user_id = %s AND is_deleted = 0 AND start_time >= %s
+              WHERE user_id = %s AND is_deleted = 0
+                AND ((is_all_day = 0 AND start_time >= %s)
+                     OR (is_all_day = 1 AND end_time > %s))
               ORDER BY start_time ASC LIMIT 10""",
-            (user_id, start_utc),
+            (user_id, start_utc, today_str),
         ).fetchall()
     ]
 
-    today_events = []
-    for row in conn.execute(
-        """SELECT id, title, start_time, end_time, is_all_day
-           FROM events
-          WHERE user_id = %s AND is_deleted = 0 
-            AND start_time >= %s AND start_time < %s
-          ORDER BY start_time ASC""",
-        (user_id, start_utc, end_utc),
-    ).fetchall():
-        event = dict(row)
-        event["start_dt"] = None
-        if not event["is_all_day"]:
-            try:
-                # Convert UTC stored timestamp to user local time for display
-                dt_utc = datetime.fromisoformat(event["start_time"].replace("Z", "+00:00"))
-                if dt_utc.tzinfo is None:
-                    dt_utc = dt_utc.replace(tzinfo=timezone.utc)
-                event["start_dt"] = dt_utc.astimezone(user_tz)
-            except (TypeError, ValueError):
-                event["start_dt"] = None
-        today_events.append(event)
+    today_events = [
+        _localize_event(row, user_tz, today_str)
+        for row in conn.execute(
+            """SELECT id, title, start_time, end_time, is_all_day
+               FROM events
+              WHERE user_id = %s AND is_deleted = 0
+                AND ((is_all_day = 0 AND start_time >= %s AND start_time < %s)
+                     OR (is_all_day = 1 AND start_time <= %s AND end_time > %s))
+              ORDER BY is_all_day DESC, start_time ASC""",
+            (user_id, start_utc, end_utc, today_str, today_str),
+        ).fetchall()
+    ]
 
     focus_today = conn.execute(
         """SELECT COALESCE(SUM(duration_minutes), 0) AS minutes
@@ -572,8 +647,8 @@ def dashboard():
         "dashboard.html",
         greeting_time=greeting_time,
         current_date_str=current_date_str,
-        today_tasks=active_tasks,
-        next_up_task=active_tasks[0] if active_tasks else None,
+        today_tasks=due_now,
+        next_up_task=priority_tasks[0] if priority_tasks else None,
         tasks_remaining_count=len(active_tasks),
         estimated_workload_mins=sum(task.get("estimated_minutes") or 0 for task in active_tasks),
         upcoming_events=upcoming_events,
@@ -598,6 +673,86 @@ def privacy():
     return render_template("privacy.html")
 
 
+
+
+@app.route("/contact")
+def contact():
+    return render_template("contact.html")
+
+
+@app.route("/subscribe", methods=["POST"])
+def subscribe():
+    email = str(request.form.get("email", "")).strip().lower()
+
+    if not _email_is_plausible(email):
+        flash("Please enter a valid email address.", "error")
+        return redirect(url_for("home") + "#updates")
+
+    conn = db.get_db()
+    conn.execute(
+        """INSERT INTO newsletter_subscribers (email)
+           VALUES (%s) ON CONFLICT (email) DO NOTHING""",
+        (email,),
+    )
+    conn.commit()
+    flash("Thanks for subscribing! We'll keep you posted.", "success")
+    return redirect(url_for("home") + "#updates")
+
+
+def _csv_safe(value):
+    """Neutralise spreadsheet formula injection in exported cells."""
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
+@app.route("/settings/export")
+def export_data():
+    user_id = get_authenticated_user_id()
+    if user_id is None:
+        return _auth_redirect()
+
+    conn = db.get_db()
+    tasks = conn.execute(
+        """SELECT id, parent_id, title, subject, priority, due_date, due_time,
+                  estimated_minutes, completed, completed_at, notes, created_at
+             FROM planner_tasks
+            WHERE user_id = %s AND is_deleted = 0
+            ORDER BY id""",
+        (user_id,),
+    ).fetchall()
+    sessions = conn.execute(
+        """SELECT fs.id, fs.mode, fs.status, fs.started_at, fs.completed_at,
+                  fs.duration_minutes, fs.note, pt.title AS task_title
+             FROM focus_sessions fs
+             LEFT JOIN planner_tasks pt ON pt.id = fs.task_id AND pt.user_id = fs.user_id
+            WHERE fs.user_id = %s
+            ORDER BY fs.id""",
+        (user_id,),
+    ).fetchall()
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+
+    writer.writerow(["TASKS"])
+    task_cols = ["id", "parent_id", "title", "subject", "priority", "due_date", "due_time",
+                 "estimated_minutes", "completed", "completed_at", "notes", "created_at"]
+    writer.writerow(task_cols)
+    for row in tasks:
+        writer.writerow([_csv_safe(row[col]) for col in task_cols])
+
+    writer.writerow([])
+    writer.writerow(["FOCUS SESSIONS (timestamps in UTC)"])
+    session_cols = ["id", "mode", "status", "started_at", "completed_at",
+                    "duration_minutes", "task_title", "note"]
+    writer.writerow(session_cols)
+    for row in sessions:
+        writer.writerow([_csv_safe(row[col]) for col in session_cols])
+
+    return Response(
+        buffer.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=smart-planner-export.csv"},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -734,4 +889,9 @@ def get_analytics_data(user_id):
     return jsonify({"success": True, "data": payload})
 
 if __name__ == "__main__":
-    app.run(debug=True, port=int(os.environ.get("PORT", "10000")))
+    app.run(
+        debug=os.environ.get("FLASK_DEBUG", "").lower() in {"1", "true", "yes"},
+        port=int(os.environ.get("PORT", "5000")),
+    )
+
+

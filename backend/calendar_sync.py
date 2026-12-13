@@ -1,7 +1,7 @@
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import requests
 from flask import Blueprint, render_template, request, jsonify, redirect, url_for, session, current_app
@@ -69,10 +69,21 @@ def _format_utc(dt):
 
 
 def _feed_time(value, is_all_day):
+    """Return a timed event boundary as ISO-8601 UTC ('...Z')."""
     if is_all_day or not value or len(str(value)) == 10:
         return value
 
-    return str(value).replace(" ", "T") + "Z"
+    try:
+        parsed = datetime.fromisoformat(
+            str(value).replace("Z", "+00:00").replace(" ", "T")
+        )
+    except ValueError:
+        return value
+
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+
+    return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _request_boundary(value):
@@ -178,7 +189,8 @@ def validate_event_input(data, *, user_tz=timezone.utc):
 @calendar_bp.route("/calendar", methods=["GET"])
 @require_auth
 def calendar_view(user_id):
-    return render_template("calendar.html")
+    # The real calendar page (with task data) lives at /calendar.
+    return redirect(url_for("calendar_page", **request.args))
 
 
 @calendar_bp.route("/feed", methods=["GET"])
@@ -199,6 +211,7 @@ def get_feed(user_id):
 
     conn = db.get_db()
     cursor = conn.cursor()
+    user_tz = _user_timezone(conn, user_id)
 
     cursor.execute(
         """
@@ -271,24 +284,22 @@ def get_feed(user_id):
         due_date = task["due_date"]
         due_time = task["due_time"] or "23:59"
 
-        start_iso = f"{due_date} {due_time}:00"
-
+        # Task due dates/times are stored in the user's local time; convert
+        # them to UTC so they compare correctly with the UTC range bounds.
         try:
-            start_dt = datetime.strptime(
-                start_iso,
-                "%Y-%m-%d %H:%M:%S",
-            )
-
-            end_dt = start_dt + timedelta(
-                minutes=task["estimated_minutes"] or 30
-            )
-
-            end_iso = end_dt.strftime(
-                "%Y-%m-%d %H:%M:%S"
-            )
-
+            start_local = datetime.strptime(
+                f"{due_date} {due_time}",
+                "%Y-%m-%d %H:%M",
+            ).replace(tzinfo=user_tz)
         except ValueError:
-            end_iso = start_iso
+            continue
+
+        end_local = start_local + timedelta(
+            minutes=task["estimated_minutes"] or 30
+        )
+
+        start_iso = _format_utc(start_local)
+        end_iso = _format_utc(end_local)
 
         if not (
             start_iso < end_bound
@@ -306,8 +317,8 @@ def get_feed(user_id):
             ),
             "location": "",
             "category": task["category"] or "Task",
-            "start_time": start_iso.replace(" ", "T"),
-            "end_time": end_iso.replace(" ", "T"),
+            "start_time": start_iso.replace(" ", "T") + "Z",
+            "end_time": end_iso.replace(" ", "T") + "Z",
             "is_all_day": 0,
             "completed": task["completed"],
             "entity_type": "task",
@@ -694,10 +705,11 @@ def _save_google_tokens(
     expires_in,
     calendar_id="primary",
 ):
+    # token_expiry is TIMESTAMP WITHOUT TIME ZONE holding UTC.
     expiry = (
         datetime.now(timezone.utc)
         + timedelta(seconds=int(expires_in or 3600))
-    ).isoformat(timespec="seconds")
+    ).replace(tzinfo=None, microsecond=0)
 
     existing = _get_google_account(conn, user_id)
 
@@ -709,7 +721,8 @@ def _save_google_tokens(
                 access_token = %s,
                 refresh_token = COALESCE(%s, refresh_token),
                 token_expiry = %s,
-                google_calendar_id = %s
+                google_calendar_id = %s,
+                updated_at = CURRENT_TIMESTAMP
             WHERE user_id = %s
             """,
             (
@@ -801,16 +814,17 @@ def _valid_access_token(conn, user_id):
         return None, None
 
     try:
-        expiry = datetime.fromisoformat(
-            str(account["token_expiry"])
-        )
+        expiry = account["token_expiry"]
+
+        if isinstance(expiry, str):
+            expiry = datetime.fromisoformat(expiry)
 
         if expiry.tzinfo is None:
             expiry = expiry.replace(
                 tzinfo=timezone.utc
             )
 
-    except (TypeError, ValueError):
+    except (AttributeError, TypeError, ValueError):
         expiry = datetime.now(timezone.utc) - timedelta(
             seconds=1
         )
@@ -854,8 +868,8 @@ def google_status(user_id):
         "configured": True,
         "connected": account is not None,
         "last_synced_at": (
-            account["last_synced_at"]
-            if account
+            account["last_synced_at"].isoformat() + "Z"
+            if account and account["last_synced_at"]
             else None
         ),
     })
@@ -888,8 +902,8 @@ def google_connect(user_id):
     }
 
     return redirect(
-    f"{GOOGLE_AUTH_ENDPOINT}?{urlencode(params)}"
-)
+        f"{GOOGLE_AUTH_ENDPOINT}?{urlencode(params)}"
+    )
 
 
 @calendar_bp.route("/google/callback", methods=["GET"])
@@ -907,7 +921,7 @@ def google_callback(user_id):
     if error:
         return redirect(
             url_for(
-                "calendar.calendar_view",
+                "calendar_page",
                 gcal_error=error,
             )
         )
@@ -965,7 +979,7 @@ def google_callback(user_id):
     except requests.RequestException:
         return redirect(
             url_for(
-                "calendar.calendar_view",
+                "calendar_page",
                 gcal_error="token_exchange_failed",
             )
         )
@@ -973,7 +987,7 @@ def google_callback(user_id):
     if response.status_code != 200:
         return redirect(
             url_for(
-                "calendar.calendar_view",
+                "calendar_page",
                 gcal_error="token_exchange_failed",
             )
         )
@@ -983,7 +997,7 @@ def google_callback(user_id):
     except ValueError:
         return redirect(
             url_for(
-                "calendar.calendar_view",
+                "calendar_page",
                 gcal_error="invalid_token_response",
             )
         )
@@ -993,7 +1007,7 @@ def google_callback(user_id):
     if not access_token:
         return redirect(
             url_for(
-                "calendar.calendar_view",
+                "calendar_page",
                 gcal_error="missing_access_token",
             )
         )
@@ -1008,7 +1022,7 @@ def google_callback(user_id):
 
     return redirect(
         url_for(
-            "calendar.calendar_view",
+            "calendar_page",
             gcal_connected="1",
         )
     )
@@ -1098,93 +1112,213 @@ def _google_event_to_local(item, calendar_id):
     }
 
 
-def sync_google_events_to_planner(cursor, user_id, google_events):
-    """
-    Syncs Google Calendar events into Planner.
-    Guarantees every synced event maps strictly to an independent top-level task (never a subtask).
-    """
-    # Verify user exists in database to maintain integrity
-    user_check = cursor.execute("SELECT id FROM users WHERE id = %s", (user_id,)).fetchone()
-    if not user_check:
-        return
+def _google_task_fields(item, user_tz):
+    """Return (due_date, due_time, estimated_minutes) for a Google event.
 
-    for g_event in google_events:
-        google_event_id = g_event.get("id")
-        if not google_event_id or g_event.get("status") == "cancelled":
+    Planner tasks store due dates/times in the user's local timezone.
+    """
+    start = item.get("start", {})
+    end = item.get("end", {})
+
+    if "date" in start:
+        return (start.get("date") or "")[:10] or None, None, 30
+
+    try:
+        start_dt = datetime.fromisoformat(
+            (start.get("dateTime") or "").replace("Z", "+00:00")
+        )
+        if start_dt.tzinfo is None:
+            start_dt = start_dt.replace(tzinfo=timezone.utc)
+        local = start_dt.astimezone(user_tz)
+    except ValueError:
+        return None, None, 30
+
+    minutes = 30
+    try:
+        end_dt = datetime.fromisoformat(
+            (end.get("dateTime") or "").replace("Z", "+00:00")
+        )
+        if end_dt.tzinfo is None:
+            end_dt = end_dt.replace(tzinfo=timezone.utc)
+        minutes = int((end_dt - start_dt).total_seconds() // 60)
+    except ValueError:
+        pass
+
+    return (
+        local.strftime("%Y-%m-%d"),
+        local.strftime("%H:%M"),
+        min(max(minutes, 1), 1440),
+    )
+
+
+def _pull_google_items(conn, user_id, items, calendar_id, user_tz):
+    """Apply one page of Google events to the local events/planner tables.
+
+    * New Google events become an event plus one top-level planner task.
+    * Existing events are updated in place; events the user deleted locally
+      stay deleted instead of being resurrected or duplicated.
+    * Events that originated locally (calendar/AI) and were pushed to Google
+      never spawn planner tasks when they come back.
+
+    Returns the number of events inserted or updated.
+    """
+    pulled = 0
+
+    for item in items:
+        google_event_id = item.get("id")
+
+        if not google_event_id:
             continue
 
-        title = g_event.get("summary") or "Untitled Google Event"
-        description = g_event.get("description") or ""
-        
-        start = g_event.get("start", {})
-        start_raw = start.get("dateTime") or start.get("date") or ""
+        existing = conn.execute(
+            """
+            SELECT id, is_deleted, source, planner_task_id,
+                   title, start_time, end_time
+            FROM events
+            WHERE user_id = %s
+              AND google_event_id = %s
+            ORDER BY id
+            LIMIT 1
+            """,
+            (user_id, google_event_id),
+        ).fetchone()
 
-        start_date_str = None
-        start_time_str = None
+        if item.get("status") == "cancelled":
+            if existing and not existing["is_deleted"]:
+                conn.execute(
+                    """
+                    UPDATE events
+                    SET is_deleted = 1,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE user_id = %s
+                      AND google_event_id = %s
+                    """,
+                    (user_id, google_event_id),
+                )
+            continue
 
-        if "T" in start_raw:
-            try:
-                dt = datetime.fromisoformat(start_raw.replace("Z", "+00:00"))
-                start_date_str = dt.strftime("%Y-%m-%d")
-                start_time_str = dt.strftime("%H:%M")
-            except ValueError:
-                start_date_str = start_raw[:10]
+        mapped = _google_event_to_local(item, calendar_id)
+
+        if not mapped["start_time"] or not mapped["end_time"]:
+            continue
+
+        due_date, due_time, est_minutes = _google_task_fields(item, user_tz)
+
+        if existing:
+            if existing["is_deleted"]:
+                continue
+
+            changed = (
+                existing["title"] != mapped["title"]
+                or existing["start_time"] != mapped["start_time"]
+                or existing["end_time"] != mapped["end_time"]
+            )
+
+            conn.execute(
+                """
+                UPDATE events
+                SET
+                    title = %s,
+                    description = %s,
+                    location = %s,
+                    start_time = %s,
+                    end_time = %s,
+                    is_all_day = %s,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = %s
+                """,
+                (
+                    mapped["title"],
+                    mapped["description"],
+                    mapped["location"],
+                    mapped["start_time"],
+                    mapped["end_time"],
+                    mapped["is_all_day"],
+                    existing["id"],
+                ),
+            )
+
+            if (
+                changed
+                and existing["source"] == "google"
+                and existing["planner_task_id"]
+            ):
+                conn.execute(
+                    """
+                    UPDATE planner_tasks
+                    SET title = %s,
+                        due_date = %s,
+                        due_time = %s,
+                        estimated_minutes = %s,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE id = %s
+                      AND user_id = %s
+                      AND is_deleted = 0
+                    """,
+                    (
+                        mapped["title"],
+                        due_date,
+                        due_time,
+                        est_minutes,
+                        existing["planner_task_id"],
+                        user_id,
+                    ),
+                )
+
         else:
-            start_date_str = start_raw[:10] if len(start_raw) >= 10 else None
+            task_id = conn.execute(
+                """
+                INSERT INTO planner_tasks (
+                    user_id, parent_id, title, notes, due_date, due_time,
+                    estimated_minutes, subject, priority, completed, is_deleted
+                )
+                VALUES (%s, NULL, %s, %s, %s, %s, %s, 'Google Calendar', 2, 0, 0)
+                RETURNING id
+                """,
+                (
+                    user_id,
+                    mapped["title"],
+                    mapped["description"][:5000],
+                    due_date,
+                    due_time,
+                    est_minutes,
+                ),
+            ).fetchone()["id"]
 
-        cursor.execute("""
-            SELECT id, planner_task_id FROM events 
-            WHERE user_id = %s AND google_event_id = %s AND is_deleted = 0
-        """, (user_id, google_event_id))
-        existing_event = cursor.fetchone()
+            conn.execute(
+                """
+                INSERT INTO events (
+                    user_id,
+                    planner_task_id,
+                    title,
+                    description,
+                    location,
+                    category,
+                    start_time,
+                    end_time,
+                    is_all_day,
+                    source,
+                    google_event_id
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'google', %s)
+                """,
+                (
+                    user_id,
+                    task_id,
+                    mapped["title"],
+                    mapped["description"],
+                    mapped["location"],
+                    mapped["category"],
+                    mapped["start_time"],
+                    mapped["end_time"],
+                    mapped["is_all_day"],
+                    google_event_id,
+                ),
+            )
 
-        if existing_event:
-            event_id, planner_task_id = existing_event["id"], existing_event["planner_task_id"]
+        pulled += 1
 
-            if not planner_task_id:
-                # Explicitly specify parent_id as NULL to mandate a standalone top-level task
-                cursor.execute("""
-                    INSERT INTO planner_tasks 
-                        (user_id, parent_id, title, notes, due_date, due_time, subject, priority, completed, is_deleted)
-                    VALUES (%s, NULL, %s, %s, %s, %s, 'Google Calendar', 2, 0, 0)
-RETURNING id""", (user_id, title, description, start_date_str, start_time_str))
-                
-                new_task_id = cursor.fetchone()["id"]
-
-                cursor.execute("""
-                    UPDATE events SET planner_task_id = %s WHERE id = %s
-                """, (new_task_id, event_id))
-            else:
-                # Ensure existing task remains top-level (parent_id = NULL)
-                cursor.execute("""
-                    UPDATE planner_tasks 
-                    SET title = %s, notes = %s, due_date = %s, due_time = %s, parent_id = NULL
-                    WHERE id = %s AND user_id = %s
-                """, (title, description, start_date_str, start_time_str, planner_task_id, user_id))
-
-        else:
-            # Explicitly set parent_id to NULL on new event insertion
-            cursor.execute("""
-                INSERT INTO planner_tasks 
-                    (user_id, parent_id, title, notes, due_date, due_time, subject, priority, completed, is_deleted)
-                VALUES (%s, NULL, %s, %s, %s, %s, 'Google Calendar', 2, 0, 0)
-RETURNING id""", (user_id, title, description, start_date_str, start_time_str))
-            
-            new_task_id = cursor.fetchone()["id"]
-
-            cursor.execute("""
-                INSERT INTO events 
-                    (user_id, planner_task_id, title, description, start_time, end_time, google_event_id, source)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, 'google')
-RETURNING id""", (
-                user_id, 
-                new_task_id, 
-                title, 
-                description, 
-                g_event.get("start", {}).get("dateTime") or g_event.get("start", {}).get("date", ""),
-                g_event.get("end", {}).get("dateTime") or g_event.get("end", {}).get("date", ""),
-                google_event_id
-            ))
+    return pulled
 
 
 @calendar_bp.route("/google/sync", methods=["POST"])
@@ -1216,28 +1350,29 @@ def google_sync(user_id):
         account["google_calendar_id"]
         or "primary"
     )
+    events_url = (
+        f"{GOOGLE_CALENDAR_API}/calendars/"
+        f"{quote(calendar_id, safe='')}/events"
+    )
 
     headers = {
         "Authorization": f"Bearer {access_token}"
     }
 
+    user_tz = _user_timezone(conn, user_id)
     now = datetime.now(timezone.utc)
 
     time_min = (
-        now - timedelta(
-            days=GOOGLE_SYNC_WINDOW_DAYS_PAST
-        )
+        now - timedelta(days=GOOGLE_SYNC_WINDOW_DAYS_PAST)
     ).isoformat()
-
     time_max = (
-        now + timedelta(
-            days=GOOGLE_SYNC_WINDOW_DAYS_FUTURE
-        )
+        now + timedelta(days=GOOGLE_SYNC_WINDOW_DAYS_FUTURE)
     ).isoformat()
 
     pulled = 0
     pushed = 0
 
+    # ---- Pull: Google -> Smart Planner ---------------------------------
     try:
         page_token = None
 
@@ -1253,8 +1388,7 @@ def google_sync(user_id):
                 params["pageToken"] = page_token
 
             response = requests.get(
-                f"{GOOGLE_CALENDAR_API}/calendars/"
-                f"{calendar_id}/events",
+                events_url,
                 headers=headers,
                 params=params,
                 timeout=15,
@@ -1291,113 +1425,13 @@ def google_sync(user_id):
                     502,
                 )
 
-            items = body.get("items", [])
-
-            # Automatically convert imported events into independent primary tasks
-            sync_google_events_to_planner(conn.cursor(), user_id, items)
-
-            for item in items:
-                google_event_id = item.get("id")
-
-                if not google_event_id:
-                    continue
-
-                if item.get("status") == "cancelled":
-                    conn.execute(
-                        """
-                        UPDATE events
-                        SET is_deleted = 1
-                        WHERE user_id = %s
-                          AND google_event_id = %s
-                        """,
-                        (
-                            user_id,
-                            google_event_id,
-                        ),
-                    )
-                    continue
-
-                mapped = _google_event_to_local(
-                    item,
-                    calendar_id,
-                )
-
-                if (
-                    not mapped["start_time"]
-                    or not mapped["end_time"]
-                ):
-                    continue
-
-                existing = conn.execute(
-                    """
-                    SELECT id
-                    FROM events
-                    WHERE user_id = %s
-                      AND google_event_id = %s
-                    """,
-                    (
-                        user_id,
-                        google_event_id,
-                    ),
-                ).fetchone()
-
-                if existing:
-                    conn.execute(
-                        """
-                        UPDATE events
-                        SET
-                            title = %s,
-                            description = %s,
-                            location = %s,
-                            start_time = %s,
-                            end_time = %s,
-                            is_all_day = %s,
-                            is_deleted = 0,
-                            updated_at = CURRENT_TIMESTAMP
-                        WHERE id = %s
-                        """,
-                        (
-                            mapped["title"],
-                            mapped["description"],
-                            mapped["location"],
-                            mapped["start_time"],
-                            mapped["end_time"],
-                            mapped["is_all_day"],
-                            existing["id"],
-                        ),
-                    )
-
-                else:
-                    conn.execute(
-                        """
-                        INSERT INTO events (
-                            user_id,
-                            title,
-                            description,
-                            location,
-                            category,
-                            start_time,
-                            end_time,
-                            is_all_day,
-                            source,
-                            google_event_id
-                        )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'google', %s)
-RETURNING id""",
-                        (
-                            user_id,
-                            mapped["title"],
-                            mapped["description"],
-                            mapped["location"],
-                            mapped["category"],
-                            mapped["start_time"],
-                            mapped["end_time"],
-                            mapped["is_all_day"],
-                            google_event_id,
-                        ),
-                    )
-
-                pulled += 1
+            pulled += _pull_google_items(
+                conn,
+                user_id,
+                body.get("items", []),
+                calendar_id,
+                user_tz,
+            )
 
             page_token = body.get("nextPageToken")
 
@@ -1407,12 +1441,14 @@ RETURNING id""",
         conn.commit()
 
     except requests.RequestException:
+        conn.rollback()
         return api_error(
             "Network error while syncing with Google Calendar.",
             "GOOGLE_NETWORK_ERROR",
             502,
         )
 
+    # ---- Push: Smart Planner -> Google ---------------------------------
     try:
         local_only = conn.execute(
             """
@@ -1420,7 +1456,7 @@ RETURNING id""",
             FROM events
             WHERE user_id = %s
               AND is_deleted = 0
-              AND source = 'calendar'
+              AND source IN ('calendar', 'ai')
               AND google_event_id IS NULL
             """,
             (user_id,),
@@ -1447,16 +1483,14 @@ RETURNING id""",
                     "location": row["location"] or "",
                     "start": {
                         "dateTime": (
-                            row["start_time"]
-                            .replace(" ", "T")
+                            row["start_time"].replace(" ", "T")
                             + "Z"
                         ),
                         "timeZone": "UTC",
                     },
                     "end": {
                         "dateTime": (
-                            row["end_time"]
-                            .replace(" ", "T")
+                            row["end_time"].replace(" ", "T")
                             + "Z"
                         ),
                         "timeZone": "UTC",
@@ -1464,8 +1498,7 @@ RETURNING id""",
                 }
 
             response = requests.post(
-                f"{GOOGLE_CALENDAR_API}/calendars/"
-                f"{calendar_id}/events",
+                events_url,
                 headers=headers,
                 json=google_body,
                 timeout=15,
@@ -1494,11 +1527,13 @@ RETURNING id""",
                 ),
             )
 
+            # Commit per event so a later network failure cannot cause
+            # already-created Google events to be pushed twice.
+            conn.commit()
             pushed += 1
 
-        conn.commit()
-
     except requests.RequestException:
+        conn.commit()
         return api_error(
             "Network error while syncing with Google Calendar.",
             "GOOGLE_NETWORK_ERROR",
@@ -1512,8 +1547,9 @@ RETURNING id""",
         WHERE user_id = %s
         """,
         (
-            datetime.now(timezone.utc).isoformat(
-                timespec="seconds"
+            datetime.now(timezone.utc).replace(
+                tzinfo=None,
+                microsecond=0,
             ),
             user_id,
         ),

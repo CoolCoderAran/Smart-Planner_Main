@@ -3,6 +3,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import (
     Blueprint,
+    current_app,
     jsonify,
     redirect,
     render_template,
@@ -10,6 +11,8 @@ from flask import (
     session,
     url_for,
 )
+
+from psycopg.errors import UniqueViolation
 
 import achievements
 import db
@@ -25,6 +28,11 @@ ALLOWED_FOCUS_MODES = {
     "examcrunch",
     "custom",
 }
+
+# Hard ceiling for a single session when no planned length was recorded.
+MAX_SESSION_MINUTES = 720
+# Sessions left "active" for longer than this are treated as abandoned.
+STALE_SESSION_HOURS = 12
 
 
 def _json_error(message, code, status):
@@ -63,6 +71,12 @@ def _parse_utc_timestamp(value):
         parsed = parsed.replace(tzinfo=timezone.utc)
 
     return parsed.astimezone(timezone.utc)
+
+
+def _iso_utc(value):
+    """Format a stored UTC timestamp (datetime or string) as ISO-8601 with Z."""
+    parsed = _parse_utc_timestamp(value)
+    return parsed.strftime("%Y-%m-%dT%H:%M:%SZ") if parsed else None
 
 
 def _user_row(user_id):
@@ -163,6 +177,8 @@ def study():
             else 5
         ),
     )
+
+
 @focus_bp.route("/focus/active", methods=["GET"])
 def get_active_focus_session():
     user_id = get_authenticated_user_id()
@@ -171,9 +187,11 @@ def get_active_focus_session():
 
     conn = db.get_db()
     row = conn.execute(
-        """SELECT id, started_at, paused_at, total_paused_seconds, mode, task_id
+        """SELECT id, started_at, paused_at, total_paused_seconds,
+                  mode, task_id, planned_minutes
              FROM focus_sessions
             WHERE user_id = %s AND status = 'active'
+            ORDER BY id DESC
             LIMIT 1""",
         (user_id,),
     ).fetchone()
@@ -184,14 +202,15 @@ def get_active_focus_session():
     return jsonify({
         "active": {
             "id": row["id"],
-            "started_at": row["started_at"],
-            "paused_at": row["paused_at"],
+            "started_at": _iso_utc(row["started_at"]),
+            "paused_at": _iso_utc(row["paused_at"]),
             "total_paused_seconds": row["total_paused_seconds"] or 0,
             "mode": row["mode"] or "pomodoro",
-            "task_id": row["task_id"]
+            "task_id": row["task_id"],
+            "planned_minutes": row["planned_minutes"],
         }
     })
-    
+
 
 @focus_bp.route("/focus/start", methods=["POST"])
 def start_focus():
@@ -210,8 +229,18 @@ def start_focus():
     if mode not in ALLOWED_FOCUS_MODES:
         mode = "pomodoro"
 
+    planned_minutes = data.get("planned_minutes")
+    try:
+        planned_minutes = (
+            int(planned_minutes) if planned_minutes not in (None, "") else None
+        )
+    except (TypeError, ValueError):
+        planned_minutes = None
+    if planned_minutes is not None and not 1 <= planned_minutes <= 600:
+        planned_minutes = None
+
     task_id = data.get("task_id")
-    if task_id in (None, "", 0):
+    if task_id in (None, "", "0", 0):
         task_id = None
     else:
         try:
@@ -237,6 +266,24 @@ def start_focus():
             )
 
     conn = db.get_db()
+    now = _utc_now()
+
+    # Sessions forgotten in a closed tab must not block new ones forever.
+    conn.execute(
+        """UPDATE focus_sessions
+              SET status = 'abandoned',
+                  completed_at = %s,
+                  paused_at = NULL
+            WHERE user_id = %s
+              AND status = 'active'
+              AND started_at < %s""",
+        (
+            now.strftime("%Y-%m-%d %H:%M:%S"),
+            user_id,
+            (now - timedelta(hours=STALE_SESSION_HOURS)).strftime("%Y-%m-%d %H:%M:%S"),
+        ),
+    )
+
     active = conn.execute(
         """SELECT id
              FROM focus_sessions
@@ -246,22 +293,32 @@ def start_focus():
     ).fetchone()
 
     if active:
+        conn.commit()
         return _json_error(
             "A Focus session is already active.",
             "FOCUS_ALREADY_ACTIVE",
             409,
         )
 
-    now_iso = _utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")
-    cursor = conn.execute(
-        """INSERT INTO focus_sessions
-               (user_id, task_id, started_at, completed_at,
-                duration_minutes, status, mode)
-           VALUES (%s, %s, %s, NULL, 0, 'active', %s)
-RETURNING id""",
-        (user_id, task_id, now_iso, mode),
-    )
-    conn.commit()
+    now_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        cursor = conn.execute(
+            """INSERT INTO focus_sessions
+                   (user_id, task_id, started_at, completed_at,
+                    duration_minutes, status, mode, planned_minutes)
+               VALUES (%s, %s, %s, NULL, 0, 'active', %s, %s)
+               RETURNING id""",
+            (user_id, task_id, now_iso, mode, planned_minutes),
+        )
+        conn.commit()
+    except UniqueViolation:
+        # Two tabs started a session at the same moment.
+        conn.rollback()
+        return _json_error(
+            "A Focus session is already active.",
+            "FOCUS_ALREADY_ACTIVE",
+            409,
+        )
 
     return jsonify({
         "success": True,
@@ -351,7 +408,7 @@ def complete_focus():
     conn = db.get_db()
     row = conn.execute(
         """SELECT id, started_at, status, paused_at,
-                  total_paused_seconds, duration_minutes
+                  total_paused_seconds, duration_minutes, planned_minutes
              FROM focus_sessions
             WHERE id = %s AND user_id = %s""",
         (session_id, user_id),
@@ -413,7 +470,10 @@ def complete_focus():
         0,
         (now - started).total_seconds() - total_paused_seconds,
     )
-    elapsed_minutes = max(1, round(elapsed_seconds / 60))
+    # Never credit more than the planned length (or the hard ceiling), so a
+    # session left open overnight cannot log hours of fake focus time.
+    max_minutes = row["planned_minutes"] or MAX_SESSION_MINUTES
+    elapsed_minutes = min(max(1, round(elapsed_seconds / 60)), max_minutes)
     now_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     updated = conn.execute(
@@ -438,7 +498,13 @@ def complete_focus():
             "message": "This Focus session was already completed.",
         }), 200
 
-    achievements.check_achievements(user_id)
+    try:
+        achievements.check_achievements(user_id)
+    except Exception:
+        current_app.logger.exception(
+            "Achievement evaluation failed after focus completion; user_id=%s",
+            user_id,
+        )
 
     return jsonify({
         "success": True,
@@ -574,16 +640,17 @@ def resume_focus():
         int((now - paused_since).total_seconds()),
     )
 
-    conn.execute(
+    updated = conn.execute(
         """UPDATE focus_sessions
               SET paused_at = NULL,
                   total_paused_seconds =
                       COALESCE(total_paused_seconds, 0) + %s
             WHERE id = %s
               AND user_id = %s
-              AND status = 'active'""",
+              AND status = 'active'
+        RETURNING total_paused_seconds""",
         (paused_seconds, session_id, user_id),
-    )
+    ).fetchone()
     conn.commit()
 
     return jsonify({
@@ -591,6 +658,7 @@ def resume_focus():
         "session_id": session_id,
         "resumed_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "paused_seconds": paused_seconds,
+        "total_paused_seconds": updated["total_paused_seconds"] if updated else paused_seconds,
     })
 
 
@@ -799,3 +867,5 @@ def get_recent_sessions():
         })
 
     return jsonify(result)
+
+
