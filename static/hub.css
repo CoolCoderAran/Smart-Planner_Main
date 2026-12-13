@@ -405,3 +405,21 @@ body {
         transform: translateY(0) scale(1);
     }
 }
+
+body {
+    margin: 0;
+}
+
+.account-dropdown form {
+    margin: 0;
+}
+
+.account-dropdown button {
+    background: none;
+    border: 0;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    padding: 0;
+    text-align: left;
+}
