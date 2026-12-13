@@ -105,7 +105,7 @@ def validate_task_input(data, user_id=None):
     if raw_est not in (None, ""):
         try:
             estimated_minutes = int(raw_est)
-            if estimated_minutes < 0 or estimated_minutes > 1440:
+            if estimated_minutes < 1 or estimated_minutes > 1440:
                 return None, "Estimated minutes must be between 0 and 1440."
         except (TypeError, ValueError):
             return None, "Estimated minutes must be an integer."
