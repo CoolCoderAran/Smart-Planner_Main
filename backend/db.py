@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import threading
 
 from flask import g
 from psycopg.pq import TransactionStatus
@@ -9,6 +10,7 @@ from psycopg_pool import ConnectionPool
 
 
 _pool: ConnectionPool | None = None
+_pool_lock = threading.RLock()
 
 
 def _database_url() -> str:
@@ -25,23 +27,35 @@ def _database_url() -> str:
 
 
 def init_pool(*, min_size: int = 1, max_size: int = 10) -> ConnectionPool:
-    """Create the process-wide Psycopg connection pool once."""
+    """Create the process-wide Psycopg pool exactly once per process."""
     global _pool
-    if _pool is None:
-        _pool = ConnectionPool(
-            conninfo=_database_url(),
-            min_size=min_size,
-            max_size=max_size,
-            kwargs={"row_factory": dict_row},
-            open=False,
-            name="smart-planner-postgres",
-        )
-        _pool.open(wait=True)
-    return _pool
+    if min_size < 1 or max_size < min_size:
+        raise ValueError("Pool sizes must satisfy 1 <= min_size <= max_size.")
+
+    with _pool_lock:
+        if _pool is None:
+            pool = ConnectionPool(
+                conninfo=_database_url(),
+                min_size=min_size,
+                max_size=max_size,
+                kwargs={"row_factory": dict_row},
+                open=False,
+                name="smart-planner-postgres",
+            )
+            try:
+                pool.open(wait=True)
+            except Exception:
+                pool.close()
+                raise
+            _pool = pool
+        return _pool
 
 
 def get_pool() -> ConnectionPool:
-    return _pool or init_pool()
+    """Return the initialized process-wide connection pool."""
+    with _pool_lock:
+        pool = _pool
+    return pool if pool is not None else init_pool()
 
 
 def get_db():
@@ -52,14 +66,21 @@ def get_db():
 
 
 def close_db(exception=None) -> None:
-    """Roll back unfinished work and return the request connection to the pool."""
+    """Roll back unfinished request work and return the connection to the pool."""
     connection = g.pop("db", None)
     if connection is None:
         return
-    if connection.info.transaction_status != TransactionStatus.IDLE:
-        connection.rollback()
-    if _pool is not None:
-        _pool.putconn(connection)
+
+    with _pool_lock:
+        pool = _pool
+    try:
+        if connection.info.transaction_status != TransactionStatus.IDLE:
+            connection.rollback()
+    finally:
+        if pool is not None:
+            pool.putconn(connection)
+        else:
+            connection.close()
 
 
 def _create_schema(connection) -> None:
@@ -262,18 +283,19 @@ def insert_achievements(conn) -> None:
         ("account_1", "Welcome Aboard", "Have an active account for 1 day", "🌱", "account_age", 1),
         ("account_30", "One Month Veteran", "Have an active account for 30 days", "🌳", "account_age", 30),
     ]
-    conn.executemany(
-        """INSERT INTO achievements
-           (id, title, description, icon, requirement_type, requirement_value)
-           VALUES (%s, %s, %s, %s, %s, %s)
-           ON CONFLICT (id) DO UPDATE SET
-               title = EXCLUDED.title,
-               description = EXCLUDED.description,
-               icon = EXCLUDED.icon,
-               requirement_type = EXCLUDED.requirement_type,
-               requirement_value = EXCLUDED.requirement_value""",
-        achievements,
-    )
+    with conn.cursor() as cur:
+        cur.executemany(
+            """INSERT INTO achievements
+               (id, title, description, icon, requirement_type, requirement_value)
+               VALUES (%s, %s, %s, %s, %s, %s)
+               ON CONFLICT (id) DO UPDATE SET
+                   title = EXCLUDED.title,
+                   description = EXCLUDED.description,
+                   icon = EXCLUDED.icon,
+                   requirement_type = EXCLUDED.requirement_type,
+                   requirement_value = EXCLUDED.requirement_value""",
+            achievements,
+        )
 
 
 def init_app(app) -> None:
@@ -284,6 +306,7 @@ def init_app(app) -> None:
 def close_pool() -> None:
     """Close the process-wide pool during application shutdown."""
     global _pool
-    if _pool is not None:
-        _pool.close()
-        _pool = None
+    with _pool_lock:
+        pool, _pool = _pool, None
+    if pool is not None:
+        pool.close()
