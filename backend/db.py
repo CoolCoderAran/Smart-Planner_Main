@@ -1,9 +1,3 @@
-"""PostgreSQL connection management and fresh schema initialization.
-
-This module intentionally has no migration framework or migration history.
-A new PostgreSQL database is initialized directly from the canonical schema
-below. Existing application data is not imported or transformed.
-"""
 from __future__ import annotations
 
 import os
