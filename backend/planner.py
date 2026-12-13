@@ -160,12 +160,15 @@ def planner_index(user_id):
 
     subjects = sorted({t["subject"] for t in root_tasks if t.get("subject")})
 
-    return render_template(
-        "planner.html",
-        tasks=root_tasks,
-        subjects=subjects,
-        today=today,
-    )
+
+return render_template(
+    "planner.html",
+    tasks=root_tasks,
+    subjects=subjects,
+    today=today,
+    today_date=today,
+)
+
 
 
 @planner_bp.route("/tasks", methods=["POST"])
