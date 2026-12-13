@@ -9,19 +9,48 @@ function getCsrfToken() {
 
 // Universal API fetch wrapper
 async function apiRequest(url, method = "GET", payload = null) {
+    const csrfToken = getCsrfToken();
+    if (["POST", "PUT", "PATCH", "DELETE"].includes(method) && !csrfToken) {
+        throw new Error("The page security token is missing. Refresh the page and try again.");
+    }
+
     const options = {
         method,
+        credentials: "same-origin",
         headers: {
+            "Accept": "application/json",
             "Content-Type": "application/json",
-            "X-CSRF-Token": getCsrfToken(),
+            "X-CSRF-Token": csrfToken,
             "X-Requested-With": "XMLHttpRequest"
         }
     };
     if (payload !== null) options.body = JSON.stringify(payload);
 
-    const response = await fetch(url, options);
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || "Request failed.");
+    let response;
+    try {
+        response = await fetch(url, options);
+    } catch (networkError) {
+        console.error(`Network failure calling ${url}:`, networkError);
+        throw new Error("Could not reach Smart Planner. Check your connection and try again.");
+    }
+
+    const responseText = await response.text();
+    let data = {};
+    if (responseText) {
+        try {
+            data = JSON.parse(responseText);
+        } catch (_) {
+            console.error(`Non-JSON response from ${url} (HTTP ${response.status}):`, responseText.slice(0, 1000));
+            if (response.ok) {
+                throw new Error("The server returned an unexpected response. Check the server logs.");
+            }
+        }
+    }
+
+    if (!response.ok) {
+        const detail = data.error || data.message || `Request failed (HTTP ${response.status}).`;
+        throw new Error(detail);
+    }
     return data;
 }
 
@@ -34,17 +63,16 @@ function openModal() {
     editingTaskId = null;
     const modal = document.getElementById("taskModal");
     if (!modal) return;
-    
+
     document.getElementById("modalHeaderTitle").textContent = "Add New Task";
     document.getElementById("addTaskForm")?.reset();
     document.getElementById("modalTaskId").value = "";
     document.getElementById("modalPriority").value = "2";
     document.getElementById("modalDueTime").value = "23:59";
-    
-    // Clear notes if the element exists
+
     const notesInput = document.getElementById("modalNotes");
     if (notesInput) notesInput.value = "";
-    
+
     modal.classList.add("active", "open");
     modal.style.display = "flex";
 }
@@ -70,9 +98,15 @@ function editTask(id, title, subject, minutes, priority, dueDate, dueTime, notes
     document.getElementById("modalSubject").value = subject ?? "";
     document.getElementById("modalEstMinutes").value = minutes ?? 30;
     document.getElementById("modalPriority").value = String(priority ?? 2);
-    document.getElementById("modalDueDate").value = dueDate ?? "";
+    const dateInput = document.getElementById("modalDueDate");
+    if (dateInput) {
+        const dateValue = String(dueDate ?? "").trim();
+        dateInput.value = /^\d{4}-\d{2}-\d{2}$/.test(dateValue)
+            ? dateValue
+            : (dateValue ? dateValue.split("T")[0].split(" ")[0] : "");
+    }
     document.getElementById("modalDueTime").value = dueTime || "23:59";
-    
+
     const notesInput = document.getElementById("modalNotes");
     if (notesInput) notesInput.value = notes ?? "";
 
@@ -135,10 +169,10 @@ async function submitInlineSubtask(parentId) {
 function toggleTaskSelection(taskId, checkbox) {
     if (checkbox.checked) selectedTaskIds.add(taskId);
     else selectedTaskIds.delete(taskId);
-    
+
     const count = document.getElementById("selectedCount");
     const bar = document.getElementById("batchBar");
-    
+
     if (count) count.textContent = `${selectedTaskIds.size} task${selectedTaskIds.size === 1 ? "" : "s"} selected`;
     if (bar) bar.style.display = selectedTaskIds.size ? "flex" : "none";
 }
@@ -162,7 +196,7 @@ function batchDelete() { if (confirm("Delete all selected tasks?")) runBatch("de
 
 function sortContainerCards(container) {
     const cards = Array.from(container.children).filter(el => el.classList.contains("task-card"));
-    
+
     cards.sort((a, b) => {
         const pA = Number(a.dataset.priority) || 3;
         const pB = Number(b.dataset.priority) || 3;
@@ -188,7 +222,7 @@ function applyFilters() {
             const matchesCat = currentFilter === "all" || card.dataset.category === currentFilter || section.dataset.section === currentFilter;
             const text = card.textContent.toLowerCase();
             const matchesSearch = !query || text.includes(query);
-            
+
             const isVisible = matchesCat && matchesSearch;
             card.style.display = isVisible ? "" : "none";
             if (isVisible) visibleCards++;
@@ -219,7 +253,25 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     });
 
-    document.getElementById("search")?.addEventListener("input", applyFilters);
+    const searchInput = document.getElementById("search");
+    if (searchInput) {
+        searchInput.addEventListener("input", applyFilters);
+        searchInput.addEventListener("keydown", async event => {
+            if (event.key === "Enter") {
+                const raw = searchInput.value.trim();
+                const hasShortcut = /\b(p[1-3]|today|tomorrow)\b/i.test(raw);
+                if (raw && hasShortcut) {
+                    event.preventDefault();
+                    try {
+                        await apiRequest("/planner/add", "POST", { title: raw });
+                        window.location.reload();
+                    } catch (error) {
+                        alert(error.message);
+                    }
+                }
+            }
+        });
+    }
 
     document.getElementById("addTaskForm")?.addEventListener("submit", async event => {
         event.preventDefault();
@@ -249,6 +301,6 @@ document.addEventListener("DOMContentLoaded", () => {
     document.addEventListener("keydown", event => {
         if (event.key === "Escape") closeModal();
     });
-    
+
     applyFilters();
 });
