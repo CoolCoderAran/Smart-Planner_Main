@@ -33,8 +33,13 @@ function postJson(url, payload) {
         },
         body: JSON.stringify(payload)
     }).then(async response => {
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || data.message || "Request failed.");
+        let data = {};
+        try {
+            data = await response.json();
+        } catch (_) {
+            // Non-JSON error page; use the generic message below.
+        }
+        if (!response.ok) throw new Error(data.error || data.message || `Request failed (HTTP ${response.status}).`);
         return data;
     });
 }
@@ -284,6 +289,8 @@ async function applyAllProposals() {
         if (pendingTaskProposal) {
             await postJson("/planner/accept-proposal", pendingTaskProposal);
             confirmations.push("the proposed task was added to Planner");
+            // Clear it right away so a retry after a schedule failure can't duplicate the task.
+            pendingTaskProposal = null;
         }
         if (pendingSchedule.length) {
             const result = await postJson("/api/calendar/apply-schedule", { blocks: pendingSchedule });
@@ -293,6 +300,9 @@ async function applyAllProposals() {
         renderProposals({});
     } catch (error) {
         appendTerraBubbleUI({ message: error.message, suggested_actions: [] }, true);
+        if (!pendingTaskProposal && pendingSchedule.length) {
+            renderProposals({ proposed_schedule: pendingSchedule });
+        }
     } finally {
         if (applyBtn) applyBtn.disabled = false;
     }
@@ -349,3 +359,5 @@ function handleKeyDown(event) {
 document.addEventListener("DOMContentLoaded", () => {
     restoreChatHistoryUI();
 });
+
+

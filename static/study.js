@@ -18,6 +18,7 @@ let activeSessionId = null;
 let activeStartedAt = null;
 let activeTotalPausedSeconds = 0;
 let activePausedAt = null;
+let activePlannedMinutes = null;
 
 const csrf = document.querySelector('meta[name="csrf-token"]')?.content || "";
 
@@ -34,10 +35,21 @@ function postJSON(url, payload) {
         },
         body: JSON.stringify(payload)
     }).then(async response => {
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "Request failed.");
+        let data = {};
+        try {
+            data = await response.json();
+        } catch (_) {
+            // Non-JSON error page (e.g. proxy timeout); fall through to generic message.
+        }
+        if (!response.ok) throw new Error(data.error || data.message || `Request failed (HTTP ${response.status}).`);
         return data;
     });
+}
+
+// Length of the focus phase for the session in progress (server value wins
+// so a restored session keeps its original length even if settings changed).
+function sessionFocusMinutes() {
+    return activePlannedMinutes || getFocusMinutes();
 }
 
 function getFocusMinutes() {
@@ -141,7 +153,7 @@ function tickTimer() {
             }
             const elapsedRaw = Math.floor((Date.now() - startTime) / 1000);
             const elapsed = Math.max(0, elapsedRaw - pausedOffset);
-            secondsRemaining = Math.max(0, (getFocusMinutes() * 60) - elapsed);
+            secondsRemaining = Math.max(0, (sessionFocusMinutes() * 60) - elapsed);
         }
     } else {
         secondsRemaining--;
@@ -156,6 +168,7 @@ function tickTimer() {
             sessionFinished();
         } else {
             switchPhase();
+            updateButtonUI();
         }
     }
 }
@@ -167,10 +180,12 @@ async function startTimer() {
         if (!isBreak && !activeSessionId) {
             const data = await postJSON("/focus/start", {
                 task_id: document.getElementById("taskSelect")?.value || null,
-                mode: currentMode
+                mode: currentMode,
+                planned_minutes: getFocusMinutes()
             });
             activeSessionId = data.session_id;
             activeStartedAt = data.started_at;
+            activePlannedMinutes = getFocusMinutes();
             activeTotalPausedSeconds = 0;
             activePausedAt = null;
         }
@@ -235,6 +250,7 @@ async function resetTimer() {
     activeStartedAt = null;
     activeTotalPausedSeconds = 0;
     activePausedAt = null;
+    activePlannedMinutes = null;
     isBreak = false;
     secondsRemaining = getFocusMinutes() * 60;
     
@@ -266,6 +282,7 @@ async function sessionFinished() {
         activeStartedAt = null;
         activeTotalPausedSeconds = 0;
         activePausedAt = null;
+        activePlannedMinutes = null;
         isPaused = false;
         switchPhase();
         updateButtonUI();
@@ -297,6 +314,7 @@ async function restoreActiveSession() {
         activeStartedAt = data.active.started_at;
         activeTotalPausedSeconds = data.active.total_paused_seconds || 0;
         activePausedAt = data.active.paused_at || null;
+        activePlannedMinutes = data.active.planned_minutes || null;
         currentMode = data.active.mode || "pomodoro";
         
         const modeSelect = document.getElementById("modeSelect");
@@ -309,7 +327,7 @@ async function restoreActiveSession() {
         
         const startTime = new Date(activeStartedAt).getTime();
         const elapsed = Math.max(0, Math.floor((Date.now() - startTime) / 1000) - pausedSoFar);
-        secondsRemaining = Math.max(0, (getFocusMinutes() * 60) - elapsed);
+        secondsRemaining = Math.max(0, (sessionFocusMinutes() * 60) - elapsed);
         
         const phaseLabel = document.getElementById("phaseLabel");
         if (phaseLabel) phaseLabel.innerText = "Focus Time";
@@ -504,3 +522,5 @@ document.addEventListener("DOMContentLoaded", () => {
     restoreActiveSession();
     initFocusNotes();
 });
+
+

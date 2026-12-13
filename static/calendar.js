@@ -6,10 +6,14 @@
 let currentView = "month"; // Options: "month" | "week" | "day"
 let currentDate = new Date();
 
-// Respect server-injected year and month if provided
-if (typeof currentYear !== "undefined" && typeof currentMonth !== "undefined" && currentYear && currentMonth) {
+// Respect the server's idea of "today" (user timezone); fall back to the injected month.
+if (typeof serverToday !== "undefined" && /^\d{4}-\d{2}-\d{2}$/.test(serverToday)) {
+    currentDate = new Date(serverToday + "T00:00:00");
+} else if (typeof currentYear !== "undefined" && typeof currentMonth !== "undefined" && currentYear && currentMonth) {
     currentDate = new Date(Number(currentYear), Number(currentMonth) - 1, 1);
 }
+
+let calendarEventsRequestId = 0;
 
 document.addEventListener("DOMContentLoaded", function () {
     updateCalendarView();
@@ -36,10 +40,13 @@ document.addEventListener("DOMContentLoaded", function () {
     // Google Calendar Sync Button
     document.getElementById("gcalSyncBtn")?.addEventListener("click", syncGoogleCalendar);
 
+    handleGoogleRedirectResult();
+
     // Escape Key Handler for Modals
     document.addEventListener("keydown", event => {
         if (event.key === "Escape") {
             closeCalendarModal();
+            closeCalendarEventModal();
             if (typeof closeModal === "function") closeModal();
         }
     });
@@ -48,7 +55,11 @@ document.addEventListener("DOMContentLoaded", function () {
 // Navigation helper across Month/Week/Day views
 function navigate(direction) {
     if (currentView === "month") {
-        currentDate.setMonth(currentDate.getMonth() + direction);
+        // Move by whole months without overflowing (e.g. Jan 31 + 1 month must not land in March).
+        const target = new Date(currentDate.getFullYear(), currentDate.getMonth() + direction, 1);
+        const daysInTarget = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+        target.setDate(Math.min(currentDate.getDate(), daysInTarget));
+        currentDate = target;
     } else if (currentView === "week") {
         currentDate.setDate(currentDate.getDate() + (7 * direction));
     } else if (currentView === "day") {
@@ -101,6 +112,157 @@ function updateCalendarView() {
     if (currentView === "month") renderMonthView(grid, display);
     else if (currentView === "week") renderWeekView(grid, display);
     else if (currentView === "day") renderDayView(grid, display);
+
+    loadCalendarEvents(grid);
+}
+
+// ---------------------------------------------------------------------------
+// Calendar events (manual, AI-scheduled and Google-synced)
+// ---------------------------------------------------------------------------
+
+function parseISODate(dateStr) {
+    return new Date(`${dateStr}T00:00:00`);
+}
+
+function addDays(date, days) {
+    const copy = new Date(date);
+    copy.setDate(copy.getDate() + days);
+    return copy;
+}
+
+// Local calendar dates (YYYY-MM-DD) that an event should appear on.
+function eventDates(ev) {
+    if (ev.is_all_day) {
+        const startStr = String(ev.start_time || "").slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(startStr)) return [];
+        const endStr = String(ev.end_time || "").slice(0, 10);
+        const start = parseISODate(startStr);
+        const endExclusive = /^\d{4}-\d{2}-\d{2}$/.test(endStr) ? parseISODate(endStr) : addDays(start, 1);
+        const dates = [];
+        for (let d = start, i = 0; d < endExclusive && i < 62; d = addDays(d, 1), i++) {
+            dates.push(formatDateISO(d));
+        }
+        return dates.length ? dates : [startStr];
+    }
+    const local = new Date(ev.start_time);
+    return isNaN(local.getTime()) ? [] : [formatDateISO(local)];
+}
+
+async function loadCalendarEvents(grid) {
+    const cells = Array.from(grid.querySelectorAll(".calendar-day[data-date]"));
+    if (!cells.length) return;
+
+    const requestId = ++calendarEventsRequestId;
+    const first = parseISODate(cells[0].dataset.date);
+    const lastExclusive = addDays(parseISODate(cells[cells.length - 1].dataset.date), 1);
+
+    let feed;
+    try {
+        const params = new URLSearchParams({
+            start: first.toISOString(),
+            end: lastExclusive.toISOString()
+        });
+        const result = await apiRequest(`/api/calendar/feed?${params}`, "GET");
+        feed = Array.isArray(result.feed) ? result.feed : [];
+    } catch (error) {
+        console.error("Could not load calendar events:", error);
+        return;
+    }
+
+    // Ignore stale responses if the user navigated while this was loading.
+    if (requestId !== calendarEventsRequestId) return;
+
+    feed
+        .filter(ev => ev.entity_type === "event")
+        .sort((a, b) => String(a.start_time).localeCompare(String(b.start_time)))
+        .forEach(ev => {
+            eventDates(ev).forEach(dateISO => {
+                const container = grid.querySelector(`.calendar-day[data-date="${dateISO}"] .day-tasks`);
+                if (container) container.appendChild(createEventBadge(ev));
+            });
+        });
+}
+
+function formatEventTime(ev) {
+    if (ev.is_all_day) return "All day";
+    const start = new Date(ev.start_time);
+    const end = new Date(ev.end_time);
+    const opts = { hour: "numeric", minute: "2-digit" };
+    if (isNaN(start.getTime())) return "";
+    const startLabel = start.toLocaleTimeString([], opts);
+    return isNaN(end.getTime()) ? startLabel : `${startLabel} – ${end.toLocaleTimeString([], opts)}`;
+}
+
+function createEventBadge(ev) {
+    const badge = document.createElement("button");
+    badge.type = "button";
+    badge.className = "calendar-event-badge";
+    badge.title = `${ev.title} (${formatEventTime(ev)})`;
+
+    const title = document.createElement("span");
+    title.className = "badge-title";
+    title.textContent = ev.title;
+    const time = document.createElement("span");
+    time.className = "badge-time";
+    time.textContent = ev.is_all_day ? "All day" : new Date(ev.start_time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    badge.append(title, time);
+
+    badge.addEventListener("click", e => {
+        e.stopPropagation();
+        openCalendarEventModal(ev);
+    });
+    return badge;
+}
+
+function openCalendarEventModal(ev) {
+    const modal = document.getElementById("calendarEventModal");
+    if (!modal) return;
+
+    document.getElementById("calEventTitle").textContent = ev.title || "Untitled Event";
+    document.getElementById("calEventTime").textContent = formatEventTime(ev);
+    document.getElementById("calEventLocation").textContent = ev.location || "—";
+    document.getElementById("calEventDescription").textContent = ev.description || "—";
+
+    const deleteBtn = document.getElementById("calEventDeleteBtn");
+    if (deleteBtn) {
+        deleteBtn.onclick = async () => {
+            if (!confirm("Delete this event?")) return;
+            try {
+                await apiRequest(`/api/calendar/events/delete/${encodeURIComponent(ev.id)}`, "DELETE");
+                closeCalendarEventModal();
+                window.location.reload();
+            } catch (error) {
+                alert(error.message);
+            }
+        };
+    }
+
+    modal.classList.add("active", "open");
+    modal.style.display = "flex";
+}
+
+function closeCalendarEventModal() {
+    const modal = document.getElementById("calendarEventModal");
+    if (modal) {
+        modal.classList.remove("active", "open");
+        modal.style.display = "none";
+    }
+}
+
+// Show the outcome of the Google OAuth round trip, then auto-sync after connecting.
+function handleGoogleRedirectResult() {
+    const params = new URLSearchParams(window.location.search);
+    const connected = params.get("gcal_connected");
+    const error = params.get("gcal_error");
+    if (!connected && !error) return;
+
+    window.history.replaceState(null, "", window.location.pathname);
+
+    if (error) {
+        alert(`Google Calendar could not be connected (${error}). Please try again.`);
+    } else {
+        syncGoogleCalendar();
+    }
 }
 
 // Render Month View
@@ -415,3 +577,5 @@ async function syncGoogleCalendar() {
         }
     }
 }
+
+

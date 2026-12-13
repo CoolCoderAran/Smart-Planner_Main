@@ -119,7 +119,7 @@ function renderAchievements(achievements) {
             <div class="achievement-info">
                 <h4>${escapeHTML(item.name)}</h4>
                 <p>${escapeHTML(item.desc)}</p>
-                ${item.unlocked && item.earned_at ? `<small class="earned-date">Unlocked ${item.earned_at.split('T')[0]}</small>` : '<small class="locked-text">Locked</small>'}
+                ${item.unlocked && item.earned_at ? `<small class="earned-date">Unlocked ${escapeHTML(String(item.earned_at).split('T')[0])}</small>` : '<small class="locked-text">Locked</small>'}
             </div>
         `;
         container.appendChild(card);
@@ -131,3 +131,5 @@ function escapeHTML(str) {
         '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     })[c]);
 }
+
+
