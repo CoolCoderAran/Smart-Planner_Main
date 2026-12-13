@@ -1,3 +1,9 @@
+"""PostgreSQL connection management and fresh schema initialization.
+
+This module intentionally has no migration framework or migration history.
+A new PostgreSQL database is initialized directly from the canonical schema
+below. Existing application data is not imported or transformed.
+"""
 from __future__ import annotations
 
 import os
@@ -262,7 +268,7 @@ def insert_achievements(conn) -> None:
         ("account_1", "Welcome Aboard", "Have an active account for 1 day", "🌱", "account_age", 1),
         ("account_30", "One Month Veteran", "Have an active account for 30 days", "🌳", "account_age", 30),
     ]
-    cur.executemany(
+    conn.executemany(
         """INSERT INTO achievements
            (id, title, description, icon, requirement_type, requirement_value)
            VALUES (%s, %s, %s, %s, %s, %s)

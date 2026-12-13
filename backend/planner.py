@@ -225,20 +225,24 @@ def update_task(user_id, task_id):
 def toggle_task(user_id, task_id):
     conn = get_db()
     row = require_owned_row(conn, "planner_tasks", task_id, user_id)
-    if not row:
+    if not row or row["is_deleted"]:
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
 
     new_status = 0 if row["completed"] else 1
     completed_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S") if new_status else None
 
     conn.execute(
-        "UPDATE planner_tasks SET completed = %s, completed_at = %s, updated_at = CURRENT_TIMESTAMP WHERE id = %s",
-        (new_status, completed_at, task_id),
+        """UPDATE planner_tasks
+           SET completed = %s, completed_at = %s, updated_at = CURRENT_TIMESTAMP
+           WHERE id = %s AND user_id = %s AND is_deleted = 0""",
+        (new_status, completed_at, task_id, user_id),
     )
     
     conn.execute(
-        "UPDATE planner_tasks SET completed = %s, completed_at = %s WHERE parent_id = %s",
-        (new_status, completed_at, task_id),
+        """UPDATE planner_tasks
+           SET completed = %s, completed_at = %s, updated_at = CURRENT_TIMESTAMP
+           WHERE parent_id = %s AND user_id = %s AND is_deleted = 0""",
+        (new_status, completed_at, task_id, user_id),
     )
     
     conn.commit()
@@ -256,12 +260,14 @@ def toggle_task(user_id, task_id):
 def delete_task(user_id, task_id):
     conn = get_db()
     row = require_owned_row(conn, "planner_tasks", task_id, user_id)
-    if not row:
+    if not row or row["is_deleted"]:
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
 
     conn.execute(
-        "UPDATE planner_tasks SET is_deleted = 1, updated_at = CURRENT_TIMESTAMP WHERE id = %s OR parent_id = %s",
-        (task_id, task_id),
+        """UPDATE planner_tasks
+           SET is_deleted = 1, updated_at = CURRENT_TIMESTAMP
+           WHERE user_id = %s AND (id = %s OR parent_id = %s)""",
+        (user_id, task_id, task_id),
     )
     conn.commit()
     return jsonify({"success": True, "message": "Task deleted successfully."})
@@ -292,6 +298,14 @@ def add_subtask(user_id):
         return api_error("Parent task not found.", "PARENT_TASK_NOT_FOUND", 404)
 
     clean_title, priority, due_date, due_time = parse_natural_language_input(title)
+    if not clean_title:
+        return api_error("Subtask title cannot be empty after shortcuts are removed.", "TITLE_REQUIRED", 400)
+    if len(clean_title) > MAX_TITLE_LENGTH:
+        return api_error(
+            f"Subtask title exceeds maximum length of {MAX_TITLE_LENGTH} characters.",
+            "TITLE_TOO_LONG",
+            400,
+        )
 
     cursor = conn.execute(
         """INSERT INTO planner_tasks (

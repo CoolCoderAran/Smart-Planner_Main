@@ -59,9 +59,17 @@ app.config.update(
     SESSION_COOKIE_SECURE=os.environ.get("FLASK_ENV") == "production",
 )
 
-# Initialize PostgreSQL, register teardown/CLI hooks, and apply migrations.
+# Register request cleanup. Database schema setup is an explicit deployment
+# step (`flask --app app init-db`), not an import-time side effect.
 db.init_app(app)
-db.init_db()
+
+
+@app.cli.command("init-db")
+def init_db_command():
+    """Create the PostgreSQL schema and seed canonical achievements."""
+    db.init_db()
+    print("SmartPlanner PostgreSQL schema initialized.")
+
 
 app.register_blueprint(planner.planner_bp)
 app.register_blueprint(calendar_sync.calendar_bp)
