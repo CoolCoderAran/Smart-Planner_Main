@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>Terra AI • Smart Planner</title>
+    <title>SmartPlanner Intelligence • Smart Planner</title>
     
     <!-- Design System Stylesheets -->
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
@@ -38,7 +38,7 @@
                         <i data-lucide="sparkles"></i>
                     </div>
                     <div>
-                        <h2>Terra AI Engine</h2>
+                        <h2>SmartPlanner AI Engine</h2>
                         <span class="terra-status">
                             <span class="status-dot"></span> Ready to assist
                         </span>
@@ -61,7 +61,7 @@
                         <i data-lucide="sparkles"></i>
                     </div>
                     <div class="msg-bubble">
-                        <p>Hello, <strong>{{ session.get('username', 'Student') }}</strong>! I'm <strong>Terra</strong>, your AI scheduling assistant.</p>
+                        <p>Hello, <strong>{{ session.get('username', 'Student') }}</strong>! I'm <strong>SmartPlanner Intelligence</strong>, your AI scheduling assistant.</p>
                         <p>I can help you build study schedules, break complex assignments into manageable subtasks, organize your calendar, or optimize your daily workload. What are we planning today?</p>
                         
                         <!-- SUGGESTION CHIPS -->
@@ -89,7 +89,7 @@
                         <textarea 
                             id="userInput" 
                             class="glass-textarea" 
-                            placeholder="Ask Terra to schedule, organize, or break down tasks..." 
+                            placeholder="Ask SmartPlanner to schedule, organize, or break down tasks..." 
                             rows="1" 
                             required
                             onkeydown="handleKeyDown(event)"></textarea>
@@ -111,14 +111,14 @@
             </div>
 
             <p class="proposal-intro" id="proposalIntro">
-                When Terra suggests schedule changes or new tasks, structured proposals will appear here for your review and one-click application.
+                When SmartPlanner Intelligence suggests schedule changes or new tasks, structured proposals will appear here for your review and one-click application.
             </p>
 
             <!-- DYNAMIC PROPOSALS CONTAINER -->
             <div id="proposalContainer" class="proposal-list">
                 <div class="empty-proposal-state">
                     <i data-lucide="bot"></i>
-                    <p>No active proposals. Chat with Terra to generate automated task structures or calendar events.</p>
+                    <p>No active proposals. Chat with SmartPlanner AI to generate automated task structures or calendar events.</p>
                 </div>
             </div>
 
