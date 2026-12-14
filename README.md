@@ -130,3 +130,5 @@ To explore the application without creating a new account, you can log in using 
 | **Password** | `SmartPlanner2026!` |
 
 > **Note:** The guest account includes pre-populated sample tasks, focus sessions, and achievements to give judges, testers, and auditors an instant view of the application's full feature set.
+
+

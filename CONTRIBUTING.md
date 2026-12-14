@@ -29,3 +29,5 @@ Have an idea to make Smart Planner better? Feel free to submit a feature request
 ---
 
 Thank you for testing and exploring Smart Planner!
+
+
