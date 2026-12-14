@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import re
 import os
 import secrets
 from pathlib import Path
@@ -349,6 +350,24 @@ def home():
 @app.route("/about")
 def about():
     return render_template("about.html")
+
+
+def _email_is_plausible(email):
+    """Return whether email has a plausible basic address syntax.
+
+    This checks syntax only; it does not verify that the mailbox exists.
+    """
+    if not isinstance(email, str) or len(email) > 254:
+        return False
+
+    return bool(
+        re.fullmatch(
+            r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+"
+            r"@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+            r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+",
+            email,
+        )
+    )
 
 
 def _password_is_secure(password):
@@ -795,5 +814,3 @@ if __name__ == "__main__":
         debug=os.environ.get("FLASK_DEBUG", "").lower() in {"1", "true", "yes"},
         port=int(os.environ.get("PORT", "5000")),
     )
-
-
