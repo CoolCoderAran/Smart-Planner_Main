@@ -5,251 +5,487 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Settings — Smart Planner</title>
 
-    <!-- Theme pre-loader -->
+    <!-- Theme pre-loader (prevents a flash of the wrong theme) -->
     <script>
-        (function() {
-            const savedTheme = localStorage.getItem('appTheme') || 'modern';
-            document.documentElement.setAttribute('data-theme', savedTheme);
+        (function () {
+            var theme = "{{ settings_data.theme }}";
+            try { localStorage.setItem('appTheme', theme); } catch (_) {}
+            document.documentElement.setAttribute('data-theme', theme);
         })();
     </script>
 
-    <!-- Google Font & Lucide Icons -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://unpkg.com/lucide@latest"></script>
 
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='settings.css') }}?v=1.0">
+    <link rel="stylesheet" href="{{ url_for('static', filename='navbar.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='settings.css') }}?v=2.0">
 </head>
-<body>
 
-    <!-- NAVIGATION HEADER -->
-    <header class="site-header">
-        <div class="nav-container">
-            <a href="/dashboard" class="brand-logo">
-                <img src="{{ url_for('static', filename='logo.svg') }}" alt="Smart Planner Logo">
-            </a>
+{# ---------- reusable control macros ---------- #}
 
-            <nav class="nav-links">
-                <a href="/dashboard">Dashboard</a>
-                <a href="/planner">Planner</a>
-                <a href="/calendar">Calendar</a>
-                <a href="/focus">Focus</a>
-                <a href="/analytics">Analytics</a>
-                <a href="/ai">AI Engine</a>
-            </nav>
+{% macro row(id, label, desc, keywords='') -%}
+<div class="s-row" data-row="{{ id }}" data-keywords="{{ (label ~ ' ' ~ desc ~ ' ' ~ keywords) | lower }}">
+    <div class="s-row-text">
+        <label for="f-{{ id }}" id="l-{{ id }}">{{ label }}</label>
+        <p id="d-{{ id }}">{{ desc }}</p>
+    </div>
+    <div class="s-row-control">
+        {{ caller() }}
+        <p class="field-error" data-error-for="{{ id }}" role="alert" hidden></p>
+    </div>
+</div>
+{%- endmacro %}
 
-            <div class="nav-actions">
-                <!-- Theme Selector -->
-                <div class="theme-dropdown">
-                    <button class="theme-btn" id="themeDropdownBtn">
-                        <i data-lucide="palette"></i>
-                        <span id="themeToggleText">Theme</span>
-                        <i data-lucide="chevron-down" class="chevron-icon"></i>
-                    </button>
-                    <div class="theme-menu" id="themeMenu">
-                        <button onclick="setAppTheme('modern')">☀️ Modern Light</button>
-                        <button onclick="setAppTheme('glass')">✨ Glassmorphism</button>
-                        <button onclick="setAppTheme('nordic')">🌿 Nordic Forest</button>
-                        <button onclick="setAppTheme('midnight')">🌙 Midnight Cyber</button>
-                    </div>
-                </div>
+{% macro switch(key) -%}
+<label class="switch">
+    <input type="checkbox" role="switch" id="f-{{ key }}" data-setting="{{ key }}" data-kind="bool" aria-describedby="d-{{ key }}">
+    <span class="switch-track" aria-hidden="true"></span>
+    <span class="switch-state" data-switch-state="{{ key }}" aria-hidden="true">Off</span>
+</label>
+{%- endmacro %}
 
-                <div class="user-profile-menu">
-                    <button class="profile-button">
-                        <span class="avatar-circle">{{ session.get("username", "U")[0].upper() }}</span>
-                        <span class="username">{{ session.get("username", "User") }}</span>
-                    </button>
-                </div>
+{% macro segmented(key, options, cast='') -%}
+<div class="segmented" role="radiogroup" id="f-{{ key }}" data-setting="{{ key }}" data-kind="group"
+     {% if cast %}data-cast="{{ cast }}"{% endif %} aria-labelledby="l-{{ key }}">
+    {% for value, text in options %}
+    <button type="button" role="radio" aria-checked="false" data-value="{{ value }}">{{ text }}</button>
+    {% endfor %}
+</div>
+{%- endmacro %}
+
+{% macro number(key, min, max, unit) -%}
+<div class="input-unit">
+    <input type="number" id="f-{{ key }}" data-setting="{{ key }}" data-kind="int"
+           min="{{ min }}" max="{{ max }}" step="1" inputmode="numeric" aria-describedby="d-{{ key }}">
+    <span aria-hidden="true">{{ unit }}</span>
+</div>
+{%- endmacro %}
+
+{% macro text(key, type='text', maxlength=100, placeholder='', autocomplete='off') -%}
+<input type="{{ type }}" id="f-{{ key }}" class="field" data-setting="{{ key }}" data-kind="text"
+       maxlength="{{ maxlength }}" placeholder="{{ placeholder }}" autocomplete="{{ autocomplete }}"
+       aria-describedby="d-{{ key }}">
+{%- endmacro %}
+
+{% macro sectionHead(id, title, blurb, resettable=false) -%}
+<header class="s-head">
+    <div>
+        <h2 id="h-{{ id }}">{{ title }}</h2>
+        <p>{{ blurb }}</p>
+    </div>
+    {% if resettable %}
+    <button type="button" class="btn btn-quiet" data-reset-section="{{ id }}">Restore defaults</button>
+    {% endif %}
+</header>
+{%- endmacro %}
+
+<body class="settings-page">
+    {% include 'navbar.html' %}
+
+    <div class="settings-shell">
+
+        <!-- ================= SECTION RAIL ================= -->
+        <aside class="settings-rail">
+            <div class="rail-title">
+                <h1>Settings</h1>
+                <p>Signed in as <strong>{{ settings_data.username }}</strong></p>
             </div>
-        </div>
-    </header>
 
-    <!-- SETTINGS MAIN CONTAINER -->
-    <main class="settings-container">
-        
-        <div class="settings-header">
-            <h1>Account Settings</h1>
-            <p>Customize your workspace, focus rules, and AI study coach.</p>
-        </div>
+            <div class="settings-search">
+                <i data-lucide="search" aria-hidden="true"></i>
+                <input id="settingsSearch" type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off">
+                <kbd aria-hidden="true">/</kbd>
+            </div>
 
-        <div class="settings-layout">
-            
-            <!-- LEFT NAVIGATION TABS -->
-            <aside class="settings-tabs">
-                <button class="tab-btn active" onclick="switchTab('appearance', this)">
-                    <i data-lucide="palette"></i> Appearance
-                </button>
-                <button class="tab-btn" onclick="switchTab('focus', this)">
-                    <i data-lucide="timer"></i> Focus & Timer
-                </button>
-                <button class="tab-btn" onclick="switchTab('ai', this)">
-                    <i data-lucide="sparkles"></i> AI Assistant
-                </button>
-                <button class="tab-btn" onclick="switchTab('account', this)">
-                    <i data-lucide="user"></i> Account & Data
-                </button>
-            </aside>
+            <nav class="rail-nav" id="railNav" aria-label="Settings sections">
+                <a href="#profile" data-nav="profile"><i data-lucide="user-round" aria-hidden="true"></i><span>Profile</span><b class="dirty-dot" hidden></b></a>
+                <a href="#appearance" data-nav="appearance"><i data-lucide="palette" aria-hidden="true"></i><span>Appearance</span><b class="dirty-dot" hidden></b></a>
+                <a href="#focus" data-nav="focus"><i data-lucide="timer" aria-hidden="true"></i><span>Focus timer</span><b class="dirty-dot" hidden></b></a>
+                <a href="#planner" data-nav="planner"><i data-lucide="list-checks" aria-hidden="true"></i><span>Planner defaults</span><b class="dirty-dot" hidden></b></a>
+                <a href="#ai" data-nav="ai"><i data-lucide="sparkles" aria-hidden="true"></i><span>AI assistant</span><b class="dirty-dot" hidden></b></a>
+                <a href="#integrations" data-nav="integrations"><i data-lucide="plug-zap" aria-hidden="true"></i><span>Integrations</span></a>
+                <a href="#security" data-nav="security"><i data-lucide="shield-check" aria-hidden="true"></i><span>Security</span></a>
+                <a href="#data" data-nav="data"><i data-lucide="database" aria-hidden="true"></i><span>Your data</span></a>
+            </nav>
+        </aside>
 
-            <!-- RIGHT CONTENT PANELS -->
-            <section class="settings-content">
+        <!-- ================= MAIN COLUMN ================= -->
+        <main class="settings-main" id="settingsMain">
 
-                <!-- 1. APPEARANCE TAB -->
-                <div id="tab-appearance" class="tab-panel active">
-                    <div class="panel-card">
-                        <h3>Theme & Visual Vibe</h3>
-                        <p class="panel-subtitle">Select your preferred active theme across all workspace tools.</p>
-                        
-                        <div class="theme-grid">
-                            <div class="theme-card-option" onclick="setAppTheme('modern')">
-                                <div class="theme-preview preview-modern"></div>
-                                <span>☀️ Modern Light</span>
-                            </div>
-                            <div class="theme-card-option" onclick="setAppTheme('glass')">
-                                <div class="theme-preview preview-glass"></div>
-                                <span>✨ Glassmorphism</span>
-                            </div>
-                            <div class="theme-card-option" onclick="setAppTheme('nordic')">
-                                <div class="theme-preview preview-nordic"></div>
-                                <span>🌿 Nordic Forest</span>
-                            </div>
-                            <div class="theme-card-option" onclick="setAppTheme('midnight')">
-                                <div class="theme-preview preview-midnight"></div>
-                                <span>🌙 Midnight Cyber</span>
-                            </div>
+            <p class="search-empty" id="searchEmpty" hidden>Nothing matches <q id="searchEmptyTerm"></q>. Try a broader word like “timer” or “password”.</p>
+
+            <!-- ---------- PROFILE ---------- -->
+            <section class="s-section" id="profile" data-section="profile" aria-labelledby="h-profile">
+                {{ sectionHead('profile', 'Profile', 'How you appear in Smart Planner and which clock it follows.') }}
+                <div class="s-rows">
+                    {% call row('display_name', 'Display name', 'Used in greetings and on your dashboard.', 'name nickname') %}
+                        {{ text('display_name', maxlength=100, placeholder=settings_data.username, autocomplete='nickname') }}
+                    {% endcall %}
+
+                    {% call row('username', 'Username', 'Your sign-in name. It can’t be changed.', 'login account') %}
+                        <output class="static-value" id="f-username">{{ settings_data.username }}</output>
+                    {% endcall %}
+
+                    {% call row('email', 'Email', 'Used for account recovery and the newsletter, never shared.', 'e-mail address contact') %}
+                        {{ text('email', type='email', maxlength=254, autocomplete='email') }}
+                    {% endcall %}
+
+                    {% call row('timezone', 'Timezone', 'Decides when “today” starts, when tasks are due and how streaks roll over.', 'time zone clock region location utc') %}
+                        <div class="field-with-action">
+                            <input type="text" id="f-timezone" class="field" list="timezoneList" data-setting="timezone" data-kind="text"
+                                   autocomplete="off" spellcheck="false" aria-describedby="d-timezone tzPreview">
+                            <datalist id="timezoneList"></datalist>
+                            <button type="button" class="btn btn-quiet" id="detectTimezone">Detect</button>
                         </div>
-                    </div>
+                        <p class="hint" id="tzPreview" aria-live="polite"></p>
+                    {% endcall %}
+
+                    {% call row('member_since', 'Member since', 'The day your account was created.', 'joined created') %}
+                        <output class="static-value" id="memberSince">—</output>
+                    {% endcall %}
                 </div>
-
-                <!-- 2. FOCUS & TIMER TAB -->
-                <div id="tab-focus" class="tab-panel">
-                    <form action="/settings" method="POST" class="panel-card">
-                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                        <input type="hidden" name="action" value="save_focus_preferences">
-                        <h3>Pomodoro & Focus Timer</h3>
-                        <p class="panel-subtitle">Set default durations for your deep focus study blocks.</p>
-
-                        <div class="form-group">
-                            <label>Default Focus Duration (Minutes)</label>
-                            <select name="focus_mins" class="form-input">
-                                <option value="25" {% if default_focus_mins == 25 %}selected{% endif %}>25 Minutes (Standard Pomodoro)</option>
-                                <option value="45" {% if default_focus_mins == 45 %}selected{% endif %}>45 Minutes (Deep Work Block)</option>
-                                <option value="60" {% if default_focus_mins == 60 %}selected{% endif %}>60 Minutes (Power Study Session)</option>
-                            </select>
-                        </div>
-
-                        <div class="form-group">
-                            <label>Break Duration</label>
-                            <select name="break_mins" class="form-input">
-                                <option value="5" {% if break_mins == 5 %}selected{% endif %}>5 Minutes (Short Rest)</option>
-                                <option value="10" {% if break_mins == 10 %}selected{% endif %}>10 Minutes (Standard Break)</option>
-                                <option value="15" {% if break_mins == 15 %}selected{% endif %}>15 Minutes (Extended Rest)</option>
-                            </select>
-                        </div>
-
-                        <button type="submit" class="btn-primary">Save Preferences</button>
-                    </form>
-                </div>
-
-                <!-- 3. AI ASSISTANT TAB -->
-                <div id="tab-ai" class="tab-panel">
-                    <form action="/settings" method="POST" class="panel-card">
-                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                        <input type="hidden" name="action" value="save_ai_preferences">
-                        <h3>AI Study Coaching Tone</h3>
-                        <p class="panel-subtitle">Adjust how the AI smart planner gives recommendations and feedback.</p>
-
-                        <div class="form-group">
-                            <label>Coaching Persona</label>
-                            <select name="ai_tone" class="form-input">
-                                <option value="supportive" {% if ai_tone == 'supportive' %}selected{% endif %}>🌿 Gentle & Supportive (Low stress prompts)</option>
-                                <option value="balanced" {% if ai_tone == 'balanced' %}selected{% endif %}>⚡ Balanced & Productivity-Focused (Standard)</option>
-                                <option value="strict" {% if ai_tone == 'strict' %}selected{% endif %}>🔥 Strict Academic Coach (High accountability)</option>
-                            </select>
-                        </div>
-
-                        <button type="submit" class="btn-primary">Update AI Coach</button>
-                    </form>
-                </div>
-
-                <!-- 4. ACCOUNT & DATA TAB -->
-                <div id="tab-account" class="tab-panel">
-                    <div class="panel-card">
-                        <form action="/settings" method="POST">
-                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                            <input type="hidden" name="action" value="save_profile">
-                            <h3>Profile Details</h3>
-                            <div class="form-group">
-                                <label>Display Name</label>
-                                <input type="text" name="display_name" value="{{ display_name }}" class="form-input" required>
-                            </div>
-                            <button type="submit" class="btn-primary">Update Name</button>
-                        </form>
-                    </div>
-
-                    <div class="panel-card card-danger">
-                        <h3>Data & Privacy</h3>
-                        <p class="panel-subtitle">Manage or export your task history and focus logs.</p>
-                        <div class="action-row">
-                            <button class="btn-secondary"><i data-lucide="download"></i> Export Data (CSV)</button>
-                            <form action="/logout" method="POST" style="margin: 0; padding: 0; display: inline;">
-                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                <button type="submit" class="btn-danger" style="cursor: pointer; font: inherit;"><i data-lucide="log-out"></i> Sign Out</button>
-                            </form>
-                        </div>
-                    </div>
-                </div>
-
             </section>
+
+            <!-- ---------- APPEARANCE ---------- -->
+            <section class="s-section" id="appearance" data-section="appearance" aria-labelledby="h-appearance">
+                {{ sectionHead('appearance', 'Appearance', 'Theme, size, motion and regional formats. Changes preview instantly and sync to every device you use.', true) }}
+                <div class="s-rows">
+                    {% call row('theme', 'Theme', 'Applies across the planner, calendar, focus timer and analytics.', 'dark light mode color colour glass nordic midnight') %}
+                        <div class="theme-tiles" role="radiogroup" id="f-theme" data-setting="theme" data-kind="group" aria-labelledby="l-theme">
+                            <button type="button" role="radio" aria-checked="false" data-value="modern" class="theme-tile">
+                                <span class="tile-art tile-modern" aria-hidden="true"><i></i><i></i><i></i></span>
+                                <span class="tile-name">Modern light</span>
+                            </button>
+                            <button type="button" role="radio" aria-checked="false" data-value="glass" class="theme-tile">
+                                <span class="tile-art tile-glass" aria-hidden="true"><i></i><i></i><i></i></span>
+                                <span class="tile-name">Glassmorphism</span>
+                            </button>
+                            <button type="button" role="radio" aria-checked="false" data-value="nordic" class="theme-tile">
+                                <span class="tile-art tile-nordic" aria-hidden="true"><i></i><i></i><i></i></span>
+                                <span class="tile-name">Nordic forest</span>
+                            </button>
+                            <button type="button" role="radio" aria-checked="false" data-value="midnight" class="theme-tile">
+                                <span class="tile-art tile-midnight" aria-hidden="true"><i></i><i></i><i></i></span>
+                                <span class="tile-name">Midnight cyber</span>
+                            </button>
+                        </div>
+                    {% endcall %}
+
+                    {% call row('interface_size', 'Interface size', 'Scales text and controls in every page. Pick larger if small text is hard to read.', 'zoom font text size accessibility bigger smaller') %}
+                        {{ segmented('interface_size', [('small', 'Compact'), ('default', 'Default'), ('large', 'Large')]) }}
+                    {% endcall %}
+
+                    {% call row('reduce_motion', 'Reduce motion', 'Turns off animations and transitions throughout the app.', 'animation accessibility vestibular transitions') %}
+                        {{ switch('reduce_motion') }}
+                    {% endcall %}
+
+                    {% call row('time_format', 'Time format', 'How clock times appear on the dashboard, calendar and planner.', '12 24 hour clock am pm') %}
+                        {{ segmented('time_format', [('12h', '12-hour'), ('24h', '24-hour')]) }}
+                    {% endcall %}
+
+                    {% call row('week_start', 'First day of the week', 'Sets where weeks begin in the calendar.', 'monday sunday calendar') %}
+                        {{ segmented('week_start', [('sunday', 'Sunday'), ('monday', 'Monday')]) }}
+                    {% endcall %}
+
+                    {% call row('dashboard_show_ai_tip', 'Dashboard: AI suggestion', 'Show the daily suggestion card on your dashboard.', 'home tip card') %}
+                        {{ switch('dashboard_show_ai_tip') }}
+                    {% endcall %}
+
+                    {% call row('dashboard_show_events', 'Dashboard: schedule', 'Show today’s or upcoming calendar events on your dashboard.', 'home events agenda') %}
+                        {{ switch('dashboard_show_events') }}
+                    {% endcall %}
+                </div>
+            </section>
+
+            <!-- ---------- FOCUS TIMER ---------- -->
+            <section class="s-section" id="focus" data-section="focus" aria-labelledby="h-focus">
+                {{ sectionHead('focus', 'Focus timer', 'Tune the rhythm of your study sessions. The strip below redraws as you change the numbers.', true) }}
+
+                <figure class="cycle" data-keywords="cycle preview rhythm pomodoro strip length">
+                    <figcaption id="cycleSummary" aria-live="polite"></figcaption>
+                    <div class="cycle-strip" id="cycleStrip" role="img" aria-labelledby="cycleSummary"></div>
+                    <div class="cycle-legend" aria-hidden="true">
+                        <span><i class="sw sw-focus"></i>Focus</span>
+                        <span><i class="sw sw-break"></i>Short break</span>
+                        <span><i class="sw sw-long"></i>Long break</span>
+                    </div>
+                </figure>
+
+                <div class="s-rows">
+                    {% call row('default_focus_mins', 'Focus length', 'Used by the Pomodoro mode on the Focus page.', 'pomodoro minutes duration session study') %}
+                        {{ number('default_focus_mins', 1, 240, 'min') }}
+                    {% endcall %}
+
+                    {% call row('break_mins', 'Short break', 'Rest between focus sessions.', 'pomodoro minutes rest') %}
+                        {{ number('break_mins', 1, 60, 'min') }}
+                    {% endcall %}
+
+                    {% call row('long_break_mins', 'Long break', 'A longer rest after several sessions in a row.', 'pomodoro minutes rest') %}
+                        {{ number('long_break_mins', 5, 90, 'min') }}
+                    {% endcall %}
+
+                    {% call row('long_break_every', 'Long break after', 'Take the long break after this many focus sessions.', 'pomodoro cycle sessions interval') %}
+                        {{ number('long_break_every', 2, 10, 'sessions') }}
+                    {% endcall %}
+
+                    {% call row('auto_start_breaks', 'Start breaks automatically', 'The break timer begins as soon as a focus session ends.', 'auto continue') %}
+                        {{ switch('auto_start_breaks') }}
+                    {% endcall %}
+
+                    {% call row('auto_start_focus', 'Start focus automatically', 'The next focus session begins as soon as a break ends.', 'auto continue') %}
+                        {{ switch('auto_start_focus') }}
+                    {% endcall %}
+
+                    {% call row('daily_goal_mins', 'Daily focus goal', 'Fills the progress bar on the Focus page and the dashboard.', 'target minutes progress') %}
+                        {{ number('daily_goal_mins', 10, 720, 'min') }}
+                    {% endcall %}
+
+                    {% call row('sound_enabled', 'Play a sound when a phase ends', 'A short chime when a focus session or break finishes.', 'audio chime alert bell') %}
+                        {{ switch('sound_enabled') }}
+                    {% endcall %}
+
+                    {% call row('sound_volume', 'Chime volume', 'Only applies when the sound is on.', 'audio loudness') %}
+                        <div class="range-line">
+                            <input type="range" id="f-sound_volume" data-setting="sound_volume" data-kind="int" min="0" max="100" step="5" aria-describedby="d-sound_volume">
+                            <output id="volumeOut" for="f-sound_volume">60%</output>
+                            <button type="button" class="btn btn-quiet" id="testChime">Play</button>
+                        </div>
+                    {% endcall %}
+
+                    {% call row('notify_timer_end', 'Browser notifications', 'Show a notification when a timer ends, even if the tab is in the background.', 'desktop alert popup permission') %}
+                        {{ switch('notify_timer_end') }}
+                        <p class="hint" id="notifyStatus" aria-live="polite"></p>
+                    {% endcall %}
+                </div>
+            </section>
+
+            <!-- ---------- PLANNER DEFAULTS ---------- -->
+            <section class="s-section" id="planner" data-section="planner" aria-labelledby="h-planner">
+                {{ sectionHead('planner', 'Planner defaults', 'What a new task looks like before you change anything. Quick-add and AI-proposed tasks use these too.', true) }}
+                <div class="s-rows">
+                    {% call row('default_priority', 'Priority', 'Used when you don’t pick one or type p1, p2 or p3.', 'urgent important high medium low') %}
+                        {{ segmented('default_priority', [('1', 'High'), ('2', 'Medium'), ('3', 'Low')], cast='int') }}
+                    {% endcall %}
+
+                    {% call row('default_task_minutes', 'Estimated length', 'How long a task is assumed to take.', 'duration minutes effort') %}
+                        {{ number('default_task_minutes', 5, 480, 'min') }}
+                    {% endcall %}
+
+                    {% call row('default_due_time', 'Due time', 'The time of day when a task has a date but no time.', 'deadline hour') %}
+                        <input type="time" id="f-default_due_time" class="field field-time" data-setting="default_due_time" data-kind="text" aria-describedby="d-default_due_time">
+                    {% endcall %}
+
+                    {% call row('default_subject', 'Subject', 'Tasks without a subject are filed under this name.', 'course class category') %}
+                        {{ text('default_subject', maxlength=40) }}
+                    {% endcall %}
+                </div>
+                <p class="s-preview" id="plannerPreview" aria-live="polite" data-keywords="preview new task defaults"></p>
+            </section>
+
+            <!-- ---------- AI ASSISTANT ---------- -->
+            <section class="s-section" id="ai" data-section="ai" aria-labelledby="h-ai">
+                {{ sectionHead('ai', 'AI assistant', 'Shape how SmartPlanner Intelligence talks to you and when it schedules your work.', true) }}
+                <div class="s-rows">
+                    {% call row('ai_tone', 'Coaching style', 'How firm the assistant is about deadlines and accountability.', 'persona tone strict supportive gentle coach') %}
+                        {{ segmented('ai_tone', [('supportive', 'Supportive'), ('balanced', 'Balanced'), ('strict', 'Strict')]) }}
+                    {% endcall %}
+
+                    {% call row('ai_detail', 'Answer length', 'Short answers, or a full explanation of its reasoning.', 'verbose concise detailed brief') %}
+                        {{ segmented('ai_detail', [('concise', 'Concise'), ('balanced', 'Balanced'), ('detailed', 'Detailed')]) }}
+                    {% endcall %}
+
+                    {% call row('work_start', 'Study window', 'The assistant only proposes study blocks inside these hours (your local time).', 'hours schedule availability work start finish end') %}
+                        <div class="time-pair">
+                            <input type="time" id="f-work_start" class="field field-time" data-setting="work_start" data-kind="text" aria-label="Start of study window">
+                            <span aria-hidden="true">to</span>
+                            <input type="time" id="f-work_end" class="field field-time" data-setting="work_end" data-kind="text" aria-label="End of study window">
+                        </div>
+                        <p class="field-error" data-error-for="work_end" role="alert" hidden></p>
+                        <p class="hint" id="windowSummary"></p>
+                    {% endcall %}
+
+                    {% call row('ai_about', 'About you', 'Anything that helps it plan better: your courses, exam dates, when you’re most alert. It is sent with your requests.', 'background context profile exams grade school') %}
+                        <textarea id="f-ai_about" class="field" data-setting="ai_about" data-kind="text" rows="5" maxlength="500"
+                                  placeholder="e.g. Year 11, sitting AP Chemistry in May. I focus best before noon." aria-describedby="d-ai_about aboutCount"></textarea>
+                        <p class="hint" id="aboutCount" aria-live="polite"></p>
+                    {% endcall %}
+
+                    {% call row('ai_usage', 'Usage today', 'Requests to the assistant are limited each day to keep the service available.', 'limit quota requests rate') %}
+                        <div class="meter" role="progressbar" aria-labelledby="l-ai_usage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="aiMeter">
+                            <span id="aiMeterFill"></span>
+                        </div>
+                        <p class="hint" id="aiUsageText">Loading…</p>
+                    {% endcall %}
+
+                    {% call row('ai_history', 'Chat history', 'Conversations are stored only in this browser. Clear them from this device.', 'conversation messages delete clear privacy') %}
+                        <button type="button" class="btn btn-secondary" id="clearChat">Clear chat history</button>
+                    {% endcall %}
+                </div>
+            </section>
+
+            <!-- ---------- INTEGRATIONS ---------- -->
+            <section class="s-section" id="integrations" data-section="integrations" aria-labelledby="h-integrations">
+                {{ sectionHead('integrations', 'Integrations', 'Connect Smart Planner to the tools you already use.') }}
+                <div class="s-rows">
+                    {% call row('google', 'Google Calendar', 'Pull your Google events into the calendar and push events you create here back to Google.', 'sync gcal connect account') %}
+                        <div class="status-line">
+                            <span class="pill" id="gcalPill" data-state="loading">Checking…</span>
+                            <span class="hint" id="gcalDetail"></span>
+                        </div>
+                        <div class="button-row">
+                            <button type="button" class="btn btn-primary" id="gcalConnect" hidden>Connect</button>
+                            <button type="button" class="btn btn-secondary" id="gcalSync" hidden>Sync now</button>
+                            <button type="button" class="btn btn-quiet" id="gcalDisconnect" hidden>Disconnect</button>
+                        </div>
+                    {% endcall %}
+                </div>
+            </section>
+
+            <!-- ---------- SECURITY ---------- -->
+            <section class="s-section" id="security" data-section="security" aria-labelledby="h-security">
+                {{ sectionHead('security', 'Security', 'Keep your account yours.') }}
+                <div class="s-rows">
+                    {% call row('password', 'Change password', 'You’ll stay signed in here. Every other device is signed out.', 'credentials passphrase secret') %}
+                        <form id="passwordForm" class="stack" autocomplete="off" novalidate>
+                            <input type="text" name="username" value="{{ settings_data.username }}" autocomplete="username" hidden>
+                            <div class="stack-item">
+                                <label class="mini-label" for="pw-current">Current password</label>
+                                <input type="password" id="pw-current" class="field" autocomplete="current-password" required>
+                                <p class="field-error" data-error-for="current_password" role="alert" hidden></p>
+                            </div>
+                            <div class="stack-item">
+                                <label class="mini-label" for="pw-new">New password</label>
+                                <input type="password" id="pw-new" class="field" autocomplete="new-password" required aria-describedby="pwRules">
+                                <p class="field-error" data-error-for="new_password" role="alert" hidden></p>
+                            </div>
+                            <ul class="rules" id="pwRules" aria-label="Password requirements">
+                                <li data-rule="len">12 or more characters</li>
+                                <li data-rule="upper">An uppercase letter</li>
+                                <li data-rule="lower">A lowercase letter</li>
+                                <li data-rule="digit">A number</li>
+                                <li data-rule="symbol">A symbol</li>
+                            </ul>
+                            <div class="stack-item">
+                                <label class="mini-label" for="pw-confirm">Confirm new password</label>
+                                <input type="password" id="pw-confirm" class="field" autocomplete="new-password" required>
+                                <p class="field-error" data-error-for="confirm_password" role="alert" hidden></p>
+                            </div>
+                            <div class="button-row">
+                                <button type="submit" class="btn btn-primary" id="passwordSubmit">Update password</button>
+                                <button type="button" class="btn btn-quiet" id="pwToggle" aria-pressed="false">Show passwords</button>
+                            </div>
+                        </form>
+                    {% endcall %}
+
+                    {% call row('revoke', 'Other devices', 'Sign out everywhere else, for example if you used a shared computer.', 'sessions logout log out devices browsers') %}
+                        <button type="button" class="btn btn-secondary" id="revokeSessions">Sign out other devices</button>
+                    {% endcall %}
+
+                    {% call row('signout', 'This device', 'End your session on this browser.', 'logout log out sign out') %}
+                        <form action="/logout" method="POST" class="inline-form">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit" class="btn btn-secondary">Sign out</button>
+                        </form>
+                    {% endcall %}
+                </div>
+            </section>
+
+            <!-- ---------- YOUR DATA ---------- -->
+            <section class="s-section" id="data" data-section="data" aria-labelledby="h-data">
+                {{ sectionHead('data', 'Your data', 'See what’s stored, take a copy, or clear it out.') }}
+
+                <dl class="usage-grid" id="usageGrid" data-keywords="usage totals stats storage how much">
+                    <div><dt>Open tasks</dt><dd data-usage="tasks_open">—</dd></div>
+                    <div><dt>Completed tasks</dt><dd data-usage="tasks_completed">—</dd></div>
+                    <div><dt>Focus sessions</dt><dd data-usage="focus_sessions">—</dd></div>
+                    <div><dt>Focus minutes</dt><dd data-usage="focus_minutes">—</dd></div>
+                    <div><dt>Calendar events</dt><dd data-usage="events">—</dd></div>
+                    <div><dt>Achievements</dt><dd data-usage="achievements">—</dd></div>
+                </dl>
+
+                <div class="s-rows">
+                    {% call row('export', 'Download a copy', 'Everything you’ve created in Smart Planner. CSV opens in Excel or Sheets; JSON keeps full detail.', 'export backup csv json download gdpr') %}
+                        <div class="button-row">
+                            <a class="btn btn-secondary" href="/settings/export?format=csv" download>Download CSV</a>
+                            <a class="btn btn-secondary" href="/settings/export?format=json" download>Download JSON</a>
+                        </div>
+                    {% endcall %}
+
+                    {% call row('clear_tasks', 'Completed tasks', 'Permanently delete every finished task, plus anything you previously deleted.', 'delete remove clean up tidy') %}
+                        <button type="button" class="btn btn-danger-quiet" data-clear="completed-tasks"
+                                data-title="Delete completed tasks?" data-body="Finished tasks and previously deleted tasks will be removed for good. Your open tasks aren’t touched.">Delete completed tasks</button>
+                    {% endcall %}
+
+                    {% call row('clear_focus', 'Focus history', 'Remove all past focus sessions. Your totals, streaks and charts will reset.', 'sessions delete remove reset analytics') %}
+                        <button type="button" class="btn btn-danger-quiet" data-clear="focus-history"
+                                data-title="Clear focus history?" data-body="Every finished or abandoned focus session will be deleted, so your streaks and analytics start from zero. A session in progress is kept.">Clear focus history</button>
+                    {% endcall %}
+
+                    {% call row('clear_badges', 'Achievements', 'Reset your badges. They’ll be earned again the next time you hit the milestones.', 'badges reset trophies') %}
+                        <button type="button" class="btn btn-danger-quiet" data-clear="achievements"
+                                data-title="Reset achievements?" data-body="All unlocked badges will be removed. You can earn them again as you keep studying.">Reset achievements</button>
+                    {% endcall %}
+                </div>
+
+                <div class="danger-zone" data-keywords="delete account close remove permanently">
+                    <div>
+                        <h3>Delete account</h3>
+                        <p>Permanently removes your account, tasks, focus history, calendar events and connections. This can’t be undone.</p>
+                    </div>
+                    <button type="button" class="btn btn-danger" id="deleteAccountBtn">Delete my account</button>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- ================= UNSAVED-CHANGES TRAY ================= -->
+    <div class="save-tray" id="saveTray" role="region" aria-label="Unsaved changes" hidden>
+        <p id="saveTrayText">You have unsaved changes</p>
+        <div class="tray-actions">
+            <button type="button" class="btn btn-quiet" id="discardBtn">Discard</button>
+            <button type="button" class="btn btn-primary" id="saveBtn">Save changes</button>
         </div>
-    </main>
+    </div>
 
-    <!-- JS TABS & THEME CONTROLLER -->
-    <script>
-        function switchTab(tabId, element) {
-            document.querySelectorAll('.tab-panel').forEach(panel => panel.classList.remove('active'));
-            document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
-            
-            document.getElementById('tab-' + tabId).classList.add('active');
-            element.classList.add('active');
-        }
+    <div class="toast-region" id="toastRegion" role="status" aria-live="polite"></div>
 
-        const themeNames = {
-            'modern': 'Modern Light',
-            'glass': 'Glassmorphism',
-            'nordic': 'Nordic Forest',
-            'midnight': 'Midnight Cyber'
-        };
+    <!-- ================= DIALOGS ================= -->
+    <dialog id="confirmDialog" class="dialog" aria-labelledby="confirmTitle">
+        <form method="dialog" class="dialog-body" id="confirmForm">
+            <h3 id="confirmTitle">Are you sure?</h3>
+            <p id="confirmBody"></p>
+            <div class="dialog-actions">
+                <button type="submit" value="cancel" class="btn btn-quiet" id="confirmCancel">Cancel</button>
+                <button type="submit" value="ok" class="btn btn-danger" id="confirmOk">Confirm</button>
+            </div>
+        </form>
+    </dialog>
 
-        function setAppTheme(theme) {
-            document.documentElement.setAttribute('data-theme', theme);
-            localStorage.setItem('appTheme', theme);
-            
-            const textSpan = document.getElementById('themeToggleText');
-            if (textSpan) textSpan.textContent = themeNames[theme] || 'Theme';
-            
-            const menu = document.getElementById('themeMenu');
-            if (menu) menu.classList.remove('is-open');
+    <dialog id="deleteDialog" class="dialog" aria-labelledby="deleteTitle">
+        <form class="dialog-body" id="deleteForm" autocomplete="off" novalidate>
+            <h3 id="deleteTitle">Delete your account?</h3>
+            <p>All of your data will be erased immediately. Download a copy first if you want to keep it.</p>
+            <div class="stack-item">
+                <label class="mini-label" for="del-password">Your password</label>
+                <input type="password" id="del-password" class="field" autocomplete="current-password" required>
+                <p class="field-error" data-error-for="password" role="alert" hidden></p>
+            </div>
+            <div class="stack-item">
+                <label class="mini-label" for="del-confirm">Type DELETE to confirm</label>
+                <input type="text" id="del-confirm" class="field" autocomplete="off" spellcheck="false" required>
+                <p class="field-error" data-error-for="confirmation" role="alert" hidden></p>
+            </div>
+            <div class="dialog-actions">
+                <button type="button" class="btn btn-quiet" id="deleteCancel">Keep my account</button>
+                <button type="submit" class="btn btn-danger" id="deleteSubmit" disabled>Delete everything</button>
+            </div>
+        </form>
+    </dialog>
 
-            if (window.lucide) lucide.createIcons();
-        }
-
-        const btn = document.getElementById('themeDropdownBtn');
-        const menu = document.getElementById('themeMenu');
-
-        btn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            menu.classList.toggle('is-open');
-        });
-
-        document.addEventListener('click', () => {
-            menu.classList.remove('is-open');
-        });
-
-        const activeTheme = localStorage.getItem('appTheme') || 'modern';
-        setAppTheme(activeTheme);
-        lucide.createIcons();
-    </script>
+    <script type="application/json" id="settings-data">{{ {"settings": settings_data, "defaults": settings_defaults} | tojson }}</script>
+    <script src="{{ url_for('static', filename='settings.js') }}?v=2.0"></script>
 </body>
 </html>

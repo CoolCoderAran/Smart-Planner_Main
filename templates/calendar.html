@@ -71,6 +71,22 @@
       </div>
     </div>
 
+    <!-- Calendar Event Details Modal -->
+    <div id="calendarEventModal" class="modal-overlay">
+      <div class="modal-content glass-card">
+        <button class="modal-close" onclick="closeCalendarEventModal()">&times;</button>
+        <h3 id="calEventTitle">Event Details</h3>
+        <p><strong>When:</strong> <span id="calEventTime"></span></p>
+        <p><strong>Where:</strong> <span id="calEventLocation"></span></p>
+        <p><strong>Notes:</strong> <span id="calEventDescription"></span></p>
+
+        <div class="modal-actions">
+            <button type="button" class="glass-btn" onclick="closeCalendarEventModal()">Close</button>
+            <button id="calEventDeleteBtn" type="button" class="glass-btn danger">Delete</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Edit/Add Task Modal -->
     <div id="taskModal" class="modal-overlay">
         <div class="modal-content glass-card">
@@ -128,3 +144,5 @@
     <script src="{{ url_for('static', filename='calendar.js') }}"></script>
 </body>
 </html>
+
+

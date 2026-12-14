@@ -201,7 +201,13 @@
             <div class="footer-form-column">
                 <h4>Get Updates</h4>
                 <p>Receive new product updates and features directly in your inbox.</p>
+                {% with messages = get_flashed_messages() %}
+                  {% if messages %}
+                    <p id="updates" class="newsletter-message" role="status">{{ messages[0] }}</p>
+                  {% endif %}
+                {% endwith %}
                 <form action="/subscribe" method="POST" class="newsletter-form">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <input type="email" name="email" placeholder="Enter your email" required>
                     <button type="submit">Subscribe</button>
                 </form>
@@ -220,5 +226,7 @@
     </script>
 </body>
 </html>
+
+
 
 

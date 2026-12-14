@@ -53,3 +53,5 @@
     </div>
   </div>
 </header>
+<script type="application/json" id="app-prefs">{{ user_prefs | tojson }}</script>
+<script src="{{ url_for('static', filename='prefs.js') }}"></script>

@@ -24,6 +24,7 @@
 
         <form action="/signup" method="POST" class="auth-form" onsubmit="validateForm(event)">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="timezone" id="timezone" value="UTC">
 
             <label for="username">Username</label>
             <input type="text" id="username" name="username" placeholder="Choose a username" required maxlength="50">
@@ -51,6 +52,14 @@
     </div>
 
     <script>
+        // Record the visitor's timezone so "today", due dates and streaks use the right day.
+        (function () {
+            try {
+                const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+                if (tz) document.getElementById("timezone").value = tz;
+            } catch (_) { /* keep the UTC default */ }
+        })();
+
         function checkPasswordStrength(pw) {
             let errors = [];
             if (pw.length < 12) errors.push("At least 12 characters");
@@ -78,5 +87,7 @@
     </script>
 </body>
 </html>
+
+
 
 

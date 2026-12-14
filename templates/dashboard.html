@@ -105,13 +105,13 @@
                             <div class="task-details">
                                 <span class="task-title">{{ task.title }}</span>
                                 <span class="task-meta">
-                                    <i data-lucide="clock"></i> {{ task.due_time or task.due_date or 'Today' }}
+                                    <i data-lucide="clock"></i> {{ (task.due_time | clock) or task.due_date or 'Today' }}
                                     {% if task.subject %} &bull; {{ task.subject }}{% endif %}
-                                    {% if task.duration_mins %} &bull; {{ task.duration_mins }}m{% endif %}
+                                    {% if task.estimated_minutes %} &bull; {{ task.estimated_minutes }}m{% endif %}
                                 </span>
                             </div>
-                            <span class="priority-pill priority-{{ (task.priority or 'medium') | lower }}">
-                                {{ task.priority or 'Medium' }}
+                            <span class="priority-pill priority-{{ task.priority_label or 'medium' }}">
+                                {{ task.priority_label or 'medium' }}
                             </span>
                         </div>
                         {% endfor %}
@@ -136,9 +136,9 @@
                     {% if next_up_task %}
                         <div class="next-up-content">
                             <h4>{{ next_up_task.title }}</h4>
-                            <p class="next-up-meta"><i data-lucide="clock"></i> {{ next_up_task.due_time or next_up_task.due_date or 'Upcoming' }}</p>
+                            <p class="next-up-meta"><i data-lucide="clock"></i> {{ (next_up_task.due_time | clock) or next_up_task.due_date or 'Upcoming' }}</p>
                             <a href="/focus?task_id={{ next_up_task.id }}" class="btn-focus-launch">
-                                Start Session ({{ next_up_task.duration_mins or 25 }}m) <i data-lucide="arrow-right"></i>
+                                Start Session ({{ next_up_task.estimated_minutes or 25 }}m) <i data-lucide="arrow-right"></i>
                             </a>
                         </div>
                     {% else %}
@@ -147,6 +147,7 @@
                 </div>
 
                 <!-- AI INTELLIGENCE HIGHLIGHT -->
+                {% if user_prefs.dashboard_show_ai_tip %}
                 <div class="dash-card dash-card-ai">
                     <div class="dash-card-header">
                         <h3><i data-lucide="sparkles"></i> AI Suggestion</h3>
@@ -156,6 +157,7 @@
                         "{{ ai_suggestion_text or 'Maintain steady focus blocks today. Complete your longest task first to minimize evening stress.' }}"
                     </p>
                 </div>
+                {% endif %}
 
             </div>
         </section>
@@ -164,9 +166,10 @@
         <section class="dashboard-tri-grid">
 
             <!-- CALENDAR SCHEDULE CARD -->
+            {% if user_prefs.dashboard_show_events %}
             <div class="dash-card">
                 <div class="dash-card-header">
-                    <h3>Today's Schedule</h3>
+                    <h3>{% if today_events %}Today's Schedule{% else %}Upcoming Schedule{% endif %}</h3>
                     <a href="/calendar" class="dash-card-link">Open Calendar</a>
                 </div>
                 <div class="schedule-list">
@@ -176,12 +179,13 @@
                         <div class="schedule-item">
                             <div class="time-block">
                                 <span class="start-time">
+                                    {% if event.date_str %}{{ event.date_str }}<br>{% endif %}
                                     {% if event.start_dt %}
-                                        {{ event.start_dt.strftime('%I:%M %p') }}
+                                        {{ event.start_dt | clock }}
                                     {% elif event.is_all_day %}
                                         All day
-                                    {% else %}
-                                        {{ event.date_str or 'Today' }}
+                                    {% elif not event.date_str %}
+                                        Today
                                     {% endif %}
                                 </span>
                             </div>
@@ -191,10 +195,11 @@
                         </div>
                         {% endfor %}
                     {% else %}
-                        <p class="empty-state">No scheduled calendar events for today.</p>
+                        <p class="empty-state">No upcoming calendar events.</p>
                     {% endif %}
                 </div>
             </div>
+            {% endif %}
 
             <!-- FOCUS CARD -->
             <div class="dash-card">
@@ -204,19 +209,19 @@
                 </div>
                 <div class="stat-block">
                     <span class="stat-number">{{ today_focus_mins or focus_mins_today or 0 }} <small>mins</small></span>
-                    <span class="stat-label">Logged today</span>
+                    <span class="stat-label">Logged today &middot; goal {{ user_prefs.daily_goal_mins }} min</span>
                 </div>
             </div>
 
             <!-- ANALYTICS CARD -->
             <div class="dash-card">
                 <div class="dash-card-header">
-                    <h3>Weekly Progress</h3>
+                    <h3>Task Progress</h3>
                     <a href="/analytics" class="dash-card-link">Analytics</a>
                 </div>
                 <div class="stat-block">
                     <span class="stat-number">{{ completion_rate or 0 }}%</span>
-                    <span class="stat-label">Tasks completed this week</span>
+                    <span class="stat-label">Tasks completed overall</span>
                 </div>
                 <div class="progress-bar-bg">
                     <div class="progress-bar-fill" style="width: {{ completion_rate or 0 }}%;"></div>
@@ -239,6 +244,9 @@
         function setAppTheme(theme) {
             document.documentElement.setAttribute('data-theme', theme);
             localStorage.setItem('appTheme', theme);
+            if (window.AppPrefs && window.APP_PREFS && window.APP_PREFS.authenticated && window.APP_PREFS.theme !== theme) {
+                window.AppPrefs.save({ theme });
+            }
             
             const textSpan = document.getElementById('themeToggleText');
             if (textSpan) {
@@ -273,3 +281,5 @@
     </script>
 </body>
 </html>
+
+

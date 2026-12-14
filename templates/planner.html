@@ -72,7 +72,7 @@
                     {% if task.subject %}<span class="badge-pill task-subject-badge">{{ task.subject }}</span>{% endif %}
                     <span class="badge-pill">⏱ {{ task.estimated_minutes }}m</span>
                     <span class="badge-pill {% if overdue %}overdue-text{% endif %}">
-                        📅 {% if task.completed %}Completed{% else %}{{ task.due_date or 'No date' }}{% if task.due_time %} {{ task.due_time }}{% endif %}{% endif %}
+                        📅 {% if task.completed %}Completed{% else %}{{ task.due_date or 'No date' }}{% if task.due_time %} {{ task.due_time | clock }}{% endif %}{% endif %}
                     </span>
                     {% if task.subtasks %}
                     <span class="badge-pill">🌿 {{ task.subtasks|length }} subtask{% if task.subtasks|length > 1 %}s{% endif %}</span>
@@ -208,3 +208,5 @@
 <script src="{{ url_for('static', filename='planner.js') }}"></script>
 </body>
 </html>
+
+
