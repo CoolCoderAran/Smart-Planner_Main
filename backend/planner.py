@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from flask import Blueprint, current_app, jsonify, render_template, request, redirect
 
 import achievements
+import settings_store
 from auth import require_auth, require_owned_row
 from db import get_db
 
@@ -95,16 +96,21 @@ def validate_task_input(data, user_id=None):
     if len(clean_title) > MAX_TITLE_LENGTH:
         return None, f"Task title exceeds maximum length of {MAX_TITLE_LENGTH} characters."
 
-    subject = str(data.get("subject", "General")).strip()[:100] or "General"
+    task_defaults = settings_store.get_task_defaults(user_id)
+    subject = (
+        str(data.get("subject") or task_defaults["default_subject"]).strip()[:100]
+        or task_defaults["default_subject"]
+    )
 
     # An explicit p1/p2/p3 shortcut typed in the title wins over the form default.
     priority_map = {"1": 1, "2": 2, "3": 3, 1: 1, 2: 2, 3: 3}
     if re.search(r'\b[pP][1-3]\b', raw_title):
         priority = parsed_prio
     else:
-        priority = priority_map.get(data.get("priority", parsed_prio), parsed_prio)
+        fallback_priority = parsed_prio if "priority" in data else task_defaults["default_priority"]
+        priority = priority_map.get(data.get("priority", fallback_priority), fallback_priority)
 
-    raw_minutes = data.get("estimated_minutes", 30)
+    raw_minutes = data.get("estimated_minutes", task_defaults["default_task_minutes"])
     try:
         estimated_minutes = int(raw_minutes)
     except (ValueError, TypeError):
@@ -121,7 +127,7 @@ def validate_task_input(data, user_id=None):
         except ValueError:
             return None, "Invalid due date format. Expected YYYY-MM-DD."
 
-    raw_time = str(data.get("due_time") or parsed_time or ("23:59" if due_date else "")).strip()
+    raw_time = str(data.get("due_time") or parsed_time or (task_defaults["default_due_time"] if due_date else "")).strip()
     if not raw_time:
         due_time = None
     else:

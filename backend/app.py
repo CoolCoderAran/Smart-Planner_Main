@@ -1,5 +1,3 @@
-import csv
-import io
 from datetime import datetime, timedelta, timezone
 import os
 import secrets
@@ -10,8 +8,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from dotenv import load_dotenv
 from flask import (
     Flask,
-    Response,
     flash,
+    g,
     jsonify,
     redirect,
     render_template,
@@ -34,6 +32,7 @@ import calendar_sync
 import db
 import focus
 import planner
+import settings_store
 import streaks
 
 from auth import get_authenticated_user_id, require_auth
@@ -78,6 +77,7 @@ app.register_blueprint(planner.planner_bp)
 app.register_blueprint(calendar_sync.calendar_bp)
 app.register_blueprint(ai.ai_bp)
 app.register_blueprint(focus.focus_bp)
+app.register_blueprint(settings_store.settings_bp)
 
 
 @app.context_processor
@@ -93,6 +93,29 @@ _NAV_SECTIONS = (
     ("/focus", "focus"),
     ("/analytics", "analytics"),
 )
+
+
+@app.context_processor
+def inject_user_prefs():
+    """Expose the signed-in user's display preferences to every template."""
+    return {"user_prefs": settings_store.request_prefs()}
+
+
+@app.template_filter("clock")
+def clock_filter(value):
+    """Format 'HH:MM' strings or datetimes using the user's 12h/24h preference."""
+    if value in (None, ""):
+        return ""
+    use_24h = settings_store.request_prefs().get("time_format") == "24h"
+    if isinstance(value, str):
+        try:
+            value = datetime.strptime(value[:5], "%H:%M")
+        except ValueError:
+            return value
+    if use_24h:
+        return value.strftime("%H:%M")
+    text = value.strftime("%I:%M %p")
+    return text[1:] if text.startswith("0") else text
 
 
 @app.context_processor
@@ -329,22 +352,7 @@ def about():
 
 
 def _password_is_secure(password):
-    return (
-        len(password) >= 12
-        and any(c.isupper() for c in password)
-        and any(c.islower() for c in password)
-        and any(c.isdigit() for c in password)
-        and any(not c.isalnum() for c in password)
-    )
-
-
-def _email_is_plausible(email):
-    return (
-        isinstance(email, str)
-        and 3 <= len(email) <= 254
-        and "@" in email
-        and "." in email.rsplit("@", 1)[-1]
-    )
+    return settings_store.password_is_secure(password)
 
 
 @app.route("/signup", methods=["GET", "POST"])
@@ -363,7 +371,7 @@ def signup():
         
         try:
             ZoneInfo(tz_name)
-        except ZoneInfoNotFoundError:
+        except (ZoneInfoNotFoundError, ValueError):
             tz_name = "UTC"
 
         errors = []
@@ -404,6 +412,8 @@ def signup():
         session.permanent = True
         session["user_id"] = cursor.fetchone()["id"]
         session["username"] = username
+        session["sv"] = 0
+        g.pop("_auth_user_id", None)
         session["csrf_token"] = secrets.token_urlsafe(32)
 
         if request.is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
@@ -425,7 +435,7 @@ def login():
         password = str(data.get("password", ""))
 
         row = db.get_db().execute(
-            "SELECT id, username, password_hash FROM users WHERE username = %s",
+            "SELECT id, username, password_hash, session_version FROM users WHERE username = %s",
             (username,),
         ).fetchone()
 
@@ -439,6 +449,8 @@ def login():
         session.permanent = True
         session["user_id"] = row["id"]
         session["username"] = row["username"]
+        session["sv"] = row["session_version"] or 0
+        g.pop("_auth_user_id", None)
         session["csrf_token"] = secrets.token_urlsafe(32)
 
         if request.is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
@@ -461,75 +473,21 @@ def logout():
 # Settings
 # ---------------------------------------------------------------------------
 
-@app.route("/settings", methods=["GET", "POST"])
+@app.route("/settings")
 def settings():
     user_id = get_authenticated_user_id()
     if user_id is None:
         return _auth_redirect()
 
-    conn = db.get_db()
-    if request.method == "POST":
-        # Support JSON modal requests and standard Form posts
-        data = (request.get_json(silent=True) if request.is_json else request.form) or {}
-        action = data.get("action")
+    current = settings_store.get_settings(db.get_db(), user_id)
+    if current is None:
+        session.clear()
+        return _auth_redirect()
 
-        if action == "save_profile":
-            display_name = str(data.get("display_name", "")).strip()[:100]
-            current = _user_row(user_id)
-            # Keep the saved timezone unless the form explicitly supplies one.
-            tz_name = str(
-                data.get("timezone") or (current["timezone"] if current else "UTC") or "UTC"
-            ).strip()
-
-            try:
-                ZoneInfo(tz_name)
-            except (ZoneInfoNotFoundError, ValueError):
-                return _json_error("Invalid timezone provided.", "INVALID_TIMEZONE", 400)
-
-            conn.execute(
-                "UPDATE users SET display_name = %s, timezone = %s WHERE id = %s",
-                (display_name or None, tz_name, user_id),
-            )
-        elif action == "save_focus_preferences":
-            focus = _parse_positive_minutes(data.get("focus_mins"), 240)
-            break_mins = _parse_positive_minutes(data.get("break_mins"), 60)
-            if focus is None or break_mins is None:
-                return _json_error("Invalid timer preference.", "INVALID_PREFERENCE", 400)
-            conn.execute(
-                """UPDATE users
-                   SET default_focus_mins = %s, break_mins = %s
-                   WHERE id = %s""",
-                (focus, break_mins, user_id),
-            )
-        elif action == "save_ai_preferences":
-            tone = str(data.get("ai_tone", "balanced")).strip().lower()
-            if tone not in {"supportive", "balanced", "strict"}:
-                return _json_error("Invalid AI tone.", "INVALID_PREFERENCE", 400)
-            conn.execute(
-                """UPDATE users
-                   SET ai_tone = %s
-                   WHERE id = %s""",
-                (tone, user_id),
-            )
-        else:
-            return _json_error("Unknown settings action.", "INVALID_ACTION", 400)
-
-        conn.commit()
-
-        if request.is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
-            return jsonify({"success": True, "message": "Settings saved successfully."})
-
-        flash("Settings saved successfully.", "success")
-        return redirect(url_for("settings"))
-
-    user = _user_row(user_id)
     return render_template(
         "settings.html",
-        display_name=user["display_name"] or user["username"],
-        default_focus_mins=user["default_focus_mins"] if user["default_focus_mins"] is not None else 25,
-        break_mins=user["break_mins"] if user["break_mins"] is not None else 5,
-        ai_tone=user["ai_tone"] or "balanced",
-        user_timezone=user["timezone"] or "UTC",
+        settings_data=current,
+        settings_defaults=settings_store.defaults(),
     )
 
 
@@ -697,62 +655,6 @@ def subscribe():
     conn.commit()
     flash("Thanks for subscribing! We'll keep you posted.", "success")
     return redirect(url_for("home") + "#updates")
-
-
-def _csv_safe(value):
-    """Neutralise spreadsheet formula injection in exported cells."""
-    text = "" if value is None else str(value)
-    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
-
-
-@app.route("/settings/export")
-def export_data():
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _auth_redirect()
-
-    conn = db.get_db()
-    tasks = conn.execute(
-        """SELECT id, parent_id, title, subject, priority, due_date, due_time,
-                  estimated_minutes, completed, completed_at, notes, created_at
-             FROM planner_tasks
-            WHERE user_id = %s AND is_deleted = 0
-            ORDER BY id""",
-        (user_id,),
-    ).fetchall()
-    sessions = conn.execute(
-        """SELECT fs.id, fs.mode, fs.status, fs.started_at, fs.completed_at,
-                  fs.duration_minutes, fs.note, pt.title AS task_title
-             FROM focus_sessions fs
-             LEFT JOIN planner_tasks pt ON pt.id = fs.task_id AND pt.user_id = fs.user_id
-            WHERE fs.user_id = %s
-            ORDER BY fs.id""",
-        (user_id,),
-    ).fetchall()
-
-    buffer = io.StringIO()
-    writer = csv.writer(buffer)
-
-    writer.writerow(["TASKS"])
-    task_cols = ["id", "parent_id", "title", "subject", "priority", "due_date", "due_time",
-                 "estimated_minutes", "completed", "completed_at", "notes", "created_at"]
-    writer.writerow(task_cols)
-    for row in tasks:
-        writer.writerow([_csv_safe(row[col]) for col in task_cols])
-
-    writer.writerow([])
-    writer.writerow(["FOCUS SESSIONS (timestamps in UTC)"])
-    session_cols = ["id", "mode", "status", "started_at", "completed_at",
-                    "duration_minutes", "task_title", "note"]
-    writer.writerow(session_cols)
-    for row in sessions:
-        writer.writerow([_csv_safe(row[col]) for col in session_cols])
-
-    return Response(
-        buffer.getvalue(),
-        mimetype="text/csv",
-        headers={"Content-Disposition": "attachment; filename=smart-planner-export.csv"},
-    )
 
 
 # ---------------------------------------------------------------------------

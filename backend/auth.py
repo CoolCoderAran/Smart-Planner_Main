@@ -1,9 +1,33 @@
 from functools import wraps
-from flask import jsonify, redirect, request, session, url_for
+from flask import g, jsonify, redirect, request, session, url_for
+
+import db
+
+_UNSET = object()
 
 
 def get_authenticated_user_id():
-    return session.get("user_id")
+    """Return the signed-in user's id, or None.
+
+    The session cookie is only trusted while the account still exists and its
+    ``session_version`` matches; bumping the version (password change, "sign out
+    other devices") invalidates every other browser at once.
+    """
+    cached = g.get("_auth_user_id", _UNSET)
+    if cached is not _UNSET:
+        return cached
+
+    user_id = session.get("user_id")
+    if user_id is not None:
+        row = db.get_db().execute(
+            "SELECT session_version FROM users WHERE id = %s", (user_id,)
+        ).fetchone()
+        if row is None or (row["session_version"] or 0) != session.get("sv", 0):
+            session.clear()
+            user_id = None
+
+    g._auth_user_id = user_id
+    return user_id
 
 
 def require_auth(f):

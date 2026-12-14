@@ -206,6 +206,11 @@ def _create_schema(connection) -> None:
             requested_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
         """,
+        # Per-user settings (see settings_store.py) and "sign out other devices".
+        "ALTER TABLE users "
+        "ADD COLUMN IF NOT EXISTS preferences JSONB NOT NULL DEFAULT '{}'::jsonb",
+        "ALTER TABLE users "
+        "ADD COLUMN IF NOT EXISTS session_version INTEGER NOT NULL DEFAULT 0",
         # Planned length lets the server cap forgotten/stale sessions.
         "ALTER TABLE focus_sessions "
         "ADD COLUMN IF NOT EXISTS planned_minutes INTEGER",
