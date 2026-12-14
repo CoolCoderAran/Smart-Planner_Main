@@ -67,8 +67,15 @@ function openModal() {
     document.getElementById("modalHeaderTitle").textContent = "Add New Task";
     document.getElementById("addTaskForm")?.reset();
     document.getElementById("modalTaskId").value = "";
-    document.getElementById("modalPriority").value = "2";
-    document.getElementById("modalDueTime").value = "23:59";
+    const prefs = window.APP_PREFS || {};
+    document.getElementById("modalPriority").value = String(prefs.default_priority || 2);
+    document.getElementById("modalDueTime").value = prefs.default_due_time || "23:59";
+    const minutesInput = document.getElementById("modalEstMinutes");
+    if (minutesInput) minutesInput.value = String(prefs.default_task_minutes || 30);
+    const subjectInput = document.getElementById("modalSubject");
+    if (subjectInput && prefs.default_subject && prefs.default_subject !== "General") {
+        subjectInput.value = prefs.default_subject;
+    }
 
     const notesInput = document.getElementById("modalNotes");
     if (notesInput) notesInput.value = "";

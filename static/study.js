@@ -8,8 +8,18 @@ const MODES = {
     examcrunch: { focus: 50, break: 10 }
 };
 
+// Preferences saved in Settings (injected on every page by navbar.html / prefs.js).
+const PREFS = window.APP_PREFS || {};
+
+// "Pomodoro" follows the user's default focus/break lengths from Settings.
+MODES.pomodoro = {
+    focus: PREFS.default_focus_mins || MODES.pomodoro.focus,
+    break: PREFS.break_mins || MODES.pomodoro.break
+};
+
 let timer = null;
-let secondsRemaining = 1500;
+let secondsRemaining = (PREFS.default_focus_mins || 25) * 60;
+let isLongBreak = false;
 let currentMode = "pomodoro";
 let isBreak = false;
 let isRunning = false;
@@ -50,6 +60,51 @@ function postJSON(url, payload) {
 // so a restored session keeps its original length even if settings changed).
 function sessionFocusMinutes() {
     return activePlannedMinutes || getFocusMinutes();
+}
+
+// How many focus sessions have finished in this browser tab; every Nth earns a long break.
+function nextCycleCount() {
+    let count = 0;
+    try {
+        count = parseInt(sessionStorage.getItem("sp_focus_cycle"), 10) || 0;
+        sessionStorage.setItem("sp_focus_cycle", String(count + 1));
+    } catch (_) { /* storage unavailable: behave like a fresh cycle */ }
+    return count + 1;
+}
+
+// Short chime generated with the Web Audio API (no audio file needed).
+function playChime() {
+    if (PREFS.sound_enabled === false) return;
+    const volume = Math.max(0, Math.min(100, Number(PREFS.sound_volume ?? 60))) / 100;
+    if (!volume) return;
+    try {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return;
+        const ctx = new Ctx();
+        const start = ctx.currentTime;
+        [660, 880, 990].forEach((freq, i) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            const t = start + i * 0.22;
+            osc.type = "sine";
+            osc.frequency.value = freq;
+            gain.gain.setValueAtTime(0.0001, t);
+            gain.gain.exponentialRampToValueAtTime(0.3 * volume + 0.0001, t + 0.03);
+            gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(t);
+            osc.stop(t + 0.32);
+        });
+        setTimeout(() => ctx.close(), 1500);
+    } catch (_) { /* autoplay policy or no audio device: stay silent */ }
+}
+
+function showPhaseNotification(title, body) {
+    if (!PREFS.notify_timer_end || !("Notification" in window) || Notification.permission !== "granted") return;
+    try {
+        new Notification(title, { body, tag: "smart-planner-timer" });
+    } catch (_) { /* some browsers block constructor notifications */ }
 }
 
 function getFocusMinutes() {
@@ -164,11 +219,15 @@ function tickTimer() {
     if (secondsRemaining <= 0) {
         clearInterval(timer);
         isRunning = false;
+        playChime();
         if (!isBreak) {
+            showPhaseNotification("Focus session complete", "Nice work. Time for a break.");
             sessionFinished();
         } else {
+            showPhaseNotification("Break's over", "Ready for the next focus session?");
             switchPhase();
             updateButtonUI();
+            if (PREFS.auto_start_focus) startTimer();
         }
     }
 }
@@ -286,17 +345,21 @@ async function sessionFinished() {
         isPaused = false;
         switchPhase();
         updateButtonUI();
+        if (PREFS.auto_start_breaks) startTimer();
     }
 }
 
 function switchPhase() {
     const phaseLabel = document.getElementById("phaseLabel");
     if (!isBreak) {
-        if (phaseLabel) phaseLabel.innerText = "Break Time";
-        secondsRemaining = getBreakMinutes() * 60;
+        const every = PREFS.long_break_every || 4;
+        isLongBreak = nextCycleCount() % every === 0;
+        if (phaseLabel) phaseLabel.innerText = isLongBreak ? "Long Break" : "Break Time";
+        secondsRemaining = (isLongBreak ? (PREFS.long_break_mins || 15) : getBreakMinutes()) * 60;
         isBreak = true;
     } else {
         isBreak = false;
+        isLongBreak = false;
         if (phaseLabel) phaseLabel.innerText = "Focus Time";
         secondsRemaining = getFocusMinutes() * 60;
     }
@@ -364,7 +427,7 @@ async function loadStats() {
         document.getElementById("currentStreak").innerText = `${data.current_streak || 0} Days`;
         document.getElementById("bestStreak").innerText = `${data.best_streak || 0} Days`;
 
-        const target = 120;
+        const target = PREFS.daily_goal_mins || 120;
         const pct = Math.min(100, Math.round((today / target) * 100));
         
         const goalFill = document.getElementById("goalFill");
@@ -512,6 +575,10 @@ async function loadHistory() {
 
 // Global Event Initialization
 document.addEventListener("DOMContentLoaded", () => {
+    const pomodoroOption = document.querySelector('#modeSelect option[value="pomodoro"]');
+    if (pomodoroOption) {
+        pomodoroOption.textContent = `Pomodoro (${MODES.pomodoro.focus}m / ${MODES.pomodoro.break}m)`;
+    }
     document.getElementById("modeSelect")?.addEventListener("change", loadMode);
     document.getElementById("customFocus")?.addEventListener("input", loadMode);
     document.getElementById("customBreak")?.addEventListener("input", loadMode);

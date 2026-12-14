@@ -406,20 +406,20 @@ body {
     }
 }
 
-body {
-    margin: 0;
-}
 
-.account-dropdown form {
-    margin: 0;
-}
 
-.account-dropdown button {
-    background: none;
-    border: 0;
-    color: inherit;
-    cursor: pointer;
-    font: inherit;
-    padding: 0;
-    text-align: left;
+
+/* ==========================================================================
+   USER PREFERENCES (Settings -> Appearance), applied by prefs.js
+   ========================================================================== */
+html[data-interface-size="small"] body { zoom: 0.92; }
+html[data-interface-size="large"] body { zoom: 1.1; }
+
+html[data-reduce-motion="true"] *,
+html[data-reduce-motion="true"] *::before,
+html[data-reduce-motion="true"] *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
 }

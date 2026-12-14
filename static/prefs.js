@@ -1,0 +1,70 @@
+/* Applies the signed-in user's saved display preferences on every page.
+ *
+ * navbar.html renders the preferences as JSON in #app-prefs; this script
+ * exposes them as window.APP_PREFS and sets the data-* attributes that
+ * hub.css reacts to. It also offers AppPrefs.save() so any page can persist a
+ * change (the dashboard theme menu uses it).
+ */
+(function () {
+    "use strict";
+
+    var root = document.documentElement;
+    var prefs = {};
+
+    try {
+        var el = document.getElementById("app-prefs");
+        prefs = JSON.parse(el ? el.textContent : "{}") || {};
+    } catch (_) {
+        prefs = {};
+    }
+    window.APP_PREFS = prefs;
+
+    function apply(p) {
+        if (!p) return;
+        if (p.authenticated && p.theme) {
+            root.setAttribute("data-theme", p.theme);
+            try { localStorage.setItem("appTheme", p.theme); } catch (_) { /* private mode */ }
+        }
+        root.setAttribute("data-interface-size", p.interface_size || "default");
+        root.setAttribute("data-reduce-motion", p.reduce_motion ? "true" : "false");
+    }
+
+    function csrfToken() {
+        var meta = document.querySelector('meta[name="csrf-token"]');
+        return meta ? meta.content : "";
+    }
+
+    function save(changes) {
+        return fetch("/api/settings", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRF-Token": csrfToken(),
+                "X-Requested-With": "XMLHttpRequest"
+            },
+            body: JSON.stringify({ changes: changes })
+        }).then(function (response) {
+            return response.json().catch(function () { return {}; }).then(function (data) {
+                if (!response.ok) throw new Error(data.error || "Could not save your settings.");
+                if (data.settings) {
+                    Object.keys(window.APP_PREFS).forEach(function (key) {
+                        if (key in data.settings) window.APP_PREFS[key] = data.settings[key];
+                    });
+                    apply(window.APP_PREFS);
+                }
+                return data;
+            });
+        });
+    }
+
+    /* Format a Date as a clock time using the user's 12h/24h preference. */
+    function formatTime(date, options) {
+        return date.toLocaleTimeString([], Object.assign(
+            { hour: "numeric", minute: "2-digit", hour12: prefs.time_format !== "24h" },
+            options || {}
+        ));
+    }
+
+    window.AppPrefs = { apply: apply, save: save, formatTime: formatTime };
+    apply(prefs);
+})();

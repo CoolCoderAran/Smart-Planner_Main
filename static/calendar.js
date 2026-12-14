@@ -15,6 +15,29 @@ if (typeof serverToday !== "undefined" && /^\d{4}-\d{2}-\d{2}$/.test(serverToday
 
 let calendarEventsRequestId = 0;
 
+// 0 = Sunday-first, 1 = Monday-first (Settings -> Appearance).
+function weekStartOffset() {
+    return (window.APP_PREFS && window.APP_PREFS.week_start === "monday") ? 1 : 0;
+}
+
+function clockLabel(date) {
+    return window.AppPrefs
+        ? window.AppPrefs.formatTime(date)
+        : date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+function applyWeekStartToHeader() {
+    const header = document.querySelector(".calendar-weekdays");
+    if (!header) return;
+    const names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const offset = weekStartOffset();
+    header.replaceChildren(...names.map((_, i) => {
+        const cell = document.createElement("div");
+        cell.textContent = names[(i + offset) % 7];
+        return cell;
+    }));
+}
+
 document.addEventListener("DOMContentLoaded", function () {
     updateCalendarView();
 
@@ -40,6 +63,7 @@ document.addEventListener("DOMContentLoaded", function () {
     // Google Calendar Sync Button
     document.getElementById("gcalSyncBtn")?.addEventListener("click", syncGoogleCalendar);
 
+    applyWeekStartToHeader();
     handleGoogleRedirectResult();
 
     // Escape Key Handler for Modals
@@ -187,10 +211,9 @@ function formatEventTime(ev) {
     if (ev.is_all_day) return "All day";
     const start = new Date(ev.start_time);
     const end = new Date(ev.end_time);
-    const opts = { hour: "numeric", minute: "2-digit" };
     if (isNaN(start.getTime())) return "";
-    const startLabel = start.toLocaleTimeString([], opts);
-    return isNaN(end.getTime()) ? startLabel : `${startLabel} – ${end.toLocaleTimeString([], opts)}`;
+    const startLabel = clockLabel(start);
+    return isNaN(end.getTime()) ? startLabel : `${startLabel} – ${clockLabel(end)}`;
 }
 
 function createEventBadge(ev) {
@@ -204,7 +227,7 @@ function createEventBadge(ev) {
     title.textContent = ev.title;
     const time = document.createElement("span");
     time.className = "badge-time";
-    time.textContent = ev.is_all_day ? "All day" : new Date(ev.start_time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    time.textContent = ev.is_all_day ? "All day" : clockLabel(new Date(ev.start_time));
     badge.append(title, time);
 
     badge.addEventListener("click", e => {
@@ -274,7 +297,7 @@ function renderMonthView(grid, display) {
     
     if (display) display.textContent = `${monthNames[month]} ${year}`;
 
-    const firstDayIndex = new Date(year, month, 1).getDay();
+    const firstDayIndex = (new Date(year, month, 1).getDay() - weekStartOffset() + 7) % 7;
     const daysInMonth = new Date(year, month + 1, 0).getDate();
 
     for (let i = 0; i < firstDayIndex; i++) {
@@ -292,7 +315,7 @@ function renderMonthView(grid, display) {
 // Render Week View
 function renderWeekView(grid, display) {
     const startOfWeek = new Date(currentDate);
-    startOfWeek.setDate(currentDate.getDate() - currentDate.getDay());
+    startOfWeek.setDate(currentDate.getDate() - ((currentDate.getDay() - weekStartOffset() + 7) % 7));
 
     const endOfWeek = new Date(startOfWeek);
     endOfWeek.setDate(startOfWeek.getDate() + 6);
