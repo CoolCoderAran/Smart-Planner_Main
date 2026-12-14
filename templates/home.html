@@ -3,230 +3,605 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Smart Planner — Master Your Academic Flow</title>
+    <title>SmartPlanner — Your syllabus, simulated and scheduled in seconds</title>
+    <meta name="description" content="SmartPlanner turns chaotic coursework into an adaptive, burnout-proof weekly schedule. Try the live sandbox, no sign-up needed.">
+    <meta name="theme-color" content="#09090B">
+    <meta name="color-scheme" content="dark">
 
-    <!-- Google Font: Plus Jakarta Sans -->
+    <!-- Plus Jakarta Sans (existing brand typeface) -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-    <!-- Lucide Icons -->
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Tailwind (CDN, no build step) -->
+    <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['"Plus Jakarta Sans"', 'ui-sans-serif', 'system-ui', '-apple-system', 'sans-serif']
+                    },
+                    colors: {
+                        ink: '#09090B',
+                        panel: '#111114',
+                        fg: '#FAFAFA',
+                        mute: '#A1A1AA',
+                        hair: 'rgba(255,255,255,0.08)',
+                        accent: '#6366F1'
+                    }
+                }
+            }
+        };
+    </script>
 
-    <link rel="stylesheet" href="{{ url_for('static', filename='landing.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='landing-home.css') }}">
+
+    <!-- Order matters: our components must register before Alpine boots -->
+    <script defer src="{{ url_for('static', filename='landing-home.js') }}"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
+    <script defer src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
 </head>
-<body>
+<body class="bg-ink font-sans text-mute antialiased">
 
-    <!-- NAVBAR -->
-    <header class="site-header">
-        <div class="nav-container">
-            <!-- SVG LOGO (FIXED: Wrapped in anchor link) -->
-            <a href="/" class="brand-logo">
-                <img src="{{ url_for('static', filename='logo.svg') }}" alt="Smart Planner Logo">
+    <!-- ======================================================================
+         1. NAVBAR
+         ====================================================================== -->
+    <header class="sticky top-0 z-50 border-b border-hair bg-ink/70 backdrop-blur-xl"
+            x-data="{ menu: false }" @keydown.escape.window="menu = false">
+        <div class="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
+
+            <a href="/" class="flex items-center gap-2.5" aria-label="SmartPlanner home">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <defs>
+                        <linearGradient id="sp-mark" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+                            <stop stop-color="#818CF8"/>
+                            <stop offset="1" stop-color="#7C3AED"/>
+                        </linearGradient>
+                    </defs>
+                    <rect width="24" height="24" rx="7" fill="url(#sp-mark)"/>
+                    <rect x="6" y="6.5" width="8" height="3" rx="1.5" fill="#fff"/>
+                    <rect x="9" y="10.5" width="9" height="3" rx="1.5" fill="#fff" fill-opacity=".85"/>
+                    <rect x="6" y="14.5" width="6" height="3" rx="1.5" fill="#fff" fill-opacity=".65"/>
+                </svg>
+                <span class="text-[15px] font-semibold tracking-tight text-fg">SmartPlanner</span>
             </a>
 
-            <!-- ANCHOR LINKS (In-Page Navigation) -->
-            <nav class="nav-links">
-                <a href="#features">Features</a>
-                <a href="#how-it-works">How It Works</a>
-                <a href="/about">About</a>
+            <nav class="hidden items-center gap-1 md:flex" aria-label="Primary">
+                <a href="#demo" class="sp-nav-link">Interactive Demo</a>
+                <a href="#engine" class="sp-nav-link">Intelligence Engine</a>
+                <a href="#how" class="sp-nav-link">How It Works</a>
             </nav>
 
-            <!-- ACTION BUTTONS -->
-            <div class="nav-actions">
-                {% if session.get("username") %}
-                <div class="user-profile-menu">
-                    <button class="profile-button">
-                        <span class="avatar-circle">{{ session.get("username")[0].upper() }}</span>
-                        <span class="username">{{ session.get("username") }}</span>
-                        <i data-lucide="chevron-down"></i>
-                    </button>
-                    <div class="profile-dropdown">
-                        <a href="/planner"><i data-lucide="layout"></i> Dashboard</a>
-                        <form action="/logout" method="POST" style="margin: 0; padding: 0;">
-                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                            <button type="submit" style="background: none; border: none; color: inherit; padding: 10px 16px; width: 100%; text-align: left; cursor: pointer; font: inherit; display: flex; align-items: center; gap: 8px;"><i data-lucide="log-out"></i> Sign Out</button>
-                        </form>
-                    </div>
-                </div>
-                {% else %}
-                <a href="/login" class="btn-text">Sign In</a>
-                <a href="/signup" class="btn-primary-sm">Get Started</a>
-                {% endif %}
+            <div class="flex items-center gap-1.5 sm:gap-2">
+                <a href="/login" class="sp-nav-link hidden sm:inline-flex">Log in</a>
+                <a href="/signup"
+                   class="inline-flex h-8 items-center rounded-lg bg-fg px-3.5 text-[13px] font-semibold text-ink transition-colors hover:bg-white">
+                    Start Free
+                </a>
+                <button type="button"
+                        class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-hair text-mute transition-colors hover:text-fg md:hidden"
+                        @click="menu = !menu" :aria-expanded="menu" aria-controls="mobile-menu" aria-label="Toggle menu">
+                    <span x-show="!menu"><i data-lucide="menu" class="h-4 w-4"></i></span>
+                    <span x-show="menu" x-cloak><i data-lucide="x" class="h-4 w-4"></i></span>
+                </button>
             </div>
+        </div>
+
+        <div id="mobile-menu" x-show="menu" x-cloak x-transition.opacity.duration.150ms
+             @click.outside="menu = false"
+             class="border-t border-hair bg-ink md:hidden">
+            <nav class="mx-auto flex max-w-6xl flex-col px-4 py-2" aria-label="Mobile">
+                <a href="#demo" @click="menu = false" class="rounded-lg px-3 py-2.5 text-sm font-medium text-mute hover:bg-white/5 hover:text-fg">Interactive Demo</a>
+                <a href="#engine" @click="menu = false" class="rounded-lg px-3 py-2.5 text-sm font-medium text-mute hover:bg-white/5 hover:text-fg">Intelligence Engine</a>
+                <a href="#how" @click="menu = false" class="rounded-lg px-3 py-2.5 text-sm font-medium text-mute hover:bg-white/5 hover:text-fg">How It Works</a>
+                <a href="/login" class="rounded-lg px-3 py-2.5 text-sm font-medium text-mute hover:bg-white/5 hover:text-fg sm:hidden">Log in</a>
+            </nav>
         </div>
     </header>
 
-    <!-- MAIN CONTENT (FIXED: Added missing opening <main> tag) -->
     <main>
-        <!-- HERO SECTION -->
-        <section class="hero-section">
-            <div class="main-container hero-grid">
-                <div class="hero-text-block">
-                    <div class="pill-badge">
-                        <i data-lucide="sparkles"></i> Intelligent Student Workspace
-                    </div>
-                    <h1>Plan Smarter.<br>Focus on What Matters.</h1>
-                    <p>An intelligent planner designed for students. Organize your assignments, optimize your study blocks, and hit your deadlines with zero friction.</p>
-                    
-                    <div class="hero-cta-group">
-                        <a href="/signup" class="btn-primary-lg">
-                            Get Started Free <i data-lucide="arrow-right"></i>
-                        </a>
-                        <a href="#demo" class="btn-secondary-lg">
-                            <i data-lucide="play-circle"></i> View Demo
-                        </a>
-                    </div>
 
-                    <div class="hero-meta">
-                        <span><i data-lucide="check"></i> Free forever for basic use</span>
-                        <span><i data-lucide="check"></i> No credit card required</span>
+        <!-- ==================================================================
+             2. HERO + LIVE SANDBOX
+             ================================================================== -->
+        <section class="relative overflow-hidden">
+            <div class="sp-glow" aria-hidden="true"></div>
+            <div class="sp-grid" aria-hidden="true"></div>
+
+            <div class="relative mx-auto max-w-6xl px-4 pt-12 sm:px-6 sm:pt-16">
+                <div class="mx-auto max-w-4xl text-center">
+                    <h1 class="text-balance text-[2.5rem] font-bold leading-[1.05] sm:text-6xl lg:text-[4rem]">
+                        Your syllabus, simulated and scheduled in seconds.
+                    </h1>
+                    <p class="mx-auto mt-5 max-w-xl text-base leading-relaxed text-mute sm:text-lg">
+                        SmartPlanner turns chaotic coursework into an adaptive, burnout-proof schedule that re-plans itself the moment your week changes.
+                    </p>
+
+                    <div class="mt-8 flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:items-center">
+                        <a href="/signup"
+                           class="inline-flex h-11 items-center justify-center rounded-lg bg-fg px-6 text-sm font-semibold text-ink transition-colors hover:bg-white">
+                            Build Your Week Free
+                        </a>
+                        <a href="#demo"
+                           class="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-hair bg-white/[0.03] px-5 text-sm font-semibold text-fg transition-colors hover:bg-white/[0.07]">
+                            <i data-lucide="play" class="h-3.5 w-3.5"></i>
+                            Explore Live Demo
+                        </a>
                     </div>
+                    <p class="mt-4 text-xs text-mute">Free forever for basic use. No credit card required.</p>
                 </div>
 
-                <div class="hero-preview-block">
-                    <div class="app-window-frame">
-                        <div class="window-controls">
-                            <span class="dot close"></span>
-                            <span class="dot minimize"></span>
-                            <span class="dot expand"></span>
+                <!-- ---------- Interactive sandbox ---------- -->
+                <div id="demo" class="relative mt-12 scroll-mt-20 pb-6 sm:mt-16" x-data="sandbox">
+                    <div class="sp-window overflow-hidden rounded-2xl border border-hair bg-panel"
+                         :class="running && 'sp-thinking'">
+
+                        <!-- title bar -->
+                        <div class="flex items-center justify-between border-b border-hair px-4 py-2.5 sm:px-5">
+                            <p class="text-xs font-medium text-fg">Live sandbox</p>
+                            <p class="hidden text-xs text-mute sm:block">Runs in your browser. Sample data, nothing is saved.</p>
                         </div>
-                        <img src="{{ url_for('static', filename='planner_mockup.png') }}" alt="Smart Planner Dashboard Interface">
+
+                        <div class="grid lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+
+                            <!-- LEFT: raw input -->
+                            <div class="flex flex-col border-b border-hair p-4 sm:p-5 lg:border-b-0 lg:border-r">
+                                <div class="flex items-center justify-between gap-3">
+                                    <h2 class="text-sm font-semibold tracking-tight">Raw Course Input</h2>
+                                    <p class="flex items-center gap-1.5 text-xs text-mute">
+                                        <span x-show="!current.voice" class="inline-flex"><i data-lucide="file-text" class="h-3.5 w-3.5"></i></span>
+                                        <span x-show="current.voice" class="inline-flex"><i data-lucide="mic" class="h-3.5 w-3.5"></i></span>
+                                        <span x-text="current.meta"></span>
+                                    </p>
+                                </div>
+
+                                <div class="mt-3 flex flex-wrap gap-2" role="tablist" aria-label="Sample inputs">
+                                    <template x-for="(p, i) in presets" :key="p.id">
+                                        <button type="button" role="tab"
+                                                :aria-selected="active === i"
+                                                @click="select(i)"
+                                                class="rounded-full border px-3 py-1.5 text-[13px] font-medium transition-colors"
+                                                :class="active === i
+                                                    ? 'border-indigo-400/40 bg-indigo-500/10 text-indigo-200'
+                                                    : 'border-hair text-mute hover:border-white/20 hover:text-fg'"
+                                                x-text="p.label"></button>
+                                    </template>
+                                </div>
+
+                                <div role="tabpanel" class="mt-3 rounded-xl border border-hair bg-ink/70 p-4 sm:p-5">
+                                    <div x-show="current.voice" class="sp-wave is-live mb-3 h-7" aria-hidden="true">
+                                        <template x-for="(w, i) in wave" :key="i">
+                                            <i :style="`height:${w.h}px;animation-delay:${w.d}s`"></i>
+                                        </template>
+                                    </div>
+                                    <p class="whitespace-pre-line text-sm leading-7 text-zinc-300" x-text="current.raw"></p>
+                                </div>
+
+                                <dl class="mt-4 space-y-2.5">
+                                    <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                                        <dt class="w-full text-xs text-mute sm:w-auto sm:min-w-[84px]">Deadlines found</dt>
+                                        <template x-for="d in current.deadlines" :key="d.t">
+                                            <dd class="rounded-full border border-hair bg-white/[0.03] px-2.5 py-1 text-xs">
+                                                <span class="text-zinc-200" x-text="d.t"></span>
+                                                <span class="text-mute" x-text="d.w"></span>
+                                            </dd>
+                                        </template>
+                                    </div>
+                                    <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                                        <dt class="w-full text-xs text-mute sm:w-auto sm:min-w-[84px]">Constraints</dt>
+                                        <template x-for="c in current.constraints" :key="c">
+                                            <dd class="rounded-full border border-dashed border-white/15 px-2.5 py-1 text-xs text-zinc-300" x-text="c"></dd>
+                                        </template>
+                                    </div>
+                                </dl>
+
+                                <button type="button" @click="simulate()" :disabled="running"
+                                        class="mt-5 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-accent px-5 text-sm font-semibold text-white shadow-[0_10px_30px_-10px_rgba(99,102,241,0.8)] transition-colors hover:bg-indigo-500 disabled:cursor-wait disabled:opacity-90 sm:w-auto sm:self-start lg:mt-auto">
+                                    <span x-show="!running" class="inline-flex"><i data-lucide="zap" class="h-4 w-4"></i></span>
+                                    <span x-show="running" x-cloak class="sp-spinner" aria-hidden="true"></span>
+                                    <span x-text="running ? 'Reasoning' : 'Simulate & Schedule'"></span>
+                                </button>
+                            </div>
+
+                            <!-- RIGHT: output -->
+                            <div class="flex flex-col p-4 sm:p-5" aria-live="polite">
+                                <div class="flex items-center justify-between gap-3">
+                                    <h2 class="text-sm font-semibold tracking-tight">SmartPlanner Output</h2>
+                                    <p class="text-xs text-mute">This week</p>
+                                </div>
+
+                                <!-- risk + workload -->
+                                <div class="mt-3 grid gap-4 rounded-xl border border-hair bg-ink/70 p-3.5 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-end sm:gap-6">
+                                    <div class="min-w-0">
+                                        <p class="text-xs text-mute">Deadline Risk</p>
+                                        <p class="mt-1 flex items-baseline gap-1.5 transition-opacity" :class="running && 'opacity-40'">
+                                            <span class="text-[32px] font-semibold leading-none tabular-nums tracking-tight"
+                                                  :class="'sp-tone--' + tone" x-text="shownRisk + '%'"></span>
+                                            <span class="text-sm font-semibold" :class="'sp-tone--' + tone">On-Track</span>
+                                        </p>
+                                        <div class="mt-3 h-1 w-full overflow-hidden rounded-full bg-white/10 sm:w-44">
+                                            <div class="h-full rounded-full" :class="'sp-fill--' + tone" :style="`width:${shownRisk}%`"></div>
+                                        </div>
+                                        <p class="mt-2 text-xs text-mute">
+                                            Same week unplanned:
+                                            <span class="tabular-nums text-zinc-300" x-text="current.unplanned + '%'"></span>
+                                        </p>
+                                    </div>
+
+                                    <div class="min-w-0" :class="running && 'opacity-40'">
+                                        <div class="relative flex h-14 items-end gap-1.5" aria-hidden="true">
+                                            <div class="pointer-events-none absolute inset-x-0 border-t border-dashed border-white/20" style="bottom:44px"></div>
+                                            <template x-for="(d, i) in current.week" :key="run + '-d' + i">
+                                                <div class="flex h-full flex-1 flex-col items-center justify-end">
+                                                    <span x-show="d.due" class="mb-1 h-1.5 w-1.5 rounded-full bg-rose-400"></span>
+                                                    <div class="sp-bar w-full rounded-[3px]"
+                                                         :style="`height:${4 + d.h * 10}px;animation-delay:${i * 45}ms`"></div>
+                                                </div>
+                                            </template>
+                                        </div>
+                                        <div class="mt-1.5 grid grid-cols-7 gap-1.5 text-center text-[10px] text-mute" aria-hidden="true">
+                                            <template x-for="(d, i) in current.week" :key="'l' + i">
+                                                <span x-text="d.d"></span>
+                                            </template>
+                                        </div>
+                                        <p class="mt-2 text-xs text-mute">Dashed line is a 4 h daily cap. Red dots mark deadlines.</p>
+                                    </div>
+                                </div>
+
+                                <!-- summary -->
+                                <div class="mt-4 min-h-[20px] text-[13px]">
+                                    <p x-show="!running" class="text-zinc-300" x-text="current.summary"></p>
+                                    <p x-show="running" x-cloak class="flex items-center gap-2 text-mute">
+                                        <span class="sp-dot"></span>
+                                        <span x-text="'Reasoning over ' + current.deadlines.length + ' deadlines'"></span>
+                                    </p>
+                                </div>
+
+                                <!-- timeline -->
+                                <ul x-show="!running" class="mt-3 space-y-1.5">
+                                    <template x-for="(b, i) in current.blocks" :key="run + '-' + i">
+                                        <li class="sp-row flex min-h-[58px] items-stretch gap-3 rounded-lg border border-hair bg-white/[0.02] px-3 py-2 sm:h-[58px]"
+                                            :style="`animation-delay:${i * 55}ms`">
+                                            <span class="w-1 shrink-0 rounded-full" :style="`background:${courseColor(b.course)}`"></span>
+                                            <div class="flex min-w-0 flex-1 flex-col justify-between">
+                                                <div class="flex items-start justify-between gap-3 sm:items-center">
+                                                    <p class="text-[13px] font-medium leading-snug text-fg sm:truncate" x-text="b.title"></p>
+                                                    <p class="shrink-0 text-xs font-medium tabular-nums text-zinc-300">
+                                                        <span class="sm:hidden" x-text="b.day + ' ' + startTime(b)"></span>
+                                                        <span class="hidden sm:inline" x-text="b.day + ' ' + b.time"></span>
+                                                    </p>
+                                                </div>
+                                                <div class="flex items-center justify-between gap-3">
+                                                    <p class="truncate text-xs text-mute">
+                                                        <span x-text="b.parent"></span><span x-show="b.split" x-text="', part ' + b.split"></span>
+                                                    </p>
+                                                    <span class="sp-tag" :class="'sp-tag--' + b.load" x-text="loadLabel(b.load)"></span>
+                                                </div>
+                                            </div>
+                                        </li>
+                                    </template>
+                                    <li class="px-1 pt-1 text-xs text-mute" x-text="'+ ' + current.more + ' more blocks placed around your constraints'"></li>
+                                </ul>
+
+                                <!-- skeleton while reasoning -->
+                                <div x-show="running" x-cloak class="mt-3 space-y-1.5" aria-hidden="true">
+                                    <template x-for="n in 6" :key="n">
+                                        <div class="sp-skel h-[58px]"></div>
+                                    </template>
+                                </div>
+                            </div>
+                        </div>
                     </div>
+
+                    <p class="mt-4 text-center text-xs text-mute">
+                        Sample plans for illustration. Yours is built from your own tasks and calendar.
+                    </p>
                 </div>
             </div>
         </section>
 
-        <!-- VALUE BANNER -->
-        <section class="value-banner">
-            <div class="main-container">
-                <p>Designed to help students eliminate study overwhelm and stay structured.</p>
+        <!-- ==================================================================
+             3. BENTO GRID
+             ================================================================== -->
+        <section id="engine" class="scroll-mt-14 px-4 py-24 sm:px-6 sm:py-32">
+            <div class="mx-auto max-w-6xl">
+                <div class="max-w-2xl">
+                    <h2 class="text-balance text-3xl font-bold leading-tight sm:text-5xl">The Autonomous Academic Engine</h2>
+                    <p class="mt-4 text-base leading-relaxed text-mute sm:text-lg">
+                        Three systems work behind every plan, so you spend your week studying instead of rearranging it.
+                    </p>
+                </div>
+
+                <div class="mt-12 grid gap-4 sm:mt-16 md:grid-cols-2 lg:grid-cols-3">
+
+                    <!-- Card 1: ingestion -->
+                    <article class="flex flex-col overflow-hidden rounded-[20px] border border-hair bg-panel">
+                        <div class="flex flex-1 p-4 sm:p-5" aria-hidden="true">
+                            <div class="flex w-full flex-col justify-center rounded-xl border border-hair bg-ink/70 p-3.5">
+                                <div class="grid grid-cols-2 gap-2">
+                                    <div class="flex min-w-0 items-center gap-2 rounded-lg border border-hair bg-white/[0.03] px-2.5 py-2">
+                                        <span class="flex h-7 w-6 shrink-0 items-center justify-center rounded-[4px] bg-rose-500/15 text-[8px] font-bold text-rose-300">PDF</span>
+                                        <span class="min-w-0">
+                                            <span class="block truncate text-[11px] font-medium text-zinc-200">psyc201_syllabus</span>
+                                            <span class="block text-[10px] text-mute">14 pages</span>
+                                        </span>
+                                    </div>
+                                    <div class="flex min-w-0 items-center gap-2 rounded-lg border border-hair bg-white/[0.03] px-2.5 py-2">
+                                        <i data-lucide="mic" class="h-3.5 w-3.5 shrink-0 text-indigo-300"></i>
+                                        <span class="sp-wave h-6 min-w-0 overflow-hidden">
+                                            {% for h in [6, 12, 18, 10, 20, 14, 8, 16, 22, 12, 7, 15] %}<i style="height:{{ h }}px"></i>{% endfor %}
+                                        </span>
+                                    </div>
+                                </div>
+
+                                <div class="my-2.5 flex items-center gap-2 text-mute">
+                                    <span class="h-px flex-1 bg-white/10"></span>
+                                    <i data-lucide="chevron-down" class="h-3.5 w-3.5"></i>
+                                    <span class="h-px flex-1 bg-white/10"></span>
+                                </div>
+
+                                <ul class="space-y-1.5">
+                                    <li class="flex items-center gap-2.5 rounded-lg border border-hair bg-white/[0.02] px-2.5 py-2">
+                                        <span class="h-3.5 w-3.5 shrink-0 rounded-full border border-white/25"></span>
+                                        <span class="min-w-0 flex-1 truncate text-xs font-medium text-fg">Midterm II prep</span>
+                                        <span class="text-[11px] tabular-nums text-mute">Thu</span>
+                                        <span class="sp-tag sp-tag--deep">Deep focus</span>
+                                    </li>
+                                    <li class="flex items-center gap-2.5 rounded-lg border border-hair bg-white/[0.02] px-2.5 py-2">
+                                        <span class="h-3.5 w-3.5 shrink-0 rounded-full border border-white/25"></span>
+                                        <span class="min-w-0 flex-1 truncate text-xs font-medium text-fg">Research proposal</span>
+                                        <span class="text-[11px] tabular-nums text-mute">Fri</span>
+                                        <span class="sp-tag sp-tag--moderate">Moderate</span>
+                                    </li>
+                                    <li class="flex items-center gap-2.5 rounded-lg border border-hair bg-white/[0.02] px-2.5 py-2">
+                                        <span class="h-3.5 w-3.5 shrink-0 rounded-full border border-white/25"></span>
+                                        <span class="min-w-0 flex-1 truncate text-xs font-medium text-fg">Email Prof. Okafor</span>
+                                        <span class="text-[11px] tabular-nums text-mute">Mon</span>
+                                        <span class="sp-tag sp-tag--light">Light</span>
+                                    </li>
+                                </ul>
+                            </div>
+                        </div>
+                        <div class="border-t border-hair p-5 sm:p-6">
+                            <h3 class="text-lg font-semibold">Drop Anything Ingestion</h3>
+                            <p class="mt-2 text-sm leading-relaxed text-mute">
+                                A syllabus PDF, a pasted list or a voice ramble becomes dated, prioritized tasks in one step.
+                            </p>
+                        </div>
+                    </article>
+
+                    <!-- Card 2: velocity -->
+                    <article class="flex flex-col overflow-hidden rounded-[20px] border border-hair bg-panel">
+                        <div class="flex flex-1 p-4 sm:p-5" aria-hidden="true">
+                            <div class="w-full rounded-xl border border-hair bg-ink/70 p-3.5">
+                                <div class="flex items-center justify-between">
+                                    <p class="text-xs font-medium text-fg">Tasks done, week 12</p>
+                                    <div class="flex items-center gap-3 text-[11px] text-mute">
+                                        <span class="flex items-center gap-1.5"><span class="h-0 w-3.5 border-t border-dashed border-zinc-400"></span>Estimated</span>
+                                        <span class="flex items-center gap-1.5"><span class="h-0.5 w-3.5 rounded bg-indigo-400"></span>Actual</span>
+                                    </div>
+                                </div>
+
+                                <svg viewBox="0 0 300 150" class="mt-3 h-auto w-full" role="img" aria-label="Chart: actual pace falls behind the estimate midweek, then recovers after a re-plan.">
+                                    <defs>
+                                        <linearGradient id="sp-area" x1="0" y1="0" x2="0" y2="1">
+                                            <stop offset="0" stop-color="#818CF8" stop-opacity=".28"/>
+                                            <stop offset="1" stop-color="#818CF8" stop-opacity="0"/>
+                                        </linearGradient>
+                                    </defs>
+                                    <g stroke="rgba(255,255,255,0.07)" stroke-width="1">
+                                        <line x1="10" y1="30" x2="290" y2="30"/>
+                                        <line x1="10" y1="65" x2="290" y2="65"/>
+                                        <line x1="10" y1="100" x2="290" y2="100"/>
+                                        <line x1="10" y1="130" x2="290" y2="130"/>
+                                    </g>
+                                    <path d="M10 130 L50 118 L90 109 L150 96 L190 72 L240 46 L290 30 L290 130 Z" fill="url(#sp-area)"/>
+                                    <path d="M10 130 L290 28" fill="none" stroke="#A1A1AA" stroke-width="1.5" stroke-dasharray="4 4"/>
+                                    <path d="M10 130 L50 118 L90 109 L150 96 L190 72 L240 46 L290 30" fill="none" stroke="#818CF8" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+                                    <line x1="150" y1="96" x2="150" y2="130" stroke="rgba(251,191,36,0.5)" stroke-dasharray="2 3"/>
+                                    <circle cx="150" cy="96" r="7" fill="rgba(251,191,36,0.15)"/>
+                                    <circle cx="150" cy="96" r="3.5" fill="#FBBF24"/>
+                                    <g fill="#A1A1AA" font-size="9" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif">
+                                        <text x="10" y="146" text-anchor="start">Mon</text>
+                                        <text x="80" y="146">Tue</text>
+                                        <text x="150" y="146">Wed</text>
+                                        <text x="220" y="146">Thu</text>
+                                        <text x="290" y="146" text-anchor="end">Fri</text>
+                                    </g>
+                                </svg>
+
+                                <div class="mt-2 flex items-start gap-2 rounded-lg border border-amber-300/15 bg-amber-300/[0.06] px-2.5 py-2">
+                                    <span class="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-300"></span>
+                                    <p class="text-[11px] leading-snug text-amber-100/90">
+                                        Wednesday pace was 18% behind. SmartPlanner added a 45 minute buffer and moved one block earlier.
+                                    </p>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="border-t border-hair p-5 sm:p-6">
+                            <h3 class="text-lg font-semibold">Burnout &amp; Velocity Simulation</h3>
+                            <p class="mt-2 text-sm leading-relaxed text-mute">
+                                It compares your estimates with how fast you actually work, and adds slack before you fall behind.
+                            </p>
+                        </div>
+                    </article>
+
+                    <!-- Card 3: Terra -->
+                    <article class="flex flex-col overflow-hidden rounded-[20px] border border-hair bg-panel md:col-span-2 lg:col-span-1"
+                             x-data="{ moved: false }">
+                        <div class="flex flex-1 p-4 sm:p-5">
+                            <div class="w-full rounded-xl border border-hair bg-ink/70 p-3.5">
+                                <div class="flex items-center gap-2.5">
+                                    <span class="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-indigo-400 to-violet-600 text-xs font-bold text-white" aria-hidden="true">T</span>
+                                    <div>
+                                        <p class="text-xs font-semibold text-fg">Terra</p>
+                                        <p class="text-[11px] text-mute">Tuesday, 12:10 AM</p>
+                                    </div>
+                                </div>
+
+                                <div class="mt-3 rounded-lg border border-hair bg-white/[0.03] px-3 py-2.5">
+                                    <div class="flex items-center justify-between gap-3">
+                                        <p class="truncate text-xs font-medium text-fg">Stats problem set</p>
+                                        <p class="shrink-0 text-[11px] tabular-nums text-zinc-300">
+                                            11:30 PM to <span x-text="moved ? '12:30 AM' : '1:00 AM'">1:00 AM</span>
+                                        </p>
+                                    </div>
+                                    <div class="mt-2 h-1 overflow-hidden rounded-full bg-white/10">
+                                        <div class="h-full rounded-full bg-indigo-400" :style="moved ? 'width:100%' : 'width:44%'" style="width:44%"></div>
+                                    </div>
+                                    <p class="mt-1.5 text-[11px] text-mute" x-show="!moved">40 min in, 50 min to go</p>
+                                    <p class="mt-1.5 text-[11px] text-emerald-300" x-show="moved" x-cloak>Ends at 12:30 AM</p>
+                                </div>
+
+                                <div x-show="moved" x-cloak class="sp-shift mt-1.5 flex items-center justify-between gap-3 rounded-lg border border-dashed border-emerald-300/30 bg-emerald-300/[0.05] px-3 py-2.5">
+                                    <p class="truncate text-xs font-medium text-emerald-100">Stats, last 30 min</p>
+                                    <p class="shrink-0 text-[11px] tabular-nums text-emerald-200">Thu 1:10 PM</p>
+                                </div>
+
+                                <div class="mt-3 rounded-xl rounded-tl-sm border border-indigo-300/15 bg-indigo-500/10 p-3 text-xs leading-relaxed text-zinc-200">
+                                    <p x-show="!moved">
+                                        This set runs until 1:00 and you have class at 9:00. Thursday has a free slot at 1:10 PM. Want me to move the last 30 minutes there?
+                                    </p>
+                                    <p x-show="moved" x-cloak>
+                                        Done. You can stop at 12:30 and the rest is on your calendar for Thursday.
+                                    </p>
+                                </div>
+
+                                <div class="mt-3 flex flex-wrap items-center gap-2">
+                                    <button type="button" x-show="!moved" @click="moved = true"
+                                            class="inline-flex h-8 items-center rounded-lg bg-fg px-3 text-xs font-semibold text-ink transition-colors hover:bg-white">
+                                        Move to Thu 1:10 PM
+                                    </button>
+                                    <button type="button" x-show="!moved" @click="moved = false"
+                                            class="inline-flex h-8 items-center rounded-lg border border-hair px-3 text-xs font-medium text-mute transition-colors hover:text-fg">
+                                        Keep tonight
+                                    </button>
+                                    <button type="button" x-show="moved" x-cloak @click="moved = false"
+                                            class="inline-flex h-8 items-center rounded-lg border border-hair px-3 text-xs font-medium text-mute transition-colors hover:text-fg">
+                                        Undo
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="border-t border-hair p-5 sm:p-6">
+                            <h3 class="text-lg font-semibold">Terra Context Co-Pilot</h3>
+                            <p class="mt-2 text-sm leading-relaxed text-mute">
+                                When a block runs long, Terra offers a better slot, so one late night doesn&rsquo;t wreck tomorrow.
+                            </p>
+                        </div>
+                    </article>
+                </div>
             </div>
         </section>
 
-        <!-- FEATURES SECTION (FIXED: Added id="features") -->
-        <section id="features" class="features-section">
-            <div class="main-container">
-                <div class="section-title-block">
-                    <h2>Why Smart Planner Works</h2>
-                    <p>Built directly around proven focus frameworks and effortless task tracking.</p>
-                </div>
+        <!-- ==================================================================
+             HOW IT WORKS (anchor target for the nav link)
+             ================================================================== -->
+        <section id="how" class="scroll-mt-14 border-t border-hair px-4 py-20 sm:px-6 sm:py-28">
+            <div class="mx-auto max-w-6xl">
+                <h2 class="max-w-xl text-balance text-3xl font-bold leading-tight sm:text-4xl">From a pile of deadlines to a plan you can follow</h2>
 
-                <div class="feature-card-grid">
-                    <article class="feature-card">
-                        <div class="icon-wrapper"><i data-lucide="calendar"></i></div>
-                        <h3>Smart Scheduling</h3>
-                        <p>Automatically maps out tasks based on dynamic deadlines and daily energy cycles.</p>
-                    </article>
-
-                    <article class="feature-card">
-                        <div class="icon-wrapper"><i data-lucide="target"></i></div>
-                        <h3>Focus Mode</h3>
-                        <p>Eliminate digital noise with distraction-free timers matched to specific study goals.</p>
-                    </article>
-
-                    <article class="feature-card">
-                        <div class="icon-wrapper"><i data-lucide="trending-up"></i></div>
-                        <h3>Time Insights</h3>
-                        <p>Gain real productivity clarity with breakdown analytics of where your study hours go.</p>
-                    </article>
-
-                    <article class="feature-card">
-                        <div class="icon-wrapper"><i data-lucide="check-circle-2"></i></div>
-                        <h3>Task Tracking</h3>
-                        <p>Break complex projects into manageable subtasks so deadlines never sneak up on you.</p>
-                    </article>
-                </div>
-            </div>
-        </section>
-
-        <!-- HOW IT WORKS SECTION (FIXED: Added id="how-it-works") -->
-        <section id="how-it-works" class="process-section">
-            <div class="main-container">
-                <div class="section-title-block">
-                    <h2>How It Works</h2>
-                    <p>Turn academic chaos into structured progress in three steps.</p>
-                </div>
-
-                <div class="process-grid">
-                    <div class="process-card">
-                        <span class="step-indicator">01</span>
-                        <h3>Add Your Tasks</h3>
-                        <p>Input exams, project milestones, and daily homework in seconds.</p>
-                    </div>
-
-                    <div class="process-card">
-                        <span class="step-indicator">02</span>
-                        <h3>Smart Sorting</h3>
-                        <p>Our engine automatically prioritizes your queue by urgency and effort.</p>
-                    </div>
-
-                    <div class="process-card">
-                        <span class="step-indicator">03</span>
-                        <h3>Execute & Focus</h3>
-                        <p>Launch Focus Mode and systematically clear your goals day by day.</p>
-                    </div>
-                </div>
+                <ol class="mt-12 grid gap-10 md:grid-cols-3 md:gap-8">
+                    <li>
+                        <span class="flex h-8 w-8 items-center justify-center rounded-full border border-hair text-sm font-semibold text-fg">1</span>
+                        <h3 class="mt-4 text-lg font-semibold">Drop in your coursework</h3>
+                        <p class="mt-2 text-sm leading-relaxed text-mute">Paste a syllabus or type a quick list. SmartPlanner pulls out every deadline and the limits on your time.</p>
+                    </li>
+                    <li>
+                        <span class="flex h-8 w-8 items-center justify-center rounded-full border border-hair text-sm font-semibold text-fg">2</span>
+                        <h3 class="mt-4 text-lg font-semibold">Simulate the week</h3>
+                        <p class="mt-2 text-sm leading-relaxed text-mute">Big tasks are split into subtasks, placed around your calendar and a daily study cap, and scored for deadline risk.</p>
+                    </li>
+                    <li>
+                        <span class="flex h-8 w-8 items-center justify-center rounded-full border border-hair text-sm font-semibold text-fg">3</span>
+                        <h3 class="mt-4 text-lg font-semibold">Follow it, and change it anytime</h3>
+                        <p class="mt-2 text-sm leading-relaxed text-mute">When something slips, Terra re-plans around it so you aren&rsquo;t rebuilding your schedule by hand.</p>
+                    </li>
+                </ol>
             </div>
         </section>
     </main>
 
-    <!-- FOOTER -->
-    <footer class="site-footer">
-        <div class="main-container footer-grid">
-            <div class="footer-brand-column">
-                <h3>Smart Planner</h3>
-                <p>Plan smarter. Focus better.</p>
+    <!-- ======================================================================
+         4. FOOTER + NEWSLETTER
+         ====================================================================== -->
+    <footer class="border-t border-hair px-4 pb-10 pt-16 sm:px-6 sm:pt-20">
+        <div class="mx-auto max-w-6xl">
+
+            <div class="relative overflow-hidden rounded-[20px] border border-hair bg-panel p-6 sm:p-10">
+                <div class="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full bg-indigo-500/10 blur-3xl" aria-hidden="true"></div>
+
+                <div class="relative grid gap-8 md:grid-cols-2 md:items-center">
+                    <div>
+                        <h2 class="text-balance text-2xl font-bold leading-tight sm:text-3xl">Get weekly study systems &amp; SmartPlanner drops</h2>
+                        <p class="mt-3 text-sm leading-relaxed text-mute">Short, free, and written for students who have too much to do.</p>
+                    </div>
+
+                    <div x-data="newsletter">
+                        {# Server-rendered flash: keeps the form working without JS and is what the inline handler reads. #}
+                        {% with messages = get_flashed_messages() %}
+                          {% if messages %}
+                            <p id="updates" class="mb-3 rounded-lg border border-hair bg-white/[0.04] px-3 py-2 text-sm text-zinc-200" role="status">{{ messages[0] }}</p>
+                          {% endif %}
+                        {% endwith %}
+
+                        <form action="/subscribe" method="POST" novalidate
+                              x-show="state !== 'success'" @submit.prevent="submit($event)"
+                              class="flex flex-col gap-2.5 sm:flex-row">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <label for="newsletter-email" class="sr-only">Email address</label>
+                            <input id="newsletter-email" type="email" name="email" x-model="email"
+                                   placeholder="you@school.edu" autocomplete="email" required
+                                   :aria-invalid="state === 'error'" aria-describedby="newsletter-status"
+                                   class="h-11 min-w-0 flex-1 rounded-lg border border-hair bg-ink px-3.5 text-sm text-fg placeholder:text-zinc-500 focus:border-indigo-400/60 focus:outline-none focus:ring-2 focus:ring-indigo-500/30">
+                            <button type="submit" :disabled="state === 'loading'"
+                                    class="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-fg px-5 text-sm font-semibold text-ink transition-colors hover:bg-white disabled:cursor-wait disabled:opacity-80">
+                                <span x-show="state === 'loading'" x-cloak class="sp-spinner !border-zinc-400/40 !border-t-ink" aria-hidden="true"></span>
+                                <span x-text="state === 'loading' ? 'Subscribing' : 'Subscribe'">Subscribe</span>
+                            </button>
+                        </form>
+
+                        <div x-show="state === 'success'" x-cloak class="flex items-start gap-3 rounded-xl border border-emerald-300/20 bg-emerald-300/[0.06] p-4">
+                            <span class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-400/20 text-emerald-300">
+                                <i data-lucide="check" class="h-3 w-3"></i>
+                            </span>
+                            <div>
+                                <p class="text-sm text-emerald-50" x-text="message"></p>
+                                <button type="button" @click="reset()" class="mt-1 text-xs text-emerald-200/80 underline underline-offset-2 hover:text-emerald-100">Use a different email</button>
+                            </div>
+                        </div>
+
+                        <p id="newsletter-status" role="status" aria-live="polite"
+                           x-show="state === 'error'" x-cloak x-text="message"
+                           class="mt-2.5 text-sm text-rose-300"></p>
+                    </div>
+                </div>
             </div>
 
-            <div class="footer-nav-column">
-                <h4>Product</h4>
-                <a href="/planner">Planner</a>
-                <a href="#features">Features</a>
-                <a href="/about">About</a>
+            <div class="mt-12 flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
+                <a href="/" class="flex items-center gap-2.5" aria-label="SmartPlanner home">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                        <rect width="24" height="24" rx="7" fill="url(#sp-mark)"/>
+                        <rect x="6" y="6.5" width="8" height="3" rx="1.5" fill="#fff"/>
+                        <rect x="9" y="10.5" width="9" height="3" rx="1.5" fill="#fff" fill-opacity=".85"/>
+                        <rect x="6" y="14.5" width="6" height="3" rx="1.5" fill="#fff" fill-opacity=".65"/>
+                    </svg>
+                    <span class="text-sm font-semibold tracking-tight text-fg">SmartPlanner</span>
+                </a>
+
+                <nav class="flex flex-wrap gap-x-6 gap-y-2 text-sm" aria-label="Footer">
+                    <a href="/login" class="text-mute transition-colors hover:text-fg">Log in</a>
+                    <a href="/signup" class="text-mute transition-colors hover:text-fg">Sign up</a>
+                    <a href="/about" class="text-mute transition-colors hover:text-fg">About</a>
+                    <a href="/privacy" class="text-mute transition-colors hover:text-fg">Privacy</a>
+                    <a href="/terms" class="text-mute transition-colors hover:text-fg">Terms</a>
+                </nav>
             </div>
 
-            <div class="footer-nav-column">
-                <h4>Account</h4>
-                <a href="/login">Login</a>
-                <a href="/signup">Sign Up</a>
-            </div>
-
-            <div class="footer-nav-column">
-                <h4>Legal</h4>
-                <a href="/terms">Terms</a>
-                <a href="/privacy">Privacy</a>
-            </div>
-
-            <div class="footer-form-column">
-                <h4>Get Updates</h4>
-                <p>Receive new product updates and features directly in your inbox.</p>
-                {% with messages = get_flashed_messages() %}
-                  {% if messages %}
-                    <p id="updates" class="newsletter-message" role="status">{{ messages[0] }}</p>
-                  {% endif %}
-                {% endwith %}
-                <form action="/subscribe" method="POST" class="newsletter-form">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <input type="email" name="email" placeholder="Enter your email" required>
-                    <button type="submit">Subscribe</button>
-                </form>
-            </div>
-        </div>
-
-        <div class="footer-bottom-bar">
-            <div class="main-container">
-                <p>© 2026 Smart Planner. All rights reserved.</p>
-            </div>
+            <p class="mt-8 border-t border-hair pt-6 text-xs text-zinc-500">&copy; 2026 SmartPlanner. All rights reserved.</p>
         </div>
     </footer>
 
-    <script>
-      lucide.createIcons();
-    </script>
 </body>
 </html>
-
-
-
-
