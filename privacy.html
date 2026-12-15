@@ -1,0 +1,207 @@
+{% extends "legal_base.html" %}
+
+{% set toc = [
+    ('overview',      'Overview & Scope'),
+    ('data-collection','Information We Collect'),
+    ('data-use',      'How We Use Your Information'),
+    ('ai-data',       'AI Processing'),
+    ('data-sharing',  'Information Sharing & Disclosure'),
+    ('cookies',       'Cookies & Web Storage'),
+    ('security',      'Data Security'),
+    ('retention',     'Data Retention & Deletion'),
+    ('rights',        'Your Rights & Controls'),
+    ('children',      'Children’s & Student Privacy'),
+    ('third-parties', 'Third-Party Links'),
+    ('changes',       'Changes to This Policy'),
+    ('contact',       'Contact Information'),
+] %}
+
+{% block title %}Privacy Policy{% endblock %}
+{% block description %}What Smart Planner collects, how it is used, and the controls you have. Your syllabi, schedules, and voice transcripts are never sold or used to train public AI models.{% endblock %}
+{% block heading %}Privacy Policy{% endblock %}
+
+{% block related %}
+<a href="/terms" class="lg-btn">Read the Terms of Service</a>
+{% endblock %}
+
+{% block content %}
+
+<p>At Smart Planner (“<strong>Smart Planner</strong>,” “<strong>we</strong>,” “<strong>us</strong>,” or “<strong>our</strong>”) we respect your privacy and are committed to protecting the personal information you share with us. This Privacy Policy explains how we collect, use, process, and safeguard your data when you visit and use our web application and integrated AI services (together, the “<strong>Service</strong>”).</p>
+
+<div class="lg-callout lg-callout--key">
+    <p class="lg-callout-title">In short</p>
+    <p>We collect only what we need to run your planner: your account details, your tasks and calendar entries, and anything you choose to connect. <strong>We do not sell your personal data, and we do not use your syllabi, schedules, voice transcripts, or student records to train public AI models.</strong> Your inputs are processed by our AI engine only to organize and schedule your work. You can export or delete your data at any time. This summary is a convenience and does not replace the full policy below.</p>
+</div>
+
+<!-- 1 -->
+<h2 id="overview">1. Overview &amp; Scope</h2>
+<p class="c"><span class="n">1.1</span>This Privacy Policy applies to information collected through the Smart Planner web platform. By creating an account or using our web services, you acknowledge that you have read and understood how your personal information is handled as described here. Our <a href="/terms">Terms of Service</a> govern your use of the Service.</p>
+<p class="c"><span class="n">1.2</span>Some features described below, such as voice dictation, wellness integrations, and email delivery, are optional and may not be available in your account yet. Where that is the case, the text tells you how we will handle the data <em>if and when you use</em> the feature.</p>
+
+<!-- 2 -->
+<h2 id="data-collection">2. Information We Collect</h2>
+<p>We collect information to provide, personalize, and improve the Service. It falls into the categories below.</p>
+
+<h3>2.1 Account &amp; authentication data</h3>
+<ul>
+    <li><strong>Account details:</strong> username, email address, display name, timezone, and your profile and display preferences.</li>
+    <li><strong>Credentials:</strong> your password, stored only as a salted hash. We never store or see your password in readable form.</li>
+    <li><strong>Verification status:</strong> whether your email address has been verified, where email verification is enabled.</li>
+    <li><strong>Connected-account identifiers:</strong> if you connect a Google account, the identifiers and tokens Google issues for that connection (see 2.5). We do not use Google to sign you in.</li>
+</ul>
+
+<h3>2.2 Academic &amp; planner data</h3>
+<ul>
+    <li><strong>User Content:</strong> tasks, subtasks, notes, course or subject titles, assignment deadlines, estimated durations, priorities, calendar events, and any syllabus text you enter or paste.</li>
+    <li><strong>Focus sessions:</strong> session start and end times, durations, modes, and any note you add.</li>
+    <li><strong>Schedule history:</strong> completion status and timestamps, and the schedules and task proposals you accept or change.</li>
+    <li><strong>Deleted items:</strong> when you delete a task or event, it may be hidden from you before it is permanently removed. See Section 8.</li>
+</ul>
+
+<h3>2.3 Terra &amp; AI interaction data</h3>
+<ul>
+    <li><strong>Your messages</strong> to the Terra assistant and the task and calendar context sent with them so that it can plan accurately.</li>
+    <li><strong>Request counts:</strong> we log the time of each AI request (without its content) to enforce fair-use limits.</li>
+    <li><strong>Chat history</strong> is kept in your own browser’s local storage, scoped to your account, rather than in our database.</li>
+</ul>
+
+<h3>2.4 Voice dictation data (optional feature)</h3>
+<p>Where voice dictation is available and you use it, your audio is streamed to a third-party speech-to-text provider (for example, AssemblyAI) <strong>solely to transcribe what you say into text</strong> so that it can be used as a task or command. We do not keep raw audio recordings: audio is processed transiently for transcription, and only the resulting text is handled like the rest of your User Content. The provider’s own policy governs its processing of that audio.</p>
+
+<h3>2.5 Optional context &amp; integrations</h3>
+<ul>
+    <li><strong>Google Calendar</strong> (only if you connect it): with your permission we read your calendar events and, when you ask us to, create, update, or delete events. We request read access and event-editing access only. The access and refresh tokens Google provides are stored in our database and used only to act on your behalf.</li>
+    <li><strong>Wellness or readiness data</strong> (optional, and only if the feature is offered and you enable it): information such as sleep or readiness indicators from a provider you connect, used only to adjust your plans. You can disconnect it at any time.</li>
+</ul>
+
+<h3>2.6 Newsletter &amp; transactional email</h3>
+<ul>
+    <li>If you subscribe to our newsletter, we store the email address you submit. If we send you email, we use an email delivery provider (for example, Resend) to do so.</li>
+    <li>Every marketing email will include a way to unsubscribe, and you can also ask us to remove you at any time (see Section 9). We send transactional messages, such as security or account notices, only when needed.</li>
+</ul>
+
+<h3>2.7 Communications</h3>
+<ul>
+    <li>Inquiries, feedback, or support requests you send to us, and our replies.</li>
+</ul>
+
+<h3>2.8 Information collected automatically</h3>
+<ul>
+    <li><strong>Usage logs:</strong> feature interactions, timestamped log entries, and session durations.</li>
+    <li><strong>Device and web information:</strong> IP address, browser type, operating system version, referring URL, and language settings.</li>
+</ul>
+
+<!-- 3 -->
+<h2 id="data-use">3. How We Use Your Information</h2>
+<div class="c"><span class="n">3.1</span>
+    <p>We process your data strictly for operational, support, and functional purposes, including to:</p>
+    <ul>
+        <li>operate, render, and maintain the web application and its features;</li>
+        <li>synchronize your tasks, calendars, and focus timers across your browser sessions;</li>
+        <li>authenticate logins and keep your sessions secure;</li>
+        <li>generate the schedules, estimates, and insights you ask for;</li>
+        <li>analyze system performance to fix bugs and improve speed, and enforce fair-use limits; and</li>
+        <li>respond to your inquiries and send necessary technical or account notifications.</li>
+    </ul>
+</div>
+
+<div class="lg-callout lg-callout--key">
+    <p class="lg-callout-title">Our data commitments</p>
+    <ul>
+        <li>We <strong>never sell</strong>, rent, or trade your personal data.</li>
+        <li>Your syllabi, personal schedules, voice transcripts, and student records are used <strong>only to operate and personalize your planner</strong>.</li>
+        <li>They are <strong>never used to train public foundation AI models</strong>. We do not opt in to any provider program that would allow it.</li>
+        <li>They are never used for advertising, marketing profiles, or data-broker distribution.</li>
+    </ul>
+</div>
+
+<!-- 4 -->
+<h2 id="ai-data">4. AI Processing</h2>
+<p class="c"><span class="n">4.1</span>Our AI tools (“Terra AI” and SmartPlanner Intelligence) analyze the text you submit, your deadlines, and your task constraints to generate automated schedules and prioritize your workload.</p>
+<p class="c"><span class="n">4.2</span><strong>Processing scope.</strong> The messages and task context you submit for AI analysis are processed exclusively to generate contextual schedules, task estimates, and insights for you.</p>
+<p class="c"><span class="n">4.3</span><strong>Model provider.</strong> To do this we send the relevant request to a third-party AI model provider (currently OpenAI) through its business API. That provider processes the data under its API terms, which at the time of writing state that data sent through the API is not used to train its models by default. We do not opt in to any training or data-sharing program.</p>
+<p class="c"><span class="n">4.4</span><strong>No ad targeting.</strong> Data processed through AI Features is never used for targeted advertising, marketing profiles, or data-broker distribution.</p>
+
+<!-- 5 -->
+<h2 id="data-sharing">5. Information Sharing &amp; Disclosure</h2>
+<p class="c"><span class="n">5.1</span>Smart Planner does not sell, rent, or trade your personal data. We disclose personal data only in these limited circumstances:</p>
+<ul>
+    <li><strong>Service providers:</strong> we share what is necessary with vetted infrastructure and technology partners so that we can host and deliver the Service: cloud and database hosting (currently Render), the AI model provider (Section 4), and, when you use the related feature, Google (Calendar), a speech-to-text provider, or an email delivery provider. They may use the data only to provide their service to us.</li>
+    <li><strong>Legal obligations:</strong> we may disclose data if required by a court order, subpoena, or lawful government investigation.</li>
+    <li><strong>Platform protection:</strong> we may disclose information when necessary to enforce our Terms of Service or to protect the security and safety of our servers and users.</li>
+</ul>
+
+<!-- 6 -->
+<h2 id="cookies">6. Cookies &amp; Web Storage</h2>
+<p class="c"><span class="n">6.1</span><strong>What we use.</strong> Smart Planner uses essential HTTP cookies and browser storage (such as sessionStorage and localStorage) to keep you signed in, store your theme and display preferences, and remember interface state, including your Terra chat history on your own device.</p>
+<p class="c"><span class="n">6.2</span><strong>Session cookie.</strong> Our session cookie is marked HttpOnly and SameSite=Lax, and Secure in production.</p>
+<p class="c"><span class="n">6.3</span><strong>No tracking.</strong> We do not use advertising cookies or third-party analytics or tracking scripts.</p>
+<p class="c"><span class="n">6.4</span><strong>Content delivery.</strong> Our public pages load fonts and open-source scripts from content delivery networks (such as Google Fonts, jsDelivr, and unpkg). Those providers receive your IP address and browser details when your browser fetches those files.</p>
+<p class="c"><span class="n">6.5</span><strong>Your controls.</strong> You can manage cookies in your browser settings, though blocking essential cookies will stop the Service from working properly.</p>
+
+<!-- 7 -->
+<h2 id="security">7. Data Security</h2>
+<div class="c"><span class="n">7.1</span>
+    <p>We use modern controls to protect your data against unauthorized access, alteration, or disclosure, including:</p>
+    <ul>
+        <li>encryption in transit (HTTPS/TLS);</li>
+        <li>salted hashing of passwords, so they are never stored in readable form;</li>
+        <li>access-controlled PostgreSQL database storage, with privileges restricted to backend operations;</li>
+        <li>CSRF protection, hardened session cookies, and per-user rate limits on AI requests; and</li>
+        <li>per-user scoping so that your data is only returned to your own signed-in session.</li>
+    </ul>
+</div>
+<p class="c"><span class="n">7.2</span>No method of transmission or storage is completely secure, and we cannot guarantee absolute security. Please use a strong, unique password. If you believe your account has been compromised, contact us right away.</p>
+
+<!-- 8 -->
+<h2 id="retention">8. Data Retention &amp; Deletion</h2>
+<p class="c"><span class="n">8.1</span><strong>While your account is active.</strong> We keep your account data and User Content for as long as your account remains active.</p>
+<p class="c"><span class="n">8.2</span><strong>Delete your account yourself.</strong> You can permanently delete your account from your account settings. You will be asked to confirm with your password and by typing DELETE. Deletion removes your account, tasks, events, focus history, preferences, connected Google Calendar tokens, and your newsletter subscription from our primary database. If you would rather we do it for you, contact us using Section 13 and we will verify your request and complete it.</p>
+<p class="c"><span class="n">8.3</span><strong>Items you delete along the way.</strong> Tasks and events you delete inside the app may be retained in a hidden state until your account is deleted. If you want something removed sooner, contact us.</p>
+<p class="c"><span class="n">8.4</span><strong>Backups and logs.</strong> Copies that exist only in provider-managed backups are overwritten in the ordinary backup cycle. We may retain limited records where needed to meet legal obligations, resolve disputes, or keep the Service secure.</p>
+<p class="c"><span class="n">8.5</span><strong>Disconnecting an integration.</strong> Disconnecting Google Calendar in the Service removes the stored access tokens from our database. You can also revoke access in your Google Account permissions.</p>
+
+<!-- 9 -->
+<h2 id="rights">9. Your Rights &amp; Controls</h2>
+<div class="c"><span class="n">9.1</span>
+    <p>Depending on where you live, you may have specific rights over your personal data. Whatever your location, we give you these controls:</p>
+    <dl>
+        <dt>Access and export</dt>
+        <dd>See the data we hold about you and download your tasks, events, focus sessions, profile, and settings as a JSON or CSV file from your account settings.</dd>
+        <dt>Correction</dt>
+        <dd>Update inaccurate account details in your settings.</dd>
+        <dt>Deletion</dt>
+        <dd>Permanently delete your account and associated planner data (Section 8).</dd>
+        <dt>Revoke third-party access</dt>
+        <dd>Disconnect Google Calendar or any other integration at any time, in the Service and in the third party’s own permission settings.</dd>
+        <dt>Email choices</dt>
+        <dd>Unsubscribe from our newsletter at any time, or ask us to remove your address.</dd>
+    </dl>
+</div>
+<p class="c"><span class="n">9.2</span><strong>Making a request.</strong> To exercise a right you cannot complete yourself, contact us using Section 13. We may need to verify your identity first, and we will respond within a reasonable time and in any event within the period required by law.</p>
+<p class="c"><span class="n">9.3</span><strong>Where your data is processed.</strong> We operate from the United States, and your information may be processed and stored there. By using the Service from outside the United States you understand that your information will be transferred to and handled in the United States.</p>
+
+<!-- 10 -->
+<h2 id="children">10. Children’s &amp; Student Privacy</h2>
+<p class="c"><span class="n">10.1</span><strong>Minimum age.</strong> Smart Planner is not directed to children under 13, and we do not knowingly collect or solicit personal information from anyone under 13 (or the higher minimum digital-consent age that applies where you live), consistent with the U.S. Children’s Online Privacy Protection Act (COPPA).</p>
+<p class="c"><span class="n">10.2</span><strong>Teens.</strong> Users under 18 should use the Service with the permission and supervision of a parent or guardian where local law requires it (see our <a href="/terms#eligibility">Terms</a>).</p>
+<p class="c"><span class="n">10.3</span><strong>If we find an unauthorized minor.</strong> If we learn that we have collected personal data from a child under the minimum age, or from a minor without required consent, we will promptly delete the account and its associated data. A parent or guardian who believes their child has an account can contact us using Section 13, and we will verify the request and delete the data.</p>
+<p class="c"><span class="n">10.4</span><strong>Student records (FERPA).</strong> Smart Planner is a personal planning tool that individual students choose to use. We are not operated on behalf of any school or district and do not receive education records from schools. The information in your planner is what you enter yourself. We treat it as private to you, and our commitments in Section 3 apply to it in full.</p>
+
+<!-- 11 -->
+<h2 id="third-parties">11. Third-Party Links</h2>
+<p class="c"><span class="n">11.1</span>Our platform may contain links to external sites and integrations. We are not responsible for the privacy practices or content of third-party websites, and we encourage you to read their privacy policies.</p>
+
+<!-- 12 -->
+<h2 id="changes">12. Changes to This Policy</h2>
+<p class="c"><span class="n">12.1</span>We may update this Privacy Policy to reflect changes to the Service or the law. When we do, we will update the “Last Updated” date at the top of this page and, for material changes, take reasonable steps to notify you. Continued use of the Service after an update means you accept the updated policy.</p>
+
+<!-- 13 -->
+<h2 id="contact">13. Contact Information</h2>
+<p class="c"><span class="n">13.1</span>For questions, privacy inquiries, or data requests about this Privacy Policy, contact us:</p>
+<ul>
+    <li><strong>Email:</strong> <a href="mailto:aran.rath@outlook.com">aran.rath@outlook.com</a></li>
+    <li><strong>Web support:</strong> <a href="/contact">smart_planner_for_school.onrender.com/contact</a></li>
+</ul>
+
+{% endblock %}
