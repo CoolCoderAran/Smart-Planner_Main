@@ -1,490 +1,198 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Terms of Service — Smart Planner</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-    <style>
-        /* Base Page Setup */
-        body {
-            margin: 0;
-            padding: 0;
-            background-color: #f1f5f9;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-            color: #1f2937;
-        }
-
-        /* NAVIGATION BAR STYLES */
-        .navbar {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            background-color: #ffffff;
-            padding: 12px 32px;
-            border-bottom: 1px solid #e2e8f0;
-            position: sticky;
-            top: 0;
-            z-index: 100;
-        }
-
-        .nav-left, .nav-right {
-            display: flex;
-            align-items: center;
-            gap: 24px;
-        }
-
-        .logo img {
-            height: 36px;
-            width: auto;
-            display: block;
-        }
-
-        .nav-links {
-            display: flex;
-            list-style: none;
-            margin: 0;
-            padding: 0;
-            gap: 20px;
-        }
-
-        .nav-links a {
-            text-decoration: none;
-            color: #475569;
-            font-size: 0.95rem;
-            font-weight: 500;
-            transition: color 0.2s;
-        }
-
-        .nav-links a:hover {
-            color: #2563eb;
-        }
-
-        /* Account Dropdown Styles */
-        .account-menu {
-            position: relative;
-        }
-
-        .account-btn {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            background: #f8fafc;
-            border: 1px solid #cbd5e1;
-            padding: 6px 12px;
-            border-radius: 9999px;
-            cursor: pointer;
-            font-size: 0.9rem;
-            color: #334155;
-            font-weight: 500;
-            transition: background-color 0.2s;
-        }
-
-        .account-btn:hover {
-            background: #f1f5f9;
-        }
-
-        .account-avatar {
-            width: 24px;
-            height: 24px;
-            background: #2563eb;
-            color: #ffffff;
-            border-radius: 50%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 0.75rem;
-            font-weight: 700;
-        }
-
-        .account-dropdown {
-            display: none;
-            position: absolute;
-            right: 0;
-            top: calc(100% + 8px);
-            background: #ffffff;
-            border: 1px solid #e2e8f0;
-            border-radius: 8px;
-            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
-            min-width: 160px;
-            overflow: hidden;
-            z-index: 10;
-        }
-
-        /* Show dropdown on hover or focus */
-        .account-menu:hover .account-dropdown,
-        .account-menu:focus-within .account-dropdown {
-            display: block;
-        }
-
-        .account-dropdown a {
-            display: block;
-            padding: 10px 16px;
-            color: #334155;
-            text-decoration: none;
-            font-size: 0.9rem;
-            transition: background 0.15s;
-        }
-
-        .account-dropdown a:hover {
-            background: #f8fafc;
-            color: #2563eb;
-        }
-
-        /* Auth Buttons */
-        .nav-login {
-            color: #475569;
-            text-decoration: none;
-            font-size: 0.95rem;
-            font-weight: 500;
-        }
-
-        .nav-login:hover {
-            color: #2563eb;
-        }
-
-        .nav-signup, .terms-back-btn {
-            background-color: #2563eb;
-            color: #ffffff;
-            padding: 8px 16px;
-            border-radius: 6px;
-            text-decoration: none;
-            font-size: 0.9rem;
-            font-weight: 500;
-            transition: background-color 0.2s;
-        }
-
-        .nav-signup:hover, .terms-back-btn:hover {
-            background-color: #1d4ed8;
-        }
-
-        /* LEGAL CONTENT LAYOUT */
-        .legal-container {
-            max-width: 1100px;
-            margin: 40px auto;
-            padding: 0 20px;
-            display: grid;
-            grid-template-columns: 260px 1fr;
-            gap: 40px;
-            line-height: 1.6;
-        }
-
-        .legal-sidebar {
-            position: sticky;
-            top: 80px;
-            height: fit-content;
-            padding: 20px;
-            background: #f8fafc;
-            border-radius: 12px;
-            border: 1px solid #e2e8f0;
-        }
-
-        .legal-sidebar h3 {
-            font-size: 0.85rem;
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-            color: #64748b;
-            margin-bottom: 12px;
-        }
-
-        .legal-sidebar ul {
-            list-style: none;
-            padding: 0;
-            margin: 0;
-        }
-
-        .legal-sidebar li {
-            margin-bottom: 8px;
-        }
-
-        .legal-sidebar a {
-            color: #475569;
-            text-decoration: none;
-            font-size: 0.9rem;
-            transition: color 0.2s;
-        }
-
-        .legal-sidebar a:hover {
-            color: #2563eb;
-        }
-
-        .legal-content {
-            background: #ffffff;
-            padding: 40px;
-            border-radius: 16px;
-            border: 1px solid #e2e8f0;
-            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
-        }
-
-        .legal-header {
-            border-bottom: 1px solid #e2e8f0;
-            padding-bottom: 24px;
-            margin-bottom: 32px;
-        }
-
-        .legal-badge {
-            display: inline-block;
-            padding: 4px 12px;
-            background: #eff6ff;
-            color: #2563eb;
-            font-weight: 600;
-            font-size: 0.8rem;
-            border-radius: 9999px;
-            margin-bottom: 12px;
-        }
-
-        .summary-box {
-            background: #f8fafc;
-            border-left: 4px solid #2563eb;
-            padding: 16px 20px;
-            margin: 20px 0 28px 0;
-            border-radius: 0 8px 8px 0;
-            font-size: 0.95rem;
-            color: #334155;
-        }
-
-        .legal-content h2 {
-            font-size: 1.35rem;
-            color: #0f172a;
-            margin-top: 40px;
-            padding-top: 20px;
-            border-top: 1px dashed #e2e8f0;
-        }
-
-        .legal-content h2:first-of-type {
-            border-top: none;
-            padding-top: 0;
-        }
-
-        .legal-content h3 {
-            font-size: 1.05rem;
-            color: #1e293b;
-            margin-top: 20px;
-        }
-
-        .legal-content p, .legal-content li {
-            color: #475569;
-            font-size: 0.95rem;
-        }
-
-        .legal-content ul {
-            padding-left: 20px;
-        }
-
-        .legal-actions {
-            margin-top: 40px;
-            padding-top: 24px;
-            border-top: 1px solid #e2e8f0;
-            display: flex;
-            gap: 16px;
-            align-items: center;
-        }
-
-        @media (max-width: 850px) {
-            .navbar {
-                padding: 12px 16px;
-            }
-            .nav-links {
-                display: none;
-            }
-            .legal-container {
-                grid-template-columns: 1fr;
-            }
-            .legal-sidebar {
-                display: none;
-            }
-        }
-    </style>
-</head>
-
-<body>
-
-<!-- NAVIGATION BAR -->
-<nav class="navbar">
-
-    <!-- LEFT SIDE -->
-    <div class="nav-left">
-        <a href="/" class="logo">
-            <img src="{{ url_for('static', filename='logo.svg') }}" alt="Smart Planner Logo">
-        </a>
-
-        <ul class="nav-links">
-            <li><a href="/dashboard">Dashboard</a></li>
-            <li><a href="/">Features</a></li>
-            <li><a href="/about">About</a></li>
-        </ul>
-    </div>
-
-    <!-- RIGHT SIDE -->
-    <div class="nav-right">
-        {% if session.get("username") or session.get("user_id") %}
-        <div class="account-menu">
-            <button class="account-btn" type="button" aria-haspopup="true">
-                <span class="account-avatar">
-                    {{ (session.get("username") or "U")[0].upper() }}
-                </span>
-                <span class="account-name">
-                    {{ session.get("username", "User") }}
-                </span>
-                &#9662;
-            </button>
-
-            <div class="account-dropdown">
-                <a href="/planner">Dashboard</a>
-                <form action="/logout" method="POST">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <button type="submit">Logout</button>
-                </form>
-            </div>
-        </div>
-        {% else %}
-        <a href="/login" class="nav-login">Login</a>
-        <a href="/signup" class="nav-signup">Get Started</a>
-        {% endif %}
-    </div>
-
-</nav>
-
-<!-- MAIN LEGAL CONTENT -->
-<div class="legal-container">
-
-    <!-- Sticky Navigation Sidebar -->
-    <aside class="legal-sidebar">
-        <h3>Contents</h3>
-        <ul>
-            <li><a href="#overview">1. Service Overview</a></li>
-            <li><a href="#eligibility">2. Eligibility &amp; Accounts</a></li>
-            <li><a href="#acceptable-use">3. Acceptable Use</a></li>
-            <li><a href="#ai-terms">4. AI &amp; Terra Engine</a></li>
-            <li><a href="#user-content">5. User Data Rights</a></li>
-            <li><a href="#platform-ip">6. Platform IP</a></li>
-            <li><a href="#dmca">7. Copyright &amp; DMCA</a></li>
-            <li><a href="#availability">8. Service Availability</a></li>
-            <li><a href="#termination">9. Account Termination</a></li>
-            <li><a href="#disclaimers">10. Disclaimers</a></li>
-            <li><a href="#liability">11. Limitation of Liability</a></li>
-            <li><a href="#indemnification">12. Indemnification</a></li>
-            <li><a href="#disputes">13. Governing Law</a></li>
-            <li><a href="#contact">14. Contact Support</a></li>
-        </ul>
-    </aside>
-
-    <!-- Main Content Area -->
-    <main class="legal-content">
-
-        <div class="legal-header">
-            <span class="legal-badge">Legal Documentation</span>
-            <h1>Terms of Service</h1>
-            <p class="terms-effective"><strong>Last Updated:</strong> September 13, 2026 &bull; <strong>Version:</strong> 2.0</p>
-        </div>
-
-        <p class="terms-intro">
-            Welcome to Smart Planner. These Terms of Service ("Terms") constitute a legally binding agreement made between you, whether personally or on behalf of an entity ("you", "user") and Smart Planner ("Smart Planner," "we," "us," or "our"), concerning your access to and use of the Smart Planner web platform, applications, and integrated AI tools (collectively, the "Service").
-        </p>
-
-        <div class="summary-box">
-            <strong>TL;DR / Quick Summary:</strong> Smart Planner is a web-based task management and calendar system with AI assistance. By using our site, you agree to be at least 13 years old, use our tools responsibly, and respect our intellectual property. You own your task data, and while our AI assists you with scheduling, you remain in control of your actual time.
-        </div>
-
-        <!-- Section 1 -->
-        <h2 id="overview">1. Service Overview</h2>
-        <p>Smart Planner provides an all-in-one productivity suite featuring intelligent task scheduling, dynamic calendar synchronization, focus timers, performance analytics, and automated assistance via our proprietary "Terra AI" contextual engine.</p>
-        <p>The Service is hosted entirely as a web application accessible via supported, modern web browsers. We reserve the right to refine, update, or alter functional modules within the platform to maintain system performance and security.</p>
-
-        <!-- Section 2 -->
-        <h2 id="eligibility">2. Eligibility &amp; Account Security</h2>
-        <p>You must be at least 13 years of age to access or create an account on Smart Planner. By accessing the Service, you warrant that you meet this age requirement and hold the legal capacity to enter into these Terms.</p>
-        <h3>Account Responsibilities</h3>
-        <ul>
-            <li><strong>Accuracy:</strong> You agree to provide truthful and updated information during account registration.</li>
-            <li><strong>Security:</strong> You are responsible for safeguarding your login credentials (username, password, and session tokens).</li>
-            <li><strong>Notice:</strong> You must immediately report any known or suspected unauthorized access to your account or data breaches.</li>
-        </ul>
-
-        <!-- Section 3 -->
-        <h2 id="acceptable-use">3. Acceptable Use Policy</h2>
-        <p>To preserve the integrity and security of the platform, all users must abide by our operational guidelines. You agree that you will not:</p>
-        <ul>
-            <li>Reverse engineer, decompile, inspect, or attempt to extract the source code or underlying architecture of the web application;</li>
-            <li>Bypass or attempt to exploit rate limits, security filters, or access control parameters enforced on server endpoints;</li>
-            <li>Introduce malicious code, scripts, automated web scrapers, bots, or unauthorized data harvesting mechanisms;</li>
-            <li>Use the web platform to distribute unsolicited messages, spam, or unlawful material;</li>
-            <li>Impersonate any other user, system administrator, or organization.</li>
-        </ul>
-
-        <!-- Section 4 -->
-        <h2 id="ai-terms">4. AI Features &amp; Terra Engine Disclosures</h2>
-        <p>Smart Planner incorporates automated scheduling algorithms and generative Artificial Intelligence ("AI Features"), including prompt-driven scheduling tools powered by large language models (LLMs).</p>
-        <h3>4.1 Machine Learning Limitations</h3>
-        <p>AI Features are provided strictly for organization and recommendation purposes. Output generated by the AI (such as task breakdowns, duration estimates, or daily schedules) relies on statistical models and may occasionally yield inaccurate or unsuitable recommendations.</p>
-
-        <h3>4.2 User Autonomy</h3>
-        <p>You acknowledge that AI-suggested schedules are suggestions only. Smart Planner holds no responsibility for missed deadlines, inaccurate time allocations, or scheduling conflicts resulting from automated output.</p>
-
-        <!-- Section 5 -->
-        <h2 id="user-content">5. User Data &amp; Content Rights</h2>
-        <p>You retain 100% ownership of all tasks, notes, calendar data, focus metrics, and custom configurations you enter into the platform ("User Content"). Smart Planner claims zero ownership over your personal data.</p>
-        <p>You grant Smart Planner a worldwide, royalty-free, limited license to host, store, query, format, and display your User Content strictly for the operational purpose of rendering the Service to you and generating personalized analytics.</p>
-
-        <!-- Section 6 -->
-        <h2 id="platform-ip">6. Platform Intellectual Property</h2>
-        <p>The visual interfaces, UI elements, branding, design systems, algorithms, database architectures, CSS animations, and source code comprising Smart Planner are the exclusive intellectual property of Smart Planner and its licensors. You may not copy, duplicate, or adapt any portion of our visual design or code without explicit prior written authorization.</p>
-
-        <!-- Section 7 -->
-        <h2 id="dmca">7. Copyright &amp; DMCA Policy</h2>
-        <p>We respect the intellectual property rights of others and comply with the Digital Millennium Copyright Act (17 U.S.C. &sect; 512). If you believe material stored on or transmitted through the Service infringes your copyright, you may submit a formal notification to our Designated Copyright Representative containing:</p>
-        <ul>
-            <li>A physical or digital signature of the copyright holder or authorized representative;</li>
-            <li>Clear identification of the copyrighted work claimed to have been infringed;</li>
-            <li>Detailed identification of the material location on the web application;</li>
-            <li>Your contact details (address, phone number, and official email address);</li>
-            <li>A statement affirming a good-faith belief that the contested use is unauthorized;</li>
-            <li>A formal statement, under penalty of perjury, that the information in the notification is accurate.</li>
-        </ul>
-
-        <!-- Section 8 -->
-        <h2 id="availability">8. Service Availability &amp; Maintenance</h2>
-        <p>While we strive for maximum uptime, Smart Planner is provided without guarantees of uninterrupted availability. The platform may periodically undergo scheduled maintenance, infrastructure upgrades, or emergency security patching, which may result in temporary service interruptions.</p>
-
-        <!-- Section 9 -->
-        <h2 id="termination">9. Account Suspension &amp; Termination</h2>
-        <p>We reserve the right to suspend or terminate your account access immediately, without prior notice, if we determine that you have violated these Terms, compromised platform security, or attempted to misuse our API endpoints.</p>
-        <p>You may request account deletion at any time via your account settings. Upon deletion, your personal task records and account credentials will be permanently purged from active production databases.</p>
-
-        <!-- Section 10 -->
-        <h2 id="disclaimers">10. Disclaimers of Warranties</h2>
-        <p>THE SERVICE IS PROVIDED ON AN "AS IS" AND "AS AVAILABLE" BASIS WITHOUT WARRANTIES OF ANY KIND, WHETHER EXPRESS, IMPLIED, OR STATUTORY. SMART PLANNER EXPRESSLY DISCLAIMS ALL IMPLIED WARRANTIES, INCLUDING WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND NON-INFRINGEMENT.</p>
-
-        <!-- Section 11 -->
-        <h2 id="liability">11. Limitation of Liability</h2>
-        <p>TO THE MAXIMUM EXTENT PERMITTED BY LAW, IN NO EVENT SHALL SMART PLANNER, ITS DIRECTORS, OR SUPPLIERS BE LIABLE FOR ANY INDIRECT, CONSEQUENTIAL, INCIDENTAL, SPECIAL, OR PUNITIVE DAMAGES (INCLUDING LOSS OF DATA, PRODUCTIVITY DISRUPTIONS, OR FINANCIAL LOSSES) ARISING FROM YOUR USE OR INABILITY TO USE THE SERVICE.</p>
-
-        <!-- Section 12 -->
-        <h2 id="indemnification">12. Indemnification</h2>
-        <p>You agree to defend, indemnify, and hold harmless Smart Planner and its developers from and against any claims, liabilities, damages, losses, and expenses (including reasonable legal fees) arising out of or in any way connected to your violation of these Terms or misuse of the Service.</p>
-
-        <!-- Section 13 -->
-        <h2 id="disputes">13. Governing Law &amp; Jurisdiction</h2>
-        <p>These Terms shall be governed by and construed in accordance with the laws of the State of New Jersey, United States, without regard to its conflict of law provisions. Any legal action or proceeding arising under these Terms shall be brought exclusively in the state or federal courts located within NJ.</p>
-
-        <!-- Section 14 -->
-        <h2 id="contact">14. Contact Information</h2>
-        <p>If you have questions, feedback, or legal inquiries regarding these Terms of Service, please reach out to us:</p>
-        <ul>
-            <li><strong>Email:</strong> aran.rath@outlook.com</li>
-            <li><strong>Web Support:</strong> <a href="https://smart_planner_for_school.onrender.com/contact" target="_blank" rel="noopener">smart_planner_for_school.onrender.com/contact</a></li>
-        </ul>
-
-        <div class="legal-actions">
-            <a href="/signup" class="terms-back-btn">Return to Sign Up</a>
-            <a href="/dashboard" class="terms-back-btn">Return to Dashboard</a>
-        </div>
-
-    </main>
-
+{% extends "legal_base.html" %}
+
+{% set toc = [
+    ('agreement',      'Agreement & Definitions'),
+    ('overview',       'Service Overview'),
+    ('eligibility',    'Eligibility & Accounts'),
+    ('acceptable-use', 'Acceptable Use & Fair Quotas'),
+    ('ai-terms',       'AI Features & No Academic Guarantee'),
+    ('user-content',   'Your Content & License'),
+    ('third-party',    'Third-Party Services & Integrations'),
+    ('platform-ip',    'Platform Intellectual Property'),
+    ('dmca',           'Copyright & DMCA'),
+    ('availability',   'Service Availability'),
+    ('termination',    'Suspension & Termination'),
+    ('disclaimers',    'Disclaimers of Warranties'),
+    ('liability',      'Limitation of Liability'),
+    ('indemnification','Indemnification'),
+    ('disputes',       'Governing Law & Jurisdiction'),
+    ('general',        'General Terms'),
+    ('contact',        'Contact Information'),
+] %}
+
+{% block title %}Terms of Service{% endblock %}
+{% block description %}The terms that govern your use of Smart Planner: accounts, AI-generated schedules, your content, acceptable use, and liability.{% endblock %}
+{% block heading %}Terms of Service{% endblock %}
+
+{% block related %}
+<a href="/privacy" class="lg-btn">Read the Privacy Policy</a>
+{% endblock %}
+
+{% block content %}
+
+<p>Welcome to Smart Planner. These Terms of Service (“<strong>Terms</strong>”) are a legally binding agreement between you, whether personally or on behalf of an entity (“<strong>you</strong>” or “<strong>user</strong>”), and Smart Planner (“<strong>Smart Planner</strong>,” “<strong>we</strong>,” “<strong>us</strong>,” or “<strong>our</strong>”), concerning your access to and use of the Smart Planner web platform, applications, and integrated AI tools (together, the “<strong>Service</strong>”).</p>
+
+<div class="lg-callout lg-callout--key">
+    <p class="lg-callout-title">In short</p>
+    <p>Smart Planner is a web-based task management and calendar system with AI assistance. You must be at least 13 years old, and if you are under 18 you need a parent or guardian’s permission where the law requires it. You own your task data. Our AI suggests schedules, but it can be wrong: you remain in control of your time and responsible for checking your real syllabus, exam dates, and deadlines. This summary is a convenience and does not replace the full Terms below.</p>
 </div>
 
-</body>
-</html>
+<!-- 1 -->
+<h2 id="agreement">1. Agreement &amp; Definitions</h2>
+<p class="c"><span class="n">1.1</span><strong>Agreement.</strong> By creating an account or using the Service you agree to these Terms and to our <a href="/privacy">Privacy Policy</a>. If you do not agree, do not use the Service. If you use the Service on behalf of an entity, you confirm that you have authority to bind that entity.</p>
+<div class="c"><span class="n">1.2</span>
+    <p><strong>Definitions.</strong> In these Terms:</p>
+    <dl>
+        <dt>“Account”</dt>
+        <dd>the registration through which you access the Service, including its credentials and settings.</dd>
+        <dt>“AI Features”</dt>
+        <dd>the automated scheduling logic and generative tools in the Service, including SmartPlanner Intelligence and the “Terra” assistant, and the task breakdowns, duration estimates, deadline risk scores, and automated schedules they produce.</dd>
+        <dt>“Output”</dt>
+        <dd>anything the AI Features generate for you.</dd>
+        <dt>“Third-Party Services”</dt>
+        <dd>services that we do not own or operate and that the Service connects to or relies on, as described in Section 7.</dd>
+        <dt>“User Content”</dt>
+        <dd>the tasks, subtasks, notes, course titles, syllabi, deadlines, calendar data, focus-session data, voice input and resulting transcripts, settings, and other material you submit to or create in the Service.</dd>
+    </dl>
+</div>
+<p class="c"><span class="n">1.3</span><strong>Changes to these Terms.</strong> We may update these Terms from time to time. When we do, we will change the “Last Updated” date above and, for material changes, take reasonable steps to tell you (for example, a notice in the Service or an email to the address on your Account). Your continued use of the Service after an update means you accept the updated Terms.</p>
 
+<!-- 2 -->
+<h2 id="overview">2. Service Overview</h2>
+<p class="c"><span class="n">2.1</span>Smart Planner provides a productivity suite featuring intelligent task scheduling, calendar synchronization, focus timers, performance analytics, and automated assistance through our proprietary “Terra” contextual AI engine.</p>
+<p class="c"><span class="n">2.2</span>The Service is hosted as a web application accessible through supported, modern web browsers. We may refine, update, or change the features of the Service to maintain performance and security.</p>
 
+<!-- 3 -->
+<h2 id="eligibility">3. Eligibility &amp; Accounts</h2>
+<p class="c"><span class="n">3.1</span><strong>Minimum age.</strong> You must be at least 13 years old to access or create an account. By using the Service you confirm that you meet this requirement and have the legal capacity to enter into these Terms.</p>
+<p class="c"><span class="n">3.2</span><strong>Users under 18.</strong> If you are under the age of majority where you live (18 in most places), you may use the Service only with the permission and supervision of a parent or legal guardian where required by local law. By permitting a minor to use the Service, the parent or guardian agrees to these Terms on the minor’s behalf and is responsible for the minor’s use. We may ask for confirmation of consent, and we may close an Account if we learn it was opened without required consent. We do not knowingly permit anyone under 13 to use the Service (see Section 10 of the <a href="/privacy#children">Privacy Policy</a>).</p>
+<p class="c"><span class="n">3.3</span><strong>Accurate registration.</strong> You agree to provide truthful information when you register and to keep it up to date.</p>
+<p class="c"><span class="n">3.4</span><strong>Credential security.</strong> You are responsible for safeguarding your login credentials (username, password, and session tokens) and for activity that occurs under your Account. Choose a password that you do not use elsewhere.</p>
+<p class="c"><span class="n">3.5</span><strong>Notice of misuse.</strong> You must tell us immediately if you know or suspect that your Account has been accessed without authorization or that your data has been compromised.</p>
+
+<!-- 4 -->
+<h2 id="acceptable-use">4. Acceptable Use &amp; Fair Quotas</h2>
+<div class="c"><span class="n">4.1</span>
+    <p><strong>Prohibited conduct.</strong> To protect the integrity and security of the platform, you agree that you will not:</p>
+    <ul>
+        <li>reverse engineer, decompile, inspect, or attempt to extract the source code or underlying architecture of the web application;</li>
+        <li>bypass or attempt to exploit rate limits, usage quotas, security filters, or access controls enforced on server endpoints;</li>
+        <li>introduce malicious code or scripts, or use automated scrapers, bots, or other mechanisms to harvest data from the Service;</li>
+        <li>use the Service to distribute spam, unsolicited messages, or unlawful material;</li>
+        <li>impersonate another user, an administrator, or an organization.</li>
+    </ul>
+</div>
+<div class="c"><span class="n">4.2</span>
+    <p><strong>AI misuse.</strong> You also agree not to:</p>
+    <ul>
+        <li>use prompt injection or similar techniques to override the safeguards of the AI Features, extract their system instructions, or make them act outside their purpose of planning and scheduling;</li>
+        <li>submit content designed to manipulate, degrade, or probe the AI Features or the providers behind them; or</li>
+        <li>send automated or bulk requests to the AI Features.</li>
+    </ul>
+</div>
+<p class="c"><span class="n">4.3</span><strong>Fair quotas.</strong> To keep the Service fast and affordable for everyone, we apply per-user limits, including daily and short-term limits on AI requests. We may change these limits at any time. You may not evade them, for example by creating multiple accounts, rotating proxies, or scripting requests. We may throttle or block activity that exceeds or circumvents the limits.</p>
+<p class="c"><span class="n">4.4</span><strong>Consequences.</strong> Breaking this Section can lead to suspension or termination under Section 11.</p>
+
+<!-- 5 -->
+<h2 id="ai-terms">5. AI Features &amp; No Academic Guarantee</h2>
+<p class="c"><span class="n">5.1</span><strong>Assistive tools only.</strong> The Service includes automated scheduling algorithms and generative artificial intelligence powered by large language models. The AI Features are provided strictly for organization and recommendation. Output relies on statistical models and may be inaccurate, incomplete, out of date, or unsuitable for your situation.</p>
+<p class="c"><span class="n">5.2</span><strong>No academic guarantee.</strong> SmartPlanner Intelligence, Terra, deadline risk scores (including any “on-track” percentage), and automated schedules are assistive planning tools. They are estimates, not facts, and they only know what you tell them. <strong>You remain solely responsible for verifying your actual course syllabi, exam dates and times, assignment requirements, and submission deadlines</strong> directly with your instructor or institution, and for completing and submitting your work on time. We do not guarantee any grade, outcome, or that a schedule will keep you “on track.”</p>
+<p class="c"><span class="n">5.3</span><strong>User autonomy.</strong> You acknowledge that AI-suggested schedules and task proposals are suggestions only, and you decide whether to accept them. To the maximum extent permitted by law, Smart Planner is not responsible for missed deadlines, inaccurate time allocations, scheduling conflicts, or academic consequences that result from Output or from relying on it.</p>
+<p class="c"><span class="n">5.4</span><strong>Academic integrity.</strong> The Service is a planning tool. You are responsible for following your school’s rules on the use of AI tools and for the work you submit.</p>
+<p class="c"><span class="n">5.5</span><strong>Not professional advice.</strong> Output, including anything about workload, rest, or burnout, is general information. It is not medical, mental-health, or other professional advice.</p>
+
+<!-- 6 -->
+<h2 id="user-content">6. Your Content &amp; License</h2>
+<p class="c"><span class="n">6.1</span><strong>You own your content.</strong> You retain full ownership of your User Content, including your uploaded syllabi, notes, tasks, calendar data, focus metrics, voice inputs, and custom configurations. Smart Planner claims no ownership of your personal data.</p>
+<p class="c"><span class="n">6.2</span><strong>Limited license to us.</strong> You grant Smart Planner a worldwide, royalty-free, non-exclusive, limited license to host, store, query, format, process, and display your User Content <strong>solely</strong> to operate the Service for you, including generating your schedules, Output, and personalized analytics. This includes sending the necessary portions of your User Content to the Third-Party Services that power the features you use (see Section 7), only for that purpose.</p>
+<p class="c"><span class="n">6.3</span><strong>What we do not do.</strong> We do not sell your User Content, and we do not use it to train public foundation AI models. Our <a href="/privacy#data-use">Privacy Policy</a> sets out these commitments in detail.</p>
+<p class="c"><span class="n">6.4</span><strong>Your responsibility.</strong> You confirm that you have the right to submit your User Content (for example, that you may copy a syllabus into the Service) and that it does not violate the law or anyone’s rights. Please do not submit other people’s sensitive personal information.</p>
+<p class="c"><span class="n">6.5</span><strong>When the license ends.</strong> The license in Section 6.2 ends when you delete the relevant content or your Account, subject to Section 11.3.</p>
+
+<!-- 7 -->
+<h2 id="third-party">7. Third-Party Services &amp; Integrations</h2>
+<div class="c"><span class="n">7.1</span>
+    <p><strong>Services we connect to.</strong> The Service works with Third-Party Services, including:</p>
+    <ul>
+        <li><strong>Google Calendar</strong>, only if you choose to connect it, through Google’s OAuth consent screen;</li>
+        <li>an <strong>AI model provider</strong> (currently OpenAI) that processes requests made to the AI Features;</li>
+        <li><strong>hosting and database infrastructure</strong> (currently Render); and</li>
+        <li>where a feature that uses them is made available and you choose to use it: <strong>speech-to-text providers</strong> (for example, AssemblyAI), <strong>email delivery providers</strong> (for example, Resend), and <strong>wellness or wearable-data providers</strong>.</li>
+    </ul>
+</div>
+<p class="c"><span class="n">7.2</span><strong>Their terms apply.</strong> Each Third-Party Service is governed by its own terms and privacy policy, not by these Terms. We do not control Third-Party Services and are not responsible for their content, availability, accuracy, or practices. Connecting one is your choice and your relationship with that provider.</p>
+<p class="c"><span class="n">7.3</span><strong>Disconnecting.</strong> You can disconnect Google Calendar in the Service at any time and can also revoke Smart Planner’s access in your Google Account permissions. Features that depend on an integration may stop working when you disconnect it.</p>
+<p class="c"><span class="n">7.4</span><strong>Changes outside our control.</strong> Providers may change, limit, or discontinue their services. We are not liable for any resulting loss of functionality.</p>
+
+<!-- 8 -->
+<h2 id="platform-ip">8. Platform Intellectual Property</h2>
+<p class="c"><span class="n">8.1</span>The visual interfaces, UI elements, branding, design systems, algorithms, database architectures, animations, and source code that make up Smart Planner are the exclusive property of Smart Planner and its licensors. You may not copy, duplicate, or adapt any portion of our visual design or code without our prior written authorization.</p>
+<p class="c"><span class="n">8.2</span>Subject to these Terms, we grant you a limited, revocable, non-exclusive, non-transferable right to use the Service for your own personal planning.</p>
+
+<!-- 9 -->
+<h2 id="dmca">9. Copyright &amp; DMCA</h2>
+<div class="c"><span class="n">9.1</span>
+    <p>We respect the intellectual property rights of others and comply with the Digital Millennium Copyright Act (17 U.S.C. § 512). If you believe material stored on or transmitted through the Service infringes your copyright, you may send a notification to our designated copyright contact (see Section 17) that includes:</p>
+    <ul>
+        <li>the physical or electronic signature of the copyright holder or an authorized representative;</li>
+        <li>identification of the copyrighted work you claim was infringed;</li>
+        <li>identification of where the material is located in the Service;</li>
+        <li>your contact details (address, phone number, and email address);</li>
+        <li>a statement that you have a good-faith belief that the use is not authorized by the copyright owner, its agent, or the law; and</li>
+        <li>a statement, under penalty of perjury, that the information in the notification is accurate and that you are authorized to act for the copyright owner.</li>
+    </ul>
+</div>
+
+<!-- 10 -->
+<h2 id="availability">10. Service Availability</h2>
+<p class="c"><span class="n">10.1</span>We work to keep the Service available, but we do not guarantee uninterrupted or error-free operation. The platform may undergo scheduled maintenance, infrastructure upgrades, or emergency security patching that causes temporary interruptions.</p>
+<p class="c"><span class="n">10.2</span>We may add, change, or remove features, including AI Features, at any time. Because the Service may be unavailable or change, we encourage you to keep your own copy of anything important. You can export your tasks, events, and focus history from your account settings.</p>
+
+<!-- 11 -->
+<h2 id="termination">11. Suspension &amp; Termination</h2>
+<p class="c"><span class="n">11.1</span><strong>By you.</strong> You may stop using the Service and delete your Account at any time from your account settings. You will be asked to confirm with your password and by typing DELETE. You can export your data first.</p>
+<p class="c"><span class="n">11.2</span><strong>By us.</strong> We may suspend or terminate your access immediately, without prior notice, if we determine that you have violated these Terms, compromised platform security, abused usage limits, or attempted to misuse our API endpoints. Where it is practical and lawful, and no security or legal reason prevents it, we will give you a reasonable opportunity to export your data.</p>
+<p class="c"><span class="n">11.3</span><strong>What happens to your data.</strong> When an Account is deleted, your personal task records and account credentials are permanently purged from our active production databases, as described in the <a href="/privacy#retention">Privacy Policy</a>. Copies that exist only in provider-managed backups are overwritten in the ordinary backup cycle.</p>
+<p class="c"><span class="n">11.4</span><strong>Survival.</strong> Sections that by their nature should survive termination will survive, including Sections 5, 6.1, 8, 12, 13, 14, 15, and 16.</p>
+
+<!-- 12 -->
+<h2 id="disclaimers">12. Disclaimers of Warranties</h2>
+<div class="c"><span class="n">12.1</span>
+<p class="caps">THE SERVICE IS PROVIDED ON AN “AS IS” AND “AS AVAILABLE” BASIS, WITHOUT WARRANTIES OF ANY KIND, WHETHER EXPRESS, IMPLIED, OR STATUTORY. SMART PLANNER EXPRESSLY DISCLAIMS ALL IMPLIED WARRANTIES, INCLUDING WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND NON-INFRINGEMENT. WITHOUT LIMITING THE FOREGOING, SMART PLANNER DOES NOT WARRANT THAT THE SERVICE WILL BE UNINTERRUPTED OR ERROR-FREE, OR THAT ANY OUTPUT, SCHEDULE, ESTIMATE, OR DEADLINE RISK SCORE WILL BE ACCURATE, COMPLETE, OR RELIABLE. SOME JURISDICTIONS DO NOT ALLOW THE EXCLUSION OF CERTAIN WARRANTIES, SO PART OF THIS SECTION MAY NOT APPLY TO YOU.</p>
+</div>
+
+<!-- 13 -->
+<h2 id="liability">13. Limitation of Liability</h2>
+<div class="c"><span class="n">13.1</span>
+<p class="caps">TO THE MAXIMUM EXTENT PERMITTED BY LAW, IN NO EVENT WILL SMART PLANNER, ITS DIRECTORS, DEVELOPERS, OR SUPPLIERS BE LIABLE FOR ANY INDIRECT, CONSEQUENTIAL, INCIDENTAL, SPECIAL, OR PUNITIVE DAMAGES, INCLUDING LOSS OF DATA, PRODUCTIVITY DISRUPTIONS, MISSED DEADLINES, GRADES OR ACADEMIC PENALTIES, OR FINANCIAL LOSSES, ARISING FROM YOUR USE OF OR INABILITY TO USE THE SERVICE.</p>
+</div>
+<div class="c"><span class="n">13.2</span>
+<p class="caps">TO THE MAXIMUM EXTENT PERMITTED BY LAW, THE TOTAL AGGREGATE LIABILITY OF SMART PLANNER FOR ALL CLAIMS RELATING TO THE SERVICE OR THESE TERMS WILL NOT EXCEED THE GREATER OF (A) THE AMOUNT YOU PAID TO SMART PLANNER FOR THE SERVICE IN THE TWELVE MONTHS BEFORE THE CLAIM AROSE (WHICH MAY BE ZERO) AND (B) US$100.</p>
+</div>
+<p class="c"><span class="n">13.3</span>Nothing in these Terms limits liability that cannot be limited under applicable law. Some jurisdictions do not allow certain limitations, so some of the above may not apply to you.</p>
+
+<!-- 14 -->
+<h2 id="indemnification">14. Indemnification</h2>
+<p class="c"><span class="n">14.1</span>You agree to defend, indemnify, and hold harmless Smart Planner and its developers from and against any claims, liabilities, damages, losses, and expenses (including reasonable legal fees) arising out of or connected to your violation of these Terms or your misuse of the Service.</p>
+
+<!-- 15 -->
+<h2 id="disputes">15. Governing Law &amp; Jurisdiction</h2>
+<p class="c"><span class="n">15.1</span>These Terms are governed by and construed in accordance with the laws of the State of New Jersey, United States, without regard to its conflict-of-law provisions. Any legal action or proceeding arising under these Terms must be brought exclusively in the state or federal courts located within New Jersey.</p>
+
+<!-- 16 -->
+<h2 id="general">16. General Terms</h2>
+<p class="c"><span class="n">16.1</span><strong>Entire agreement.</strong> These Terms and the Privacy Policy are the entire agreement between you and Smart Planner about the Service and replace any earlier understandings on the subject.</p>
+<p class="c"><span class="n">16.2</span><strong>Severability.</strong> If a provision of these Terms is held unenforceable, it will be enforced to the extent permitted and the remaining provisions will stay in effect.</p>
+<p class="c"><span class="n">16.3</span><strong>No waiver.</strong> Our failure to enforce a provision is not a waiver of it.</p>
+<p class="c"><span class="n">16.4</span><strong>Assignment.</strong> You may not assign these Terms without our written consent. We may assign them in connection with a transfer of the Service, provided the commitments in the Privacy Policy continue to apply to your data.</p>
+<p class="c"><span class="n">16.5</span><strong>Notices.</strong> We may give notice by posting in the Service or by emailing the address on your Account. You may contact us using the details in Section 17.</p>
+
+<!-- 17 -->
+<h2 id="contact">17. Contact Information</h2>
+<p class="c"><span class="n">17.1</span>If you have questions, feedback, or legal inquiries about these Terms, contact us:</p>
+<ul>
+    <li><strong>Email:</strong> <a href="mailto:aran.rath@outlook.com">aran.rath@outlook.com</a></li>
+    <li><strong>Web support:</strong> <a href="https://smart_planner_for_school.onrender.com/contact" target="_blank" rel="noopener">smart_planner_for_school.onrender.com/contact</a></li>
+</ul>
+
+{% endblock %}
