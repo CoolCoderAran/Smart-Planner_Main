@@ -66,6 +66,24 @@ app.config.update(
     SESSION_COOKIE_SECURE=os.environ.get("FLASK_ENV") == "production",
 )
 
+
+ALLOWED_PERSONAL_DOMAINS = {
+    "gmail.com",
+    "icloud.com",
+    "outlook.com",
+    "hotmail.com",
+    "live.com",
+    "yahoo.com",
+    "proton.me",
+    "protonmail.com",
+    "aol.com",
+    "zohomail.com",
+}
+
+ACADEMIC_DOMAIN_PATTERN = re.compile(
+    r"^(?:[a-z0-9-]+\.)+(?:edu|ac\.[a-z]{2}|edu\.[a-z]{2}|k12\.[a-z]{2}\.us)$"
+)
+
 # Register request cleanup. Database schema setup is an explicit deployment
 # step (`flask --app app init-db`), not an import-time side effect.
 db.init_app(app)
@@ -356,13 +374,25 @@ def about():
     return render_template("about.html")
 
 
-def _email_is_plausible(email):
-    """Return whether email has a plausible basic address syntax.
 
-    This checks syntax only; it does not verify that the mailbox exists.
-    """
+
+def _email_is_plausible(email):
+    """Return whether email has valid syntax and belongs to an allowed domain."""
     if not isinstance(email, str) or len(email) > 254:
         return False
+
+    if not re.fullmatch(
+        r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+"
+        r"@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+        r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+",
+        email,
+    ):
+        return False
+
+    domain = email.rsplit("@", 1)[1].lower()
+    return domain in ALLOWED_PERSONAL_DOMAINS or bool(
+        ACADEMIC_DOMAIN_PATTERN.fullmatch(domain)
+    )
 
     return bool(
         re.fullmatch(
