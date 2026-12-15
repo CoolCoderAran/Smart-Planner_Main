@@ -2,7 +2,17 @@
 module.exports = {
   content: [
     './templates/home.html',
+    './templates/legal_base.html',
+    './templates/terms.html',
+    './templates/privacy.html',
+    './templates/auth_base.html',
+    './templates/auth_macros.html',
+    './templates/login.html',
+    './templates/signup.html',
+    './templates/verify_email.html',
     './static/landing-home.js',
+    './static/legal.js',
+    './static/auth.js',
   ],
   theme: {
     extend: {
