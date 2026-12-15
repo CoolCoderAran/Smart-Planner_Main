@@ -1,0 +1,51 @@
+{% extends "auth_base.html" %}
+{% from "auth_macros.html" import error_callout, google_button, password_field, submit_button %}
+
+{% block title %}Log in{% endblock %}
+
+{% block form %}
+{# Inline error: server-side validation result, or a flashed message such as an expired form. #}
+{% set flashed = get_flashed_messages() %}
+{% set message = error or (flashed[0] if flashed else '') %}
+{% set cfg = {'mode': 'login', 'email': email or '', 'error': message} %}
+
+<div x-data='authForm({{ cfg|tojson }})'>
+    <h1 class="auth-title">Welcome back</h1>
+    <p class="auth-sub">Log in to pick up your week where you left it.</p>
+
+    <div class="mt-7">
+        {{ error_callout(message) }}
+
+        {{ google_button(google_signin_url) }}
+
+        <form action="/login" method="POST" novalidate @submit.prevent="submit($event)" class="space-y-4">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+            <div>
+                <label class="auth-label" for="email">Email</label>
+                <input class="auth-input" id="email" name="email" type="text" inputmode="email"
+                       x-model="email" @input="error = ''" value="{{ email or '' }}" placeholder="you@school.edu"
+                       autocomplete="username" autocapitalize="none" spellcheck="false"
+                       :aria-invalid="!!error && !email.trim()" required>
+            </div>
+
+            <div>
+                <div class="mb-1.5 flex items-center justify-between">
+                    <label class="auth-label !mb-0" for="password">Password</label>
+                    <a href="/contact" class="auth-muted-link text-[13px]">Forgot password?</a>
+                </div>
+                {{ password_field('password', 'current-password', 'Your password') }}
+            </div>
+
+            <div class="pt-1">
+                {{ submit_button('Log in', 'Logging in') }}
+            </div>
+        </form>
+
+        <p class="mt-6 text-center text-[13.5px]">
+            New to SmartPlanner?
+            <a href="/signup" class="auth-link">Create an account</a>
+        </p>
+    </div>
+</div>
+{% endblock %}

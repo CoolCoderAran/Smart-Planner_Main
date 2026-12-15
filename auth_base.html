@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Log in{% endblock %} — SmartPlanner</title>
+    <meta name="theme-color" content="#09090B">
+    <meta name="color-scheme" content="dark">
+    <meta name="robots" content="noindex">
+
+    <!-- Same font stack as the landing page -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+    <!-- Compiled Tailwind (build.sh) + shared landing tokens + auth components -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='landing-tailwind.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='landing-home.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='auth.css') }}">
+
+    <!-- Order matters: our components must register before Alpine boots -->
+    <script defer src="{{ url_for('static', filename='auth.js') }}"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
+</head>
+<body class="bg-ink font-sans text-mute antialiased">
+
+<div class="grid min-h-screen lg:grid-cols-[45fr_55fr]">
+
+    <!-- ===================== LEFT: auth column ===================== -->
+    <section class="relative flex min-h-screen flex-col px-5 py-6 sm:px-10 lg:px-14 lg:py-8">
+
+        <header class="flex items-center justify-between gap-4">
+            <a href="/" class="flex items-center gap-2.5" aria-label="SmartPlanner home">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <defs>
+                        <linearGradient id="sp-mark" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+                            <stop stop-color="#818CF8"/>
+                            <stop offset="1" stop-color="#7C3AED"/>
+                        </linearGradient>
+                    </defs>
+                    <rect width="24" height="24" rx="7" fill="url(#sp-mark)"/>
+                    <rect x="6" y="6.5" width="8" height="3" rx="1.5" fill="#fff"/>
+                    <rect x="9" y="10.5" width="9" height="3" rx="1.5" fill="#fff" fill-opacity=".85"/>
+                    <rect x="6" y="14.5" width="6" height="3" rx="1.5" fill="#fff" fill-opacity=".65"/>
+                </svg>
+                <span class="text-[15px] font-semibold tracking-tight text-fg">SmartPlanner</span>
+            </a>
+
+            <a href="/" class="auth-muted-link inline-flex items-center gap-1.5 text-[13px] font-medium">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 18l-6-6 6-6"/></svg>
+                Back to home
+            </a>
+        </header>
+
+        <main class="flex flex-1 items-center justify-center py-10 sm:py-14">
+            <div class="w-full max-w-[400px]">
+                {% block form %}{% endblock %}
+            </div>
+        </main>
+
+        <footer class="flex flex-col gap-3 text-[13px] sm:flex-row sm:items-center sm:justify-between">
+            <a href="/#demo" class="auth-muted-link inline-flex items-center gap-1.5 font-medium">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z"/></svg>
+                Explore the live demo
+            </a>
+            <p class="flex gap-5 text-zinc-500">
+                <a href="/terms" class="transition-colors hover:text-fg">Terms</a>
+                <a href="/privacy" class="transition-colors hover:text-fg">Privacy</a>
+            </p>
+        </footer>
+    </section>
+
+    <!-- ===================== RIGHT: product showcase (desktop) ===================== -->
+    <aside class="auth-canvas hidden lg:flex" aria-hidden="true" x-data="showcase">
+        <div class="auth-canvas-grid"></div>
+        <div class="auth-canvas-glow"></div>
+
+        <div class="relative z-10 mx-auto flex w-full max-w-[640px] flex-col justify-center px-10 py-12 xl:px-14">
+            <p class="text-xs font-medium text-mute">SmartPlanner Intelligence</p>
+            <h2 class="mt-3 text-balance text-3xl font-bold leading-[1.1] xl:text-[2.5rem]">
+                One messy assignment list. One conflict-free week.
+            </h2>
+
+            <!-- raw input -->
+            <div class="sc-input mt-8">
+                <pre>chem lab report, due thu 11:59pm
+apush dbq fri
+calc frq set before thurs</pre>
+                <span class="sc-chip" :class="step === 3 && 'is-done'">
+                    <span x-show="step === 1 || step === 2" x-cloak class="sp-dot"></span>
+                    <span x-text="status">Raw input</span>
+                </span>
+            </div>
+
+            <!-- week -->
+            <div class="sc-week">
+                <div class="sc-days">
+                    <span></span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span>
+                </div>
+                <div class="sc-body">
+                    <div class="sc-times">
+                        <template x-for="(h, i) in hours.slice(0, 6)" :key="h">
+                            <span :style="`top:${i * 44}px`" x-text="label(h)"></span>
+                        </template>
+                    </div>
+                    <div class="sc-grid">
+                        <template x-for="(b, i) in busy" :key="'b' + i">
+                            <div class="sc-block sc-block--busy is-in" :style="pos(b)">
+                                <b x-text="b.t"></b>
+                            </div>
+                        </template>
+                        <template x-for="(t, i) in tasks" :key="'t' + i">
+                            <div class="sc-block sc-block--task" :class="['sc-block--' + t.c, i < placed && 'is-in']" :style="pos(t)">
+                                <b x-text="t.t"></b>
+                                <small x-text="t.sub"></small>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+            </div>
+
+            <dl class="sc-stats" :class="step === 3 && 'is-in'">
+                <div class="sc-stat"><dt>Conflicts</dt><dd class="ok">0</dd></div>
+                <div class="sc-stat"><dt>Study time</dt><dd x-text="scheduledHours.toFixed(1) + ' h'">8.5 h</dd></div>
+                <div class="sc-stat"><dt>Deadline risk</dt><dd class="ok">97% on-track</dd></div>
+            </dl>
+
+            <p class="mt-5 text-xs text-zinc-500">Sample preview. Your plan is built from your own tasks and calendar.</p>
+        </div>
+    </aside>
+</div>
+
+</body>
+</html>
