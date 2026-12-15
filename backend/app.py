@@ -12,12 +12,14 @@ from flask import (
     flash,
     g,
     jsonify,
+    make_response,
     redirect,
     render_template,
     request,
     session,
     url_for,
 )
+from psycopg import errors as pg_errors
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -31,10 +33,12 @@ import achievements
 import ai
 import calendar_sync
 import db
+import email_service
 import focus
 import planner
 import settings_store
 import streaks
+import throttle
 
 from auth import get_authenticated_user_id, require_auth
 
@@ -374,73 +378,192 @@ def _password_is_secure(password):
     return settings_store.password_is_secure(password)
 
 
+# ---------------------------------------------------------------------------
+# Auth helpers (rate limits, error responses, generated usernames)
+# ---------------------------------------------------------------------------
+
+# (max attempts, window in seconds)
+LOGIN_ID_FAILURES = (8, 15 * 60)       # failed logins per email/username
+LOGIN_IP_FAILURES = (25, 15 * 60)      # failed logins per client IP
+SIGNUP_ATTEMPTS = (15, 60 * 60)        # sign-up attempts per client IP
+NEWSLETTER_ATTEMPTS = (10, 60 * 60)    # newsletter sign-ups per client IP
+VERIFY_RESEND_ATTEMPTS = (3, 60 * 60)  # verification emails per user
+
+# Burned on unknown accounts so response time doesn't reveal which emails exist.
+_DUMMY_PASSWORD_HASH = generate_password_hash("smartplanner-dummy-password")
+
+
+def _is_ajax():
+    return request.is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest"
+
+
+def _truthy(value):
+    return str(value).strip().lower() in ("true", "1", "on", "yes")
+
+
+def _auth_failure(template, message, code, status, *, retry_after=None, **context):
+    """Answer a failed auth attempt.
+
+    XHR/JSON clients get JSON. Plain form posts re-render the page with an
+    inline error and the user's input preserved (no flash + redirect).
+    """
+    if _is_ajax():
+        body = {"error": message, "code": code}
+        if retry_after:
+            body["retry_after"] = retry_after
+        response = jsonify(body)
+        response.status_code = status
+    else:
+        response = make_response(render_template(template, error=message, **context), status)
+    if retry_after:
+        response.headers["Retry-After"] = str(retry_after)
+    return response
+
+
+def _username_candidate(email, suffix=""):
+    local = email.split("@", 1)[0].lower()
+    base = re.sub(r"[^a-z0-9._-]", "", local).strip("._-")[:30] or "user"
+    return base + suffix
+
+
+def _display_name_from_email(email):
+    local = re.sub(r"\+.*$", "", email.split("@", 1)[0])
+    words = [w for w in re.split(r"[._\-\s]+", local) if w]
+    return (" ".join(w.capitalize() for w in words[:3]) or "Student")[:50]
+
+
+def _subscribe_email(email):
+    """Store a newsletter signup and sync it to Resend. Never raises."""
+    conn = None
+    try:
+        db.ensure_auth_schema()
+        conn = db.get_db()
+        conn.execute(
+            """INSERT INTO newsletter_subscribers (email)
+               VALUES (%s) ON CONFLICT (email) DO NOTHING""",
+            (email,),
+        )
+        conn.execute(
+            "UPDATE users SET newsletter_subscribed = TRUE WHERE lower(email) = %s",
+            (email,),
+        )
+        conn.commit()
+    except Exception:
+        if conn is not None:
+            conn.rollback()
+        app.logger.warning("Could not store newsletter subscription.", exc_info=True)
+        return False
+    email_service.sync_newsletter_contact(email)
+    return True
+
+
 @app.route("/signup", methods=["GET", "POST"])
 def signup():
     if get_authenticated_user_id() is not None:
         return redirect(url_for("dashboard"))
 
-    if request.method == "POST":
-        data = (request.get_json(silent=True) if request.is_json else request.form) or {}
-        username = str(data.get("username", "")).strip()
-        email = str(data.get("email", "")).strip().lower()
-        password = str(data.get("password", ""))
-        confirm_password = str(data.get("confirm_password", ""))
-        terms_accepted = str(data.get("terms_accepted")).lower() in ("true", "1", "on")
-        tz_name = str(data.get("timezone", "UTC")).strip()
-        
-        try:
-            ZoneInfo(tz_name)
-        except (ZoneInfoNotFoundError, ValueError):
-            tz_name = "UTC"
+    if request.method == "GET":
+        return render_template("signup.html")
 
-        errors = []
-        if not username or not email or not password or not confirm_password:
-            errors.append("Please fill in all fields.")
-        elif len(username) > 50:
-            errors.append("Username must be 50 characters or fewer.")
-        elif not _email_is_plausible(email):
-            errors.append("Please enter a valid email address.")
-        elif password != confirm_password:
-            errors.append("Passwords do not match.")
-        elif not terms_accepted:
-            errors.append("Please accept the Terms of Service to continue.")
-        elif not _password_is_secure(password):
-            errors.append("Password must contain 12+ characters, uppercase, lowercase, number, and symbol.")
+    db.ensure_auth_schema()
+    data = (request.get_json(silent=True) if request.is_json else request.form) or {}
+    email = str(data.get("email", "")).strip().lower()
+    password = str(data.get("password", ""))
+    newsletter = _truthy(data.get("newsletter"))
+    tz_name = str(data.get("timezone", "UTC")).strip()
+    # Legacy API clients may still send a username; the web form does not.
+    legacy_username = str(data.get("username", "")).strip()
+    ctx = {"email": email, "newsletter": newsletter}
 
-        if errors:
-            if request.is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
-                return _json_error(errors[0], "VALIDATION_FAILED", 400)
-            flash(errors[0])
-            return redirect(url_for("signup"))
+    try:
+        ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, ValueError):
+        tz_name = "UTC"
 
-        conn = db.get_db()
+    ip = throttle.client_ip()
+    wait = throttle.check("signup_ip", ip, *SIGNUP_ATTEMPTS)
+    if wait:
+        return _auth_failure("signup.html", throttle.retry_message(wait),
+                             "RATE_LIMITED", 429, retry_after=wait, **ctx)
+    throttle.record("signup_ip", ip)
+
+    if not email or not password:
+        error = ("Please fill in all fields.", "VALIDATION_FAILED")
+    elif not _email_is_plausible(email):
+        error = ("Please enter a valid email address.", "VALIDATION_FAILED")
+    elif len(legacy_username) > 50:
+        error = ("Username must be 50 characters or fewer.", "VALIDATION_FAILED")
+    elif "confirm_password" in data and str(data.get("confirm_password")) != password:
+        error = ("Passwords do not match.", "VALIDATION_FAILED")
+    elif not _password_is_secure(password):
+        error = ("Password must contain 12+ characters, uppercase, lowercase, number, and symbol.",
+                 "VALIDATION_FAILED")
+    else:
+        error = None
+    if error:
+        return _auth_failure("signup.html", error[0], error[1], 400, **ctx)
+
+    conn = db.get_db()
+    exists_message = "An account with this email already exists. Try logging in instead."
+    if conn.execute("SELECT 1 FROM users WHERE lower(email) = %s", (email,)).fetchone():
+        return _auth_failure("signup.html", exists_message, "USER_EXISTS", 409, **ctx)
+
+    password_hash = generate_password_hash(password)
+    display_name = _display_name_from_email(email)
+    user_id = None
+    username = None
+    for attempt in range(6):
+        if attempt == 0 and legacy_username:
+            username = legacy_username
+        else:
+            suffix = "" if attempt == 0 else str(secrets.randbelow(9000) + 1000)
+            username = _username_candidate(email, suffix)
         try:
             cursor = conn.execute(
-                "INSERT INTO users (username, email, password_hash, timezone) VALUES (%s, %s, %s, %s)\nRETURNING id",
-                (username, email, generate_password_hash(password), tz_name),
+                """INSERT INTO users
+                       (username, email, password_hash, display_name, timezone,
+                        email_verified, newsletter_subscribed)
+                   VALUES (%s, %s, %s, %s, %s, FALSE, %s)
+                   RETURNING id""",
+                (username, email, password_hash, display_name, tz_name, newsletter),
             )
+            user_id = cursor.fetchone()["id"]
             conn.commit()
+            break
+        except pg_errors.UniqueViolation as exc:
+            conn.rollback()
+            if "email" in (exc.diag.constraint_name or ""):
+                return _auth_failure("signup.html", exists_message, "USER_EXISTS", 409, **ctx)
+            if attempt == 0 and legacy_username:
+                return _auth_failure("signup.html", "That username is already taken.",
+                                     "USER_EXISTS", 409, **ctx)
+            # Generated username collided: retry with a numeric suffix.
         except Exception:
             conn.rollback()
-            if request.is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
-                return _json_error("Username or email already exists.", "USER_EXISTS", 409)
-            flash("Username already exists.")
-            return redirect(url_for("signup"))
+            app.logger.exception("Sign-up insert failed")
+            break
 
-        session.clear()
-        session.permanent = True
-        session["user_id"] = cursor.fetchone()["id"]
-        session["username"] = username
-        session["sv"] = 0
-        g.pop("_auth_user_id", None)
-        session["csrf_token"] = secrets.token_urlsafe(32)
+    if user_id is None:
+        return _auth_failure("signup.html",
+                             "We couldn't create your account. Please try again.",
+                             "SIGNUP_FAILED", 500, **ctx)
 
-        if request.is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
-            return jsonify({"success": True, "redirect": url_for("dashboard")})
+    session.clear()
+    session.permanent = True
+    session["user_id"] = user_id
+    session["username"] = username
+    session["sv"] = 0
+    g.pop("_auth_user_id", None)
+    session["csrf_token"] = secrets.token_urlsafe(32)
 
-        return redirect(url_for("dashboard"))
+    # Deferred, non-blocking side effects: neither can fail the sign-up.
+    if newsletter:
+        _subscribe_email(email)
+    email_service.send_welcome_and_verification_email(email)
 
-    return render_template("signup.html")
+    if _is_ajax():
+        return jsonify({"success": True, "redirect": url_for("dashboard")})
+    return redirect(url_for("dashboard"))
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -448,36 +571,118 @@ def login():
     if get_authenticated_user_id() is not None:
         return redirect(url_for("dashboard"))
 
-    if request.method == "POST":
-        data = (request.get_json(silent=True) if request.is_json else request.form) or {}
-        username = str(data.get("username", "")).strip()
-        password = str(data.get("password", ""))
+    if request.method == "GET":
+        return render_template("login.html")
 
-        row = db.get_db().execute(
-            "SELECT id, username, password_hash, session_version FROM users WHERE username = %s",
-            (username,),
-        ).fetchone()
+    db.ensure_auth_schema()
+    data = (request.get_json(silent=True) if request.is_json else request.form) or {}
+    # The form sends "email". Legacy clients send "username"; both still work.
+    identifier = str(data.get("email") or data.get("username") or "").strip()
+    password = str(data.get("password", ""))
+    ctx = {"email": identifier}
 
-        if not username or not password or not row or not check_password_hash(row["password_hash"], password):
-            if request.is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
-                return _json_error("Invalid username or password.", "INVALID_CREDENTIALS", 401)
-            flash("Invalid username or password.")
-            return redirect(url_for("login"))
+    ip = throttle.client_ip()
+    wait = max(
+        throttle.check("login_id", identifier, *LOGIN_ID_FAILURES) if identifier else 0,
+        throttle.check("login_ip", ip, *LOGIN_IP_FAILURES),
+    )
+    if wait:
+        return _auth_failure("login.html", throttle.retry_message(wait),
+                             "RATE_LIMITED", 429, retry_after=wait, **ctx)
 
-        session.clear()
-        session.permanent = True
-        session["user_id"] = row["id"]
-        session["username"] = row["username"]
-        session["sv"] = row["session_version"] or 0
-        g.pop("_auth_user_id", None)
-        session["csrf_token"] = secrets.token_urlsafe(32)
+    conn = db.get_db()
+    row = None
+    if identifier:
+        if "@" in identifier:
+            row = conn.execute(
+                """SELECT id, username, password_hash, session_version FROM users
+                    WHERE lower(email) = %s ORDER BY id LIMIT 1""",
+                (identifier.lower(),),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT id, username, password_hash, session_version FROM users WHERE username = %s",
+                (identifier,),
+            ).fetchone()
 
-        if request.is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
-            return jsonify({"success": True, "redirect": url_for("dashboard")})
+    password_ok = check_password_hash(row["password_hash"] if row else _DUMMY_PASSWORD_HASH, password)
+    if not identifier or not password or not row or not password_ok:
+        if identifier:
+            throttle.record("login_id", identifier)
+        throttle.record("login_ip", ip)
+        return _auth_failure("login.html", "Invalid email or password.",
+                             "INVALID_CREDENTIALS", 401, **ctx)
 
-        return redirect(url_for("dashboard"))
+    session.clear()
+    session.permanent = True
+    session["user_id"] = row["id"]
+    session["username"] = row["username"]
+    session["sv"] = row["session_version"] or 0
+    g.pop("_auth_user_id", None)
+    session["csrf_token"] = secrets.token_urlsafe(32)
 
-    return render_template("login.html")
+    if _is_ajax():
+        return jsonify({"success": True, "redirect": url_for("dashboard")})
+    return redirect(url_for("dashboard"))
+
+
+# ---------------------------------------------------------------------------
+# Email verification (deferred: never blocks access to the app)
+# ---------------------------------------------------------------------------
+
+def _verify_page(state, status=200):
+    return make_response(
+        render_template("verify_email.html", state=state,
+                        logged_in=get_authenticated_user_id() is not None),
+        status,
+    )
+
+
+@app.route("/verify-email/<token>")
+def verify_email(token):
+    status, email = email_service.read_verification_token(token)
+    if status == "expired":
+        return _verify_page("expired", 410)
+    if status != "ok":
+        return _verify_page("invalid", 400)
+
+    db.ensure_auth_schema()
+    conn = db.get_db()
+    row = conn.execute(
+        "UPDATE users SET email_verified = TRUE WHERE lower(email) = %s RETURNING id",
+        (email,),
+    ).fetchone()
+    conn.commit()
+    if row is None:
+        return _verify_page("invalid", 400)
+    return _verify_page("ok")
+
+
+@app.route("/resend-verification", methods=["POST"])
+def resend_verification():
+    user_id = get_authenticated_user_id()
+    if user_id is None:
+        return _auth_redirect()
+
+    db.ensure_auth_schema()
+    conn = db.get_db()
+    row = conn.execute(
+        "SELECT email, email_verified FROM users WHERE id = %s", (user_id,)
+    ).fetchone()
+    if row is None or not row["email"]:
+        return _verify_page("invalid", 400)
+    if row["email_verified"]:
+        return _verify_page("ok")
+
+    wait = throttle.check("verify_resend", str(user_id), *VERIFY_RESEND_ATTEMPTS)
+    if wait:
+        response = _verify_page("rate_limited", 429)
+        response.headers["Retry-After"] = str(wait)
+        return response
+    throttle.record("verify_resend", str(user_id))
+
+    sent = email_service.send_welcome_and_verification_email(row["email"])
+    return _verify_page("sent" if sent else "send_failed")
 
 
 @app.route("/logout", methods=["POST"])
@@ -660,20 +865,48 @@ def contact():
 @app.route("/subscribe", methods=["POST"])
 def subscribe():
     email = str(request.form.get("email", "")).strip().lower()
+    target = url_for("home") + "#updates"
+
+    ip = throttle.client_ip()
+    wait = throttle.check("newsletter_ip", ip, *NEWSLETTER_ATTEMPTS)
+    if wait:
+        flash(throttle.retry_message(wait), "error")
+        return redirect(target)
+    throttle.record("newsletter_ip", ip)
 
     if not _email_is_plausible(email):
         flash("Please enter a valid email address.", "error")
-        return redirect(url_for("home") + "#updates")
+        return redirect(target)
 
-    conn = db.get_db()
-    conn.execute(
-        """INSERT INTO newsletter_subscribers (email)
-           VALUES (%s) ON CONFLICT (email) DO NOTHING""",
-        (email,),
-    )
-    conn.commit()
+    if not _subscribe_email(email):
+        flash("We couldn't save your subscription. Please try again.", "error")
+        return redirect(target)
+
     flash("Thanks for subscribing! We'll keep you posted.", "success")
-    return redirect(url_for("home") + "#updates")
+    return redirect(target)
+
+
+@app.route("/api/newsletter", methods=["POST"])
+def api_newsletter():
+    data = (request.get_json(silent=True) if request.is_json else request.form) or {}
+    email = str(data.get("email", "")).strip().lower()
+
+    ip = throttle.client_ip()
+    wait = throttle.check("newsletter_ip", ip, *NEWSLETTER_ATTEMPTS)
+    if wait:
+        response = jsonify({"error": throttle.retry_message(wait), "code": "RATE_LIMITED",
+                            "retry_after": wait})
+        response.status_code = 429
+        response.headers["Retry-After"] = str(wait)
+        return response
+    throttle.record("newsletter_ip", ip)
+
+    if not _email_is_plausible(email):
+        return _json_error("Please enter a valid email address.", "VALIDATION_FAILED", 400)
+    if not _subscribe_email(email):
+        return _json_error("We couldn't save your subscription. Please try again.",
+                           "NEWSLETTER_FAILED", 500)
+    return jsonify({"success": True, "message": "You're subscribed."})
 
 
 # ---------------------------------------------------------------------------
