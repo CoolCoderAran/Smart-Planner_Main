@@ -1,45 +1,51 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Login — Smart Planner</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='landing.css') }}">
-</head>
-<body class="auth-body">
-    <div class="auth-container">
-        <h1 class="auth-title">Welcome Back</h1>
-        <p class="auth-subtitle">Sign in to continue</p>
+{% extends "auth_base.html" %}
+{% from "auth_macros.html" import error_callout, google_button, password_field, submit_button %}
 
-        {% with messages = get_flashed_messages(with_categories=true) %}
-          {% if messages %}
-            <div class="flash-messages">
-              {% for category, message in messages %}
-                <p class="flash-{{ category }}" style="color: #ef4444; margin-bottom: 12px;">{{ message }}</p>
-              {% endfor %}
-            </div>
-          {% endif %}
-        {% endwith %}
+{% block title %}Log in{% endblock %}
 
-        <form action="/login" method="POST" class="auth-form">
+{% block form %}
+{# Inline error: server-side validation result, or a flashed message such as an expired form. #}
+{% set flashed = get_flashed_messages() %}
+{% set message = error or (flashed[0] if flashed else '') %}
+{% set cfg = {'mode': 'login', 'email': email or '', 'error': message} %}
+
+<div x-data='authForm({{ cfg|tojson }})'>
+    <h1 class="auth-title">Welcome back</h1>
+    <p class="auth-sub">Log in to pick up your week where you left it.</p>
+
+    <div class="mt-7">
+        {{ error_callout(message) }}
+
+        {{ google_button(google_signin_url) }}
+
+        <form action="/login" method="POST" novalidate @submit.prevent="submit($event)" class="space-y-4">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
-            <label for="username">Username</label>
-            <input type="text" id="username" name="username" placeholder="Enter username" required autocomplete="username">
+            <div>
+                <label class="auth-label" for="email">Email</label>
+                <input class="auth-input" id="email" name="email" type="text" inputmode="email"
+                       x-model="email" @input="error = ''" value="{{ email or '' }}" placeholder="you@school.edu"
+                       autocomplete="username" autocapitalize="none" spellcheck="false"
+                       :aria-invalid="!!error && !email.trim()" required>
+            </div>
 
-            <label for="password">Password</label>
-            <input type="password" id="password" name="password" placeholder="Enter password" required autocomplete="current-password">
+            <div>
+                <div class="mb-1.5 flex items-center justify-between">
+                    <label class="auth-label !mb-0" for="password">Password</label>
+                    <a href="/contact" class="auth-muted-link text-[13px]">Forgot password?</a>
+                </div>
+                {{ password_field('password', 'current-password', 'Your password') }}
+            </div>
 
-            <button type="submit" class="auth-btn">Login</button>
+            <div class="pt-1">
+                {{ submit_button('Log in', 'Logging in') }}
+            </div>
         </form>
 
-        <p class="auth-footer">
-            Don't have an account? <a href="/signup">Sign Up</a>
+        <p class="mt-6 text-center text-[13.5px]">
+            New to SmartPlanner?
+            <a href="/signup" class="auth-link">Create an account</a>
         </p>
     </div>
-</body>
-</html>
-
-
-
-
+</div>
+{% endblock %}

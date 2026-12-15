@@ -1,0 +1,59 @@
+{% extends "auth_base.html" %}
+
+{% block title %}Email verification{% endblock %}
+
+{% block form %}
+{#
+  State comes from the /verify-email and /resend-verification routes:
+  ok | expired | invalid | sent | send_failed | rate_limited
+#}
+{% set good = state in ('ok', 'sent') %}
+
+<div class="auth-badge {{ 'is-ok' if good else 'is-bad' }}" aria-hidden="true">
+    {% if good %}
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+    {% else %}
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>
+    {% endif %}
+</div>
+
+{% if state == 'ok' %}
+    <h1 class="auth-title">Email verified</h1>
+    <p class="auth-sub">Thanks. Your email address is confirmed and your account is all set.</p>
+{% elif state == 'sent' %}
+    <h1 class="auth-title">Check your inbox</h1>
+    <p class="auth-sub">We sent a fresh confirmation link. It stays valid for 48 hours.</p>
+{% elif state == 'expired' %}
+    <h1 class="auth-title">This link has expired</h1>
+    <p class="auth-sub">Confirmation links last 48 hours. Request a new one and we will send it right over.</p>
+{% elif state == 'rate_limited' %}
+    <h1 class="auth-title">Please wait a bit</h1>
+    <p class="auth-sub">We have sent several links recently. Check your inbox, including spam, or try again in a little while.</p>
+{% elif state == 'send_failed' %}
+    <h1 class="auth-title">We couldn’t send that</h1>
+    <p class="auth-sub">Something went wrong while sending your confirmation email. Please try again in a few minutes.</p>
+{% else %}
+    <h1 class="auth-title">This link isn’t valid</h1>
+    <p class="auth-sub">The confirmation link is incomplete or has been changed. Request a new one and try again.</p>
+{% endif %}
+
+<div class="mt-7 space-y-3">
+    {% if state in ('expired', 'invalid', 'send_failed') %}
+        {% if logged_in %}
+        <form action="/resend-verification" method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="auth-btn auth-btn--primary">Send me a new link</button>
+        </form>
+        <a href="/dashboard" class="auth-btn auth-btn--ghost">Continue to your planner</a>
+        {% else %}
+        <a href="/login" class="auth-btn auth-btn--primary">Log in to request a new link</a>
+        {% endif %}
+    {% else %}
+        {% if logged_in %}
+        <a href="/dashboard" class="auth-btn auth-btn--primary">Continue to your planner</a>
+        {% else %}
+        <a href="/login" class="auth-btn auth-btn--primary">Log in to continue</a>
+        {% endif %}
+    {% endif %}
+</div>
+{% endblock %}
