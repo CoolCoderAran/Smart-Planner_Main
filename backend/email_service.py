@@ -1,78 +1,76 @@
-"""Transactional email + newsletter contact sync (Resend) and verification tokens.
+"""Transactional email + newsletter contact sync (Resend) and signed tokens.
 
-Design rules
-------------
-* Nothing in here may ever break a request. Every network path catches its own
-  exceptions, logs, and returns ``False``.
-* ``RESEND_API_KEY`` is optional. When it is unset the helpers log a warning and
-  return ``False`` so local development and tests never crash.
-* Verification is *deferred*: sign-up logs the user in immediately; the emailed
-  link merely flips ``users.email_verified`` later.
+One path for everything
+-----------------------
+Every outbound message goes through ``_queue_email`` and every Resend call runs
+in ``_run_in_background``, so request handlers only pay for rendering a template
+and starting a daemon thread (no network I/O on the request path).
+
+Rules this module holds to
+--------------------------
+* Nothing here may ever break a request. Public helpers catch their own
+  exceptions, log, and return ``False``.
+* Threads never touch ``current_app``/``request``: URLs and bodies are built in
+  the request thread and handed to the worker as plain data.
+* Email is optional. Without ``RESEND_API_KEY`` *and* ``RESEND_FROM_EMAIL`` the
+  helpers log a warning and return ``False``. Outside production they also log
+  the generated verification / reset / unsubscribe link so local and test
+  flows stay usable. In production the link is never logged.
 
 Environment
 -----------
-RESEND_API_KEY      Resend API key (optional; email is skipped without it).
-RESEND_FROM         Sender, e.g. "SmartPlanner <hello@yourdomain.com>".
-                    Defaults to Resend's sandbox sender, which can only deliver
-                    to the Resend account owner until a domain is verified.
-RESEND_AUDIENCE_ID  Optional Resend audience for newsletter contacts.
-APP_BASE_URL        Public origin used in emailed links, e.g.
-                    "https://smart-planner-wmjd.onrender.com". Falls back to the
-                    current request's origin.
+RESEND_API_KEY       Resend API key.
+RESEND_FROM_EMAIL    Sender, e.g. "SmartPlanner <hello@yourdomain.com>".
+                     (``RESEND_FROM`` is accepted as a legacy alias.)
+RESEND_AUDIENCE_ID   Optional Resend audience for newsletter contacts.
+APP_BASE_URL         Public origin used in emailed links, e.g.
+                     "https://smart-planner-wmjd.onrender.com".
+EMAIL_SEND_SYNC=1    Run sends inline (tests only).
 """
 from __future__ import annotations
 
-import html
+import hashlib
 import logging
 import os
-from typing import Optional, Tuple
+import threading
+from typing import Callable, Optional, Tuple
 
-from flask import current_app, has_request_context, request
+from flask import current_app, has_request_context, render_template, request
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 logger = logging.getLogger("smartplanner.email")
 
 VERIFY_SALT = "smartplanner-email-verify-v1"
-VERIFY_MAX_AGE_SECONDS = 48 * 60 * 60  # links stay valid for 48 hours
-DEFAULT_FROM = "SmartPlanner <onboarding@resend.dev>"
+RESET_SALT = "smartplanner-password-reset-v1"
+UNSUBSCRIBE_SALT = "smartplanner-newsletter-unsubscribe-v1"
+
+VERIFY_MAX_AGE_SECONDS = 48 * 60 * 60   # verification links: 48 hours
+RESET_MAX_AGE_SECONDS = 60 * 60         # password-reset links: 1 hour
 SEND_TIMEOUT_SECONDS = 5
 
-_warned_missing_key = False
+_warned_unconfigured = False
 
 
 # ---------------------------------------------------------------------------
-# Configuration helpers
+# Configuration
 # ---------------------------------------------------------------------------
 
 def _api_key() -> str:
     return os.environ.get("RESEND_API_KEY", "").strip()
 
 
+def _from_address() -> str:
+    return (os.environ.get("RESEND_FROM_EMAIL", "").strip()
+            or os.environ.get("RESEND_FROM", "").strip())
+
+
 def is_configured() -> bool:
-    return bool(_api_key())
+    """True only when both the API key and a sender address are set."""
+    return bool(_api_key() and _from_address())
 
 
-def _warn_missing_key_once(action: str) -> None:
-    global _warned_missing_key
-    if not _warned_missing_key:
-        logger.warning(
-            "RESEND_API_KEY is not set; skipping %s. Signups still work; "
-            "set RESEND_API_KEY to enable email.",
-            action,
-        )
-        _warned_missing_key = True
-
-
-def _resend():
-    """Return the configured ``resend`` module, or None if unavailable."""
-    try:
-        import resend  # imported lazily so the app boots without the package
-    except ImportError:
-        logger.warning("The 'resend' package is not installed; email is disabled.")
-        return None
-    resend.api_key = _api_key()
-    resend.default_http_client = resend.RequestsClient(timeout=SEND_TIMEOUT_SECONDS)
-    return resend
+def _is_production() -> bool:
+    return os.environ.get("FLASK_ENV") == "production" or bool(os.environ.get("RENDER"))
 
 
 def _base_url() -> str:
@@ -84,26 +82,134 @@ def _base_url() -> str:
     return ""
 
 
-# ---------------------------------------------------------------------------
-# Signed, expiring verification tokens
-# ---------------------------------------------------------------------------
-
-def _serializer() -> URLSafeTimedSerializer:
-    return URLSafeTimedSerializer(current_app.secret_key, salt=VERIFY_SALT)
-
-
-def make_verification_token(email: str) -> str:
-    return _serializer().dumps({"email": email.strip().lower()})
-
-
-def read_verification_token(token: str) -> Tuple[str, Optional[str]]:
-    """Return ``(status, email)`` where status is "ok", "expired" or "invalid"."""
+def _resend():
+    """Return the configured ``resend`` module, or None if unavailable."""
     try:
-        payload = _serializer().loads(token, max_age=VERIFY_MAX_AGE_SECONDS)
+        import resend  # lazy: the app boots even if the package is missing
+    except ImportError:
+        logger.warning("The 'resend' package is not installed; email is disabled.")
+        return None
+    resend.api_key = _api_key()
+    resend.default_http_client = resend.RequestsClient(timeout=SEND_TIMEOUT_SECONDS)
+    return resend
+
+
+# ---------------------------------------------------------------------------
+# Background execution
+# ---------------------------------------------------------------------------
+
+_pending: set = set()
+_pending_lock = threading.Lock()
+
+
+def _run_in_background(label: str, fn: Callable, *args) -> Optional[threading.Thread]:
+    """Run ``fn(*args)`` on a daemon thread; failures are logged, never raised."""
+
+    def runner():
+        try:
+            fn(*args)
+        except Exception:  # noqa: BLE001 - background work must never propagate
+            logger.warning("Background email task %r failed.", label, exc_info=True)
+        finally:
+            with _pending_lock:
+                _pending.discard(threading.current_thread())
+
+    if os.environ.get("EMAIL_SEND_SYNC") == "1":
+        runner()
+        return None
+
+    thread = threading.Thread(target=runner, name=f"email-{label}", daemon=True)
+    with _pending_lock:
+        _pending.add(thread)
+    thread.start()
+    return thread
+
+
+def wait_for_pending(timeout: float = 10.0) -> None:
+    """Block until queued sends finish. For tests and graceful shutdown only."""
+    with _pending_lock:
+        threads = list(_pending)
+    for thread in threads:
+        thread.join(timeout)
+
+
+# ---------------------------------------------------------------------------
+# Sending
+# ---------------------------------------------------------------------------
+
+def _log_unconfigured(kind: str, to: str, link: Optional[str]) -> None:
+    global _warned_unconfigured
+    missing = [n for n, v in (("RESEND_API_KEY", _api_key()),
+                              ("RESEND_FROM_EMAIL", _from_address())) if not v]
+    if not _warned_unconfigured:
+        logger.warning("Email is not configured (missing %s); messages are not sent.",
+                       ", ".join(missing))
+        _warned_unconfigured = True
+    if link and not _is_production():
+        # WARNING level on purpose: the default logging config hides INFO.
+        logger.warning("DEV EMAIL (not sent) [%s] to=%s link=%s", kind, to, link)
+
+
+def _post_email(payload: dict) -> None:
+    resend = _resend()
+    if resend is not None:
+        resend.Emails.send(payload)
+
+
+def _queue_email(kind: str, to: str, subject: str, html: str, text: str, *,
+                 link: Optional[str] = None, headers: Optional[dict] = None) -> bool:
+    """Queue one message. Returns True if handed to the background sender."""
+    if not is_configured():
+        _log_unconfigured(kind, to, link)
+        return False
+
+    payload = {
+        "from": _from_address(),
+        "to": [to],
+        "subject": subject,
+        "html": html,
+        "text": text,
+    }
+    if headers:
+        payload["headers"] = headers
+    _run_in_background(kind, _post_email, payload)
+    return True
+
+
+def _render(name: str, **context) -> Tuple[str, str]:
+    """Render ``templates/email/<name>.html`` and its plain-text twin."""
+    return (render_template(f"email/{name}.html", **context),
+            render_template(f"email/{name}.txt", **context))
+
+
+# ---------------------------------------------------------------------------
+# Signed tokens (itsdangerous)
+# ---------------------------------------------------------------------------
+
+def _serializer(salt: str) -> URLSafeTimedSerializer:
+    return URLSafeTimedSerializer(current_app.secret_key, salt=salt)
+
+
+def _load(salt: str, token: str, max_age: Optional[int]):
+    try:
+        return "ok", _serializer(salt).loads(token, max_age=max_age)
     except SignatureExpired:
         return "expired", None
     except BadSignature:
         return "invalid", None
+
+
+# -- email verification (48h)
+
+def make_verification_token(email: str) -> str:
+    return _serializer(VERIFY_SALT).dumps({"email": email.strip().lower()})
+
+
+def read_verification_token(token: str) -> Tuple[str, Optional[str]]:
+    """Return ``(status, email)``; status is "ok", "expired" or "invalid"."""
+    status, payload = _load(VERIFY_SALT, token, VERIFY_MAX_AGE_SECONDS)
+    if status != "ok":
+        return status, None
     email = payload.get("email") if isinstance(payload, dict) else None
     if not isinstance(email, str) or not email:
         return "invalid", None
@@ -114,105 +220,159 @@ def verification_url(email: str) -> str:
     return f"{_base_url()}/verify-email/{make_verification_token(email)}"
 
 
+# -- password reset (1h, single use)
+
+def password_fingerprint(password_hash: str) -> str:
+    """Short keyed digest of the current hash: once the password changes, every
+    outstanding reset link stops matching, which makes links single-use."""
+    material = f"{current_app.secret_key}|pwreset|{password_hash}"
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()[:20]
+
+
+def make_reset_token(user_id: int, password_hash: str) -> str:
+    return _serializer(RESET_SALT).dumps({"uid": int(user_id),
+                                          "fp": password_fingerprint(password_hash)})
+
+
+def read_reset_token(token: str) -> Tuple[str, Optional[int], Optional[str]]:
+    """Return ``(status, user_id, fingerprint)``."""
+    status, payload = _load(RESET_SALT, token, RESET_MAX_AGE_SECONDS)
+    if status != "ok":
+        return status, None, None
+    if not isinstance(payload, dict) or "uid" not in payload or "fp" not in payload:
+        return "invalid", None, None
+    try:
+        return "ok", int(payload["uid"]), str(payload["fp"])
+    except (TypeError, ValueError):
+        return "invalid", None, None
+
+
+def reset_url(user_id: int, password_hash: str) -> str:
+    return f"{_base_url()}/reset-password/{make_reset_token(user_id, password_hash)}"
+
+
+# -- newsletter unsubscribe (no expiry: an old email must still opt out)
+
+def make_unsubscribe_token(email: str) -> str:
+    return _serializer(UNSUBSCRIBE_SALT).dumps({"email": email.strip().lower()})
+
+
+def read_unsubscribe_token(token: str) -> Tuple[str, Optional[str]]:
+    status, payload = _load(UNSUBSCRIBE_SALT, token, None)
+    if status != "ok":
+        return status, None
+    email = payload.get("email") if isinstance(payload, dict) else None
+    if not isinstance(email, str) or not email:
+        return "invalid", None
+    return "ok", email.strip().lower()
+
+
+def unsubscribe_url(email: str) -> str:
+    return f"{_base_url()}/unsubscribe/{make_unsubscribe_token(email)}"
+
+
 # ---------------------------------------------------------------------------
-# Welcome + verification email
+# The three transactional emails
 # ---------------------------------------------------------------------------
 
-def _welcome_html(verify_link: str) -> str:
-    link = html.escape(verify_link, quote=True)
-    return f"""\
-<!doctype html>
-<html><body style="margin:0;padding:0;background:#09090B;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#09090B;padding:40px 16px;">
-    <tr><td align="center">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#111114;border:1px solid #26262b;border-radius:16px;">
-        <tr><td style="padding:36px 32px;font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;color:#A1A1AA;font-size:15px;line-height:1.65;">
-          <p style="margin:0 0 20px;font-size:15px;font-weight:600;color:#FAFAFA;letter-spacing:-0.01em;">SmartPlanner</p>
-          <h1 style="margin:0 0 12px;font-size:24px;line-height:1.2;font-weight:700;color:#FAFAFA;letter-spacing:-0.02em;">Welcome aboard.</h1>
-          <p style="margin:0 0 24px;">Your account is ready, so you can start planning right away. Confirm your email so we can reach you about your account.</p>
-          <p style="margin:0 0 24px;"><a href="{link}" style="display:inline-block;background:#FAFAFA;color:#09090B;text-decoration:none;font-weight:600;font-size:14px;padding:12px 20px;border-radius:10px;">Confirm my email</a></p>
-          <p style="margin:0 0 6px;font-size:13px;">Or paste this link into your browser:</p>
-          <p style="margin:0 0 24px;font-size:12px;word-break:break-all;"><a href="{link}" style="color:#C7D2FE;">{link}</a></p>
-          <p style="margin:0;font-size:12px;color:#71717A;">This link expires in 48 hours. If you didn&rsquo;t create a SmartPlanner account, you can ignore this email.</p>
-        </td></tr>
-      </table>
-    </td></tr>
-  </table>
-</body></html>"""
+def send_welcome_and_verification_email(user_email: str, *, newsletter: bool = False) -> bool:
+    """Welcome message with the email-verification link.
 
-
-def _welcome_text(verify_link: str) -> str:
-    return (
-        "Welcome to SmartPlanner.\n\n"
-        "Your account is ready, so you can start planning right away. "
-        "Confirm your email so we can reach you about your account:\n\n"
-        f"{verify_link}\n\n"
-        "This link expires in 48 hours. If you didn't create a SmartPlanner "
-        "account, you can ignore this email.\n"
-    )
-
-
-def send_welcome_and_verification_email(user_email: str) -> bool:
-    """Send the welcome message containing the email-verification link.
-
-    Never raises. Returns True only if Resend accepted the message.
+    ``newsletter=True`` adds a line confirming the newsletter opt-in plus an
+    unsubscribe link, so a signup that ticked the box gets one email, not two.
+    Never raises. Returns True when the message was queued for sending.
     """
     try:
         email = (user_email or "").strip().lower()
         if not email:
             return False
-
         link = verification_url(email)
+        html, text = _render(
+            "welcome_verify",
+            cta_url=link,
+            unsubscribe_url=unsubscribe_url(email) if newsletter else None,
+        )
+        return _queue_email("welcome-verify", email,
+                            "Welcome to SmartPlanner: confirm your email",
+                            html, text, link=link)
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not prepare welcome/verification email.", exc_info=True)
+        return False
 
-        if not is_configured():
-            _warn_missing_key_once("the welcome/verification email")
-            if os.environ.get("FLASK_ENV") != "production":
-                # Convenient for local testing; never logged in production.
-                logger.info("Local dev verification link for %s: %s", email, link)
+
+def send_password_reset_email(user_email: str, user_id: int, password_hash: str) -> bool:
+    """Password-reset link (valid for 1 hour, single use). Never raises."""
+    try:
+        email = (user_email or "").strip().lower()
+        if not email:
             return False
+        link = reset_url(user_id, password_hash)
+        html, text = _render("password_reset", cta_url=link)
+        return _queue_email("password-reset", email,
+                            "Reset your SmartPlanner password",
+                            html, text, link=link)
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not prepare password-reset email.", exc_info=True)
+        return False
 
-        resend = _resend()
-        if resend is None:
+
+def send_newsletter_welcome_email(user_email: str) -> bool:
+    """Confirmation of a newsletter opt-in, with one-click unsubscribe headers."""
+    try:
+        email = (user_email or "").strip().lower()
+        if not email:
             return False
-
-        resend.Emails.send({
-            "from": os.environ.get("RESEND_FROM", "").strip() or DEFAULT_FROM,
-            "to": [email],
-            "subject": "Welcome to SmartPlanner: confirm your email",
-            "html": _welcome_html(link),
-            "text": _welcome_text(link),
-        })
-        return True
-    except Exception:  # noqa: BLE001 - email must never break sign-up
-        logger.warning("Could not send welcome/verification email.", exc_info=True)
+        link = unsubscribe_url(email)
+        html, text = _render("newsletter_welcome", unsubscribe_url=link)
+        return _queue_email(
+            "newsletter-welcome", email,
+            "You’re on the list: weekly study tactics from SmartPlanner",
+            html, text, link=link,
+            headers={
+                "List-Unsubscribe": f"<{link}>",
+                "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+            },
+        )
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not prepare newsletter welcome email.", exc_info=True)
         return False
 
 
 # ---------------------------------------------------------------------------
-# Newsletter contacts
+# Newsletter contacts (Resend audience)
 # ---------------------------------------------------------------------------
 
-def sync_newsletter_contact(email: str) -> bool:
-    """Add ``email`` to Resend Contacts. Never raises; no-op without an API key."""
+def _post_contact(email: str, subscribed: bool, audience_id: str) -> None:
+    resend = _resend()
+    if resend is None:
+        return
+    params = {"email": email, "unsubscribed": not subscribed}
+    if audience_id:
+        params["audience_id"] = audience_id
+    try:
+        if subscribed:
+            resend.Contacts.create(params)
+        else:
+            resend.Contacts.update(params)
+    except Exception:  # noqa: BLE001 - already exists / doesn't exist yet: try the other call
+        if subscribed:
+            resend.Contacts.update(params)
+        else:
+            resend.Contacts.create(params)
+
+
+def sync_newsletter_contact(email: str, subscribed: bool = True) -> bool:
+    """Mirror an opt-in/opt-out to Resend Contacts in the background."""
     try:
         email = (email or "").strip().lower()
         if not email:
             return False
-
         if not is_configured():
-            _warn_missing_key_once("newsletter contact sync")
+            _log_unconfigured("newsletter-contact", email, None)
             return False
-
-        resend = _resend()
-        if resend is None:
-            return False
-
-        params = {"email": email, "unsubscribed": False}
         audience_id = os.environ.get("RESEND_AUDIENCE_ID", "").strip()
-        if audience_id:
-            params["audience_id"] = audience_id
-        resend.Contacts.create(params)
+        _run_in_background("newsletter-contact", _post_contact, email, subscribed, audience_id)
         return True
     except Exception:  # noqa: BLE001
-        logger.warning("Could not sync newsletter contact to Resend.", exc_info=True)
+        logger.warning("Could not queue newsletter contact sync.", exc_info=True)
         return False

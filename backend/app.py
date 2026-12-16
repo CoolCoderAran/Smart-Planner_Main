@@ -66,24 +66,6 @@ app.config.update(
     SESSION_COOKIE_SECURE=os.environ.get("FLASK_ENV") == "production",
 )
 
-
-ALLOWED_PERSONAL_DOMAINS = {
-    "gmail.com",
-    "icloud.com",
-    "outlook.com",
-    "hotmail.com",
-    "live.com",
-    "yahoo.com",
-    "proton.me",
-    "protonmail.com",
-    "aol.com",
-    "zohomail.com",
-}
-
-ACADEMIC_DOMAIN_PATTERN = re.compile(
-    r"^(?:[a-z0-9-]+\.)+(?:edu|ac\.[a-z]{2}|edu\.[a-z]{2}|k12\.[a-z]{2}\.us)$"
-)
-
 # Register request cleanup. Database schema setup is an explicit deployment
 # step (`flask --app app init-db`), not an import-time side effect.
 db.init_app(app)
@@ -162,6 +144,11 @@ def csrf_token():
 @app.before_request
 def protect_state_changes():
     if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
+        return None
+
+    # One-click unsubscribe (RFC 8058) is a bare POST from a mail client with no
+    # session or form token. The signed, unguessable token in the URL is its credential.
+    if request.endpoint == "unsubscribe":
         return None
 
     expected = session.get("csrf_token") or csrf_token()
@@ -374,25 +361,13 @@ def about():
     return render_template("about.html")
 
 
-
-
 def _email_is_plausible(email):
-    """Return whether email has valid syntax and belongs to an allowed domain."""
+    """Return whether email has a plausible basic address syntax.
+
+    This checks syntax only; it does not verify that the mailbox exists.
+    """
     if not isinstance(email, str) or len(email) > 254:
         return False
-
-    if not re.fullmatch(
-        r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+"
-        r"@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
-        r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+",
-        email,
-    ):
-        return False
-
-    domain = email.rsplit("@", 1)[1].lower()
-    return domain in ALLOWED_PERSONAL_DOMAINS or bool(
-        ACADEMIC_DOMAIN_PATTERN.fullmatch(domain)
-    )
 
     return bool(
         re.fullmatch(
@@ -417,7 +392,8 @@ LOGIN_ID_FAILURES = (8, 15 * 60)       # failed logins per email/username
 LOGIN_IP_FAILURES = (25, 15 * 60)      # failed logins per client IP
 SIGNUP_ATTEMPTS = (15, 60 * 60)        # sign-up attempts per client IP
 NEWSLETTER_ATTEMPTS = (10, 60 * 60)    # newsletter sign-ups per client IP
-VERIFY_RESEND_ATTEMPTS = (3, 60 * 60)  # verification emails per user
+VERIFY_RESEND_MINUTE = (1, 60)         # verification emails per user: 1 per 60 s
+VERIFY_RESEND_HOURLY = (5, 60 * 60)      # ...and 5 per hour
 
 # Burned on unknown accounts so response time doesn't reveal which emails exist.
 _DUMMY_PASSWORD_HASH = generate_password_hash("smartplanner-dummy-password")
@@ -462,17 +438,18 @@ def _display_name_from_email(email):
     return (" ".join(w.capitalize() for w in words[:3]) or "Student")[:50]
 
 
-def _subscribe_email(email):
-    """Store a newsletter signup and sync it to Resend. Never raises."""
+def _subscribe_email(email, *, welcome=True):
+    """Record a newsletter opt-in, sync it to Resend, and (for a new opt-in)
+    queue the confirmation email. Never raises; all email work is backgrounded."""
     conn = None
     try:
         db.ensure_auth_schema()
         conn = db.get_db()
-        conn.execute(
+        inserted = conn.execute(
             """INSERT INTO newsletter_subscribers (email)
-               VALUES (%s) ON CONFLICT (email) DO NOTHING""",
+               VALUES (%s) ON CONFLICT (email) DO NOTHING RETURNING email""",
             (email,),
-        )
+        ).fetchone()
         conn.execute(
             "UPDATE users SET newsletter_subscribed = TRUE WHERE lower(email) = %s",
             (email,),
@@ -483,7 +460,30 @@ def _subscribe_email(email):
             conn.rollback()
         app.logger.warning("Could not store newsletter subscription.", exc_info=True)
         return False
-    email_service.sync_newsletter_contact(email)
+    email_service.sync_newsletter_contact(email, subscribed=True)
+    if welcome and inserted is not None:
+        email_service.send_newsletter_welcome_email(email)
+    return True
+
+
+def _unsubscribe_email(email):
+    """Opt an address out everywhere we keep it. Never raises."""
+    conn = None
+    try:
+        db.ensure_auth_schema()
+        conn = db.get_db()
+        conn.execute(
+            "UPDATE users SET newsletter_subscribed = FALSE WHERE lower(email) = %s",
+            (email,),
+        )
+        conn.execute("DELETE FROM newsletter_subscribers WHERE lower(email) = %s", (email,))
+        conn.commit()
+    except Exception:
+        if conn is not None:
+            conn.rollback()
+        app.logger.warning("Could not process unsubscribe.", exc_info=True)
+        return False
+    email_service.sync_newsletter_contact(email, subscribed=False)
     return True
 
 
@@ -588,8 +588,8 @@ def signup():
 
     # Deferred, non-blocking side effects: neither can fail the sign-up.
     if newsletter:
-        _subscribe_email(email)
-    email_service.send_welcome_and_verification_email(email)
+        _subscribe_email(email, welcome=False)  # the welcome email below carries the opt-in
+    email_service.send_welcome_and_verification_email(email, newsletter=newsletter)
 
     if _is_ajax():
         return jsonify({"success": True, "redirect": url_for("dashboard")})
@@ -690,8 +690,11 @@ def verify_email(token):
 
 @app.route("/resend-verification", methods=["POST"])
 def resend_verification():
+    """Resend the verification email: at most 1 per 60 s (and 5 per hour) per user."""
     user_id = get_authenticated_user_id()
     if user_id is None:
+        if _is_ajax():
+            return _json_error("Please log in first.", "UNAUTHENTICATED", 401)
         return _auth_redirect()
 
     db.ensure_auth_schema()
@@ -700,19 +703,196 @@ def resend_verification():
         "SELECT email, email_verified FROM users WHERE id = %s", (user_id,)
     ).fetchone()
     if row is None or not row["email"]:
+        if _is_ajax():
+            return _json_error("No email address on this account.", "NO_EMAIL", 400)
         return _verify_page("invalid", 400)
     if row["email_verified"]:
+        if _is_ajax():
+            return jsonify({"success": True, "verified": True,
+                            "message": "Your email is already verified."})
         return _verify_page("ok")
 
-    wait = throttle.check("verify_resend", str(user_id), *VERIFY_RESEND_ATTEMPTS)
+    wait = max(
+        throttle.check("verify_resend_min", str(user_id), *VERIFY_RESEND_MINUTE),
+        throttle.check("verify_resend", str(user_id), *VERIFY_RESEND_HOURLY),
+    )
     if wait:
+        if _is_ajax():
+            return _auth_failure("verify_email.html", throttle.retry_message(wait),
+                                 "RATE_LIMITED", 429, retry_after=wait)
         response = _verify_page("rate_limited", 429)
         response.headers["Retry-After"] = str(wait)
         return response
+    throttle.record("verify_resend_min", str(user_id))
     throttle.record("verify_resend", str(user_id))
 
     sent = email_service.send_welcome_and_verification_email(row["email"])
+    if _is_ajax():
+        if not sent:
+            return _json_error("Email isn't available right now. Please try again later.",
+                               "EMAIL_UNAVAILABLE", 503)
+        return jsonify({"success": True, "message": "Verification email sent. Check your inbox."})
     return _verify_page("sent" if sent else "send_failed")
+
+
+@app.context_processor
+def inject_email_state():
+    """Lets any template (e.g. the dashboard) call ``email_unverified()``.
+
+    Lazy on purpose: the query only runs where a template actually calls it.
+    """
+    def email_unverified():
+        user_id = get_authenticated_user_id()
+        if user_id is None:
+            return False
+        try:
+            db.ensure_auth_schema()
+            row = db.get_db().execute(
+                "SELECT email, email_verified FROM users WHERE id = %s", (user_id,)
+            ).fetchone()
+        except Exception:
+            db.get_db().rollback()
+            return False
+        return bool(row and row["email"] and not row["email_verified"])
+
+    return {"email_unverified": email_unverified}
+
+
+# ---------------------------------------------------------------------------
+# Forgot / reset password (1-hour, single-use signed links)
+# ---------------------------------------------------------------------------
+
+FORGOT_IP_ATTEMPTS = (10, 60 * 60)      # reset requests per client IP
+FORGOT_EMAIL_ATTEMPTS = (3, 60 * 60)    # reset requests per email address
+RESET_IP_ATTEMPTS = (10, 60 * 60)       # password submissions per client IP
+
+_FORGOT_MESSAGE = ("If an account exists for that email, we've sent a link to reset your "
+                   "password. It expires in 1 hour.")
+
+
+@app.route("/forgot-password", methods=["GET", "POST"])
+def forgot_password():
+    if request.method == "GET":
+        return render_template("forgot_password.html")
+
+    db.ensure_auth_schema()
+    data = (request.get_json(silent=True) if request.is_json else request.form) or {}
+    email = str(data.get("email", "")).strip().lower()
+    ctx = {"email": email}
+
+    ip = throttle.client_ip()
+    wait = max(
+        throttle.check("forgot_ip", ip, *FORGOT_IP_ATTEMPTS),
+        throttle.check("forgot_email", email, *FORGOT_EMAIL_ATTEMPTS) if email else 0,
+    )
+    if wait:
+        return _auth_failure("forgot_password.html", throttle.retry_message(wait),
+                             "RATE_LIMITED", 429, retry_after=wait, **ctx)
+    throttle.record("forgot_ip", ip)
+    if email:
+        throttle.record("forgot_email", email)  # counted whether or not the account exists
+
+    if not _email_is_plausible(email):
+        return _auth_failure("forgot_password.html", "Enter a valid email address.",
+                             "VALIDATION_FAILED", 400, **ctx)
+
+    row = db.get_db().execute(
+        "SELECT id, password_hash FROM users WHERE lower(email) = %s ORDER BY id LIMIT 1",
+        (email,),
+    ).fetchone()
+    if row is not None:
+        email_service.send_password_reset_email(email, row["id"], row["password_hash"])
+
+    # Identical answer whether or not the account exists (no account enumeration).
+    if _is_ajax():
+        return jsonify({"success": True, "message": _FORGOT_MESSAGE})
+    return render_template("forgot_password.html", sent=True, notice=_FORGOT_MESSAGE, email=email)
+
+
+def _reset_target(token):
+    """Validate a reset token. Returns (status, user_row) with status in
+    ok | expired | invalid. A link stops working once the password changes."""
+    status, user_id, fingerprint = email_service.read_reset_token(token)
+    if status != "ok":
+        return status, None
+    row = db.get_db().execute(
+        "SELECT id, password_hash FROM users WHERE id = %s", (user_id,)
+    ).fetchone()
+    if row is None or email_service.password_fingerprint(row["password_hash"]) != fingerprint:
+        return "invalid", None
+    return "ok", row
+
+
+@app.route("/reset-password/<token>", methods=["GET", "POST"])
+def reset_password(token):
+    status, row = _reset_target(token)
+    if status != "ok":
+        code = 410 if status == "expired" else 400
+        if request.method == "POST" and _is_ajax():
+            message = ("This link has expired. Request a new one." if status == "expired"
+                       else "This link isn't valid anymore. Request a new one.")
+            return _json_error(message, "TOKEN_" + status.upper(), code)
+        return make_response(render_template("reset_password.html", state=status), code)
+
+    if request.method == "GET":
+        return render_template("reset_password.html", state="form")
+
+    data = (request.get_json(silent=True) if request.is_json else request.form) or {}
+    password = str(data.get("password", ""))
+
+    ip = throttle.client_ip()
+    wait = throttle.check("reset_ip", ip, *RESET_IP_ATTEMPTS)
+    if wait:
+        return _auth_failure("reset_password.html", throttle.retry_message(wait),
+                             "RATE_LIMITED", 429, retry_after=wait, state="form")
+    throttle.record("reset_ip", ip)
+
+    if "confirm_password" in data and str(data.get("confirm_password")) != password:
+        return _auth_failure("reset_password.html", "Passwords do not match.",
+                             "VALIDATION_FAILED", 400, state="form")
+    if not _password_is_secure(password):
+        return _auth_failure(
+            "reset_password.html",
+            "Password must contain 12+ characters, uppercase, lowercase, number, and symbol.",
+            "VALIDATION_FAILED", 400, state="form")
+
+    conn = db.get_db()
+    # Following an emailed link proves control of the address, so mark it verified.
+    # Bumping session_version signs the account out everywhere else.
+    conn.execute(
+        """UPDATE users
+              SET password_hash = %s,
+                  email_verified = TRUE,
+                  session_version = COALESCE(session_version, 0) + 1
+            WHERE id = %s""",
+        (generate_password_hash(password), row["id"]),
+    )
+    conn.commit()
+
+    message = "Password updated. Log in with your new password."
+    if _is_ajax():
+        return jsonify({"success": True, "message": message})
+    return render_template("reset_password.html", state="done")
+
+
+# ---------------------------------------------------------------------------
+# Newsletter unsubscribe (signed, no expiry; CSRF-exempt, see protect_state_changes)
+# ---------------------------------------------------------------------------
+
+@app.route("/unsubscribe/<token>", methods=["GET", "POST"])
+def unsubscribe(token):
+    status, email = email_service.read_unsubscribe_token(token)
+    if status != "ok":
+        return make_response(render_template("unsubscribe.html", state="invalid"), 400)
+
+    # GET only asks for confirmation: mail scanners prefetch links, and a prefetch
+    # must not unsubscribe anyone. The POST (button, or a client's one-click) acts.
+    if request.method == "GET":
+        return render_template("unsubscribe.html", state="confirm", email=email)
+
+    if not _unsubscribe_email(email):
+        return make_response(render_template("unsubscribe.html", state="error", email=email), 500)
+    return render_template("unsubscribe.html", state="done", email=email)
 
 
 @app.route("/logout", methods=["POST"])
