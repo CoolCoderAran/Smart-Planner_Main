@@ -1,0 +1,38 @@
+{% extends "auth_base.html" %}
+
+{% block title %}Unsubscribe{% endblock %}
+
+{% block form %}
+{# state: confirm | done | invalid | error #}
+{% set good = state == 'done' %}
+<div class="auth-badge {{ 'is-ok' if good else ('is-bad' if state in ('invalid', 'error') else '') }}" aria-hidden="true">
+    {% if good %}
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+    {% elif state in ('invalid', 'error') %}
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4M12 16h.01"/></svg>
+    {% else %}
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3.5 7.5l8.5 6 8.5-6"/></svg>
+    {% endif %}
+</div>
+
+{% if state == 'confirm' %}
+    <h1 class="auth-title">Unsubscribe?</h1>
+    <p class="auth-sub">Stop sending weekly study tactics and product drops to <strong class="text-fg">{{ email }}</strong>. You’ll still get account emails, like password resets.</p>
+    <form action="{{ request.path }}" method="POST" class="mt-7 space-y-3">
+        <button type="submit" class="auth-btn auth-btn--primary">Unsubscribe</button>
+        <a href="/" class="auth-btn auth-btn--ghost">Keep me subscribed</a>
+    </form>
+{% elif state == 'done' %}
+    <h1 class="auth-title">You’re unsubscribed</h1>
+    <p class="auth-sub"><strong class="text-fg">{{ email }}</strong> won’t get the newsletter anymore. Changed your mind? You can sign up again from the home page.</p>
+    <div class="mt-7"><a href="/" class="auth-btn auth-btn--primary">Back to home</a></div>
+{% elif state == 'error' %}
+    <h1 class="auth-title">We couldn’t do that</h1>
+    <p class="auth-sub">Something went wrong while unsubscribing. Please try the link again in a moment, or contact us and we’ll remove you by hand.</p>
+    <div class="mt-7"><a href="/contact" class="auth-btn auth-btn--ghost">Contact us</a></div>
+{% else %}
+    <h1 class="auth-title">This link isn’t valid</h1>
+    <p class="auth-sub">The unsubscribe link is incomplete or has been changed. Use the link from the most recent email, or contact us and we’ll remove you.</p>
+    <div class="mt-7"><a href="/contact" class="auth-btn auth-btn--ghost">Contact us</a></div>
+{% endif %}
+{% endblock %}

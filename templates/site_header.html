@@ -1,0 +1,60 @@
+{# Landing-page navbar, shared by /about. Anchors target the landing page. #}
+    <header class="sticky top-0 z-50 border-b border-hair bg-ink/70 backdrop-blur-xl"
+            x-data="{ menu: false }" @keydown.escape.window="menu = false">
+        <div class="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
+
+            <a href="/" class="flex items-center gap-2.5" aria-label="SmartPlanner home">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <defs>
+                        <linearGradient id="sp-mark" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+                            <stop stop-color="#818CF8"/>
+                            <stop offset="1" stop-color="#7C3AED"/>
+                        </linearGradient>
+                    </defs>
+                    <rect width="24" height="24" rx="7" fill="url(#sp-mark)"/>
+                    <rect x="6" y="6.5" width="8" height="3" rx="1.5" fill="#fff"/>
+                    <rect x="9" y="10.5" width="9" height="3" rx="1.5" fill="#fff" fill-opacity=".85"/>
+                    <rect x="6" y="14.5" width="6" height="3" rx="1.5" fill="#fff" fill-opacity=".65"/>
+                </svg>
+                <span class="text-[15px] font-semibold tracking-tight text-fg">SmartPlanner</span>
+            </a>
+
+            <nav class="hidden items-center gap-1 md:flex" aria-label="Primary">
+                <a href="/#demo" class="sp-nav-link">Interactive Demo</a>
+                <a href="/#engine" class="sp-nav-link">Intelligence Engine</a>
+                <a href="/#how" class="sp-nav-link">How It Works</a>
+            </nav>
+
+            <div class="flex items-center gap-1.5 sm:gap-2">
+                {% if session.get("username") or session.get("user_id") %}
+                <a href="/dashboard"
+                   class="inline-flex h-8 items-center rounded-lg bg-fg px-3.5 text-[13px] font-semibold text-ink transition-colors hover:bg-white">
+                    Open planner
+                </a>
+                {% else %}
+                <a href="/login" class="sp-nav-link hidden sm:inline-flex">Log in</a>
+                <a href="/signup"
+                   class="inline-flex h-8 items-center rounded-lg bg-fg px-3.5 text-[13px] font-semibold text-ink transition-colors hover:bg-white">
+                    Start Free
+                </a>
+                {% endif %}
+                <button type="button"
+                        class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-hair text-mute transition-colors hover:text-fg md:hidden"
+                        @click="menu = !menu" :aria-expanded="menu" aria-controls="mobile-menu" aria-label="Toggle menu">
+                    <span x-show="!menu"><i data-lucide="menu" class="h-4 w-4"></i></span>
+                    <span x-show="menu" x-cloak><i data-lucide="x" class="h-4 w-4"></i></span>
+                </button>
+            </div>
+        </div>
+
+        <div id="mobile-menu" x-show="menu" x-cloak x-transition.opacity.duration.150ms
+             @click.outside="menu = false"
+             class="border-t border-hair bg-ink md:hidden">
+            <nav class="mx-auto flex max-w-6xl flex-col px-4 py-2" aria-label="Mobile">
+                <a href="/#demo" @click="menu = false" class="rounded-lg px-3 py-2.5 text-sm font-medium text-mute hover:bg-white/5 hover:text-fg">Interactive Demo</a>
+                <a href="/#engine" @click="menu = false" class="rounded-lg px-3 py-2.5 text-sm font-medium text-mute hover:bg-white/5 hover:text-fg">Intelligence Engine</a>
+                <a href="/#how" @click="menu = false" class="rounded-lg px-3 py-2.5 text-sm font-medium text-mute hover:bg-white/5 hover:text-fg">How It Works</a>
+                <a href="/login" class="rounded-lg px-3 py-2.5 text-sm font-medium text-mute hover:bg-white/5 hover:text-fg sm:hidden">Log in</a>
+            </nav>
+        </div>
+    </header>

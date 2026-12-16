@@ -1,0 +1,11 @@
+{% extends "email/base.html" %}
+{% block title %}You're on the list{% endblock %}
+{% block preheader %}One short email a week. Unsubscribe any time.{% endblock %}
+{% block heading %}You&rsquo;re on the list.{% endblock %}
+{% block body %}
+<p style="margin:0 0 16px;">Thanks for subscribing. You&rsquo;ll get weekly study systems and SmartPlanner product drops, short and free.</p>
+<p style="margin:0;font-size:12px;color:#71717A;">Changed your mind? <a href="{{ unsubscribe_url }}" style="color:#C7D2FE;">Unsubscribe in one click</a>.</p>
+{% endblock %}
+{% block footer %}
+<p style="margin:0 0 6px;">You&rsquo;re receiving this because this address signed up for the SmartPlanner newsletter. <a href="{{ unsubscribe_url }}" style="color:#A1A1AA;">Unsubscribe</a>.</p>
+{% endblock %}
