@@ -26,6 +26,8 @@
                 newsletter: !!cfg.newsletter,
                 busy: false,
                 error: cfg.error || '',
+                done: !!cfg.done,        // inline success state (forgot / reset)
+                notice: cfg.notice || '',
                 tz: 'UTC',
 
                 init() {
@@ -113,14 +115,20 @@
                     this.error = '';
 
                     var email = this.email.trim();
-                    if (!email) return this.fail('Enter your email address.', 'email');
-                    if (this.mode === 'signup' && !EMAIL_RE.test(email)) {
+                    var needsEmail = this.mode !== 'reset';
+                    var needsPassword = this.mode !== 'forgot';
+                    var strictEmail = this.mode === 'signup' || this.mode === 'forgot';
+                    var strictPassword = this.mode === 'signup' || this.mode === 'reset';
+
+                    if (needsEmail && !email) return this.fail('Enter your email address.', 'email');
+                    if (strictEmail && !EMAIL_RE.test(email)) {
                         return this.fail('Enter a valid email address, like you@school.edu.', 'email');
                     }
-                    if (!this.password) {
-                        return this.fail(this.mode === 'login' ? 'Enter your password.' : 'Create a password.', 'password');
+                    if (needsPassword && !this.password) {
+                        return this.fail(this.mode === 'login' ? 'Enter your password.'
+                            : (this.mode === 'reset' ? 'Enter a new password.' : 'Create a password.'), 'password');
                     }
-                    if (this.mode === 'signup' && !this.strong) {
+                    if (strictPassword && !this.strong) {
                         var hint = !this.rules.length
                             ? 'Your password needs at least 12 characters.'
                             : 'Your password needs ' + this.joinList(this.missing) + '.';
@@ -146,8 +154,15 @@
                         try { data = await res.json(); } catch (e) { /* non-JSON error page */ }
 
                         if (res.ok && data.success) {
-                            // Keep the button in its loading state while the browser navigates.
-                            window.location.assign(data.redirect || '/dashboard');
+                            if (data.redirect) {
+                                // Keep the button in its loading state while the browser navigates.
+                                window.location.assign(data.redirect);
+                                return;
+                            }
+                            // Forgot / reset: show the success state in place.
+                            this.notice = data.message || '';
+                            this.done = true;
+                            this.busy = false;
                             return;
                         }
 
@@ -156,7 +171,10 @@
                         if (this.mode === 'login' && res.status === 401) this.password = '';
                         var self = this;
                         this.$nextTick(function () {
-                            self.focusField(res.status === 409 || res.status === 400 && /email/i.test(self.error) ? 'email' : 'password');
+                            var field = self.mode === 'reset' ? 'password'
+                                : self.mode === 'forgot' ? 'email'
+                                : (res.status === 409 || (res.status === 400 && /email/i.test(self.error)) ? 'email' : 'password');
+                            self.focusField(field);
                         });
                     } catch (err) {
                         this.error = 'Couldn\u2019t reach the server. Check your connection and try again.';

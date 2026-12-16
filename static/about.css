@@ -1,0 +1,133 @@
+/* ==========================================================================
+   SmartPlanner — About / manifesto (templates/about.html)
+   Loaded after landing-home.css (tokens, glow, grid). Only what Tailwind
+   utilities can't express cleanly lives here.
+   ========================================================================== */
+
+.ab-lede {
+    font-size: clamp(1.0625rem, 1.6vw, 1.25rem);
+    line-height: 1.65;
+    color: var(--mute);
+}
+
+.ab-lede strong { color: var(--fg); font-weight: 600; }
+
+/* Where static tools break: three hairline-separated statements */
+.ab-fail {
+    display: grid;
+    border: 1px solid var(--hair);
+    border-radius: 18px;
+    background: var(--panel);
+    overflow: hidden;
+}
+
+.ab-fail > div { padding: 26px 26px 28px; }
+.ab-fail > div + div { border-top: 1px solid var(--hair); }
+
+@media (min-width: 900px) {
+    .ab-fail { grid-template-columns: repeat(3, 1fr); }
+    .ab-fail > div + div { border-top: 0; border-left: 1px solid var(--hair); }
+}
+
+.ab-fail h3, .ab-principle h3 {
+    margin: 0 0 10px;
+    font-size: 1.0625rem;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: var(--fg);
+}
+
+.ab-fail p, .ab-principle p {
+    margin: 0;
+    font-size: 0.9375rem;
+    line-height: 1.7;
+    color: var(--mute);
+}
+
+/* The statement that answers the failure grid */
+.ab-system {
+    font-size: clamp(1.5rem, 3.2vw, 2.25rem);
+    line-height: 1.2;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    color: var(--fg);
+    text-wrap: balance;
+}
+
+.ab-system span { color: var(--mute); font-weight: 600; }
+
+/* Principles: ONE bordered container, divided into three columns (not three cards) */
+.ab-principles {
+    display: grid;
+    border: 1px solid var(--hair);
+    border-radius: 20px;
+    background: var(--panel);
+    overflow: hidden;
+}
+
+.ab-principle { padding: 30px 28px 32px; }
+.ab-principle + .ab-principle { border-top: 1px solid var(--hair); }
+
+@media (min-width: 900px) {
+    .ab-principles { grid-template-columns: repeat(3, 1fr); }
+    .ab-principle + .ab-principle { border-top: 0; border-left: 1px solid var(--hair); }
+}
+
+.ab-glyph {
+    display: inline-flex;
+    width: 36px;
+    height: 36px;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 22px;
+    border-radius: 10px;
+    border: 1px solid var(--hair);
+    background: rgba(255, 255, 255, 0.03);
+    color: #c7d2fe;
+}
+
+.ab-principle ul {
+    list-style: none;
+    margin: 20px 0 0;
+    padding: 18px 0 0;
+    border-top: 1px solid var(--hair);
+}
+
+.ab-principle li {
+    position: relative;
+    margin: 0 0 8px;
+    padding-left: 18px;
+    font-size: 0.875rem;
+    line-height: 1.55;
+    color: #d4d4d8;
+}
+
+.ab-principle li::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 0.62em;
+    width: 5px;
+    height: 5px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+}
+
+.ab-principle a {
+    color: #c7d2fe;
+    text-decoration: underline;
+    text-decoration-color: rgba(199, 210, 254, 0.35);
+    text-underline-offset: 3px;
+}
+.ab-principle a:hover { color: #fff; text-decoration-color: currentColor; }
+
+/* Closing CTA panel */
+.ab-cta {
+    position: relative;
+    overflow: hidden;
+    border: 1px solid var(--hair);
+    border-radius: 22px;
+    background:
+        radial-gradient(60% 90% at 50% 0%, rgba(99, 102, 241, 0.18), transparent 70%),
+        var(--panel);
+}
