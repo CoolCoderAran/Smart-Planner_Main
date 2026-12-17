@@ -25,11 +25,15 @@ module.exports = {
     // Dashboard workspace
     './templates/dashboard.html',
     './templates/partials/verify_banner.html',
+    './templates/partials/sample_banner.html',
+    './templates/partials/onboarding_modal.html',
     // Scripts that add classes at runtime
     './static/landing-home.js',
     './static/legal.js',
     './static/auth.js',
     './static/dashboard.js',
+    './static/onboarding.js',
+    './static/tour.js',
     './static/theme.js',
   ],
   theme: {

@@ -47,6 +47,10 @@ templates/email/newsletter_welcome.html templates/email/newsletter_welcome.txt
 templates/auth_macros.html templates/dashboard.html
 static/logo.svg static/hub.css static/dashboard.css static/dashboard.js
 static/theme-boot.js static/theme.js static/prefs.js static/legal.css static/legal.js
+templates/partials/onboarding_modal.html templates/partials/sample_banner.html
+static/onboarding.js static/tour.js static/tour.css
+static/vendor/driver/driver.js.iife.js static/vendor/driver/driver.css
+backend/sample_seeder.py backend/terra_context.py backend/onboarding.py
 "
 missing=0
 for f in $REQUIRED_FILES; do
