@@ -132,6 +132,112 @@ def ensure_auth_schema() -> None:
         )
 
 
+# Cycle 4: onboarding + sample data. Applied by `flask init-db` AND lazily by
+# ensure_onboarding_schema() (called by the dashboard, onboarding API, Terra context and
+# anything that filters on is_sample), so a deploy that skips init-db cannot break pages.
+# Every statement is idempotent.
+STUDY_MODES = ("finals_crunch", "daily_flow", "balanced")
+
+ONBOARDING_SCHEMA_STATEMENTS = (
+    "ALTER TABLE users "
+    "ADD COLUMN IF NOT EXISTS onboarding_completed BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS study_mode TEXT",
+    "ALTER TABLE users "
+    "ADD COLUMN IF NOT EXISTS has_sample_data BOOLEAN NOT NULL DEFAULT FALSE",
+    """
+    DO $$
+    BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'users_study_mode_check') THEN
+            ALTER TABLE users ADD CONSTRAINT users_study_mode_check
+                CHECK (study_mode IS NULL OR study_mode IN
+                       ('finals_crunch', 'daily_flow', 'balanced'));
+        END IF;
+    END $$
+    """,
+    # The marker that lets "clear sample data" delete ONLY seeded rows.
+    "ALTER TABLE planner_tasks ADD COLUMN IF NOT EXISTS is_sample BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE events ADD COLUMN IF NOT EXISTS is_sample BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE focus_sessions ADD COLUMN IF NOT EXISTS is_sample BOOLEAN NOT NULL DEFAULT FALSE",
+    # Partial indexes: tiny, because almost no rows are samples.
+    "CREATE INDEX IF NOT EXISTS idx_planner_tasks_sample ON planner_tasks (user_id) WHERE is_sample",
+    "CREATE INDEX IF NOT EXISTS idx_events_sample ON events (user_id) WHERE is_sample",
+    "CREATE INDEX IF NOT EXISTS idx_focus_sessions_sample ON focus_sessions (user_id) WHERE is_sample",
+)
+
+_onboarding_schema_ready = False
+
+
+def _apply_onboarding_schema(connection) -> None:
+    """Run the onboarding migration on ``connection`` (caller holds the advisory lock).
+
+    Accounts that existed before this migration must NOT be walked through onboarding or
+    given a sample week on top of their real data, so the first time the column appears
+    they are marked completed. Only accounts created afterwards start at FALSE.
+    """
+    already_migrated = connection.execute(
+        """SELECT 1 FROM information_schema.columns
+            WHERE table_schema = current_schema()
+              AND table_name = 'users' AND column_name = 'onboarding_completed'"""
+    ).fetchone()
+    for statement in ONBOARDING_SCHEMA_STATEMENTS:
+        connection.execute(statement)
+    if not already_migrated:
+        connection.execute("UPDATE users SET onboarding_completed = TRUE")
+
+
+def _onboarding_schema_complete(connection) -> bool:
+    """True when every Cycle 4 column and the CHECK constraint already exist.
+
+    Reads only the catalogs, so it takes no table locks: in the steady state (always, after
+    the first deploy) nothing needs ALTERing and nothing can block.
+    """
+    wanted = {("users", "onboarding_completed"), ("users", "study_mode"),
+              ("users", "has_sample_data"), ("planner_tasks", "is_sample"),
+              ("events", "is_sample"), ("focus_sessions", "is_sample")}
+    present = {
+        (row["table_name"], row["column_name"])
+        for row in connection.execute(
+            """SELECT table_name, column_name FROM information_schema.columns
+                WHERE table_schema = current_schema()
+                  AND column_name IN ('onboarding_completed', 'study_mode',
+                                      'has_sample_data', 'is_sample')"""
+        ).fetchall()
+    }
+    constraint = connection.execute(
+        "SELECT 1 FROM pg_constraint WHERE conname = 'users_study_mode_check'"
+    ).fetchone()
+    return wanted <= present and constraint is not None
+
+
+def ensure_onboarding_schema() -> None:
+    """Apply the onboarding migration once per process (cheap, idempotent, race-safe).
+
+    IMPORTANT: this uses its OWN pooled connection. If it has to ALTER, it needs table locks
+    that the calling request's connection may already hold (a request that has run a query
+    keeps its ACCESS SHARE lock until it ends), which would deadlock the request against
+    itself. So it is also run from a before_request hook, before any request connection
+    exists, and the ALTER path uses a lock_timeout: if it can't get its locks quickly it
+    gives up and retries on the next request instead of hanging this one.
+    """
+    global _onboarding_schema_ready
+    if _onboarding_schema_ready:
+        return
+    try:
+        with get_pool().connection() as connection:
+            if _onboarding_schema_complete(connection):
+                _onboarding_schema_ready = True
+                return
+            connection.execute("SET LOCAL lock_timeout = '5s'")
+            connection.execute("SELECT pg_advisory_xact_lock(741852963)")
+            _apply_onboarding_schema(connection)
+        _onboarding_schema_ready = True
+    except Exception:  # noqa: BLE001 - surface via normal query errors instead
+        import logging
+        logging.getLogger("smartplanner.db").warning(
+            "Could not apply onboarding schema (will retry); run `flask init-db`.", exc_info=True
+        )
+
+
 def _create_schema(connection) -> None:
     """Create every table and index required by the current backend."""
     statements = (
@@ -296,6 +402,7 @@ def _create_schema(connection) -> None:
 
     for statement in statements:
         connection.execute(statement)
+    _apply_onboarding_schema(connection)
 
 
 def init_db() -> None:

@@ -139,6 +139,22 @@ def _assign_lanes(events):
 
 
 # ---------------------------------------------------------------------------
+# shared query
+# ---------------------------------------------------------------------------
+
+def fetch_active_tasks(conn, user_id):
+    """Top-level, not-completed, not-deleted tasks, soonest first (what the workspace and
+    Terra both reason about)."""
+    rows = conn.execute(
+        """SELECT * FROM planner_tasks
+            WHERE user_id = %s AND is_deleted = 0 AND parent_id IS NULL AND completed = 0
+            ORDER BY COALESCE(due_date, '9999-12-31') ASC, priority ASC, id ASC""",
+        (user_id,),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+# ---------------------------------------------------------------------------
 # main entry point
 # ---------------------------------------------------------------------------
 
@@ -233,6 +249,7 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
             height = max((e["end_min"] - e["start_min"]) / 60 * HOUR_PX - 2, MIN_EVENT_PX)
             event_views.append({
                 "id": e["id"], "title": e["title"], "category": e["category"],
+                "start_min": e["start_min"], "end_min": e["end_min"],
                 "start_label": clock(e["start_min"], use_24h),
                 "end_label": clock(e["end_min"], use_24h),
                 "top": round(top, 1), "height": round(height, 1),

@@ -1,0 +1,43 @@
+{# One-question walk-in calibration. Always rendered so "Change focus" can reopen it;
+   `hidden` unless the account hasn't onboarded yet. Needs: show_onboarding, study_mode.
+   Expects the sprite from partials/icons.html on the page. #}
+{% set ob_modes = [
+    ('finals_crunch', 'Finals Crunch', 'Prioritize high-weight exams and urgent deadlines.', 'graduation-cap'),
+    ('daily_flow', 'Daily Homework Flow', 'Steady pacing across classes and assignments.', 'book-open-check'),
+    ('balanced', 'Balanced Campus Life', 'Protect recovery buffers alongside coursework.', 'sprout'),
+] %}
+<div class="ob-overlay" id="onboarding" {% if not show_onboarding %}hidden{% endif %}
+     data-required="{{ 'true' if show_onboarding else 'false' }}" data-current="{{ study_mode or '' }}">
+    <div class="ob-dialog" role="dialog" aria-modal="true" aria-labelledby="obTitle" aria-describedby="obDesc" tabindex="-1">
+        <button type="button" class="icon-btn ob-close" id="obClose" aria-label="Close" {% if show_onboarding %}hidden{% endif %}>
+            <svg class="ic" aria-hidden="true" focusable="false"><use href="#i-x"/></svg>
+        </button>
+        <p class="eyebrow">{% if show_onboarding %}Welcome to SmartPlanner{% else %}Recalibrate Terra{% endif %}</p>
+        <h2 id="obTitle">What’s your focus right now?</h2>
+        <p id="obDesc" class="ob-sub">
+            {% if show_onboarding %}Pick one and Terra tunes your plan and pacing to it. You can change it any time.
+            {% else %}Pick a new focus and Terra adjusts your pacing advice and AI planning right away.{% endif %}
+        </p>
+
+        <div class="ob-cards" role="group" aria-labelledby="obTitle">
+            {% for value, name, blurb, icon in ob_modes %}
+            <button type="button" class="ob-card{% if study_mode == value %} is-current{% endif %}" data-study-mode="{{ value }}">
+                <span class="ob-icon" aria-hidden="true"><svg class="ic" focusable="false"><use href="#i-{{ icon }}"/></svg></span>
+                <span class="ob-copy">
+                    <strong>{{ name }}</strong>
+                    <span>{{ blurb }}</span>
+                </span>
+                {% if study_mode == value and not show_onboarding %}<span class="chip chip-soon">Current</span>{% endif %}
+            </button>
+            {% endfor %}
+        </div>
+
+        <p class="ob-status" id="obStatus" role="status" aria-live="polite"></p>
+        {% if show_onboarding %}
+        <div class="ob-foot">
+            <span class="ob-hint">We’ll load a sample week so you can look around. Clear it any time.</span>
+            <button type="button" class="ob-skip" id="obSkip">Skip for now</button>
+        </div>
+        {% endif %}
+    </div>
+</div>

@@ -1,0 +1,52 @@
+/* ===========================================================================
+   Driver.js skin: reads the Cycle 3 semantic tokens, so the tour looks native in
+   Calm Obsidian, Modern Light, Glassmorphism and Midnight Cyber with no per-theme code.
+   (driver.css uses `all: unset`, hence the doubled .driver-popover.sp-tour selectors.)
+   =========================================================================== */
+.driver-popover.sp-tour {
+    min-width: 300px; max-width: min(380px, calc(100vw - 24px)); padding: 20px 22px 18px;
+    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    color: var(--text-secondary);
+    /* Opaque canvas under an elevated tint: stays readable even on translucent (glass) themes. */
+    background-color: var(--bg-canvas);
+    background-image: linear-gradient(var(--bg-elevated), var(--bg-elevated));
+    border: 1px solid var(--border-strong); border-radius: 16px; box-shadow: var(--shadow-pop);
+}
+.driver-popover.sp-tour .driver-popover-arrow { display: none; }
+.driver-popover.sp-tour .driver-popover-title {
+    padding-right: 28px; font-size: 17px; font-weight: 700; letter-spacing: -0.015em; line-height: 1.35; color: var(--text-primary);
+}
+.driver-popover.sp-tour .driver-popover-description { margin-top: 8px; font-size: 14px; line-height: 1.6; color: var(--text-secondary); }
+.driver-popover.sp-tour .driver-popover-close-btn {
+    top: 14px; right: 12px; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 8px; font-size: 18px; color: var(--text-muted);
+}
+.driver-popover.sp-tour .driver-popover-close-btn:hover,
+.driver-popover.sp-tour .driver-popover-close-btn:focus-visible { color: var(--text-primary); background: var(--bg-elevated); }
+.driver-popover.sp-tour .driver-popover-footer { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border-hairline); }
+.driver-popover.sp-tour .driver-popover-progress-text { font-size: 12.5px; font-weight: 600; color: var(--text-muted); }
+.driver-popover.sp-tour .driver-popover-footer-btn {
+    display: inline-flex; align-items: center; justify-content: center; height: 34px; padding: 0 14px; border-radius: 9px;
+    font: 600 13px/1 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif; text-shadow: none;
+    color: var(--text-primary); background: transparent; border: 1px solid var(--border-strong);
+    transition: background-color 0.15s, box-shadow 0.15s;
+}
+.driver-popover.sp-tour .driver-popover-footer-btn:hover { background: var(--bg-elevated); }
+.driver-popover.sp-tour .driver-popover-footer-btn:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.driver-popover.sp-tour .driver-popover-next-btn { background: var(--accent-primary); color: var(--on-accent); border-color: transparent; }
+.driver-popover.sp-tour .driver-popover-next-btn:hover { background: var(--accent-primary); box-shadow: 0 0 0 4px var(--accent-soft); }
+
+/* Final-step choice: "Clear sample data & start fresh" */
+.driver-popover.sp-tour .sp-tour-cta { margin-top: 12px; }
+.driver-popover.sp-tour .sp-tour-clear {
+    width: 100%; height: 34px; padding: 0 14px; border-radius: 9px; cursor: pointer;
+    font: 600 13px/1 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+    color: var(--text-secondary); background: transparent; border: 1px dashed var(--border-strong);
+}
+.driver-popover.sp-tour .sp-tour-clear:hover { color: var(--text-primary); border-style: solid; background: var(--bg-elevated); }
+.driver-popover.sp-tour .sp-tour-clear:disabled { opacity: 0.6; cursor: progress; }
+.driver-popover.sp-tour .sp-tour-note { margin-top: 8px; font-size: 12.5px; color: var(--text-muted); }
+.driver-popover.sp-tour .sp-tour-note.is-error { color: var(--danger); }
+
+/* Highlighted element: a soft accent ring instead of the default bare cut-out */
+.driver-active .driver-active-element { border-radius: 12px; }
+@media (prefers-reduced-motion: reduce) { .driver-popover.sp-tour, .driver-fade .driver-popover, .driver-fade .driver-overlay { animation: none !important; } }

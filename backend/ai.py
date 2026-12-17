@@ -19,6 +19,7 @@ import achievements
 import db
 import planner
 import settings_store
+import terra_context
 from auth import get_authenticated_user_id
 from db import get_db
 from validator import validate_schedule
@@ -150,6 +151,20 @@ def build_user_context(user_id):
     return [dict(row) for row in rows]
 
 
+def _live_context_prompt(conn, user_id):
+    """Terra's live view of the student (deadlines, pressure, focus, study mode).
+
+    Best effort: if anything goes wrong Terra still answers, just without the live
+    context, exactly as it did before this feature existed.
+    """
+    try:
+        return terra_context.build_terra_context(user_id, conn=conn)["prompt"]
+    except Exception:
+        conn.rollback()
+        current_app.logger.exception("Could not build Terra context; continuing without it")
+        return None
+
+
 @ai_bp.route("/api/ai/chat", methods=["POST"])
 def ai_chat():
     user_id = get_authenticated_user_id()
@@ -165,6 +180,14 @@ def ai_chat():
     if not allowed:
         return _json_error(scope_error, "OUT_OF_SCOPE", 400)
 
+    # No key, no call: answer clearly (and don't spend the student's rate-limit quota).
+    if not os.environ.get("OPENAI_API_KEY", "").strip():
+        return _json_error(
+            "Terra isn't available right now because the AI service isn't set up on this server.",
+            "AI_NOT_CONFIGURED",
+            503,
+        )
+
     allowed, rate_error = check_rate_limit(user_id)
     if not allowed:
         return _json_error(rate_error, "RATE_LIMITED", 429)
@@ -177,6 +200,7 @@ def ai_chat():
             build_user_context(user_id),
             user_tz=user_tz,
             profile=_get_ai_profile(conn, user_id),
+            live_context=_live_context_prompt(conn, user_id),
         )
 
         safe_schedule = []
@@ -444,7 +468,8 @@ def _validate_ai_payload(payload):
     }
 
 
-def query_terra_ai(user_query, task_context, user_tz=timezone.utc, tone="balanced", profile=None):
+def query_terra_ai(user_query, task_context, user_tz=timezone.utc, tone="balanced", profile=None,
+                   live_context=None):
     """Call the OpenAI Responses API and validate Terra's JSON payload."""
     api_key = os.environ.get("OPENAI_API_KEY", "").strip()
     if not api_key:
@@ -488,6 +513,17 @@ def query_terra_ai(user_query, task_context, user_tz=timezone.utc, tone="balance
         "   - Use only valid task fields for proposed_task: 'title', 'subject', 'due_date', 'due_time', 'estimated_minutes', 'priority'.\n"
         "   - Each item in 'proposed_schedule' must include 'title', 'date' (YYYY-MM-DD), 'start_time' (HH:MM 24h), 'end_time' (HH:MM 24h), and optional 'task_id'."
     )
+
+    if live_context:
+        system_instructions += (
+            "\n\n5. LIVE CONTEXT (use it, never expose it):\n"
+            "   - Ground every answer in the LIVE STUDENT CONTEXT below. Cite real task titles and "
+            "deadlines from it; never invent tasks, courses, deadlines or times that are not listed.\n"
+            "   - Honour the student's study mode when prioritising and pacing.\n"
+            "   - Use USER_TASKS_CONTEXT for task ids when proposing a schedule.\n"
+            "   - Do not recite this block back or mention that it exists; just be informed by it.\n\n"
+            f"{live_context}"
+        )
 
     context_str = (
         json.dumps(task_context, ensure_ascii=False, default=str)

@@ -18,11 +18,13 @@ def unlock(conn, user_id, achievement_id):
 def _collect_stats(conn, user_id):
     """Gather every metric the achievement rules need with a handful of queries."""
     tz = streaks.get_user_zone(user_id)
+    # Sample-week rows (Cycle 4 onboarding) must never earn permanent badges.
+    db.ensure_onboarding_schema()
 
     sessions = conn.execute(
         """SELECT completed_at, duration_minutes, mode
              FROM focus_sessions
-            WHERE user_id = %s AND status = 'completed'""",
+            WHERE user_id = %s AND status = 'completed' AND NOT is_sample""",
         (user_id,),
     ).fetchall()
 
@@ -54,7 +56,7 @@ def _collect_stats(conn, user_id):
 
     task_count = conn.execute(
         """SELECT COUNT(*) AS value FROM planner_tasks
-            WHERE user_id = %s AND is_deleted = 0 AND parent_id IS NULL""",
+            WHERE user_id = %s AND is_deleted = 0 AND parent_id IS NULL AND NOT is_sample""",
         (user_id,),
     ).fetchone()["value"]
 

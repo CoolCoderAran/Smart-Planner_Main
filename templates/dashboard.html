@@ -17,7 +17,10 @@
     <!-- Compiled Tailwind (build.sh) for layout utilities; colours come from theme tokens -->
     <link rel="stylesheet" href="{{ url_for('static', filename='landing-tailwind.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}?v=2.0">
+    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}?v=2.1">
+    <!-- Driver.js (vendored, pinned) + our theme-aware skin -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/driver/driver.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='tour.css') }}?v=1.0">
 </head>
 <body class="ws-body">
 {% include 'partials/icons.html' %}
@@ -50,7 +53,9 @@
 </li>
 {% endmacro %}
 
-<div id="workspace" class="ws min-h-screen w-full" data-rail="expanded" data-inspector="closed">
+<div id="workspace" class="ws min-h-screen w-full" data-rail="expanded" data-inspector="closed"
+     data-study-mode="{{ study_mode or '' }}" data-has-sample="{{ 'true' if has_sample_data else 'false' }}"
+     data-onboarding="{{ 'required' if show_onboarding else 'done' }}">
 
     <!-- =========================================================== RAIL -->
     <aside class="ws-rail" id="rail" aria-label="Workspace navigation">
@@ -90,6 +95,7 @@
     <!-- ========================================================== MAIN -->
     <div class="ws-main">
         {% include 'partials/verify_banner.html' %}
+        {% include 'partials/sample_banner.html' %}
 
         <header class="ws-topbar">
             <button type="button" class="icon-btn only-compact" id="railOpen" aria-label="Open navigation" aria-controls="rail">{{ icon('menu') }}</button>
@@ -118,6 +124,9 @@
                     </div>
                 </div>
 
+                <button type="button" class="icon-btn" id="tourBtn" aria-label="Take the 3-step tour" title="Take the tour">
+                    {{ icon('circle-help') }}
+                </button>
                 <a href="/planner" class="btn btn-ghost hide-compact">{{ icon('plus') }} New task</a>
                 <a href="/focus" class="btn btn-primary">{{ icon('play') }} <span class="hide-compact">Start focus</span><span class="only-compact">Focus</span></a>
                 <button type="button" class="icon-btn" id="inspectorToggle" aria-label="Toggle Terra context panel" aria-expanded="false" aria-controls="inspector" title="Terra context">
@@ -329,6 +338,18 @@
             {% endif %}
         </section>
 
+        <!-- Pacing advice (rule-based from the same context Terra's AI sees) -->
+        {% if terra %}
+        <section class="insp-section" aria-labelledby="pacingTitle" data-slot="pacing">
+            <div class="insp-title">
+                <h3 id="pacingTitle">{{ icon('wand-sparkles', 'ic ic-sm') }} Pacing advice</h3>
+                <span class="chip chip-steady">{{ terra.study_mode_label }}</span>
+            </div>
+            <p class="ai-text" id="pacingText">{{ terra.pacing_advice }}</p>
+            <button type="button" class="link link-btn" id="changeFocus">Change focus {{ icon('arrow-right', 'ic ic-sm') }}</button>
+        </section>
+        {% endif %}
+
         <!-- Focus velocity -->
         <section class="insp-section" aria-labelledby="velocityTitle" data-slot="focus-velocity">
             <div class="insp-title">
@@ -399,10 +420,15 @@
     </aside>
 </div>
 
+{% include 'partials/onboarding_modal.html' %}
+
 <!-- Preferences JSON (read by prefs.js) -->
 <script type="application/json" id="app-prefs">{{ user_prefs | tojson }}</script>
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <script src="{{ url_for('static', filename='prefs.js') }}"></script>
-<script src="{{ url_for('static', filename='dashboard.js') }}?v=2.0"></script>
+<script src="{{ url_for('static', filename='dashboard.js') }}?v=2.1"></script>
+<script src="{{ url_for('static', filename='vendor/driver/driver.js.iife.js') }}"></script>
+<script src="{{ url_for('static', filename='onboarding.js') }}?v=1.0"></script>
+<script src="{{ url_for('static', filename='tour.js') }}?v=1.0"></script>
 </body>
 </html>

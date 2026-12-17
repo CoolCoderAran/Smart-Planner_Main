@@ -1,0 +1,14 @@
+{# Slim hairline banner shown while a sample week exists (users.has_sample_data). #}
+{% if has_sample_data %}
+<div class="sample-bar" id="sampleBar" role="region" aria-label="Sample data">
+    <div class="sample-bar-in">
+        <span class="sample-ico" aria-hidden="true"><svg class="ic ic-sm" focusable="false"><use href="#i-sparkles"/></svg></span>
+        <p class="sample-msg"><strong>You’re viewing a sample week.</strong> Explore freely, then clear it when you’re ready. Your own tasks are never touched.</p>
+        <span class="sample-status" id="sampleStatus" role="status" aria-live="polite"></span>
+        <button type="button" class="btn btn-ghost btn-sm" id="sampleClear">Clear sample data &amp; start fresh</button>
+        <button type="button" class="icon-btn icon-btn-sm" id="sampleDismiss" aria-label="Hide this banner for now">
+            <svg class="ic ic-sm" aria-hidden="true" focusable="false"><use href="#i-x"/></svg>
+        </button>
+    </div>
+</div>
+{% endif %}

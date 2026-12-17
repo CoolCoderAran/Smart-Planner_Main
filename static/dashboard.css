@@ -395,3 +395,75 @@
 @media (prefers-reduced-motion: reduce) {
     .ws, .ws *, .ws *::before { transition: none !important; animation: none !important; }
 }
+
+/* ===========================================================================
+   Cycle 4: onboarding modal, sample-data banner, small shared bits
+   =========================================================================== */
+.btn-sm { height: 30px; padding: 0 12px; font-size: 12.5px; border-radius: 8px; }
+.icon-btn-sm { width: 28px; height: 28px; border-radius: 8px; }
+.link-btn { background: transparent; border: 0; padding: 0; align-self: flex-start; }
+body.ob-lock { overflow: hidden; }
+
+/* ---- sample-data banner (hairline, slim) ---- */
+.sample-bar { border-bottom: 1px solid var(--border-hairline); background: var(--bg-surface); }
+.sample-bar[hidden] { display: none; }
+.sample-bar-in { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 8px var(--pad-x); }
+.sample-ico { display: inline-grid; place-items: center; width: 26px; height: 26px; flex: none; border-radius: 8px; background: var(--accent-soft); color: var(--accent-text); }
+.sample-msg { flex: 1 1 260px; min-width: 0; font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
+.sample-msg strong { color: var(--text-primary); font-weight: 600; }
+.sample-status { font-size: 12.5px; color: var(--text-secondary); }
+.sample-status.is-error { color: var(--danger); }
+@media (max-width: 560px) { .sample-bar-in { position: relative; padding: 10px 14px; } .sample-msg { padding-right: 34px; } #sampleDismiss { position: absolute; top: 8px; right: 10px; } }
+
+/* ---- one-question modal ---- */
+.ob-overlay {
+    position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 20px; overflow-y: auto;
+    background: var(--scrim); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+    animation: ob-fade 0.2s ease-out;
+}
+.ob-overlay[hidden] { display: none; }
+@keyframes ob-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ob-rise { from { opacity: 0; transform: translateY(10px) scale(0.985); } to { opacity: 1; transform: none; } }
+.ob-dialog {
+    position: relative; width: min(720px, 100%); padding: clamp(24px, 4vw, 40px);
+    background: var(--bg-canvas); background-image: linear-gradient(var(--bg-elevated), var(--bg-elevated));
+    border: 1px solid var(--border-strong); border-radius: 22px; box-shadow: var(--shadow-pop);
+    animation: ob-rise 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.ob-dialog:focus { outline: none; }
+.ob-close { position: absolute; top: 14px; right: 14px; }
+.ob-close[hidden] { display: none; }
+.ob-dialog h2 { font-size: clamp(24px, 3vw, 30px); font-weight: 700; letter-spacing: -0.03em; color: var(--text-primary); }
+.ob-sub { margin-top: 8px; font-size: 14.5px; color: var(--text-secondary); max-width: 52ch; }
+.ob-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 28px; }
+.ob-card {
+    position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 16px; padding: 20px; text-align: left;
+    background: var(--bg-surface); border: 1px solid var(--border-hairline); border-radius: 16px; color: var(--text-secondary);
+    transition: border-color 0.15s, background-color 0.15s, transform 0.15s, box-shadow 0.15s;
+}
+.ob-card:hover { border-color: var(--accent-primary); background: var(--bg-elevated); transform: translateY(-2px); box-shadow: 0 0 0 4px var(--accent-soft); }
+.ob-card:active { transform: translateY(0); }
+.ob-card.is-current { border-color: var(--accent-primary); }
+.ob-card.is-busy { border-color: var(--accent-primary); }
+.ob-card:disabled { cursor: progress; }
+.ob-card:disabled:not(.is-busy) { opacity: 0.5; transform: none; box-shadow: none; }
+.ob-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-text); }
+.ob-icon .ic { width: 20px; height: 20px; }
+.ob-copy { display: flex; flex-direction: column; gap: 4px; }
+.ob-copy strong { font-size: 15.5px; font-weight: 700; color: var(--text-primary); letter-spacing: -0.01em; }
+.ob-copy span { font-size: 13.5px; line-height: 1.5; color: var(--text-secondary); }
+.ob-card .chip { position: absolute; top: 14px; right: 14px; }
+.ob-status { min-height: 20px; margin-top: 18px; font-size: 13.5px; color: var(--text-secondary); }
+.ob-status.is-error { color: var(--danger); }
+.ob-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-top: 6px; padding-top: 16px; border-top: 1px solid var(--border-hairline); }
+.ob-hint { font-size: 12.5px; color: var(--text-muted); }
+.ob-skip { background: transparent; border: 0; padding: 4px 2px; font-size: 13px; font-weight: 600; color: var(--text-secondary); text-decoration: underline; text-underline-offset: 3px; }
+.ob-skip:hover { color: var(--text-primary); }
+.ob-skip:disabled { opacity: 0.5; cursor: progress; }
+@media (max-width: 700px) {
+    .ob-cards { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+    .ob-card { flex-direction: row; align-items: center; gap: 14px; padding: 14px 16px; }
+    .ob-card .chip { position: static; margin-left: auto; }
+}
+@media (prefers-reduced-motion: reduce) { .ob-overlay, .ob-dialog { animation: none; } }
+[data-reduce-motion="true"] .ob-overlay, [data-reduce-motion="true"] .ob-dialog { animation: none !important; }

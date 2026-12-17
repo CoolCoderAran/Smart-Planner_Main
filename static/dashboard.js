@@ -72,6 +72,15 @@
         setInspector(e.matches ? store("sp_ws_inspector") !== "closed" : false, false);
     });
 
+    /* Small public API for other modules (the guided tour opens the inspector for step 3).
+       It never persists: a tour must not change the student's saved layout. */
+    window.SPWorkspace = {
+        openInspector: function () { setInspector(true, false); },
+        closeInspector: function () { setInspector(false, false); },
+        isInspectorOpen: function () { return ws.getAttribute("data-inspector") === "open"; },
+        isCompact: function () { return COMPACT.matches; }
+    };
+
     /* Scrim only exists for the overlay drawers. */
     function syncScrim() {
         var railDrawer = ws.getAttribute("data-rail-open") === "true";

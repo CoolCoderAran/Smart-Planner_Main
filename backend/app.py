@@ -42,7 +42,10 @@ import dashboard_data
 import db
 import email_service
 import focus
+import onboarding
 import planner
+import sample_seeder
+import terra_context
 import settings_store
 import streaks
 import throttle
@@ -90,6 +93,7 @@ app.register_blueprint(calendar_sync.calendar_bp)
 app.register_blueprint(ai.ai_bp)
 app.register_blueprint(focus.focus_bp)
 app.register_blueprint(settings_store.settings_bp)
+app.register_blueprint(onboarding.onboarding_bp)
 
 
 @app.context_processor
@@ -146,6 +150,15 @@ def csrf_token():
         token = secrets.token_urlsafe(32)
         session["csrf_token"] = token
     return token
+
+
+@app.before_request
+def apply_onboarding_schema_once():
+    """Lazy Cycle 4 migration, once per process, BEFORE this request opens its own DB
+    connection (see db.ensure_onboarding_schema for why the order matters). After the
+    first success this is a single boolean check."""
+    if not db._onboarding_schema_ready and request.endpoint != "static":
+        db.ensure_onboarding_schema()
 
 
 @app.before_request
@@ -1301,9 +1314,33 @@ def dashboard():
     who = ((user_row["display_name"] if user_row else "") or session.get("username") or "there")
     first_name = str(who).strip().split(" ")[0][:24] or "there"
 
+    # Cycle 4: onboarding walk-in, sample-data banner, live Terra pacing advice.
+    # Each piece degrades on its own: a failure here must never take the dashboard down.
+    show_onboarding, has_sample, study_mode, terra = False, False, None, None
+    try:
+        db.ensure_onboarding_schema()
+        onb = conn.execute(
+            "SELECT onboarding_completed, study_mode FROM users WHERE id = %s", (user_id,)
+        ).fetchone()
+        show_onboarding = bool(onb) and not onb["onboarding_completed"]
+        study_mode = onb["study_mode"] if onb else None
+        has_sample = sample_seeder.has_sample_data(conn, user_id)
+        if workspace.get("pressure"):
+            terra = terra_context.build_terra_context(
+                user_id, conn=conn, now=now, workspace=workspace,
+                active_tasks=active_tasks, settings=prefs,
+            )
+    except Exception:
+        conn.rollback()
+        app.logger.exception("Could not load onboarding/Terra context for the dashboard")
+
     return render_template(
         "dashboard.html",
         first_name=first_name,
+        show_onboarding=show_onboarding,
+        has_sample_data=has_sample,
+        study_mode=study_mode,
+        terra=terra,
         **workspace,
         greeting_time=greeting_time,
         current_date_str=current_date_str,
