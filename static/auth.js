@@ -13,6 +13,22 @@
     var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
     var MIN_LENGTH = 12; // mirrors settings_store.password_is_secure
 
+    /* ---- "Continue with Google": carry the browser time zone along -------- */
+    // New Google accounts are created server-side, so the form's hidden timezone
+    // field never gets a chance to run. Passing it on the link keeps parity.
+    document.addEventListener('DOMContentLoaded', function () {
+        var tz = '';
+        try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { /* skip */ }
+        if (!tz) return;
+        document.querySelectorAll('a[data-google-signin]').forEach(function (link) {
+            try {
+                var url = new URL(link.getAttribute('href'), window.location.origin);
+                url.searchParams.set('tz', tz);
+                link.setAttribute('href', url.pathname + url.search);
+            } catch (e) { /* leave the link as is */ }
+        });
+    });
+
     document.addEventListener('alpine:init', function () {
 
         /* ---- Login / signup form ------------------------------------------- */
@@ -252,3 +268,5 @@
         });
     });
 })();
+
+

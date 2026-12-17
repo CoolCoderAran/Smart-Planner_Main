@@ -1,0 +1,262 @@
+/* SmartPlanner workspace controller.
+ * Everything here is progressive enhancement: with JavaScript off, the page still
+ * renders today's schedule and every task checkbox still works (plain form POSTs).
+ *
+ * Hooks for upcoming modules (nothing here talks to a vendor yet):
+ *   window.SmartPlannerDictation   voice capture. Assign a `provider` ({start, stop}) and call
+ *                                  setTranscript(text, {final}) from it (AssemblyAI goes here).
+ *   document "sp:rebalance-week"   fired by the Rebalance Week button (AI auto-rebalancing).
+ *   document "sp:terra-connect"    fired by "Connect a wearable" (readiness data source).
+ */
+(function () {
+    "use strict";
+
+    var $ = function (sel, root) { return (root || document).querySelector(sel); };
+    var $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
+    var ws = $("#workspace");
+    if (!ws) return;
+
+    var COMPACT = window.matchMedia("(max-width: 899px)");
+    var WIDE = window.matchMedia("(min-width: 1280px)");
+
+    function store(key, value) {
+        try {
+            if (value === undefined) return localStorage.getItem(key);
+            localStorage.setItem(key, value);
+        } catch (e) { /* private mode: state just won't persist */ }
+        return null;
+    }
+
+    /* ------------------------------------------------------------ rail */
+    var collapseBtn = $("#railCollapse");
+    function setRail(state) {
+        ws.setAttribute("data-rail", state);
+        collapseBtn.setAttribute("aria-pressed", String(state === "collapsed"));
+        var label = state === "collapsed" ? "Expand sidebar" : "Collapse sidebar";
+        collapseBtn.setAttribute("aria-label", label);
+        collapseBtn.setAttribute("title", label);
+        store("sp_ws_rail", state);
+    }
+    if (store("sp_ws_rail") === "collapsed") setRail("collapsed");
+    collapseBtn.addEventListener("click", function () {
+        setRail(ws.getAttribute("data-rail") === "collapsed" ? "expanded" : "collapsed");
+    });
+
+    var scrim = $("#scrim");
+    var railOpen = $("#railOpen");
+    function setRailDrawer(open) {
+        if (open) ws.setAttribute("data-rail-open", "true"); else ws.removeAttribute("data-rail-open");
+        railOpen.setAttribute("aria-expanded", String(open));
+        syncScrim();
+    }
+    railOpen.addEventListener("click", function () { setRailDrawer(true); });
+
+    /* ------------------------------------------------------- inspector */
+    var inspector = $("#inspector");
+    var inspToggle = $("#inspectorToggle");
+    function setInspector(open, remember) {
+        ws.setAttribute("data-inspector", open ? "open" : "closed");
+        inspToggle.setAttribute("aria-expanded", String(open));
+        if (open) inspector.removeAttribute("inert"); else inspector.setAttribute("inert", "");
+        if (remember) store("sp_ws_inspector", open ? "open" : "closed");
+        syncScrim();
+    }
+    // Wide screens remember the last choice (open by default); narrower ones start closed.
+    setInspector(WIDE.matches ? store("sp_ws_inspector") !== "closed" : false, false);
+    inspToggle.addEventListener("click", function () {
+        setInspector(ws.getAttribute("data-inspector") !== "open", true);
+        if (ws.getAttribute("data-inspector") === "open" && !WIDE.matches) inspector.focus();
+    });
+    $("#inspectorClose").addEventListener("click", function () { setInspector(false, true); inspToggle.focus(); });
+    WIDE.addEventListener("change", function (e) {
+        setInspector(e.matches ? store("sp_ws_inspector") !== "closed" : false, false);
+    });
+
+    /* Scrim only exists for the overlay drawers. */
+    function syncScrim() {
+        var railDrawer = ws.getAttribute("data-rail-open") === "true";
+        var inspDrawer = ws.getAttribute("data-inspector") === "open" && !WIDE.matches;
+        scrim.hidden = !(railDrawer || inspDrawer);
+    }
+    scrim.addEventListener("click", function () { setRailDrawer(false); setInspector(false, false); });
+    COMPACT.addEventListener("change", function () { setRailDrawer(false); });
+
+    /* ----------------------------------------------------- theme pill */
+    var themeBtn = $("#themeBtn"), themeMenu = $("#themeMenu"), themeName = $("#themeName");
+    var themeSwatch = $(".swatch", themeBtn);
+
+    function renderTheme() {
+        var current = window.AppTheme ? window.AppTheme.get() : "obsidian";
+        var meta = (window.AppTheme ? window.AppTheme.list : []).filter(function (t) { return t.id === current; })[0];
+        themeName.textContent = meta ? meta.name : "Theme";
+        themeSwatch.className = "swatch swatch-" + current;
+        $$("[data-theme-choice]", themeMenu).forEach(function (b) {
+            b.setAttribute("aria-checked", String(b.getAttribute("data-theme-choice") === current));
+        });
+    }
+    function setMenu(open) {
+        themeMenu.hidden = !open;
+        themeBtn.setAttribute("aria-expanded", String(open));
+        if (open) {
+            var active = $('[aria-checked="true"]', themeMenu) || $("[data-theme-choice]", themeMenu);
+            active.focus();
+        }
+    }
+    themeBtn.addEventListener("click", function (e) { e.stopPropagation(); setMenu(themeMenu.hidden); });
+    themeMenu.addEventListener("click", function (e) {
+        var choice = e.target.closest("[data-theme-choice]");
+        if (!choice) return;
+        window.AppTheme.set(choice.getAttribute("data-theme-choice"));
+        setMenu(false);
+        themeBtn.focus();
+    });
+    themeMenu.addEventListener("keydown", function (e) {
+        var items = $$("[data-theme-choice]", themeMenu), i = items.indexOf(document.activeElement);
+        if (e.key === "ArrowDown") { items[(i + 1) % items.length].focus(); e.preventDefault(); }
+        if (e.key === "ArrowUp") { items[(i - 1 + items.length) % items.length].focus(); e.preventDefault(); }
+    });
+    document.addEventListener("click", function (e) {
+        if (!themeMenu.hidden && !e.target.closest("#themePill")) setMenu(false);
+    });
+    document.addEventListener("themechange", renderTheme);
+    renderTheme();
+
+    /* Escape closes whatever is open, innermost first. */
+    document.addEventListener("keydown", function (e) {
+        if (e.key !== "Escape") return;
+        if (!themeMenu.hidden) { setMenu(false); themeBtn.focus(); return; }
+        if (ws.getAttribute("data-rail-open") === "true") { setRailDrawer(false); railOpen.focus(); return; }
+        if (ws.getAttribute("data-inspector") === "open" && !WIDE.matches) { setInspector(false, false); inspToggle.focus(); }
+    });
+
+    /* ------------------------------------------------- week day tabs */
+    var tabs = $$(".week-day");
+    function selectDay(tab, focus) {
+        tabs.forEach(function (t) {
+            var on = t === tab;
+            t.classList.toggle("is-selected", on);
+            t.setAttribute("aria-selected", String(on));
+            t.tabIndex = on ? 0 : -1;
+            var panel = document.getElementById("day-" + t.getAttribute("data-day"));
+            if (panel) panel.hidden = !on;
+        });
+        if (focus) tab.focus();
+    }
+    tabs.forEach(function (tab, i) {
+        tab.addEventListener("click", function () { selectDay(tab, false); });
+        tab.addEventListener("keydown", function (e) {
+            var next = null;
+            if (e.key === "ArrowRight") next = tabs[(i + 1) % tabs.length];
+            if (e.key === "ArrowLeft") next = tabs[(i - 1 + tabs.length) % tabs.length];
+            if (e.key === "Home") next = tabs[0];
+            if (e.key === "End") next = tabs[tabs.length - 1];
+            if (next) { e.preventDefault(); selectDay(next, true); }
+        });
+    });
+
+    /* ------------------------------------- SmartPlanner dictation bar */
+    var bar = $("#dictation"), input = $("#dictInput"), mic = $("#dictMic"), send = $("#dictSend");
+    var transcript = $("#dictTranscript");
+    var IDLE_TEXT = transcript.textContent;
+    var resetTimer = null;
+
+    function say(text, kind) {
+        transcript.textContent = text;
+        bar.classList.toggle("is-error", kind === "error");
+        bar.classList.toggle("is-final", kind === "final");
+    }
+
+    var dictation = {
+        provider: null,       // set to { start(), stop() } once AssemblyAI is wired in
+        listening: false,
+        setTranscript: function (text, opts) {
+            var final = !!(opts && opts.final);
+            say(text || IDLE_TEXT, final ? "final" : "");
+            if (final && text) { input.value = text; input.focus(); }
+        },
+        start: function () {
+            if (!dictation.provider) return false;
+            dictation.listening = true;
+            mic.setAttribute("aria-pressed", "true");
+            bar.classList.add("is-listening");
+            dictation.provider.start(dictation);
+            return true;
+        },
+        stop: function () {
+            dictation.listening = false;
+            mic.setAttribute("aria-pressed", "false");
+            bar.classList.remove("is-listening");
+            if (dictation.provider) dictation.provider.stop(dictation);
+        }
+    };
+    window.SmartPlannerDictation = dictation;
+
+    mic.addEventListener("click", function () {
+        if (dictation.listening) { dictation.stop(); say(IDLE_TEXT); return; }
+        if (dictation.start()) return;
+        // No provider yet: be honest, keep the bar useful.
+        clearTimeout(resetTimer);
+        mic.setAttribute("aria-pressed", "true");
+        say("Voice capture isn’t switched on yet. Type your task and press Enter.", "");
+        input.focus();
+        resetTimer = setTimeout(function () { mic.setAttribute("aria-pressed", "false"); say(IDLE_TEXT); }, 3500);
+    });
+
+    function csrf() {
+        var m = $('meta[name="csrf-token"]');
+        return m ? m.content : "";
+    }
+
+    /* Typed (and, later, dictated) text goes through the existing planner API, which
+       already understands shortcuts like "p1" and "tomorrow". */
+    async function addFromBar() {
+        var text = input.value.trim();
+        if (!text || send.disabled) return;
+        send.disabled = true;
+        say("Adding…", "");
+        try {
+            var res = await fetch("/planner/add", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-CSRF-Token": csrf(),
+                    "X-Requested-With": "XMLHttpRequest",
+                    "Accept": "application/json"
+                },
+                body: JSON.stringify({ title: text })
+            });
+            var data = {};
+            try { data = await res.json(); } catch (e) { /* non-JSON error page */ }
+            if (!res.ok || !data.success) throw new Error(data.error || "Couldn’t add that task. Please try again.");
+            say("Added “" + data.task.title + "”" + (data.task.due_date ? " · due " + data.task.due_date : "") + ". Refreshing your plan…", "final");
+            input.value = "";
+            setTimeout(function () { window.location.reload(); }, 650);
+        } catch (err) {
+            say(err.message || "Couldn’t reach the server. Check your connection.", "error");
+            send.disabled = false;
+        }
+    }
+    send.addEventListener("click", addFromBar);
+    input.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); addFromBar(); } });
+    input.addEventListener("input", function () { if (bar.classList.contains("is-error")) say(IDLE_TEXT); });
+
+    /* ------------------------------------------------ Rebalance Week */
+    var rebalance = $("#rebalanceBtn"), rebalanceStatus = $("#rebalanceStatus");
+    if (rebalance) rebalance.addEventListener("click", function () {
+        var event = new CustomEvent("sp:rebalance-week", { cancelable: true });
+        document.dispatchEvent(event);
+        // If a future module handles the event it calls preventDefault() and owns the UI.
+        if (!event.defaultPrevented) {
+            rebalanceStatus.textContent = "AI auto-rebalancing is coming soon. Your plan hasn’t been changed.";
+        }
+    });
+
+    /* ------------------------------------------- Terra: wearable hook */
+    var terra = $("#terraConnect"), terraStatus = $("#terraConnectStatus");
+    if (terra) terra.addEventListener("click", function () {
+        var event = new CustomEvent("sp:terra-connect", { cancelable: true });
+        document.dispatchEvent(event);
+        if (!event.defaultPrevented) terraStatus.textContent = "Wearable connections aren’t available yet. We’ll tell you when they are.";
+    });
+})();

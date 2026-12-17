@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="{{ user_prefs.theme if user_prefs.authenticated else '' }}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -14,14 +14,8 @@
     <script src="https://unpkg.com/lucide@latest"></script>
 </head>
 
-<script>
-    (function() {
-        const savedTheme = localStorage.getItem('appTheme') || 'modern';
-        document.documentElement.setAttribute('data-theme', savedTheme);
-    })();
-</script>
-
-<body class="ai-body">
+<script src="{{ url_for('static', filename='theme-boot.js') }}"></script>
+    <body class="ai-body">
 
     <!-- NAVIGATION BAR INCLUDE -->
     {% include 'navbar.html' %}
@@ -144,5 +138,7 @@
     </script>
 </body>
 </html>
+
+
 
 

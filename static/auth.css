@@ -441,3 +441,5 @@
 @media (prefers-reduced-motion: reduce) {
     .sc-block, .sc-stats { transition: none; }
 }
+
+

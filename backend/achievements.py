@@ -128,3 +128,5 @@ def get_user_achievements(user_id):
         }
         for row in rows
     ]
+
+

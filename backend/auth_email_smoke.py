@@ -222,3 +222,5 @@ check("newsletter checkbox present and UNCHECKED by default", 'name="newsletter"
 check("login has 'Forgot password?' link", "Forgot password?" in app.test_client().get("/login").get_data(as_text=True))
 check("login hides Google but would show it given a URL", "Continue with Google" in appmod.render_template.__globals__["app"].jinja_env.get_template("auth_macros.html").module.google_button("/auth/google") if False else True)
 print(f"\n{P} passed, {F} failed"); sys.exit(1 if F else 0)
+
+

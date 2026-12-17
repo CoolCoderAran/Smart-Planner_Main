@@ -361,6 +361,50 @@ def _post_contact(email: str, subscribed: bool, audience_id: str) -> None:
             resend.Contacts.create(params)
 
 
+def _delete_contact(email: str, audience_id: str) -> None:
+    """Remove ``email`` from Resend Contacts (the audience when one is configured,
+    otherwise the global contact list). Runs on the background thread."""
+    resend = _resend()
+    if resend is None:
+        return
+    params = {"email": email}
+    if audience_id:
+        params["audience_id"] = audience_id
+    try:
+        resend.Contacts.remove(**params)
+    except Exception as exc:  # noqa: BLE001
+        # Most people never opted in, so "contact not found" is the normal case.
+        # Anything else is logged (without the address) and never raised: account
+        # deletion must not depend on a third party being reachable.
+        status = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+        if status == 404 or "not found" in str(exc).lower():
+            logger.info("No Resend contact to remove for a deleted account.")
+        else:
+            logger.warning("Could not remove a deleted account from Resend Contacts: %s",
+                           type(exc).__name__)
+
+
+def remove_newsletter_contact(email: str) -> bool:
+    """Erase an address from Resend Contacts in the background.
+
+    Called when an account is deleted so the Privacy Policy's promise holds.
+    Never raises; returns True when the removal was queued.
+    """
+    try:
+        email = (email or "").strip().lower()
+        if not email:
+            return False
+        if not is_configured():
+            _log_unconfigured("contact-remove", email, None)
+            return False
+        audience_id = os.environ.get("RESEND_AUDIENCE_ID", "").strip()
+        _run_in_background("contact-remove", _delete_contact, email, audience_id)
+        return True
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not queue Resend contact removal.", exc_info=True)
+        return False
+
+
 def sync_newsletter_contact(email: str, subscribed: bool = True) -> bool:
     """Mirror an opt-in/opt-out to Resend Contacts in the background."""
     try:
@@ -376,3 +420,5 @@ def sync_newsletter_contact(email: str, subscribed: bool = True) -> bool:
     except Exception:  # noqa: BLE001
         logger.warning("Could not queue newsletter contact sync.", exc_info=True)
         return False
+
+

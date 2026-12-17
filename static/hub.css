@@ -1,210 +1,197 @@
 /* ==========================================================================
    HUB.CSS — MASTER DESIGN SYSTEM CORE
-   Shared across: Study/Focus | Planner | Calendar | Analytics | AI | Dashboard
+   Shared across: Dashboard | Planner | Calendar | Focus | Analytics | AI | Settings
+
+   THEME ARCHITECTURE
+   Every theme sets ONE contract of semantic tokens (section 1). Components read
+   those tokens, never a raw colour, so switching <html data-theme="..."> re-skins
+   everything at once. Section 2 maps the older variable names (--card-bg,
+   --text-body, ...) onto the contract so existing pages keep working untouched.
+
+   Themes: obsidian (default) | modern | glass | midnight
+   Contrast: every text/background pairing below is >= 4.5:1 (WCAG AA).
    ========================================================================== */
 
-/* 1A. DEFAULT: MODERN LIGHT THEME */
-:root, [data-theme="modern"] {
-    --bg-main: #f8fafc;
-    --bg-gradient: #f8fafc;
-    --header-bg: #ffffff;
+/* --------------------------------------------------------------------------
+   1. SEMANTIC TOKEN CONTRACT
+   --bg-canvas / --bg-surface / --bg-elevated   page, panels, raised/hover
+   --border-hairline / --border-strong          1px structure lines
+   --text-primary / --text-secondary / --text-muted
+   --accent-primary (fills) / --accent-text (accent as text) / --accent-soft (tints)
+   --on-accent                                  text drawn on an accent fill
+   --success / --warning / --danger (+ -soft)   status colours
+   -------------------------------------------------------------------------- */
 
-    --card-bg: #ffffff;
-    --card-bg-hover: #f1f5f9;
-    --card-border: #e2e8f0;
-    --card-border-light: #cbd5e1;
-    --card-shadow: 0 4px 12px -2px rgba(15, 23, 42, 0.05);
+/* 1A. CALM OBSIDIAN (default, also what an un-themed page gets) */
+:root, [data-theme="obsidian"] {
+    color-scheme: dark;
+    --bg-canvas: #09090B;
+    --bg-surface: #111114;
+    --bg-elevated: #1A1A1F;
+    --bg-header: rgba(9, 9, 11, 0.82);
+    --canvas-image: none;
+    --border-hairline: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --text-primary: #FAFAFA;
+    --text-secondary: #A1A1AA;
+    --text-muted: #8B8B96;
+    --accent-primary: #5C5FEE;
+    --accent-hover: #6D70F2;
+    --accent-text: #A5B4FC;
+    --accent-soft: rgba(99, 102, 241, 0.14);
+    --on-accent: #FFFFFF;
+    --success: #34D399;  --success-soft: rgba(52, 211, 153, 0.14);
+    --warning: #FBBF24;  --warning-soft: rgba(251, 191, 36, 0.14);
+    --danger:  #F87171;  --danger-soft:  rgba(248, 113, 113, 0.14);
+    --shadow-card: none;
+    --shadow-pop: 0 18px 48px rgba(0, 0, 0, 0.55);
     --backdrop-blur: none;
+    --scrim: rgba(0, 0, 0, 0.6);
 
-    --glass-bg: var(--card-bg);
-    --glass-bg-hover: var(--card-bg-hover);
-    --glass-border: var(--card-border);
-    --glass-border-light: var(--card-border-light);
-    --glass-shadow: var(--card-shadow);
+    --priority-high: #F87171;   --priority-high-bg: rgba(248, 113, 113, 0.16); --priority-high-text: #F87171;
+    --priority-medium: #FBBF24; --priority-med: #FBBF24; --priority-med-bg: rgba(251, 191, 36, 0.16); --priority-med-text: #FBBF24;
+    --priority-low: #34D399;    --priority-low-bg: rgba(52, 211, 153, 0.16);  --priority-low-text: #34D399;
+    --completed: rgba(255, 255, 255, 0.08);
+    --ai-card-bg: rgba(99, 102, 241, 0.08);
+    --ai-card-border: rgba(129, 140, 248, 0.28);
+}
 
-    --text-main: #0f172a;
-    --text-title: #0f172a;
-    --text-primary: #0f172a;
-    --text-body: #334155;
+/* 1B. MODERN LIGHT */
+[data-theme="modern"] {
+    color-scheme: light;
+    --bg-canvas: #F8FAFC;
+    --bg-surface: #FFFFFF;
+    --bg-elevated: #F1F5F9;
+    --bg-header: rgba(255, 255, 255, 0.86);
+    --canvas-image: none;
+    --border-hairline: #E2E8F0;
+    --border-strong: #CBD5E1;
+    --text-primary: #0F172A;
     --text-secondary: #475569;
-    --text-sub: #64748b;
-    --text-muted: #64748b;
+    --text-muted: #5B6B82;
+    --accent-primary: #4F46E5;
+    --accent-hover: #4338CA;
+    --accent-text: #4338CA;
+    --accent-soft: rgba(79, 70, 229, 0.10);
+    --on-accent: #FFFFFF;
+    --success: #166534;  --success-soft: rgba(22, 101, 52, 0.12);
+    --warning: #92400E;  --warning-soft: rgba(146, 64, 14, 0.12);
+    --danger:  #B91C1C;  --danger-soft:  rgba(185, 28, 28, 0.10);
+    --shadow-card: 0 4px 12px -2px rgba(15, 23, 42, 0.05);
+    --shadow-pop: 0 18px 48px rgba(15, 23, 42, 0.16);
+    --backdrop-blur: none;
+    --scrim: rgba(15, 23, 42, 0.38);
 
-    --accent: #4f46e5;
-    --accent-hover: #4338ca;
-    --accent-primary: #4f46e5;
-    --accent-blue: #4f46e5;
-    --accent-blue-hover: #4338ca;
-    --accent-color: #4f46e5;
-    --accent-glow: rgba(79, 70, 229, 0.12);
-
-    --priority-high: #dc2626;
-    --priority-medium: #d97706;
-    --priority-med: #d97706;
-    --priority-low: #2563eb;
-    
-    --priority-high-bg: #fee2e2; --priority-high-text: #dc2626;
-    --priority-med-bg: #fef3c7;  --priority-med-text: #d97706;
-    --priority-low-bg: #e0e7ff;  --priority-low-text: #2563eb;
+    --priority-high: #DC2626;   --priority-high-bg: #FEE2E2; --priority-high-text: #B91C1C;
+    --priority-medium: #D97706; --priority-med: #D97706; --priority-med-bg: #FEF3C7; --priority-med-text: #92400E;
+    --priority-low: #2563EB;    --priority-low-bg: #E0E7FF;  --priority-low-text: #1D4ED8;
     --completed: rgba(100, 116, 139, 0.15);
-
     --ai-card-bg: linear-gradient(135deg, rgba(79, 70, 229, 0.04) 0%, rgba(129, 140, 248, 0.08) 100%);
     --ai-card-border: rgba(79, 70, 229, 0.2);
-    --alert-color: #ef4444;
-    --danger-red: #ef4444;
 }
 
-/* 1B. DARK GLASSMORPHISM */
+/* 1C. DARK GLASSMORPHISM */
 [data-theme="glass"] {
-    --bg-main: #0f172a;
-    --bg-gradient: linear-gradient(135deg, #0f172a 0%, #1e1b4b 50%, #311042 100%);
-    --header-bg: rgba(15, 23, 42, 0.75);
-
-    --card-bg: rgba(255, 255, 255, 0.05);
-    --card-bg-hover: rgba(255, 255, 255, 0.09);
-    --card-border: rgba(255, 255, 255, 0.12);
-    --card-border-light: rgba(255, 255, 255, 0.2);
-    --card-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+    color-scheme: dark;
+    --bg-canvas: #0F172A;
+    --bg-surface: rgba(255, 255, 255, 0.05);
+    --bg-elevated: rgba(255, 255, 255, 0.09);
+    --bg-header: rgba(15, 23, 42, 0.75);
+    --canvas-image: linear-gradient(135deg, #0F172A 0%, #1E1B4B 50%, #311042 100%);
+    --border-hairline: rgba(255, 255, 255, 0.12);
+    --border-strong: rgba(255, 255, 255, 0.22);
+    --text-primary: #F8FAFC;
+    --text-secondary: #CBD5E1;
+    --text-muted: #94A3B8;
+    --accent-primary: #38BDF8;
+    --accent-hover: #7DD3FC;
+    --accent-text: #7DD3FC;
+    --accent-soft: rgba(56, 189, 248, 0.18);
+    --on-accent: #06121F;
+    --success: #34D399;  --success-soft: rgba(52, 211, 153, 0.18);
+    --warning: #FBBF24;  --warning-soft: rgba(251, 191, 36, 0.18);
+    --danger:  #FDA4AF;  --danger-soft:  rgba(253, 164, 175, 0.18);
+    --shadow-card: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+    --shadow-pop: 0 18px 48px rgba(0, 0, 0, 0.6);
     --backdrop-blur: blur(16px);
+    --scrim: rgba(2, 6, 23, 0.62);
 
-    --glass-bg: var(--card-bg);
-    --glass-bg-hover: var(--card-bg-hover);
-    --glass-border: var(--card-border);
-    --glass-border-light: var(--card-border-light);
-    --glass-shadow: var(--card-shadow);
-
-    --text-main: #f8fafc;
-    --text-title: #f8fafc;
-    --text-primary: #f8fafc;
-    --text-body: #cbd5e1;
-    --text-secondary: #cbd5e1;
-    --text-sub: #94a3b8;
-    --text-muted: #94a3b8;
-
-    --accent: #38bdf8;
-    --accent-hover: #0284c7;
-    --accent-primary: #38bdf8;
-    --accent-blue: #38bdf8;
-    --accent-blue-hover: #0284c7;
-    --accent-color: #38bdf8;
-    --accent-glow: rgba(56, 189, 248, 0.25);
-
-    --priority-high: #ff4d6d;
-    --priority-medium: #ffb703;
-    --priority-med: #ffb703;
-    --priority-low: #06d6a0;
-
-    --priority-high-bg: rgba(255, 77, 109, 0.2); --priority-high-text: #ff4d6d;
-    --priority-med-bg: rgba(255, 183, 3, 0.2);   --priority-med-text: #ffb703;
-    --priority-low-bg: rgba(6, 214, 160, 0.2);   --priority-low-text: #06d6a0;
+    --priority-high: #FF4D6D;   --priority-high-bg: rgba(255, 77, 109, 0.2);  --priority-high-text: #FF8FA3;
+    --priority-medium: #FFB703; --priority-med: #FFB703; --priority-med-bg: rgba(255, 183, 3, 0.2); --priority-med-text: #FFB703;
+    --priority-low: #06D6A0;    --priority-low-bg: rgba(6, 214, 160, 0.2);    --priority-low-text: #06D6A0;
     --completed: rgba(255, 255, 255, 0.1);
-
     --ai-card-bg: rgba(192, 132, 252, 0.08);
     --ai-card-border: rgba(192, 132, 252, 0.25);
-    --alert-color: #ff4d6d;
-    --danger-red: #ff4d6d;
-}
-
-/* 1C. NORDIC FOREST */
-[data-theme="nordic"] {
-    --bg-main: #f2f4f1;
-    --bg-gradient: #f2f4f1;
-    --header-bg: #ffffff;
-
-    --card-bg: #ffffff;
-    --card-bg-hover: #e4ebe5;
-    --card-border: #d4ddd5;
-    --card-border-light: #b0c2b3;
-    --card-shadow: 0 4px 12px -2px rgba(31, 48, 43, 0.05);
-    --backdrop-blur: none;
-
-    --glass-bg: var(--card-bg);
-    --glass-bg-hover: var(--card-bg-hover);
-    --glass-border: var(--card-border);
-    --glass-border-light: var(--card-border-light);
-    --glass-shadow: var(--card-shadow);
-
-    --text-main: #1f302b;
-    --text-title: #1f302b;
-    --text-primary: #1f302b;
-    --text-body: #3d5249;
-    --text-secondary: #3d5249;
-    --text-sub: #6b8378;
-    --text-muted: #6b8378;
-
-    --accent: #3b7a57;
-    --accent-hover: #2c5c41;
-    --accent-primary: #3b7a57;
-    --accent-blue: #3b7a57;
-    --accent-blue-hover: #2c5c41;
-    --accent-color: #3b7a57;
-    --accent-glow: rgba(59, 122, 87, 0.15);
-
-    --priority-high: #9b2c2c;
-    --priority-medium: #d97706;
-    --priority-med: #d97706;
-    --priority-low: #137333;
-
-    --priority-high-bg: #fde8e8; --priority-high-text: #9b2c2c;
-    --priority-med-bg: #fef3c7;  --priority-med-text: #92400e;
-    --priority-low-bg: #e6f4ea;  --priority-low-text: #137333;
-    --completed: rgba(107, 131, 120, 0.2);
-
-    --ai-card-bg: rgba(59, 122, 87, 0.06);
-    --ai-card-border: rgba(59, 122, 87, 0.2);
-    --alert-color: #9b2c2c;
-    --danger-red: #9b2c2c;
 }
 
 /* 1D. MIDNIGHT CYBER */
 [data-theme="midnight"] {
-    --bg-main: #000000;
-    --bg-gradient: #000000;
-    --header-bg: #09090b;
-
-    --card-bg: #0d0d0d;
-    --card-bg-hover: #171717;
-    --card-border: #222222;
-    --card-border-light: #333333;
-    --card-shadow: 0 4px 20px rgba(0, 0, 0, 0.8);
+    color-scheme: dark;
+    --bg-canvas: #000000;
+    --bg-surface: #0D0D0D;
+    --bg-elevated: #171717;
+    --bg-header: rgba(9, 9, 11, 0.86);
+    --canvas-image: none;
+    --border-hairline: #262626;
+    --border-strong: #3A3A3A;
+    --text-primary: #FFFFFF;
+    --text-secondary: #A1A1AA;
+    --text-muted: #8A8A93;
+    --accent-primary: #06B6D4;
+    --accent-hover: #22D3EE;
+    --accent-text: #22D3EE;
+    --accent-soft: rgba(6, 182, 212, 0.16);
+    --on-accent: #00131A;
+    --success: #34D399;  --success-soft: rgba(52, 211, 153, 0.16);
+    --warning: #FBBF24;  --warning-soft: rgba(251, 191, 36, 0.16);
+    --danger:  #F87171;  --danger-soft:  rgba(248, 113, 113, 0.16);
+    --shadow-card: 0 4px 20px rgba(0, 0, 0, 0.8);
+    --shadow-pop: 0 18px 48px rgba(0, 0, 0, 0.9);
     --backdrop-blur: none;
+    --scrim: rgba(0, 0, 0, 0.72);
 
-    --glass-bg: var(--card-bg);
-    --glass-bg-hover: var(--card-bg-hover);
-    --glass-border: var(--card-border);
-    --glass-border-light: var(--card-border-light);
-    --glass-shadow: var(--card-shadow);
-
-    --text-main: #ffffff;
-    --text-title: #ffffff;
-    --text-primary: #ffffff;
-    --text-body: #a1a1aa;
-    --text-secondary: #a1a1aa;
-    --text-sub: #71717a;
-    --text-muted: #71717a;
-
-    --accent: #06b6d4;
-    --accent-hover: #0891b2;
-    --accent-primary: #06b6d4;
-    --accent-blue: #06b6d4;
-    --accent-blue-hover: #0891b2;
-    --accent-color: #06b6d4;
-    --accent-glow: rgba(6, 182, 212, 0.25);
-
-    --priority-high: #f87171;
-    --priority-medium: #fbbf24;
-    --priority-med: #fbbf24;
-    --priority-low: #34d399;
-
-    --priority-high-bg: rgba(239, 68, 68, 0.2);  --priority-high-text: #f87171;
-    --priority-med-bg: rgba(245, 158, 11, 0.2);  --priority-med-text: #fbbf24;
-    --priority-low-bg: rgba(16, 185, 129, 0.2);  --priority-low-text: #34d399;
+    --priority-high: #F87171;   --priority-high-bg: rgba(239, 68, 68, 0.2);  --priority-high-text: #F87171;
+    --priority-medium: #FBBF24; --priority-med: #FBBF24; --priority-med-bg: rgba(245, 158, 11, 0.2); --priority-med-text: #FBBF24;
+    --priority-low: #34D399;    --priority-low-bg: rgba(16, 185, 129, 0.2);  --priority-low-text: #34D399;
     --completed: rgba(255, 255, 255, 0.1);
-
     --ai-card-bg: rgba(6, 182, 212, 0.08);
     --ai-card-border: rgba(6, 182, 212, 0.25);
-    --alert-color: #ef4444;
-    --danger-red: #ef4444;
+}
+
+/* --------------------------------------------------------------------------
+   2. LEGACY ALIASES — derived from the contract. Do not set colours here.
+   (Same element as data-theme, so var() resolves against the active theme.)
+   -------------------------------------------------------------------------- */
+:root {
+    --bg-main: var(--bg-canvas);
+    --bg-gradient: var(--canvas-image);
+    --header-bg: var(--bg-header);
+
+    --card-bg: var(--bg-surface);
+    --card-bg-hover: var(--bg-elevated);
+    --card-border: var(--border-hairline);
+    --card-border-light: var(--border-strong);
+    --card-shadow: var(--shadow-card);
+
+    --glass-bg: var(--bg-surface);
+    --glass-bg-hover: var(--bg-elevated);
+    --glass-border: var(--border-hairline);
+    --glass-border-light: var(--border-strong);
+    --glass-shadow: var(--shadow-card);
+
+    --text-main: var(--text-primary);
+    --text-title: var(--text-primary);
+    --text-body: var(--text-secondary);
+    --text-sub: var(--text-muted);
+
+    --accent: var(--accent-primary);
+    --accent-blue: var(--accent-primary);
+    --accent-blue-hover: var(--accent-hover);
+    --accent-color: var(--accent-primary);
+    --accent-glow: var(--accent-soft);
+
+    --alert-color: var(--danger);
+    --danger-red: var(--danger);
 }
 
 /* ==========================================================================
@@ -217,7 +204,8 @@
 }
 
 body {
-    background: var(--bg-gradient);
+    background-color: var(--bg-canvas);
+    background-image: var(--canvas-image);
     background-attachment: fixed;
     color: var(--text-body);
     font-family: 'Inter', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
@@ -294,8 +282,8 @@ body {
 }
 
 .glass-btn.danger:hover, .btn-danger:hover {
-    background: var(--priority-high);
-    color: #ffffff;
+    background: var(--danger);
+    color: var(--bg-canvas);
 }
 
 /* Modal Windows */
@@ -306,7 +294,7 @@ body {
     left: 0;
     width: 100vw;
     height: 100vh;
-    background: rgba(0, 0, 0, 0.65);
+    background: var(--scrim);
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
     z-index: 1000;
@@ -336,8 +324,8 @@ body {
 
 /* Metric Cards Enhancement */
 .metric-card {
-    background: rgba(30, 27, 75, 0.4);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-hairline);
     border-radius: 16px;
     padding: 1.25rem 1.5rem;
     backdrop-filter: blur(12px);
@@ -346,7 +334,7 @@ body {
 
 .metric-card:hover {
     transform: translateY(-2px);
-    border-color: rgba(99, 102, 241, 0.4);
+    border-color: var(--accent-primary);
 }
 
 .metric-card .metric-value {
@@ -366,9 +354,9 @@ body {
 }
 
 .achievement-card.locked {
-    background: rgba(15, 23, 42, 0.4);
-    border: 1px solid rgba(255, 255, 255, 0.04);
-    opacity: 0.45;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-hairline);
+    opacity: 0.55;
 }
 
 .achievement-card.locked:hover {
@@ -380,13 +368,13 @@ body {
     width: 20px;
     height: 20px;
     border-radius: 6px;
-    border: 2px solid var(--accent, #6366f1);
+    border: 2px solid var(--accent-primary);
     cursor: pointer;
     transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .task-checkbox:checked {
-    background-color: var(--accent, #6366f1);
+    background-color: var(--accent-primary);
     transform: scale(1.1);
 }
 
@@ -423,3 +411,5 @@ html[data-reduce-motion="true"] *::after {
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
 }
+
+

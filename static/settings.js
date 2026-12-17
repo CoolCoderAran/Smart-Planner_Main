@@ -750,7 +750,7 @@
     const deleteSubmit = $("#deleteSubmit");
 
     const syncDeleteButton = () => {
-        deleteSubmit.disabled = !(deleteConfirm.value.trim() === "DELETE" && deletePassword.value);
+        deleteSubmit.disabled = !(deleteConfirm.value.trim() === "DELETE" && (deletePassword.value || "optional" in deletePassword.dataset));
     };
     deletePassword.addEventListener("input", () => { clearError("password"); syncDeleteButton(); });
     deleteConfirm.addEventListener("input", () => { clearError("confirmation"); syncDeleteButton(); });
@@ -934,3 +934,5 @@
     loadGoogle();
     if (window.lucide) window.lucide.createIcons();
 })();
+
+

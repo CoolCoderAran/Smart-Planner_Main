@@ -1,0 +1,7 @@
+You're on the list.
+
+Thanks for subscribing. You'll get weekly study systems and SmartPlanner product drops, short and free.
+
+Changed your mind? Unsubscribe in one click: {{ unsubscribe_url }}
+--
+SmartPlanner. Built for students.

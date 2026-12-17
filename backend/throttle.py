@@ -114,3 +114,5 @@ def retry_message(seconds: int) -> str:
     else:
         wait = f"{seconds} seconds"
     return f"Too many attempts. Please try again in {wait}."
+
+

@@ -12,7 +12,7 @@
 {# Rendered only when a Google *sign-in* route exists (pass google_signin_url). #}
 {% macro google_button(url) %}
 {% if url %}
-<a href="{{ url }}" class="auth-btn auth-btn--ghost">
+<a href="{{ url }}" class="auth-btn auth-btn--ghost" data-google-signin>
     <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
         <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.76h3.56c2.08-1.92 3.28-4.74 3.28-8.09z"/>
         <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.56-2.76c-.98.66-2.24 1.06-3.72 1.06-2.86 0-5.29-1.93-6.16-4.53H2.17v2.84A11 11 0 0 0 12 23z"/>
@@ -44,4 +44,26 @@
     <span x-show="busy" x-cloak class="sp-spinner" aria-hidden="true"></span>
     <span x-text="busy ? '{{ busy_label }}' : '{{ label }}'">{{ label }}</span>
 </button>
+{% endmacro %}
+
+{# Inline success message. Server-rendered text first; Alpine can take over via x-show="done". #}
+{% macro success_callout(message) %}
+<div class="auth-success" role="status" aria-live="polite" x-show="done" x-cloak
+     {% if not message %}style="display:none"{% endif %}>
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+    <span x-text="notice">{{ message }}</span>
+</div>
+{% endmacro %}
+
+{# Strength meter. Reads len / meterPct / meterClass / meterHint / strong from authForm. #}
+{% macro password_meter() %}
+<div class="auth-meter" aria-live="polite">
+    <div class="auth-meter-track" aria-hidden="true">
+        <div class="auth-meter-fill" :class="meterClass" :style="`width:${meterPct}%`"></div>
+    </div>
+    <div class="auth-meter-row">
+        <span :class="strong && 'is-ok'" x-text="meterHint">At least 12 characters, with upper and lower case, a number and a symbol.</span>
+        <span class="count" x-text="Math.min(len, 12) + '/12'">0/12</span>
+    </div>
+</div>
 {% endmacro %}

@@ -1,11 +1,17 @@
+import base64
+import hashlib
+import json
 from datetime import datetime, timedelta, timezone
 import re
 import os
 import secrets
+import time
 from pathlib import Path
 import sys
+from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import requests
 from dotenv import load_dotenv
 from flask import (
     Flask,
@@ -32,6 +38,7 @@ load_dotenv()
 import achievements
 import ai
 import calendar_sync
+import dashboard_data
 import db
 import email_service
 import focus
@@ -426,6 +433,17 @@ def _auth_failure(template, message, code, status, *, retry_after=None, **contex
     return response
 
 
+def _start_session(user_id, username, session_version=0):
+    """Sign a browser in. Rotating the CSRF token on login prevents fixation."""
+    session.clear()
+    session.permanent = True
+    session["user_id"] = user_id
+    session["username"] = username
+    session["sv"] = session_version or 0
+    g.pop("_auth_user_id", None)
+    session["csrf_token"] = secrets.token_urlsafe(32)
+
+
 def _username_candidate(email, suffix=""):
     local = email.split("@", 1)[0].lower()
     base = re.sub(r"[^a-z0-9._-]", "", local).strip("._-")[:30] or "user"
@@ -493,7 +511,7 @@ def signup():
         return redirect(url_for("dashboard"))
 
     if request.method == "GET":
-        return render_template("signup.html")
+        return render_template("signup.html", google_signin_url=_google_signin_url())
 
     db.ensure_auth_schema()
     data = (request.get_json(silent=True) if request.is_json else request.form) or {}
@@ -503,7 +521,8 @@ def signup():
     tz_name = str(data.get("timezone", "UTC")).strip()
     # Legacy API clients may still send a username; the web form does not.
     legacy_username = str(data.get("username", "")).strip()
-    ctx = {"email": email, "newsletter": newsletter}
+    ctx = {"email": email, "newsletter": newsletter,
+           "google_signin_url": _google_signin_url()}
 
     try:
         ZoneInfo(tz_name)
@@ -578,13 +597,7 @@ def signup():
                              "We couldn't create your account. Please try again.",
                              "SIGNUP_FAILED", 500, **ctx)
 
-    session.clear()
-    session.permanent = True
-    session["user_id"] = user_id
-    session["username"] = username
-    session["sv"] = 0
-    g.pop("_auth_user_id", None)
-    session["csrf_token"] = secrets.token_urlsafe(32)
+    _start_session(user_id, username, 0)
 
     # Deferred, non-blocking side effects: neither can fail the sign-up.
     if newsletter:
@@ -602,14 +615,14 @@ def login():
         return redirect(url_for("dashboard"))
 
     if request.method == "GET":
-        return render_template("login.html")
+        return render_template("login.html", google_signin_url=_google_signin_url())
 
     db.ensure_auth_schema()
     data = (request.get_json(silent=True) if request.is_json else request.form) or {}
     # The form sends "email". Legacy clients send "username"; both still work.
     identifier = str(data.get("email") or data.get("username") or "").strip()
     password = str(data.get("password", ""))
-    ctx = {"email": identifier}
+    ctx = {"email": identifier, "google_signin_url": _google_signin_url()}
 
     ip = throttle.client_ip()
     wait = max(
@@ -643,16 +656,248 @@ def login():
         return _auth_failure("login.html", "Invalid email or password.",
                              "INVALID_CREDENTIALS", 401, **ctx)
 
-    session.clear()
-    session.permanent = True
-    session["user_id"] = row["id"]
-    session["username"] = row["username"]
-    session["sv"] = row["session_version"] or 0
-    g.pop("_auth_user_id", None)
-    session["csrf_token"] = secrets.token_urlsafe(32)
+    _start_session(row["id"], row["username"], row["session_version"])
 
     if _is_ajax():
         return jsonify({"success": True, "redirect": url_for("dashboard")})
+    return redirect(url_for("dashboard"))
+
+
+# ---------------------------------------------------------------------------
+# Google Sign-In (OpenID Connect, authorization-code flow + PKCE)
+#
+# Deliberately separate from the post-login Google *Calendar* connect in
+# calendar_sync.py: different redirect URI, minimal scopes (identity only), and it
+# creates/finds an account instead of attaching tokens to one.
+#
+# Env:  GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET      (shared with Calendar)
+#       GOOGLE_SIGNIN_REDIRECT_URI                    (optional; default
+#           APP_BASE_URL + /auth/google/callback; register it in Google Cloud)
+# ---------------------------------------------------------------------------
+
+GOOGLE_AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
+GOOGLE_ISSUERS = ("https://accounts.google.com", "accounts.google.com")
+GOOGLE_SIGNIN_ATTEMPTS = (20, 15 * 60)       # callbacks per client IP
+GOOGLE_FLOW_MAX_AGE = 10 * 60                # seconds a started sign-in stays valid
+
+
+def _google_signin_configured():
+    return bool(os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET"))
+
+
+def _google_signin_url():
+    """URL for the "Continue with Google" button, or None when not configured."""
+    return url_for("google_signin") if _google_signin_configured() else None
+
+
+def _google_redirect_uri():
+    explicit = os.environ.get("GOOGLE_SIGNIN_REDIRECT_URI", "").strip()
+    if explicit:
+        return explicit
+    base = os.environ.get("APP_BASE_URL", "").strip().rstrip("/") or request.url_root.rstrip("/")
+    return base + "/auth/google/callback"
+
+
+def _b64url(raw):
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _google_fail(message):
+    """Back to /login with the reason shown inline (login.html renders flashes)."""
+    flash(message)
+    return redirect(url_for("login"))
+
+
+@app.route("/auth/google")
+def google_signin():
+    if get_authenticated_user_id() is not None:
+        return redirect(url_for("dashboard"))
+    if not _google_signin_configured():
+        return _google_fail("Google sign-in isn't available right now. Please use your email and password.")
+
+    tz_name = str(request.args.get("tz", "UTC")).strip()
+    try:
+        ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, ValueError):
+        tz_name = "UTC"
+
+    state = secrets.token_urlsafe(24)
+    nonce = secrets.token_urlsafe(24)
+    verifier = secrets.token_urlsafe(64)
+    session["google_signin"] = {
+        "state": state, "nonce": nonce, "verifier": verifier,
+        "tz": tz_name, "ts": int(time.time()),
+    }
+
+    params = {
+        "client_id": os.environ["GOOGLE_CLIENT_ID"],
+        "redirect_uri": _google_redirect_uri(),
+        "response_type": "code",
+        "scope": "openid email profile",     # identity only; Calendar has its own consent
+        "state": state,
+        "nonce": nonce,
+        "code_challenge": _b64url(hashlib.sha256(verifier.encode("ascii")).digest()),
+        "code_challenge_method": "S256",
+        "prompt": "select_account",
+    }
+    return redirect(f"{GOOGLE_AUTH_ENDPOINT}?{urlencode(params)}")
+
+
+def _google_claims(code, pending):
+    """Exchange the code and return validated ID-token claims, or None.
+
+    The ID token comes straight from Google's token endpoint over TLS, so per
+    OpenID Connect Core 3.1.3.7 its signature need not be re-verified; we still
+    check issuer, audience, expiry and the nonce bound to this browser.
+    """
+    try:
+        response = requests.post(
+            GOOGLE_TOKEN_ENDPOINT,
+            data={
+                "client_id": os.environ["GOOGLE_CLIENT_ID"],
+                "client_secret": os.environ["GOOGLE_CLIENT_SECRET"],
+                "code": code,
+                "code_verifier": pending["verifier"],
+                "grant_type": "authorization_code",
+                "redirect_uri": _google_redirect_uri(),
+            },
+            timeout=10,
+        )
+        if response.status_code != 200:
+            app.logger.warning("Google sign-in token exchange failed: HTTP %s", response.status_code)
+            return None
+        id_token = response.json().get("id_token", "")
+        payload = id_token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    except (requests.RequestException, ValueError, IndexError, KeyError, TypeError):
+        app.logger.warning("Google sign-in token exchange failed.", exc_info=True)
+        return None
+
+    client_id = os.environ["GOOGLE_CLIENT_ID"]
+    aud = claims.get("aud")
+    audience_ok = aud == client_id or (isinstance(aud, list) and client_id in aud)
+    if (claims.get("iss") not in GOOGLE_ISSUERS or not audience_ok
+            or int(claims.get("exp", 0)) < time.time()
+            or not secrets.compare_digest(str(claims.get("nonce", "")), pending["nonce"])
+            or not claims.get("sub")):
+        app.logger.warning("Google sign-in rejected: ID token failed validation.")
+        return None
+    return claims
+
+
+def _create_google_user(conn, *, email, sub, name, tz_name):
+    """Insert a verified, passwordless account. Returns (user_id, username) or None."""
+    display_name = (name or "").strip()[:50] or _display_name_from_email(email)
+    # Nobody knows this value, so password login stays impossible until the person
+    # sets a password through the emailed reset link (which flips password_set).
+    placeholder_hash = generate_password_hash(secrets.token_urlsafe(48))
+    for attempt in range(6):
+        suffix = "" if attempt == 0 else str(secrets.randbelow(9000) + 1000)
+        username = _username_candidate(email, suffix)
+        try:
+            row = conn.execute(
+                """INSERT INTO users
+                       (username, email, password_hash, display_name, timezone,
+                        email_verified, newsletter_subscribed, google_sub, password_set)
+                   VALUES (%s, %s, %s, %s, %s, TRUE, FALSE, %s, FALSE)
+                   RETURNING id""",
+                (username, email, placeholder_hash, display_name, tz_name, sub),
+            ).fetchone()
+            conn.commit()
+            return row["id"], username
+        except pg_errors.UniqueViolation as exc:
+            conn.rollback()
+            constraint = exc.diag.constraint_name or ""
+            if "email" in constraint or "google_sub" in constraint:
+                return None          # a concurrent request created this account first
+            # username collided: retry with a numeric suffix
+    return None
+
+
+@app.route("/auth/google/callback")
+def google_signin_callback():
+    pending = session.pop("google_signin", None)
+
+    if request.args.get("error"):
+        return _google_fail("Google sign-in was cancelled. You can try again or use your email and password.")
+
+    state = request.args.get("state", "")
+    code = request.args.get("code", "")
+    if (not pending or not code
+            or not secrets.compare_digest(state, pending.get("state", ""))
+            or time.time() - pending.get("ts", 0) > GOOGLE_FLOW_MAX_AGE):
+        return _google_fail("That Google sign-in link expired. Please try again.")
+    if not _google_signin_configured():
+        return _google_fail("Google sign-in isn't available right now. Please use your email and password.")
+
+    ip = throttle.client_ip()
+    wait = throttle.check("google_ip", ip, *GOOGLE_SIGNIN_ATTEMPTS)
+    if wait:
+        return _google_fail(throttle.retry_message(wait))
+    throttle.record("google_ip", ip)
+
+    claims = _google_claims(code, pending)
+    if claims is None:
+        return _google_fail("We couldn't complete Google sign-in. Please try again.")
+
+    email = str(claims.get("email", "")).strip().lower()
+    email_verified = claims.get("email_verified") in (True, "true")
+    if not email or not email_verified or not _email_is_plausible(email):
+        return _google_fail("Google didn't confirm that email address, so we can't use it to sign you in.")
+    sub = str(claims["sub"])
+
+    db.ensure_auth_schema()
+    conn = db.get_db()
+    user_id = username = None
+    session_version = 0
+
+    for _ in range(2):   # second pass only if a concurrent request won the insert race
+        row = conn.execute(
+            """SELECT id, username, email, email_verified, google_sub, session_version
+                 FROM users WHERE google_sub = %s""", (sub,)).fetchone()
+        by_email = False
+        if row is None:
+            row = conn.execute(
+                """SELECT id, username, email, email_verified, google_sub, session_version
+                     FROM users WHERE lower(email) = %s ORDER BY id LIMIT 1""", (email,)).fetchone()
+            by_email = row is not None
+
+        if row is not None:
+            if by_email:
+                if row["google_sub"] and row["google_sub"] != sub:
+                    return _google_fail("That email is already linked to a different Google account.")
+                if not row["email_verified"]:
+                    # Account pre-hijacking guard: someone may have registered this
+                    # address with a password they chose. Never merge silently.
+                    return _google_fail(
+                        "An account for this email already exists but hasn't been verified yet. "
+                        "Open the verification email we sent (or log in and choose “Resend "
+                        "verification email”), then you can continue with Google."
+                    )
+            # Verified (or already linked to this very Google identity): sign in.
+            same_email = (row["email"] or "").strip().lower() == email
+            conn.execute(
+                """UPDATE users
+                      SET google_sub = COALESCE(google_sub, %s),
+                          email_verified = email_verified OR %s
+                    WHERE id = %s""",
+                (sub, same_email, row["id"]),
+            )
+            conn.commit()
+            user_id, username, session_version = row["id"], row["username"], row["session_version"]
+            break
+
+        created = _create_google_user(conn, email=email, sub=sub,
+                                      name=claims.get("name"), tz_name=pending.get("tz", "UTC"))
+        if created:
+            user_id, username = created
+            break
+
+    if user_id is None:
+        return _google_fail("We couldn't create your account. Please try again.")
+
+    _start_session(user_id, username, session_version)
     return redirect(url_for("dashboard"))
 
 
@@ -825,6 +1070,7 @@ def _reset_target(token):
 
 @app.route("/reset-password/<token>", methods=["GET", "POST"])
 def reset_password(token):
+    db.ensure_auth_schema()
     status, row = _reset_target(token)
     if status != "ok":
         code = 410 if status == "expired" else 400
@@ -863,6 +1109,7 @@ def reset_password(token):
         """UPDATE users
               SET password_hash = %s,
                   email_verified = TRUE,
+                  password_set = TRUE,
                   session_version = COALESCE(session_version, 0) + 1
             WHERE id = %s""",
         (generate_password_hash(password), row["id"]),
@@ -922,6 +1169,7 @@ def settings():
         "settings.html",
         settings_data=current,
         settings_defaults=settings_store.defaults(),
+        has_password=settings_store.has_password(db.get_db(), user_id),
     )
 
 
@@ -1035,8 +1283,28 @@ def dashboard():
         key=lambda task: (task.get("priority", 2), task.get("due_date") or "9999-12-31", task["id"]),
     )[:5]
 
+    # Workspace data (adaptive schedule canvas, 72h pressure, focus velocity).
+    # Additive and failure-tolerant: the classic dashboard values below must still
+    # render if this block ever has a problem.
+    prefs = settings_store.get_settings(conn, user_id) or {}
+    try:
+        workspace = dashboard_data.build(
+            conn, user_id, user_tz, now, prefs, active_tasks,
+            show_events=bool(prefs.get("dashboard_show_events", True)),
+        )
+    except Exception:
+        conn.rollback()
+        app.logger.exception("Could not build dashboard workspace data")
+        workspace = {"week": [], "timeline": None, "pressure": None, "velocity": None,
+                     "readiness": {"connected": False}, "unscheduled": []}
+    user_row = _user_row(user_id)
+    who = ((user_row["display_name"] if user_row else "") or session.get("username") or "there")
+    first_name = str(who).strip().split(" ")[0][:24] or "there"
+
     return render_template(
         "dashboard.html",
+        first_name=first_name,
+        **workspace,
         greeting_time=greeting_time,
         current_date_str=current_date_str,
         today_tasks=due_now,
@@ -1257,3 +1525,5 @@ if __name__ == "__main__":
         debug=os.environ.get("FLASK_DEBUG", "").lower() in {"1", "true", "yes"},
         port=int(os.environ.get("PORT", "5000")),
     )
+
+

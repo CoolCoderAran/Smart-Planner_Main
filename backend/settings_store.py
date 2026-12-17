@@ -21,6 +21,7 @@ from flask import Blueprint, Response, current_app, g, jsonify, request, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import db
+import email_service
 from auth import get_authenticated_user_id, require_auth
 
 settings_bp = Blueprint("settings_api", __name__)
@@ -29,7 +30,11 @@ TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
-THEMES = ("modern", "glass", "nordic", "midnight")
+# "obsidian" (Calm Obsidian) is the default. "nordic" (Nordic Forest) was retired:
+# anyone who had it saved is moved to the default (see LEGACY_THEMES).
+THEMES = ("obsidian", "modern", "glass", "midnight")
+DEFAULT_THEME = "obsidian"
+LEGACY_THEMES = {"nordic": DEFAULT_THEME}
 
 # ---------------------------------------------------------------------------
 # Schema
@@ -52,7 +57,7 @@ CORE_FIELDS = {
 # Settings stored in users.preferences (JSONB).
 PREFERENCES = {
     # Appearance & regional
-    "theme": {"type": "choice", "choices": THEMES, "default": "modern"},
+    "theme": {"type": "choice", "choices": THEMES, "default": DEFAULT_THEME},
     "interface_size": {
         "type": "choice", "choices": ("small", "default", "large"), "default": "default",
     },
@@ -212,6 +217,9 @@ def _clean_stored_prefs(raw):
             raw = {}
     if not isinstance(raw, dict):
         raw = {}
+
+    if raw.get("theme") in LEGACY_THEMES:
+        raw = {**raw, "theme": LEGACY_THEMES[raw["theme"]]}
 
     prefs = {}
     for key, spec in PREFERENCES.items():
@@ -416,6 +424,21 @@ def _json_body():
     return data if isinstance(data, dict) else {}
 
 
+def has_password(conn, user_id):
+    """False for accounts created through Google that never set a password.
+
+    Fails safe (True) if the column can't be read, so nobody is ever offered a
+    way to skip the password check because of a transient error.
+    """
+    try:
+        db.ensure_auth_schema()
+        row = conn.execute("SELECT password_set FROM users WHERE id = %s", (user_id,)).fetchone()
+        return True if row is None else bool(row["password_set"])
+    except Exception:  # noqa: BLE001
+        conn.rollback()
+        return True
+
+
 def _user_password_hash(conn, user_id):
     row = conn.execute(
         "SELECT password_hash FROM users WHERE id = %s", (user_id,)
@@ -544,6 +567,10 @@ def change_password(user_id):
     confirm_password = str(data.get("confirm_password", ""))
 
     conn = db.get_db()
+    if not has_password(conn, user_id):
+        return _error(
+            "Your account uses Google sign-in and has no password yet. Use “Forgot password” "
+            "on the login page to set one.", "NO_PASSWORD_SET", 400)
     stored_hash = _user_password_hash(conn, user_id)
     if not stored_hash or not check_password_hash(stored_hash, current_password):
         return _error("Your current password is incorrect.", "WRONG_PASSWORD", 403,
@@ -638,15 +665,25 @@ def delete_account(user_id):
     row = conn.execute(
         "SELECT password_hash, email FROM users WHERE id = %s", (user_id,)
     ).fetchone()
-    if not row or not check_password_hash(row["password_hash"], str(data.get("password", ""))):
+    # Google-created accounts have no password to check; typing DELETE still applies.
+    needs_password = has_password(conn, user_id)
+    if not row or (needs_password and not check_password_hash(
+            row["password_hash"], str(data.get("password", "")))):
         return _error("Your password is incorrect.", "WRONG_PASSWORD", 403,
                       fields={"password": "Your password is incorrect."})
 
+    email = (row["email"] or "").strip().lower()
+
     # All user-owned tables reference users(id) ON DELETE CASCADE.
-    if row["email"]:
-        conn.execute("DELETE FROM newsletter_subscribers WHERE lower(email) = %s", (row["email"].lower(),))
+    if email:
+        conn.execute("DELETE FROM newsletter_subscribers WHERE lower(email) = %s", (email,))
     conn.execute("DELETE FROM users WHERE id = %s", (user_id,))
     conn.commit()
+
+    # Privacy Policy: erase the address from Resend Contacts too. Queued on a
+    # background thread and never raises, so deletion can't hang on a third party.
+    if email:
+        email_service.remove_newsletter_contact(email)
 
     session.clear()
     return jsonify({"success": True, "redirect": "/"})
@@ -753,3 +790,5 @@ def export_data(user_id):
         mimetype="text/csv",
         headers={"Content-Disposition": f"attachment; filename=smart-planner-export-{stamp}.csv"},
     )
+
+

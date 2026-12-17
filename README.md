@@ -92,7 +92,7 @@ Smart-Planner_Main/
    ```bash
    cp .env.example .env
    ```
-   Edit `.env` to include your Flask `SECRET_KEY`, PostgreSQL `DATABASE_URL`, `OPENAI_API_KEY`, and Google OAuth credentials.
+   Edit `.env` to include your Flask `SECRET_KEY`, PostgreSQL `DATABASE_URL`, `OPENAI_API_KEY`, and Google OAuth credentials (the same client powers **Continue with Google** sign-in and Calendar connect; see `.env.example` for the two redirect URIs to register).
 
 5. **Create a PostgreSQL database** and set `DATABASE_URL` to its connection URL. Then apply versioned schema migrations:
    ```bash
@@ -130,5 +130,7 @@ To explore the application without creating a new account, you can log in using 
 | **Password** | `SmartPlanner2026!` |
 
 > **Note:** The guest account includes pre-populated sample tasks, focus sessions, and achievements to give judges, testers, and auditors an instant view of the application's full feature set.
+
+
 
 

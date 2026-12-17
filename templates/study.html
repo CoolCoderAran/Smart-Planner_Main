@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="{{ user_prefs.theme if user_prefs.authenticated else '' }}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -8,13 +8,8 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='study.css') }}">
 </head>
-<script>
-    (function() {
-        const savedTheme = localStorage.getItem('appTheme') || 'modern';
-        document.documentElement.setAttribute('data-theme', savedTheme);
-    })();
-</script>
-<body class="focus-body">
+<script src="{{ url_for('static', filename='theme-boot.js') }}"></script>
+    <body class="focus-body">
     {% include 'navbar.html' %}
     
     <main class="study-container">
@@ -191,5 +186,7 @@
     <script src="{{ url_for('static', filename='study.js') }}"></script>
 </body>
 </html>
+
+
 
 

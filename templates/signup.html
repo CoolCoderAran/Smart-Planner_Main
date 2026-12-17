@@ -1,5 +1,5 @@
 {% extends "auth_base.html" %}
-{% from "auth_macros.html" import error_callout, google_button, password_field, submit_button %}
+{% from "auth_macros.html" import error_callout, google_button, password_field, password_meter, submit_button %}
 
 {% block title %}Create your account{% endblock %}
 
@@ -32,16 +32,7 @@
             <div>
                 <label class="auth-label" for="password">Password</label>
                 {{ password_field('password', 'new-password', 'Create a password') }}
-
-                <div class="auth-meter" aria-live="polite">
-                    <div class="auth-meter-track" aria-hidden="true">
-                        <div class="auth-meter-fill" :class="meterClass" :style="`width:${meterPct}%`"></div>
-                    </div>
-                    <div class="auth-meter-row">
-                        <span :class="strong && 'is-ok'" x-text="meterHint">At least 12 characters, with upper and lower case, a number and a symbol.</span>
-                        <span class="count" x-text="Math.min(len, 12) + '/12'">0/12</span>
-                    </div>
-                </div>
+                {{ password_meter() }}
             </div>
 
             <label class="auth-check">
@@ -68,3 +59,5 @@
     </div>
 </div>
 {% endblock %}
+
+

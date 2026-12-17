@@ -1565,3 +1565,5 @@ def google_sync(user_id):
         "pulled": pulled,
         "pushed": pushed,
     }), 200
+
+

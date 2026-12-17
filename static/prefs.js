@@ -22,8 +22,13 @@
     function apply(p) {
         if (!p) return;
         if (p.authenticated && p.theme) {
-            root.setAttribute("data-theme", p.theme);
-            try { localStorage.setItem("appTheme", p.theme); } catch (_) { /* private mode */ }
+            // The account's saved theme wins over this browser's. Unknown/retired
+            // ids (e.g. "nordic") are ignored; the server already maps them.
+            var known = !window.AppTheme || window.AppTheme.isValid(p.theme);
+            if (known) {
+                root.setAttribute("data-theme", p.theme);
+                try { localStorage.setItem("appTheme", p.theme); } catch (_) { /* private mode */ }
+            }
         }
         root.setAttribute("data-interface-size", p.interface_size || "default");
         root.setAttribute("data-reduce-motion", p.reduce_motion ? "true" : "false");
@@ -68,3 +73,5 @@
     window.AppPrefs = { apply: apply, save: save, formatTime: formatTime };
     apply(prefs);
 })();
+
+

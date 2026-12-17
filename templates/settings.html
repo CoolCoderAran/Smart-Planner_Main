@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="{{ settings_data.theme }}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -153,8 +153,12 @@
             <section class="s-section" id="appearance" data-section="appearance" aria-labelledby="h-appearance">
                 {{ sectionHead('appearance', 'Appearance', 'Theme, size, motion and regional formats. Changes preview instantly and sync to every device you use.', true) }}
                 <div class="s-rows">
-                    {% call row('theme', 'Theme', 'Applies across the planner, calendar, focus timer and analytics.', 'dark light mode color colour glass nordic midnight') %}
+                    {% call row('theme', 'Theme', 'Applies across the planner, calendar, focus timer and analytics.', 'dark light mode color colour obsidian calm glass midnight') %}
                         <div class="theme-tiles" role="radiogroup" id="f-theme" data-setting="theme" data-kind="group" aria-labelledby="l-theme">
+                            <button type="button" role="radio" aria-checked="false" data-value="obsidian" class="theme-tile">
+                                <span class="tile-art tile-obsidian" aria-hidden="true"><i></i><i></i><i></i></span>
+                                <span class="tile-name">Calm Obsidian</span>
+                            </button>
                             <button type="button" role="radio" aria-checked="false" data-value="modern" class="theme-tile">
                                 <span class="tile-art tile-modern" aria-hidden="true"><i></i><i></i><i></i></span>
                                 <span class="tile-name">Modern light</span>
@@ -162,10 +166,6 @@
                             <button type="button" role="radio" aria-checked="false" data-value="glass" class="theme-tile">
                                 <span class="tile-art tile-glass" aria-hidden="true"><i></i><i></i><i></i></span>
                                 <span class="tile-name">Glassmorphism</span>
-                            </button>
-                            <button type="button" role="radio" aria-checked="false" data-value="nordic" class="theme-tile">
-                                <span class="tile-art tile-nordic" aria-hidden="true"><i></i><i></i><i></i></span>
-                                <span class="tile-name">Nordic forest</span>
                             </button>
                             <button type="button" role="radio" aria-checked="false" data-value="midnight" class="theme-tile">
                                 <span class="tile-art tile-midnight" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -349,6 +349,9 @@
                 {{ sectionHead('security', 'Security', 'Keep your account yours.') }}
                 <div class="s-rows">
                     {% call row('password', 'Change password', 'You’ll stay signed in here. Every other device is signed out.', 'credentials passphrase secret') %}
+                        {% if not has_password %}
+                        <p class="mini-label">You signed in with Google, so this account has no password yet. To add one, use <a href="/forgot-password">Forgot password</a> on the login page. It works through an emailed link.</p>
+                        {% endif %}
                         <form id="passwordForm" class="stack" autocomplete="off" novalidate>
                             <input type="text" name="username" value="{{ settings_data.username }}" autocomplete="username" hidden>
                             <div class="stack-item">
@@ -468,9 +471,9 @@
         <form class="dialog-body" id="deleteForm" autocomplete="off" novalidate>
             <h3 id="deleteTitle">Delete your account?</h3>
             <p>All of your data will be erased immediately. Download a copy first if you want to keep it.</p>
-            <div class="stack-item">
+            <div class="stack-item"{% if not has_password %} hidden{% endif %}>
                 <label class="mini-label" for="del-password">Your password</label>
-                <input type="password" id="del-password" class="field" autocomplete="current-password" required>
+                <input type="password" id="del-password" class="field" autocomplete="current-password"{% if has_password %} required{% else %} data-optional{% endif %}>
                 <p class="field-error" data-error-for="password" role="alert" hidden></p>
             </div>
             <div class="stack-item">
@@ -486,6 +489,8 @@
     </dialog>
 
     <script type="application/json" id="settings-data">{{ {"settings": settings_data, "defaults": settings_defaults} | tojson }}</script>
-    <script src="{{ url_for('static', filename='settings.js') }}?v=2.0"></script>
+    <script src="{{ url_for('static', filename='settings.js') }}?v=2.1"></script>
 </body>
 </html>
+
+

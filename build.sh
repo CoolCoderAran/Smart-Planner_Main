@@ -33,8 +33,43 @@ npx tailwindcss \
 
 test -s static/landing-tailwind.css || { echo "ERROR: Tailwind output is empty." >&2; exit 1; }
 
-# Verify expected static assets exist so deployments fail fast if misconfigured
-test -f static/legal.css || echo "WARNING: static/legal.css not found."
-test -f static/legal.js || echo "WARNING: static/legal.js not found."
+# --- Fail fast on a broken layout ---------------------------------------------
+# These are loaded by name at runtime. A missing one doesn't fail the build on its
+# own, it 500s a page later (this is how /about and every email silently broke),
+# so check them here.
+REQUIRED_FILES="
+templates/partials/site_header.html templates/partials/site_footer.html
+templates/partials/verify_banner.html templates/partials/icons.html
+templates/email/base.html templates/email/_macros.html
+templates/email/welcome_verify.html templates/email/welcome_verify.txt
+templates/email/password_reset.html templates/email/password_reset.txt
+templates/email/newsletter_welcome.html templates/email/newsletter_welcome.txt
+templates/auth_macros.html templates/dashboard.html
+static/logo.svg static/hub.css static/dashboard.css static/dashboard.js
+static/theme-boot.js static/theme.js static/prefs.js static/legal.css static/legal.js
+"
+missing=0
+for f in $REQUIRED_FILES; do
+    if [ ! -f "$f" ]; then echo "ERROR: required file missing: $f" >&2; missing=1; fi
+done
+[ "$missing" -eq 0 ] || exit 1
+
+# The compiled CSS must contain the utilities the dashboard workspace relies on.
+for cls in min-h-screen w-full sr-only; do
+    grep -q -- "\.${cls}" static/landing-tailwind.css \
+        || { echo "ERROR: Tailwind output lacks .${cls}; check tailwind.config.js content globs." >&2; exit 1; }
+done
+
+# Retired theme must not creep back in.
+if grep -rIl 'data-theme="nordic"' static templates >/dev/null 2>&1; then
+    echo "ERROR: the retired 'nordic' theme is still referenced." >&2; exit 1
+fi
+
+# Optional assets: the Study page's ambient sounds. Missing files only mute that feature.
+for a in pink brown rain cafe fire beta; do
+    test -f "static/audio/${a}.mp3" || echo "WARNING: static/audio/${a}.mp3 not found (Study ambient sound will be silent)."
+done
 
 echo "Built static/landing-tailwind.css ($(wc -c < static/landing-tailwind.css) bytes)"
+
+

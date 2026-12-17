@@ -262,3 +262,5 @@ check("/login 'Forgot password?' now points at /forgot-password", 'href="/forgot
 check("old Cycle-1 route /resend-verification and /verify-email still present", "resend_verification" in app.view_functions and "verify_email" in app.view_functions)
 
 print(f"\n{P} passed, {F} failed"); sys.exit(1 if F else 0)
+
+

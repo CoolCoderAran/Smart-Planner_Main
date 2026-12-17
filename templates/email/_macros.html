@@ -1,0 +1,12 @@
+{# Email-safe components. Table-based so they survive Outlook and Gmail. #}
+
+{% macro button(url, label) %}
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 22px;">
+  <tr>
+    <td bgcolor="#FAFAFA" style="background:#FAFAFA;border-radius:10px;">
+      <a href="{{ url }}" target="_blank" rel="noopener"
+         style="display:inline-block;padding:12px 22px;font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;font-size:14px;line-height:20px;font-weight:600;color:#09090B;text-decoration:none;border-radius:10px;">{{ label }}</a>
+    </td>
+  </tr>
+</table>
+{% endmacro %}

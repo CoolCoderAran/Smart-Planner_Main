@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="{{ user_prefs.theme if user_prefs.authenticated else '' }}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -10,14 +10,8 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='planner.css') }}">
 </head>
 <body class="planner-body">
-<script>
-    (function () {
-        const savedTheme = localStorage.getItem('appTheme') || 'modern';
-        document.documentElement.setAttribute('data-theme', savedTheme);
-    })();
-</script>
-
-{% include 'navbar.html' %}
+<script src="{{ url_for('static', filename='theme-boot.js') }}"></script>
+    {% include 'navbar.html' %}
 
 <div id="mainContent" class="main-container">
     <header class="planner-header">
@@ -208,5 +202,7 @@
 <script src="{{ url_for('static', filename='planner.js') }}"></script>
 </body>
 </html>
+
+
 
 

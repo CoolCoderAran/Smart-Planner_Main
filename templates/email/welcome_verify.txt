@@ -1,0 +1,12 @@
+Welcome to SmartPlanner.
+
+Your account is ready, so you can start planning right away. Confirm your email so we can reach you about your account:
+
+{{ cta_url }}
+
+This link expires in 48 hours. If you didn't create a SmartPlanner account, you can ignore this email.
+{% if unsubscribe_url %}
+You also opted in to weekly study tactics and SmartPlanner product drops. Unsubscribe any time: {{ unsubscribe_url }}
+{% endif %}
+--
+SmartPlanner. Built for students.

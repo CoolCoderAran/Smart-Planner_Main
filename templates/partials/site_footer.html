@@ -1,0 +1,79 @@
+{# Landing-page footer + newsletter capture, shared by /about. Needs landing-home.js (newsletter component) and Alpine. #}
+    <footer class="border-t border-hair px-4 pb-10 pt-16 sm:px-6 sm:pt-20">
+        <div class="mx-auto max-w-6xl">
+
+            <div class="relative overflow-hidden rounded-[20px] border border-hair bg-panel p-6 sm:p-10">
+                <div class="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full bg-indigo-500/10 blur-3xl" aria-hidden="true"></div>
+
+                <div class="relative grid gap-8 md:grid-cols-2 md:items-center">
+                    <div>
+                        <h2 class="text-balance text-2xl font-bold leading-tight sm:text-3xl">Get weekly study systems &amp; SmartPlanner drops</h2>
+                        <p class="mt-3 text-sm leading-relaxed text-mute">Short, free, and written for students who have too much to do.</p>
+                    </div>
+
+                    <div x-data="newsletter">
+                        {# Server-rendered flash: keeps the form working without JS and is what the inline handler reads. #}
+                        {% with messages = get_flashed_messages() %}
+                          {% if messages %}
+                            <p id="updates" class="mb-3 rounded-lg border border-hair bg-white/[0.04] px-3 py-2 text-sm text-zinc-200" role="status">{{ messages[0] }}</p>
+                          {% endif %}
+                        {% endwith %}
+
+                        <form action="/subscribe" method="POST" novalidate
+                              x-show="state !== 'success'" @submit.prevent="submit($event)"
+                              class="flex flex-col gap-2.5 sm:flex-row">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <label for="newsletter-email" class="sr-only">Email address</label>
+                            <input id="newsletter-email" type="email" name="email" x-model="email"
+                                   placeholder="you@school.edu" autocomplete="email" required
+                                   :aria-invalid="state === 'error'" aria-describedby="newsletter-status"
+                                   class="h-11 min-w-0 flex-1 rounded-lg border border-hair bg-ink px-3.5 text-sm text-fg placeholder:text-zinc-500 focus:border-indigo-400/60 focus:outline-none focus:ring-2 focus:ring-indigo-500/30">
+                            <button type="submit" :disabled="state === 'loading'"
+                                    class="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-fg px-5 text-sm font-semibold text-ink transition-colors hover:bg-white disabled:cursor-wait disabled:opacity-80">
+                                <span x-show="state === 'loading'" x-cloak class="sp-spinner !border-zinc-400/40 !border-t-ink" aria-hidden="true"></span>
+                                <span x-text="state === 'loading' ? 'Subscribing' : 'Subscribe'">Subscribe</span>
+                            </button>
+                        </form>
+
+                        <div x-show="state === 'success'" x-cloak class="flex items-start gap-3 rounded-xl border border-emerald-300/20 bg-emerald-300/[0.06] p-4">
+                            <span class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-400/20 text-emerald-300">
+                                <i data-lucide="check" class="h-3 w-3"></i>
+                            </span>
+                            <div>
+                                <p class="text-sm text-emerald-50" x-text="message"></p>
+                                <button type="button" @click="reset()" class="mt-1 text-xs text-emerald-200/80 underline underline-offset-2 hover:text-emerald-100">Use a different email</button>
+                            </div>
+                        </div>
+
+                        <p id="newsletter-status" role="status" aria-live="polite"
+                           x-show="state === 'error'" x-cloak x-text="message"
+                           class="mt-2.5 text-sm text-rose-300"></p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="mt-12 flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
+                <a href="/" class="flex items-center gap-2.5" aria-label="SmartPlanner home">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                        <rect width="24" height="24" rx="7" fill="url(#sp-mark)"/>
+                        <rect x="6" y="6.5" width="8" height="3" rx="1.5" fill="#fff"/>
+                        <rect x="9" y="10.5" width="9" height="3" rx="1.5" fill="#fff" fill-opacity=".85"/>
+                        <rect x="6" y="14.5" width="6" height="3" rx="1.5" fill="#fff" fill-opacity=".65"/>
+                    </svg>
+                    <span class="text-sm font-semibold tracking-tight text-fg">SmartPlanner</span>
+                </a>
+
+                <nav class="flex flex-wrap gap-x-6 gap-y-2 text-sm" aria-label="Footer">
+                    <a href="/login" class="text-mute transition-colors hover:text-fg">Log in</a>
+                    <a href="/signup" class="text-mute transition-colors hover:text-fg">Sign up</a>
+                    <a href="/about" class="text-mute transition-colors hover:text-fg">About</a>
+                    <a href="/privacy" class="text-mute transition-colors hover:text-fg">Privacy</a>
+                    <a href="/terms" class="text-mute transition-colors hover:text-fg">Terms</a>
+                </nav>
+            </div>
+
+            <p class="mt-8 border-t border-hair pt-6 text-xs text-zinc-500">&copy; 2026 SmartPlanner. All rights reserved.</p>
+        </div>
+    </footer>
+
+

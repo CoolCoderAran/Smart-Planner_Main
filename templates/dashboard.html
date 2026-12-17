@@ -1,285 +1,408 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="{{ user_prefs.theme if user_prefs.authenticated else '' }}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Dashboard — Smart Planner</title>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <meta name="color-scheme" content="dark light">
+    <title>Dashboard — SmartPlanner</title>
 
-    <!-- Pre-load theme immediately to prevent white screen flash -->
-    <script>
-        (function() {
-            const savedTheme = localStorage.getItem('appTheme') || 'modern';
-            document.documentElement.setAttribute('data-theme', savedTheme);
-        })();
-    </script>
+    <!-- Before first paint: no flash of the wrong theme -->
+    <script src="{{ url_for('static', filename='theme-boot.js') }}"></script>
 
-    <!-- Google Font & Lucide Icons -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <script src="https://unpkg.com/lucide@latest"></script>
 
-    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}?v=1.3">
+    <!-- Compiled Tailwind (build.sh) for layout utilities; colours come from theme tokens -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='landing-tailwind.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}?v=2.0">
 </head>
-<body>
+<body class="ws-body">
+{% include 'partials/icons.html' %}
 
-    <!-- SITE HEADER / NAVIGATION -->
-    {% include 'navbar.html' %}
+{# ---------------------------------------------------------------- macros #}
+{% macro icon(name, cls='ic') -%}
+<svg class="{{ cls }}" aria-hidden="true" focusable="false"><use href="#i-{{ name }}"/></svg>
+{%- endmacro %}
 
-    <!-- DASHBOARD COMMAND CENTER -->
-    <main class="dashboard-grid">
+{% macro task_row(task) %}
+<li class="task-row {% if task.completed %}is-done{% endif %}">
+    <form method="POST" action="{{ url_for('planner.toggle_task', task_id=task.id) }}" class="task-check-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="task-check" aria-label="Mark “{{ task.title }}” complete" title="Mark complete">
+            {{ icon('check') }}
+        </button>
+    </form>
+    <div class="task-body">
+        <span class="task-title">{{ task.title }}</span>
+        <span class="task-meta">
+            {{ task.due_label }}
+            {% if task.subject %}<span aria-hidden="true">·</span> {{ task.subject }}{% endif %}
+            {% if task.estimated_minutes %}<span aria-hidden="true">·</span> {{ task.estimated_minutes }}m{% endif %}
+        </span>
+    </div>
+    <span class="pill pill-{{ task.priority_label }}">{{ task.priority_label }}</span>
+    <a class="task-focus" href="/focus?task_id={{ task.id }}" aria-label="Start a focus session for “{{ task.title }}”" title="Start focus session">
+        {{ icon('play') }}
+    </a>
+</li>
+{% endmacro %}
 
-        <!-- LAYER 1: HEADER & GREETING -->
-        <section class="dashboard-header">
-            <div>
-                <h1>Good {{ greeting_time or 'day' }}, {{ session.get('username') or session.get('user') or 'User' }}! 👋</h1>
-                <p class="date-subtitle"><i data-lucide="calendar-days"></i> {{ current_date_str or 'Here is your unified overview across Planner, Calendar, and Focus Mode.' }}</p>
+<div id="workspace" class="ws min-h-screen w-full" data-rail="expanded" data-inspector="closed">
+
+    <!-- =========================================================== RAIL -->
+    <aside class="ws-rail" id="rail" aria-label="Workspace navigation">
+        <div class="rail-top">
+            <a href="/dashboard" class="rail-brand" aria-label="SmartPlanner dashboard">
+                <img src="{{ url_for('static', filename='logo.svg') }}" alt="" width="28" height="28">
+                <span class="rail-label rail-wordmark">SmartPlanner</span>
+            </a>
+            <button type="button" class="icon-btn rail-collapse" id="railCollapse" aria-label="Collapse sidebar" aria-pressed="false" title="Collapse sidebar">
+                {{ icon('panel-left-close', 'ic ic-collapse') }}
+            </button>
+        </div>
+
+        <nav class="rail-nav" aria-label="Primary">
+            <a href="/dashboard" class="rail-link is-active" aria-current="page" title="Dashboard">{{ icon('layout-dashboard') }}<span class="rail-label">Dashboard</span></a>
+            <a href="/planner"   class="rail-link" title="Planner">{{ icon('list-checks') }}<span class="rail-label">Planner</span></a>
+            <a href="/calendar"  class="rail-link" title="Calendar">{{ icon('calendar-days') }}<span class="rail-label">Calendar</span></a>
+            <a href="/ai"        class="rail-link" title="AI Assistant">{{ icon('sparkles') }}<span class="rail-label">AI Assistant</span></a>
+            <a href="/focus"     class="rail-link" title="Focus Mode">{{ icon('timer') }}<span class="rail-label">Focus Mode</span></a>
+            <a href="/analytics" class="rail-link" title="Analytics">{{ icon('chart-column') }}<span class="rail-label">Analytics</span></a>
+        </nav>
+
+        <div class="rail-bottom">
+            <a href="/settings" class="rail-link" title="Settings">{{ icon('settings') }}<span class="rail-label">Settings</span></a>
+            <div class="rail-account">
+                <span class="avatar" aria-hidden="true">{{ (first_name or 'U')[0]|upper }}</span>
+                <span class="rail-label rail-account-name">{{ session.get('username') or first_name }}</span>
+                <form action="/logout" method="POST" class="rail-logout">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="icon-btn" aria-label="Log out" title="Log out">{{ icon('log-out') }}</button>
+                </form>
             </div>
-            <div class="header-actions">
-                <a href="/planner" class="btn-primary-sm"><i data-lucide="plus"></i> New Task</a>
-                <a href="/focus" class="btn-secondary-sm"><i data-lucide="play"></i> Start Focus</a>
-            </div>
-        </section>
+        </div>
+    </aside>
+    <div class="ws-scrim" id="scrim" hidden></div>
 
-        <!-- LAYER 2: STAT HIGHLIGHT CARDS -->
-        <section class="stats-row">
-            <div class="dash-card stat-card">
-                <div class="stat-icon"><i data-lucide="check-square"></i></div>
-                <div class="stat-data">
-                    <span class="stat-number">{{ pending_tasks_count or 0 }}</span>
-                    <span class="stat-label">Pending Tasks</span>
+    <!-- ========================================================== MAIN -->
+    <div class="ws-main">
+        {% include 'partials/verify_banner.html' %}
+
+        <header class="ws-topbar">
+            <button type="button" class="icon-btn only-compact" id="railOpen" aria-label="Open navigation" aria-controls="rail">{{ icon('menu') }}</button>
+
+            <div class="topbar-title">
+                <h1>Good {{ greeting_time or 'day' }}, {{ first_name }}</h1>
+                <p>{{ icon('calendar-days', 'ic ic-sm') }} {{ current_date_str }}</p>
+            </div>
+
+            <div class="topbar-actions">
+                <!-- Theme selector pill -->
+                <div class="theme-pill" id="themePill">
+                    <button type="button" class="pill-btn" id="themeBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="themeMenu">
+                        <span class="swatch" aria-hidden="true"></span>
+                        <span class="pill-text" id="themeName">Calm Obsidian</span>
+                        {{ icon('chevron-down', 'ic ic-sm') }}
+                    </button>
+                    <div class="theme-menu" id="themeMenu" role="menu" aria-label="Choose a theme" hidden>
+                        {% for t in [('obsidian','Calm Obsidian','Deep, quiet dark'),('modern','Modern Light','Clean and bright'),('glass','Glassmorphism','Frosted gradient'),('midnight','Midnight Cyber','True black, cyan')] %}
+                        <button type="button" role="menuitemradio" aria-checked="false" data-theme-choice="{{ t[0] }}">
+                            <span class="swatch swatch-{{ t[0] }}" aria-hidden="true"></span>
+                            <span class="menu-copy"><strong>{{ t[1] }}</strong><small>{{ t[2] }}</small></span>
+                            {{ icon('check', 'ic ic-sm menu-check') }}
+                        </button>
+                        {% endfor %}
+                    </div>
                 </div>
-            </div>
 
-            <div class="dash-card stat-card">
-                <div class="stat-icon"><i data-lucide="clock"></i></div>
-                <div class="stat-data">
-                    <span class="stat-number">{{ today_focus_mins or focus_mins_today or 0 }}<small>m</small></span>
-                    <span class="stat-label">Focus Today</span>
+                <a href="/planner" class="btn btn-ghost hide-compact">{{ icon('plus') }} New task</a>
+                <a href="/focus" class="btn btn-primary">{{ icon('play') }} <span class="hide-compact">Start focus</span><span class="only-compact">Focus</span></a>
+                <button type="button" class="icon-btn" id="inspectorToggle" aria-label="Toggle Terra context panel" aria-expanded="false" aria-controls="inspector" title="Terra context">
+                    {{ icon('panel-right-open') }}
+                </button>
+            </div>
+        </header>
+
+        <main class="ws-canvas" id="main">
+
+            <!-- ------------------------------------------ SmartPlanner dictation bar -->
+            <section class="dictation" id="dictation" aria-label="SmartPlanner command bar" data-provider="none">
+                <button type="button" class="mic" id="dictMic" aria-pressed="false" aria-label="Start voice capture" title="Voice capture">
+                    {{ icon('mic') }}<span class="mic-ring" aria-hidden="true"></span>
+                </button>
+                <div class="dict-field">
+                    <label class="sr-only" for="dictInput">Tell SmartPlanner what to plan</label>
+                    <input id="dictInput" type="text" autocomplete="off" spellcheck="false" maxlength="255"
+                           placeholder="Say or type a task: “Chem lab report p1 tomorrow”">
+                    <div class="dict-transcript" aria-live="polite">
+                        <span class="live-dot" aria-hidden="true"></span>
+                        <span id="dictTranscript" data-slot="transcript">Live transcript appears here when voice capture is on.</span>
+                    </div>
                 </div>
-            </div>
+                <button type="button" class="btn btn-primary dict-send" id="dictSend">{{ icon('send') }} Add</button>
+            </section>
 
-            <div class="dash-card stat-card">
-                <div class="stat-icon"><i data-lucide="flame"></i></div>
-                <div class="stat-data">
-                    <span class="stat-number">{{ current_streak or 0 }} <small>Days</small></span>
-                    <span class="stat-label">Current Streak</span>
+            <!-- ----------------------------------------------------- metric strip -->
+            <section class="metrics" aria-label="Today at a glance">
+                <div class="metric">
+                    <span class="metric-label">{{ icon('list-checks', 'ic ic-sm') }} Pending tasks</span>
+                    <span class="metric-value">{{ pending_tasks_count or 0 }}</span>
+                    <span class="metric-sub">{{ estimated_workload_mins or 0 }} min of work</span>
                 </div>
-            </div>
-
-            <div class="dash-card stat-card">
-                <div class="stat-icon"><i data-lucide="calendar"></i></div>
-                <div class="stat-data">
-                    <span class="stat-number">{{ today_events_count or 0 }}</span>
-                    <span class="stat-label">Events Today</span>
+                <div class="metric">
+                    <span class="metric-label">{{ icon('clock', 'ic ic-sm') }} Focus today</span>
+                    <span class="metric-value">{{ today_focus_mins or 0 }}<small>m</small></span>
+                    <span class="metric-sub">goal {{ user_prefs.daily_goal_mins }} min</span>
                 </div>
-            </div>
-        </section>
+                <div class="metric">
+                    <span class="metric-label">{{ icon('flame', 'ic ic-sm') }} Streak</span>
+                    <span class="metric-value">{{ current_streak or 0 }}<small> days</small></span>
+                    <span class="metric-sub">keep it warm</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">{{ icon('calendar-days', 'ic ic-sm') }} Events today</span>
+                    <span class="metric-value">{{ today_events_count or 0 }}</span>
+                    <span class="metric-sub">{% if user_prefs.dashboard_show_events %}on your calendar{% else %}hidden in Settings{% endif %}</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">{{ icon('circle-check', 'ic ic-sm') }} Completed</span>
+                    <span class="metric-value">{{ completion_rate or 0 }}<small>%</small></span>
+                    <span class="bar" role="img" aria-label="{{ completion_rate or 0 }} percent of tasks completed"><span style="width: {{ completion_rate or 0 }}%"></span></span>
+                </div>
+            </section>
 
-        <!-- LAYER 3: PRIMARY WORKLOAD & SIDEBAR -->
-        <section class="dashboard-main-layout">
-            
-            <!-- LEFT COLUMN: TODAY'S PLAN / PRIORITY TASKS -->
-            <div class="dash-card main-plan-card">
-                <div class="dash-card-header">
+            <!-- ------------------------------------------- Adaptive schedule canvas -->
+            <section class="schedule" id="schedule" aria-labelledby="scheduleTitle">
+                <div class="section-head">
                     <div>
-                        <h3>Priority Tasks</h3>
-                        <p class="summary-meta">{{ tasks_remaining_count or pending_tasks_count or 0 }} tasks remaining &bull; {{ estimated_workload_mins or 0 }} min total work</p>
+                        <p class="eyebrow">Adaptive schedule</p>
+                        <h2 id="scheduleTitle">Your next 7 days</h2>
                     </div>
-                    <a href="/planner" class="dash-card-link">View All <i data-lucide="arrow-right"></i></a>
+                    <div class="section-actions">
+                        <p class="rebalance-status" id="rebalanceStatus" role="status" aria-live="polite"></p>
+                        <button type="button" class="btn btn-primary btn-lg" id="rebalanceBtn" data-action="rebalance-week">
+                            {{ icon('scale') }} Rebalance Week
+                        </button>
+                    </div>
                 </div>
 
-                <div class="task-list">
-                    {% set display_tasks = today_tasks or priority_tasks %}
-                    {% if display_tasks %}
-                        {% for task in display_tasks %}
-                        <div class="task-item {% if task.completed %}is-completed{% endif %}">
-                            <form method="POST" action="{{ url_for('planner.toggle_task', task_id=task.id) }}" class="inline-form">
-                                {% if csrf_token is defined %}
-                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                {% if week %}
+                <div class="week" role="tablist" aria-label="Choose a day">
+                    {% for day in week %}
+                    <button type="button" role="tab" id="tab-{{ day.date }}" class="week-day {% if day.is_today %}is-today is-selected{% endif %}"
+                            data-day="{{ day.date }}" aria-selected="{{ 'true' if day.is_today else 'false' }}"
+                            aria-controls="day-{{ day.date }}" tabindex="{{ 0 if day.is_today else -1 }}">
+                        <span class="wd-name">{{ day.weekday }}{% if day.is_today %} · today{% endif %}</span>
+                        <span class="wd-num">{{ day.day_num }}</span>
+                        <span class="wd-load" aria-hidden="true"><span class="{{ 'is-high' if day.load_pct >= 85 else '' }}" style="width: {{ day.load_pct }}%"></span></span>
+                        <span class="wd-counts">{{ day.task_count }} task{{ '' if day.task_count == 1 else 's' }}{% if user_prefs.dashboard_show_events %} · {{ day.event_count }} event{{ '' if day.event_count == 1 else 's' }}{% endif %}</span>
+                    </button>
+                    {% endfor %}
+                </div>
+
+                <div class="day-panels">
+                    {% for day in week %}
+                    <section class="day-panel" id="day-{{ day.date }}" role="tabpanel" aria-labelledby="tab-{{ day.date }}" data-day-panel="{{ day.date }}" {% if not day.is_today %}hidden{% endif %}>
+                        <div class="day-grid">
+
+                            <div class="col timeline-col">
+                                <div class="col-head">
+                                    <h3>{{ icon('calendar-days', 'ic ic-sm') }} Timeline</h3>
+                                    <span class="col-sub">{{ day.long_label }}</span>
+                                </div>
+                                {% if day.all_day %}
+                                <ul class="allday">
+                                    {% for ev in day.all_day %}<li>{{ ev.title }}</li>{% endfor %}
+                                </ul>
                                 {% endif %}
-                                <button type="submit" class="task-checkbox" aria-label="Mark task completed" title="Mark complete">
-                                    <i data-lucide="check"></i>
-                                </button>
-                            </form>
-                            <div class="task-details">
-                                <span class="task-title">{{ task.title }}</span>
-                                <span class="task-meta">
-                                    <i data-lucide="clock"></i> {{ (task.due_time | clock) or task.due_date or 'Today' }}
-                                    {% if task.subject %} &bull; {{ task.subject }}{% endif %}
-                                    {% if task.estimated_minutes %} &bull; {{ task.estimated_minutes }}m{% endif %}
-                                </span>
+                                {% if user_prefs.dashboard_show_events and timeline %}
+                                <div class="timeline" style="height: {{ timeline.height_px + 16 }}px">
+                                    {% for h in timeline.hours %}
+                                    <div class="tl-hour" style="top: {{ h.top + 8 }}px"><span>{{ h.label }}</span></div>
+                                    {% endfor %}
+                                    <div class="tl-events">
+                                        {% for ev in day.events %}
+                                        <a href="/calendar" class="tl-event" title="{{ ev.title }} · {{ ev.start_label }} – {{ ev.end_label }}"
+                                           style="top: {{ ev.top + 8 }}px; height: {{ ev.height }}px; left: calc({{ ev.left_pct }}% + 2px); width: calc({{ ev.width_pct }}% - 4px)">
+                                            <strong>{{ ev.title }}</strong>
+                                            <span>{{ ev.start_label }} – {{ ev.end_label }}</span>
+                                        </a>
+                                        {% endfor %}
+                                        {% if day.is_today and timeline.now_px is not none %}
+                                        <div class="tl-now" style="top: {{ timeline.now_px + 8 }}px" aria-label="Current time"></div>
+                                        {% endif %}
+                                    </div>
+                                </div>
+                                {% if not day.events %}
+                                <p class="empty">Nothing on the calendar. A clear runway for focus blocks.</p>
+                                {% endif %}
+                                {% else %}
+                                <p class="empty">Calendar events are hidden. Turn them on under Settings → Appearance.</p>
+                                {% endif %}
                             </div>
-                            <span class="priority-pill priority-{{ task.priority_label or 'medium' }}">
-                                {{ task.priority_label or 'medium' }}
-                            </span>
-                        </div>
-                        {% endfor %}
-                    {% else %}
-                        <div class="empty-state">
-                            <i data-lucide="check-circle-2"></i>
-                            <p>No urgent tasks pending! Enjoy your day or add new tasks in the Planner.</p>
-                        </div>
-                    {% endif %}
-                </div>
-            </div>
 
-            <!-- RIGHT COLUMN: NEXT UP & AI INSIGHT -->
-            <div class="dashboard-sidebar-column">
-                
-                <!-- NEXT UP ACTION ITEM -->
-                <div class="dash-card next-up-card">
-                    <div class="dash-card-header">
-                        <h3>Next Up</h3>
-                        <i data-lucide="zap" class="icon-accent"></i>
-                    </div>
-                    {% if next_up_task %}
-                        <div class="next-up-content">
-                            <h4>{{ next_up_task.title }}</h4>
-                            <p class="next-up-meta"><i data-lucide="clock"></i> {{ (next_up_task.due_time | clock) or next_up_task.due_date or 'Upcoming' }}</p>
-                            <a href="/focus?task_id={{ next_up_task.id }}" class="btn-focus-launch">
-                                Start Session ({{ next_up_task.estimated_minutes or 25 }}m) <i data-lucide="arrow-right"></i>
-                            </a>
-                        </div>
-                    {% else %}
-                        <p class="muted-text">No urgent tasks scheduled next.</p>
-                    {% endif %}
-                </div>
+                            <div class="col tasks-col">
+                                <div class="col-head">
+                                    <h3>{{ icon('list-checks', 'ic ic-sm') }} Tasks</h3>
+                                    <a href="/planner" class="link">Open planner {{ icon('arrow-right', 'ic ic-sm') }}</a>
+                                </div>
 
-                <!-- AI INTELLIGENCE HIGHLIGHT -->
-                {% if user_prefs.dashboard_show_ai_tip %}
-                <div class="dash-card dash-card-ai">
-                    <div class="dash-card-header">
-                        <h3><i data-lucide="sparkles"></i> AI Suggestion</h3>
-                        <a href="/ai" class="dash-card-link">Ask AI</a>
-                    </div>
-                    <p class="ai-insight-text">
-                        "{{ ai_suggestion_text or 'Maintain steady focus blocks today. Complete your longest task first to minimize evening stress.' }}"
-                    </p>
+                                {% if day.overdue %}
+                                <p class="group-label is-danger">Overdue</p>
+                                <ul class="tasks">{% for task in day.overdue %}{{ task_row(task) }}{% endfor %}</ul>
+                                {% endif %}
+
+                                {% if day.tasks %}
+                                <p class="group-label">{% if day.is_today %}Due today{% else %}Due {{ day.weekday }}{% endif %}
+                                    <span>· {{ day.est_minutes }} min</span></p>
+                                <ul class="tasks">{% for task in day.tasks %}{{ task_row(task) }}{% endfor %}</ul>
+                                {% endif %}
+
+                                {% if day.is_today and unscheduled %}
+                                <p class="group-label">No due date</p>
+                                <ul class="tasks">{% for task in unscheduled %}{{ task_row(task) }}{% endfor %}</ul>
+                                {% endif %}
+
+                                {% if not day.tasks and not day.overdue and not (day.is_today and unscheduled) %}
+                                <div class="empty empty-center">
+                                    {{ icon('circle-check', 'ic ic-lg') }}
+                                    <p>Nothing due{% if day.is_today %} today{% endif %}. Add a task above, or use the time to get ahead.</p>
+                                </div>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </section>
+                    {% endfor %}
                 </div>
+                {% else %}
+                <p class="empty">We couldn’t load your schedule just now. Your tasks are still available in the <a class="link" href="/planner">planner</a>.</p>
                 {% endif %}
+            </section>
 
+        </main>
+    </div>
+
+    <!-- ===================================================== INSPECTOR -->
+    <aside class="ws-inspector" id="inspector" aria-label="Terra context and focus" tabindex="-1">
+        <div class="insp-head">
+            <div>
+                <p class="eyebrow">Terra</p>
+                <h2>Context &amp; focus</h2>
             </div>
+            <button type="button" class="icon-btn" id="inspectorClose" aria-label="Close panel">{{ icon('x') }}</button>
+        </div>
+
+        <!-- 72-hour deadline pressure -->
+        <section class="insp-section" aria-labelledby="pressureTitle">
+            <div class="insp-title">
+                <h3 id="pressureTitle">{{ icon('gauge', 'ic ic-sm') }} Deadline pressure · 72h</h3>
+                {% if pressure %}<span class="chip chip-{{ pressure.level }}">{{ pressure.label }}</span>{% endif %}
+            </div>
+            {% if pressure %}
+            <div class="pressure-figure">
+                <span class="big">{{ pressure.pct }}<small>%</small></span>
+                <span class="muted">of your available time</span>
+            </div>
+            <div class="meter meter-{{ pressure.level }}" role="img" aria-label="{{ pressure.pct }} percent of available time is committed to deadlines in the next 72 hours">
+                <span style="width: {{ pressure.bar_pct }}%"></span>
+            </div>
+            <p class="insp-note">
+                {{ pressure.task_count }} deadline{{ '' if pressure.task_count == 1 else 's' }} · {{ pressure.work_hours }} h of work
+                vs {{ pressure.capacity_hours }} h free{% if pressure.overdue_count %} · <strong class="danger-text">{{ pressure.overdue_count }} overdue</strong>{% endif %}
+            </p>
+            {% if pressure.top %}
+            <ul class="due-list">
+                {% for t in pressure.top %}
+                <li><span class="dot dot-{{ t.priority_label }}" aria-hidden="true"></span>
+                    <span class="due-title">{{ t.title }}</span>
+                    <span class="due-when">{{ t.due_label }}</span></li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p class="insp-note">No deadlines in the next 72 hours.</p>
+            {% endif %}
+            {% else %}
+            <p class="insp-note">Pressure summary is unavailable right now.</p>
+            {% endif %}
         </section>
 
-        <!-- LAYER 4: SECONDARY PILLAR SNAPSHOTS -->
-        <section class="dashboard-tri-grid">
-
-            <!-- CALENDAR SCHEDULE CARD -->
-            {% if user_prefs.dashboard_show_events %}
-            <div class="dash-card">
-                <div class="dash-card-header">
-                    <h3>{% if today_events %}Today's Schedule{% else %}Upcoming Schedule{% endif %}</h3>
-                    <a href="/calendar" class="dash-card-link">Open Calendar</a>
-                </div>
-                <div class="schedule-list">
-                    {% set display_events = today_events or upcoming_events %}
-                    {% if display_events %}
-                        {% for event in display_events %}
-                        <div class="schedule-item">
-                            <div class="time-block">
-                                <span class="start-time">
-                                    {% if event.date_str %}{{ event.date_str }}<br>{% endif %}
-                                    {% if event.start_dt %}
-                                        {{ event.start_dt | clock }}
-                                    {% elif event.is_all_day %}
-                                        All day
-                                    {% elif not event.date_str %}
-                                        Today
-                                    {% endif %}
-                                </span>
-                            </div>
-                            <div class="event-info">
-                                <strong>{{ event.title }}</strong>
-                            </div>
-                        </div>
-                        {% endfor %}
-                    {% else %}
-                        <p class="empty-state">No upcoming calendar events.</p>
-                    {% endif %}
-                </div>
+        <!-- Focus velocity -->
+        <section class="insp-section" aria-labelledby="velocityTitle" data-slot="focus-velocity">
+            <div class="insp-title">
+                <h3 id="velocityTitle">{{ icon('activity', 'ic ic-sm') }} Focus velocity</h3>
+                {% if velocity and velocity.delta_pct is not none %}
+                <span class="trend {{ 'is-up' if velocity.delta_pct >= 0 else 'is-down' }}">
+                    {{ icon('trending-up' if velocity.delta_pct >= 0 else 'trending-down', 'ic ic-sm') }}
+                    {{ '+' if velocity.delta_pct > 0 }}{{ velocity.delta_pct }}% <span class="sr-only">versus the previous 7 days</span>
+                </span>
+                {% endif %}
+            </div>
+            {% if velocity %}
+            <div class="spark" role="img" aria-label="Focus minutes per day over the last 7 days">
+                {% for b in velocity.bars %}
+                <span class="spark-col {{ 'is-today' if b.is_today }}" title="{{ b.minutes }} min">
+                    <span class="spark-bar" style="height: {{ [b.pct, 4]|max if b.minutes else 4 }}%"></span>
+                    <span class="spark-label">{{ b.label }}</span>
+                </span>
+                {% endfor %}
+            </div>
+            <p class="insp-note">
+                {% if velocity.has_data %}{{ velocity.avg }} min/day average · {{ velocity.total }} min this week
+                {% else %}No focus sessions yet this week. Your first one sets the baseline.{% endif %}
+            </p>
+            <div class="goal">
+                <div class="goal-row"><span>Today</span><span>{{ velocity.today }} / {{ velocity.goal }} min</span></div>
+                <div class="meter"><span style="width: {{ velocity.goal_pct }}%"></span></div>
             </div>
             {% endif %}
-
-            <!-- FOCUS CARD -->
-            <div class="dash-card">
-                <div class="dash-card-header">
-                    <h3>Focus Stats</h3>
-                    <a href="/focus" class="dash-card-link">Launch</a>
-                </div>
-                <div class="stat-block">
-                    <span class="stat-number">{{ today_focus_mins or focus_mins_today or 0 }} <small>mins</small></span>
-                    <span class="stat-label">Logged today &middot; goal {{ user_prefs.daily_goal_mins }} min</span>
-                </div>
-            </div>
-
-            <!-- ANALYTICS CARD -->
-            <div class="dash-card">
-                <div class="dash-card-header">
-                    <h3>Task Progress</h3>
-                    <a href="/analytics" class="dash-card-link">Analytics</a>
-                </div>
-                <div class="stat-block">
-                    <span class="stat-number">{{ completion_rate or 0 }}%</span>
-                    <span class="stat-label">Tasks completed overall</span>
-                </div>
-                <div class="progress-bar-bg">
-                    <div class="progress-bar-fill" style="width: {{ completion_rate or 0 }}%;"></div>
-                </div>
-            </div>
-
         </section>
 
-    </main>
+        <!-- Readiness / wearable hook -->
+        <section class="insp-section" aria-labelledby="readinessTitle" data-slot="readiness">
+            <div class="insp-title">
+                <h3 id="readinessTitle">{{ icon('heart-pulse', 'ic ic-sm') }} Readiness</h3>
+                <span class="chip chip-soon">Coming soon</span>
+            </div>
+            <p class="insp-note">Connect a wearable and Terra can pace your plan to your sleep and recovery, scheduling deep work when you’re sharpest.</p>
+            <button type="button" class="btn btn-ghost btn-block" id="terraConnect" data-terra-connect>
+                {{ icon('watch') }} Connect a wearable
+            </button>
+            <p class="insp-note" id="terraConnectStatus" role="status" aria-live="polite"></p>
+        </section>
 
-    <!-- JAVASCRIPT CONTROLLERS -->
-    <script>
-        const themeNames = {
-            'modern': 'Modern Light',
-            'glass': 'Glassmorphism',
-            'nordic': 'Nordic Forest',
-            'midnight': 'Midnight Cyber'
-        };
+        <!-- Next up -->
+        <section class="insp-section" aria-labelledby="nextTitle">
+            <div class="insp-title"><h3 id="nextTitle">{{ icon('zap', 'ic ic-sm') }} Next up</h3></div>
+            {% if next_up_task %}
+            <p class="next-title">{{ next_up_task.title }}</p>
+            <p class="insp-note">{{ (next_up_task.due_time | clock) or next_up_task.due_date or 'Upcoming' }}{% if next_up_task.due_date %} · {{ next_up_task.due_date }}{% endif %}</p>
+            <a href="/focus?task_id={{ next_up_task.id }}" class="btn btn-primary btn-block">
+                Start session ({{ next_up_task.estimated_minutes or 25 }}m) {{ icon('arrow-right') }}
+            </a>
+            {% else %}
+            <p class="insp-note">No urgent tasks scheduled next.</p>
+            {% endif %}
+        </section>
 
-        function setAppTheme(theme) {
-            document.documentElement.setAttribute('data-theme', theme);
-            localStorage.setItem('appTheme', theme);
-            if (window.AppPrefs && window.APP_PREFS && window.APP_PREFS.authenticated && window.APP_PREFS.theme !== theme) {
-                window.AppPrefs.save({ theme });
-            }
-            
-            const textSpan = document.getElementById('themeToggleText');
-            if (textSpan) {
-                textSpan.textContent = themeNames[theme] || 'Theme';
-            }
-            
-            const menu = document.getElementById('themeMenu');
-            if (menu) menu.classList.remove('is-open');
+        {% if user_prefs.dashboard_show_ai_tip %}
+        <section class="insp-section" aria-labelledby="aiTitle">
+            <div class="insp-title">
+                <h3 id="aiTitle">{{ icon('sparkles', 'ic ic-sm') }} AI suggestion</h3>
+                <a href="/ai" class="link">Ask AI</a>
+            </div>
+            <p class="ai-text">{{ ai_suggestion_text }}</p>
+        </section>
+        {% endif %}
+    </aside>
+</div>
 
-            if (window.lucide) lucide.createIcons();
-        }
-
-        // Toggle Menu Visibility if embedded directly
-        const btn = document.getElementById('themeDropdownBtn');
-        const menu = document.getElementById('themeMenu');
-
-        if (btn && menu) {
-            btn.addEventListener('click', (e) => {
-                e.stopPropagation();
-                menu.classList.toggle('is-open');
-            });
-
-            document.addEventListener('click', () => {
-                menu.classList.remove('is-open');
-            });
-        }
-
-        // Initial setup
-        const activeTheme = localStorage.getItem('appTheme') || 'modern';
-        setAppTheme(activeTheme);
-        lucide.createIcons();
-    </script>
+<!-- Preferences JSON (read by prefs.js) -->
+<script type="application/json" id="app-prefs">{{ user_prefs | tojson }}</script>
+<script src="{{ url_for('static', filename='theme.js') }}"></script>
+<script src="{{ url_for('static', filename='prefs.js') }}"></script>
+<script src="{{ url_for('static', filename='dashboard.js') }}?v=2.0"></script>
 </body>
 </html>
-
-
