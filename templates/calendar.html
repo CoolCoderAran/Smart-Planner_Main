@@ -3,142 +3,238 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Calendar • Smart Planner</title>
     <meta name="csrf-token" content="{{ csrf_token() }}">
-
+    <meta name="color-scheme" content="dark light">
+    <title>Calendar — SmartPlanner</title>
+    <script src="{{ url_for('static', filename='theme-boot.js') }}"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='landing-tailwind.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='navbar.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='planner.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='calendar.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}?v=2.1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='calendar.css') }}?v=3.0">
 </head>
-<body class="calendar-body">
-<script src="{{ url_for('static', filename='theme-boot.js') }}"></script>
-    {% include 'navbar.html' %}
+<body class="ws-body cal-body">
+{% include 'partials/icons.html' %}
+{% macro icon(name, cls='ic') -%}
+<svg class="{{ cls }}" aria-hidden="true" focusable="false"><use href="#i-{{ name }}"/></svg>
+{%- endmacro %}
 
-    <div class="main-content calendar-page-wrapper">
-        <!-- CALENDAR HEADER & CONTROLS -->
-        <header class="calendar-header">
-            <div class="calendar-nav-controls">
-                <button id="prevMonthBtn" class="nav-btn">&larr; Previous</button>
-                <h2 id="currentMonthYearDisplay"></h2>
-                <button id="nextMonthBtn" class="nav-btn">Next &rarr;</button>
-                <button id="todayBtn" class="today-btn">Today</button>
+<div id="workspace" class="ws min-h-screen w-full" data-rail="expanded" data-inspector="closed"
+     data-tz="{{ tz_name }}" data-today="{{ today_date }}" data-week-start="{{ user_prefs.week_start }}"
+     data-time-format="{{ user_prefs.time_format }}" data-gcal="{{ 'true' if gcal_configured else 'false' }}">
+
+    <!-- ============================================================ RAIL -->
+    <aside class="ws-rail" id="rail" aria-label="Workspace navigation">
+        <div class="rail-top">
+            <a href="/dashboard" class="rail-brand" aria-label="SmartPlanner dashboard">
+                <img src="{{ url_for('static', filename='logo.svg') }}" alt="" width="28" height="28">
+                <span class="rail-label rail-wordmark">SmartPlanner</span>
+            </a>
+            <button type="button" class="icon-btn rail-collapse" id="railCollapse" aria-label="Collapse sidebar" aria-pressed="false" title="Collapse sidebar">
+                {{ icon('panel-left-close', 'ic ic-collapse') }}
+            </button>
+        </div>
+
+        <nav class="rail-nav rail-nav-compact" aria-label="Primary">
+            <a href="/dashboard" class="rail-link" title="Dashboard">{{ icon('layout-dashboard') }}<span class="rail-label">Dashboard</span></a>
+            <a href="/planner"   class="rail-link" title="Planner">{{ icon('list-checks') }}<span class="rail-label">Planner</span></a>
+            <a href="/calendar"  class="rail-link is-active" aria-current="page" title="Calendar">{{ icon('calendar-days') }}<span class="rail-label">Calendar</span></a>
+            <a href="/ai"        class="rail-link" title="AI Assistant">{{ icon('sparkles') }}<span class="rail-label">AI Assistant</span></a>
+            <a href="/focus"     class="rail-link" title="Focus Mode">{{ icon('timer') }}<span class="rail-label">Focus Mode</span></a>
+            <a href="/analytics" class="rail-link" title="Analytics">{{ icon('chart-column') }}<span class="rail-label">Analytics</span></a>
+        </nav>
+
+        <!-- Connected calendars -->
+        <section class="cal-rail" aria-labelledby="calRailTitle">
+            <div class="cal-rail-head">
+                <h2 id="calRailTitle" class="rail-label">Calendars</h2>
+                <button type="button" class="icon-btn icon-btn-sm" id="addCalendarBtn" aria-label="Add a calendar" title="Add a calendar">{{ icon('plus') }}</button>
+            </div>
+            <ul class="cal-list" id="calList" aria-live="polite"><li class="cal-list-empty rail-label">Loading calendars…</li></ul>
+            <div class="cal-rail-sync rail-label">
+                <button type="button" class="btn btn-ghost btn-sm btn-block" id="syncAllBtn">{{ icon('refresh-cw', 'ic ic-sm') }} Sync now</button>
+                <p class="cal-sync-status" id="syncStatus" role="status" aria-live="polite"></p>
+            </div>
+        </section>
+
+        <div class="rail-bottom">
+            <a href="/settings" class="rail-link" title="Settings">{{ icon('settings') }}<span class="rail-label">Settings</span></a>
+            <div class="rail-account">
+                <span class="avatar" aria-hidden="true">{{ (first_name or 'U')[0]|upper }}</span>
+                <span class="rail-label rail-account-name">{{ session.get('username') or first_name }}</span>
+                <form action="/logout" method="POST" class="rail-logout">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="icon-btn" aria-label="Log out" title="Log out">{{ icon('log-out') }}</button>
+                </form>
+            </div>
+        </div>
+    </aside>
+    <div class="ws-scrim" id="scrim" hidden></div>
+
+    <!-- =========================================================== MAIN -->
+    <div class="ws-main">
+        {% include 'partials/verify_banner.html' %}
+
+        <header class="ws-topbar cal-topbar">
+            <button type="button" class="icon-btn only-compact" id="railOpen" aria-label="Open navigation" aria-controls="rail">{{ icon('menu') }}</button>
+
+            <div class="cal-nav" role="group" aria-label="Date navigation">
+                <button type="button" class="icon-btn" id="calPrev" aria-label="Previous">{{ icon('chevron-left') }}</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="calToday" title="Today (T)">Today</button>
+                <button type="button" class="icon-btn" id="calNext" aria-label="Next">{{ icon('chevron-right') }}</button>
+                <h1 class="cal-range" id="calRange" aria-live="polite">Calendar</h1>
             </div>
 
-            <div style="display: flex; gap: 0.75rem; align-items: center;">
-                <button id="gcalSyncBtn" class="glass-btn gcal-sync-btn">
-                    📅 Sync Google Calendar
-                </button>
-                <div class="calendar-view-picker">
-                    <button class="view-btn active" data-view="month">Month</button>
-                    <button class="view-btn" data-view="week">Week</button>
-                    <button class="view-btn" data-view="day">Day</button>
+            <div class="cal-views" role="tablist" aria-label="Calendar view">
+                <button type="button" role="tab" data-view="day"    aria-selected="false" title="Day (D)">Day</button>
+                <button type="button" role="tab" data-view="week"   aria-selected="true"  title="Week (W)">Week</button>
+                <button type="button" role="tab" data-view="month"  aria-selected="false" title="Month (M)">Month</button>
+                <button type="button" role="tab" data-view="agenda" aria-selected="false" title="Agenda (A)">Agenda</button>
+            </div>
+
+            <div class="topbar-actions">
+                <div class="theme-pill" id="themePill">
+                    <button type="button" class="pill-btn" id="themeBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="themeMenu">
+                        <span class="swatch" aria-hidden="true"></span>
+                        <span class="pill-text" id="themeName">Calm Obsidian</span>
+                        {{ icon('chevron-down', 'ic ic-sm') }}
+                    </button>
+                    <div class="theme-menu" id="themeMenu" role="menu" aria-label="Choose a theme" hidden>
+                        {% for t in [('obsidian','Calm Obsidian','Deep, quiet dark'),('modern','Modern Light','Clean and bright'),('glass','Glassmorphism','Frosted gradient'),('midnight','Midnight Cyber','True black, cyan')] %}
+                        <button type="button" role="menuitemradio" aria-checked="false" data-theme-choice="{{ t[0] }}">
+                            <span class="swatch swatch-{{ t[0] }}" aria-hidden="true"></span>
+                            <span class="menu-copy"><strong>{{ t[1] }}</strong><small>{{ t[2] }}</small></span>
+                            {{ icon('check', 'ic ic-sm menu-check') }}
+                        </button>
+                        {% endfor %}
+                    </div>
                 </div>
+                <button type="button" class="btn btn-primary" id="newEventBtn" title="New event (N)">{{ icon('plus') }} <span class="hide-compact">New</span></button>
+                <button type="button" class="icon-btn" id="inspectorToggle" aria-label="Toggle stats panel" aria-expanded="false" aria-controls="inspector" title="Calendar stats">
+                    {{ icon('panel-right-open') }}
+                </button>
             </div>
         </header>
 
-        <!-- CALENDAR GRID CONTAINER -->
-        <main class="calendar-container glass-card">
-            <div class="calendar-weekdays">
-                <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
-            </div>
-            <div id="calendarGrid" class="calendar-grid"></div>
+        <main class="cal-canvas" id="main">
+            <div id="calAlerts" class="cal-alerts" role="status" aria-live="polite"></div>
+            <div id="calView" class="cal-view" tabindex="-1" aria-label="Calendar"></div>
         </main>
     </div>
 
-    <!-- Calendar Task Details Modal -->
-    <div id="calendarTaskModal" class="modal-overlay">
-      <div class="modal-content glass-card">
-        <button class="modal-close" onclick="closeCalendarModal()">&times;</button>
-        <h3 id="calModalTitle">Task Details</h3>
-        <p><strong>Subject:</strong> <span id="calModalSubject"></span></p>
-        <p><strong>Due Date:</strong> <span id="calModalDueDate"></span></p>
-        <p><strong>Priority:</strong> <span id="calModalPriority"></span></p>
-        <p><strong>Est. Time:</strong> <span id="calModalEst"></span> mins</p>
-        <p><strong>Status:</strong> <span id="calModalStatus"></span></p>
-        
-        <div class="modal-actions">
-            <button id="calToggleBtn" class="glass-btn">Toggle Complete</button>
-            <button id="calEditBtn" class="glass-btn primary">Edit</button>
-            <button id="calDeleteBtn" class="glass-btn danger">Delete</button>
+    <!-- ======================================================= INSPECTOR -->
+    <aside class="ws-inspector" id="inspector" aria-label="Calendar stats and sync" tabindex="-1">
+        <div class="insp-head">
+            <div><p class="eyebrow">Calendar</p><h2>Stats &amp; sync</h2></div>
+            <button type="button" class="icon-btn" id="inspectorClose" aria-label="Close panel">{{ icon('x') }}</button>
         </div>
-      </div>
-    </div>
+        <div id="inspStats"><section class="insp-section"><p class="insp-note">Loading your stats…</p></section></div>
+        <div id="inspSync"></div>
+        <div id="inspConnect"></div>
+    </aside>
+</div>
 
-    <!-- Calendar Event Details Modal -->
-    <div id="calendarEventModal" class="modal-overlay">
-      <div class="modal-content glass-card">
-        <button class="modal-close" onclick="closeCalendarEventModal()">&times;</button>
-        <h3 id="calEventTitle">Event Details</h3>
-        <p><strong>When:</strong> <span id="calEventTime"></span></p>
-        <p><strong>Where:</strong> <span id="calEventLocation"></span></p>
-        <p><strong>Notes:</strong> <span id="calEventDescription"></span></p>
-
-        <div class="modal-actions">
-            <button type="button" class="glass-btn" onclick="closeCalendarEventModal()">Close</button>
-            <button id="calEventDeleteBtn" type="button" class="glass-btn danger">Delete</button>
+<!-- ============================================================ EVENT EDITOR -->
+<div class="cal-modal" id="eventModal" hidden>
+    <div class="cal-dialog" role="dialog" aria-modal="true" aria-labelledby="evTitleHead" tabindex="-1">
+        <div class="cal-dialog-head">
+            <h2 id="evTitleHead">New event</h2>
+            <button type="button" class="icon-btn" data-close aria-label="Close">{{ icon('x') }}</button>
         </div>
-      </div>
+        <div class="seg" id="evKind" role="tablist" aria-label="Type">
+            <button type="button" role="tab" data-kind="event" aria-selected="true">Event</button>
+            <button type="button" role="tab" data-kind="task" aria-selected="false">Task</button>
+        </div>
+        <p class="cal-note" id="evBanner" role="status" hidden></p>
+        <form id="evForm" novalidate>
+            <label class="f-label" for="evTitle">Title</label>
+            <input id="evTitle" class="f-input" maxlength="255" autocomplete="off" required>
+            <div class="f-row">
+                <div><label class="f-label" for="evDate">Date</label><input id="evDate" type="date" class="f-input" required></div>
+                <div data-timed><label class="f-label" for="evStart">Start</label><input id="evStart" type="time" class="f-input"></div>
+                <div data-timed><label class="f-label" for="evEnd">End</label><input id="evEnd" type="time" class="f-input"></div>
+            </div>
+            <label class="f-check" data-event-only><input id="evAllDay" type="checkbox"> <span>All-day</span></label>
+            <div data-event-only>
+                <label class="f-label" for="evLocation">Location</label>
+                <input id="evLocation" class="f-input" maxlength="255" autocomplete="off">
+                <label class="f-label" for="evDesc">Notes</label>
+                <textarea id="evDesc" class="f-input" rows="3" maxlength="2000"></textarea>
+            </div>
+            <div data-task-only hidden>
+                <div class="f-row">
+                    <div><label class="f-label" for="tkSubject">Course / subject</label><input id="tkSubject" class="f-input" maxlength="100"></div>
+                    <div><label class="f-label" for="tkMinutes">Estimate (min)</label><input id="tkMinutes" type="number" min="1" max="1440" class="f-input" value="30"></div>
+                    <div><label class="f-label" for="tkPriority">Priority</label>
+                        <select id="tkPriority" class="f-input"><option value="1">High</option><option value="2" selected>Medium</option><option value="3">Low</option></select></div>
+                </div>
+            </div>
+            <p class="f-error" id="evError" role="alert" hidden></p>
+            <p class="cal-meta" id="evMeta"></p>
+            <div class="cal-dialog-foot">
+                <button type="button" class="btn btn-ghost btn-danger-ghost" id="evDelete" hidden>{{ icon('trash-2', 'ic ic-sm') }} Delete</button>
+                <button type="button" class="btn btn-ghost" id="evToggle" hidden>{{ icon('check', 'ic ic-sm') }} <span>Mark complete</span></button>
+                <span class="grow"></span>
+                <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+                <button type="submit" class="btn btn-primary" id="evSave">Save</button>
+            </div>
+        </form>
     </div>
+</div>
 
-    <!-- Edit/Add Task Modal -->
-    <div id="taskModal" class="modal-overlay">
-        <div class="modal-content glass-card">
-            <button class="modal-close" onclick="closeModal()">&times;</button>
-            <h3 id="modalHeaderTitle">Task Details</h3>
-            <form id="addTaskForm">
-                <input type="hidden" id="modalTaskId" name="id">
-                <div class="form-group">
-                    <label for="modalTaskName">Task Title</label>
-                    <input type="text" id="modalTaskName" name="title" class="glass-input" required>
+<!-- ======================================================= CONNECT DIALOG -->
+<div class="cal-modal" id="connectModal" hidden>
+    <div class="cal-dialog cal-dialog-wide" role="dialog" aria-modal="true" aria-labelledby="cnTitle" tabindex="-1">
+        <div class="cal-dialog-head">
+            <h2 id="cnTitle">Add a calendar</h2>
+            <button type="button" class="icon-btn" data-close aria-label="Close">{{ icon('x') }}</button>
+        </div>
+        <div id="cnChoose" class="cn-grid"></div>
+        <div id="cnApple" hidden>
+            <button type="button" class="link link-btn" data-back>{{ icon('chevron-left', 'ic ic-sm') }} All calendars</button>
+            <h3 class="cn-sub">Apple iCloud</h3>
+            <p class="cal-note">Use an <strong>app-specific password</strong>, not your Apple ID password. Create one at appleid.apple.com → Sign-In and Security → App-Specific Passwords. It’s encrypted and never shown again.</p>
+            <form id="appleForm" novalidate autocomplete="off">
+                <label class="f-label" for="apAppleId">Apple ID</label>
+                <input id="apAppleId" class="f-input" type="email" autocomplete="off" required>
+                <label class="f-label" for="apPassword">App-specific password</label>
+                <input id="apPassword" class="f-input" type="password" autocomplete="new-password" placeholder="xxxx-xxxx-xxxx-xxxx" required>
+                <p class="f-error" id="apError" role="alert" hidden></p>
+                <div class="cal-dialog-foot"><span class="grow"></span><button type="submit" class="btn btn-primary" id="apSubmit">Connect iCloud</button></div>
+            </form>
+        </div>
+        <div id="cnIcs" hidden>
+            <button type="button" class="link link-btn" data-back>{{ icon('chevron-left', 'ic ic-sm') }} All calendars</button>
+            <h3 class="cn-sub">Import an .ics calendar</h3>
+            <p class="cal-note">Works with Canvas, Blackboard, university feeds and any calendar app, no API keys needed. Re-importing never creates duplicates.</p>
+            <div class="seg" id="icsMode" role="tablist" aria-label="Import method">
+                <button type="button" role="tab" data-mode="file" aria-selected="true">Upload file</button>
+                <button type="button" role="tab" data-mode="url" aria-selected="false">Link</button>
+                <button type="button" role="tab" data-mode="text" aria-selected="false">Paste</button>
+            </div>
+            <form id="icsForm" novalidate>
+                <div data-mode-panel="file"><label class="f-label" for="icsFile">.ics file</label><input id="icsFile" class="f-input" type="file" accept=".ics,text/calendar"></div>
+                <div data-mode-panel="url" hidden>
+                    <label class="f-label" for="icsUrl">Calendar link</label>
+                    <input id="icsUrl" class="f-input" type="url" placeholder="https:// or webcal://" autocomplete="off">
+                    <label class="f-check"><input id="icsSubscribe" type="checkbox" checked> <span>Keep this calendar in sync (refresh automatically)</span></label>
+                    <label class="f-label" for="icsName">Name (optional)</label><input id="icsName" class="f-input" maxlength="80" placeholder="e.g. Canvas">
                 </div>
-                <div class="form-group">
-                    <label for="modalSubject">Subject</label>
-                    <input type="text" id="modalSubject" name="subject" class="glass-input">
-                </div>
-                <div class="form-row">
-                    <div class="form-group">
-                        <label for="modalEstMinutes">Est. Minutes</label>
-                        <input type="number" id="modalEstMinutes" name="estimated_minutes" class="glass-input" value="30">
-                    </div>
-                    <div class="form-group">
-                        <label for="modalPriority">Priority</label>
-                        <select id="modalPriority" name="priority" class="glass-input">
-                            <option value="3">Low</option>
-                            <option value="2" selected>Medium</option>
-                            <option value="1">High</option>
-                        </select>
-                    </div>
-                </div>
-                <div class="form-group">
-                    <label for="modalDueDate">Due Date</label>
-                    <input type="date" id="modalDueDate" name="due_date" class="glass-input">
-                </div>
-                
-                <div class="form-group">
-                    <label for="modalDueTime">Due Time</label>
-                    <input type="time" id="modalDueTime" name="due_time" class="glass-input" value="23:59">
-                </div>
-                <div class="modal-actions">
-                    <button type="button" class="btn-cancel glass-btn" onclick="closeModal()">Cancel</button>
-                    <button type="submit" class="btn-submit glass-btn primary">Save Task</button>
-                </div>
+                <div data-mode-panel="text" hidden><label class="f-label" for="icsText">Paste calendar text</label><textarea id="icsText" class="f-input" rows="6" placeholder="BEGIN:VCALENDAR…"></textarea></div>
+                <p class="f-error" id="icsError" role="alert" hidden></p>
+                <p class="cal-note" id="icsResult" role="status" hidden></p>
+                <div class="cal-dialog-foot"><span class="grow"></span><button type="submit" class="btn btn-primary" id="icsSubmit">Import</button></div>
             </form>
         </div>
     </div>
+</div>
 
-    <!-- Safe Variable Embedding -->
-    <script>
-        const rawTasksData = {{ (tasks if tasks is defined else []) | tojson | safe }};
-        const serverToday = {{ (today_date if today_date is defined else '') | tojson | safe }};
-        let currentYear = Number("{{ year | default(2026, true) }}");
-        let currentMonth = Number("{{ month | default(10, true) }}");
-    </script>
-    <script src="{{ url_for('static', filename='planner.js') }}"></script>
-    <script src="{{ url_for('static', filename='calendar.js') }}"></script>
+<script type="application/json" id="app-prefs">{{ user_prefs | tojson }}</script>
+<script src="{{ url_for('static', filename='theme.js') }}"></script>
+<script src="{{ url_for('static', filename='prefs.js') }}"></script>
+<script src="{{ url_for('static', filename='shell.js') }}?v=1.0"></script>
+<script src="{{ url_for('static', filename='calendar.js') }}?v=3.0"></script>
 </body>
 </html>
-
-
-
-
