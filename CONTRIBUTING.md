@@ -4,7 +4,7 @@ Thank you for your interest in **Syllabix**!
 
 ## 🔒 Code Contribution Status
 
-Direct code contributions and pull requests are currently closed while the project is being reviewed.
+Direct code contributions and pull requests are currently closed while the project is in its alpha phase.
 
 Pull requests will not be merged at this time.
 
