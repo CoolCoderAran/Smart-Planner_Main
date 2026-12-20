@@ -426,6 +426,80 @@ def ensure_calendar_schema() -> None:
         )
 
 
+# ---------------------------------------------------------------------------
+# Syllabix Intelligence v2: chat history, prerequisite DAG, revisions, proposals, metrics.
+# The statements live in backend/migrations/intelligence_v2.sql (one versioned file, every
+# statement idempotent). They are applied by init-db and lazily, with the same lock-free
+# fast path / lock_timeout / advisory-lock pattern as the migrations above.
+# ---------------------------------------------------------------------------
+INTELLIGENCE_SCHEMA_FILE = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "migrations", "intelligence_v2.sql"
+)
+_INTELLIGENCE_TABLES = {
+    "user_schedule_prefs", "task_dependencies", "chat_threads", "chat_messages",
+    "ai_proposals", "ai_revisions", "ai_revision_items", "ai_request_metrics",
+}
+_INTELLIGENCE_COLUMNS = {("events", "transparency"), ("planner_tasks", "difficulty"),
+                         ("planner_tasks", "origin")}
+_intelligence_schema_ready = False
+_intelligence_lock_id = 741852965
+
+
+def _intelligence_sql() -> str:
+    with open(INTELLIGENCE_SCHEMA_FILE, encoding="utf-8") as handle:
+        return handle.read()
+
+
+def _intelligence_schema_complete(connection) -> bool:
+    """Catalog-only check (no table locks): every v2 table, column and constraint exists."""
+    tables = {
+        row["table_name"] for row in connection.execute(
+            """SELECT table_name FROM information_schema.tables
+                WHERE table_schema = current_schema() AND table_name = ANY(%s)""",
+            (list(_INTELLIGENCE_TABLES),),
+        ).fetchall()
+    }
+    columns = {
+        (row["table_name"], row["column_name"]) for row in connection.execute(
+            """SELECT table_name, column_name FROM information_schema.columns
+                WHERE table_schema = current_schema()
+                  AND column_name IN ('transparency', 'difficulty', 'origin')"""
+        ).fetchall()
+    }
+    constraint = connection.execute(
+        "SELECT 1 FROM pg_constraint WHERE conname = 'planner_tasks_difficulty_check'"
+    ).fetchone()
+    return (_INTELLIGENCE_TABLES <= tables and _INTELLIGENCE_COLUMNS <= columns
+            and constraint is not None)
+
+
+def _apply_intelligence_schema(connection) -> None:
+    # No parameters, so psycopg sends the whole file as one multi-statement query.
+    connection.execute(_intelligence_sql())
+
+
+def ensure_intelligence_schema() -> None:
+    """Apply the Intelligence v2 migration once per process. See ensure_onboarding_schema
+    for why this uses its own connection, a lock-free fast path and a lock_timeout."""
+    global _intelligence_schema_ready
+    if _intelligence_schema_ready:
+        return
+    try:
+        with get_pool().connection() as connection:
+            if _intelligence_schema_complete(connection):
+                _intelligence_schema_ready = True
+                return
+            connection.execute("SET LOCAL lock_timeout = '5s'")
+            connection.execute(f"SELECT pg_advisory_xact_lock({_intelligence_lock_id})")
+            _apply_intelligence_schema(connection)
+        _intelligence_schema_ready = True
+    except Exception:  # noqa: BLE001
+        import logging
+        logging.getLogger("syllabix.db").warning(
+            "Could not apply intelligence schema (will retry); run `flask init-db`.", exc_info=True
+        )
+
+
 def _create_schema(connection) -> None:
     """Create every table and index required by the current backend."""
     statements = (
@@ -592,6 +666,7 @@ def _create_schema(connection) -> None:
         connection.execute(statement)
     _apply_onboarding_schema(connection)
     _apply_calendar_schema(connection)
+    _apply_intelligence_schema(connection)
 
 
 def init_db() -> None:

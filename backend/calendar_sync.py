@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from auth import require_auth
 from validator import validate_schedule
 import calendar_engine
+from services.revisions import RevisionRecorder
 import db
 
 
@@ -606,6 +607,7 @@ def apply_schedule(user_id):
     )
 
     created_ids = []
+    recorder = RevisionRecorder(conn, user_id, "chat_apply", f"Terra added {len(sanitized)} study block(s)")
 
     for block in sanitized:
         task_id = block.get("task_id")
@@ -681,7 +683,9 @@ RETURNING id""",
 
     queued_any = False
     for new_id in created_ids:
+        recorder.created("event", new_id)
         queued_any = calendar_engine.after_local_change(conn, user_id, new_id, "create") or queued_any
+    revision_id = recorder.finish()
     conn.commit()
     if queued_any:
         calendar_engine.schedule_push(user_id)
@@ -692,6 +696,7 @@ RETURNING id""",
             "schedule block(s) to your Calendar."
         ),
         "event_ids": created_ids,
+        "revision_id": revision_id,
     }), 201
 
 
