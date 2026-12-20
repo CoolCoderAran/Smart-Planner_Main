@@ -1,0 +1,246 @@
+"""Provider-agnostic calendar interface.
+
+Every provider (Google, Microsoft, Apple/CalDAV, .ics) implements ``Provider`` and speaks in
+``RemoteEvent`` objects whose times use the same representation as the ``events`` table:
+
+    timed   'YYYY-MM-DD HH:MM:SS' in UTC
+    all-day 'YYYY-MM-DD' (end exclusive)
+
+Providers never touch the database. The engine (calendar_engine.py) owns persistence, the
+conflict rules and the outbox, so the four providers stay small and independently testable.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from typing import Callable, Optional
+
+import requests
+
+DEFAULT_PAST_DAYS = 30
+DEFAULT_FUTURE_DAYS = 180
+HTTP_TIMEOUT = 20
+
+
+# ---------------------------------------------------------------------------
+# errors
+# ---------------------------------------------------------------------------
+
+class ProviderError(Exception):
+    """A classified provider failure. Never carries secrets in ``message``.
+
+    retryable     transient (network, 429, 5xx): leave the work queued, try again later
+    needs_reauth  the credential is dead or lacks permission: stop and ask the student to reconnect
+    """
+
+    def __init__(self, message, code="provider_error", *, retryable=False, needs_reauth=False, status=None):
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.retryable = retryable
+        self.needs_reauth = needs_reauth
+        self.status = status
+
+
+class RemoteConflict(ProviderError):
+    """The remote copy changed since the etag we hold (HTTP 412 / If-Match failed)."""
+
+    def __init__(self, message="The event changed on the provider.", status=412):
+        super().__init__(message, "conflict", status=status)
+
+
+class RemoteGone(ProviderError):
+    """The remote item no longer exists (404/410) when we tried to change it."""
+
+    def __init__(self, message="The event no longer exists on the provider.", status=404):
+        super().__init__(message, "gone", status=status)
+
+
+# ---------------------------------------------------------------------------
+# data
+# ---------------------------------------------------------------------------
+
+@dataclass
+class RemoteEvent:
+    external_id: str
+    title: str = ""
+    description: str = ""
+    location: str = ""
+    start_time: str = ""
+    end_time: str = ""
+    is_all_day: int = 0
+    etag: Optional[str] = None
+    modified_at: Optional[datetime] = None      # naive UTC, as stored in the DB
+    deleted: bool = False
+    category: str = "General"
+    read_only: bool = False                     # e.g. one instance of a recurring series
+
+
+@dataclass
+class PullResult:
+    events: list = field(default_factory=list)
+    next_sync_token: Optional[str] = None
+    # True when ``events`` is the COMPLETE set inside the window (a full listing). The engine
+    # then treats a previously-synced local event that is absent from it as deleted remotely.
+    full: bool = False
+
+
+@dataclass
+class PushResult:
+    external_id: str
+    etag: Optional[str] = None
+    modified_at: Optional[datetime] = None
+
+
+@dataclass
+class Window:
+    start: datetime
+    end: datetime
+
+    @classmethod
+    def default(cls, now=None):
+        now = now or datetime.now(timezone.utc)
+        return cls(now - timedelta(days=DEFAULT_PAST_DAYS), now + timedelta(days=DEFAULT_FUTURE_DAYS))
+
+
+@dataclass
+class Connection:
+    """A connection with its credentials decrypted, handed to a provider for one operation.
+
+    ``save_tokens`` persists refreshed OAuth tokens (re-encrypted) so a silent refresh during
+    a sync is never lost.
+    """
+    id: int
+    user_id: int
+    provider: str
+    external_calendar_id: str
+    can_write: bool = False
+    access_token: Optional[str] = None
+    refresh_token: Optional[str] = None
+    token_expiry: Optional[datetime] = None            # naive UTC
+    granted_scope: str = ""
+    credentials: dict = field(default_factory=dict)    # apple: {"username", "password"}
+    source_url: Optional[str] = None                   # ics subscription
+    sync_token: Optional[str] = None
+    user_tz: object = timezone.utc
+    save_tokens: Optional[Callable] = None             # (access, refresh, expiry, scope) -> None
+
+
+class Provider:
+    name = "base"
+    label = "Calendar"
+    supports_push = False
+
+    def pull(self, conn: Connection, window: Window) -> PullResult:            # pragma: no cover
+        raise NotImplementedError
+
+    def push_create(self, conn: Connection, event: dict) -> PushResult:        # pragma: no cover
+        raise ProviderError("This calendar is read-only.", "read_only")
+
+    def push_update(self, conn: Connection, event: dict) -> PushResult:        # pragma: no cover
+        raise ProviderError("This calendar is read-only.", "read_only")
+
+    def push_delete(self, conn: Connection, event: dict) -> None:              # pragma: no cover
+        raise ProviderError("This calendar is read-only.", "read_only")
+
+    def fetch(self, conn: Connection, external_id: str) -> Optional[RemoteEvent]:   # pragma: no cover
+        return None
+
+
+# ---------------------------------------------------------------------------
+# HTTP transport (swappable so tests can fake a provider without a network)
+# ---------------------------------------------------------------------------
+
+class _Transport:
+    def request(self, method, url, **kwargs):
+        kwargs.setdefault("timeout", HTTP_TIMEOUT)
+        return requests.request(method, url, **kwargs)
+
+
+http = _Transport()
+
+
+def guarded(call):
+    """Run an HTTP call, turning network failures into retryable ProviderErrors."""
+    try:
+        return call()
+    except requests.RequestException as exc:
+        raise ProviderError("Network error while contacting the calendar service.",
+                            "network", retryable=True) from None
+
+
+# ---------------------------------------------------------------------------
+# time helpers
+# ---------------------------------------------------------------------------
+
+def utc_str(dt: datetime) -> str:
+    """Aware datetime -> 'YYYY-MM-DD HH:MM:SS' UTC (the events-table format)."""
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def parse_dt(text) -> Optional[datetime]:
+    """Parse an ISO-8601 / RFC 3339 timestamp (with 'Z', offsets, fractional seconds, or the
+    space-separated DB form) to an AWARE datetime. Naive input is assumed UTC."""
+    if not text:
+        return None
+    value = str(text).strip().replace("Z", "+00:00").replace(" ", "T")
+    # Graph returns 7 fractional digits; fromisoformat accepts at most 6.
+    value = re.sub(r"(\.\d{6})\d+", r"\1", value)
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
+
+
+def naive_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    return dt.astimezone(timezone.utc).replace(tzinfo=None, microsecond=0)
+
+
+def rfc3339(value: str) -> str:
+    """events-table timestamp -> 'YYYY-MM-DDTHH:MM:SSZ'."""
+    return value.replace(" ", "T")[:19] + "Z"
+
+
+def all_day_bounds(event: dict):
+    """(start_date, end_date_exclusive) for an all-day event; guarantees end > start."""
+    start = str(event["start_time"])[:10]
+    end = str(event["end_time"])[:10]
+    if end <= start:
+        end = (datetime.strptime(start, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+    return start, end
+
+
+# ---------------------------------------------------------------------------
+# secrets never reach stored errors / logs
+# ---------------------------------------------------------------------------
+
+_REDACT = [
+    (re.compile(r"(?i)(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}"), r"\1 [redacted]"),
+    (re.compile(r"(?i)((?:access|refresh|id)_token|client_secret|password|authorization|code_verifier)([\"'\s:=]+)[^\s\"',&}]{4,}"), r"\1\2[redacted]"),
+    (re.compile(r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*"), "[redacted-jwt]"),
+    (re.compile(r"\b[A-Za-z0-9_-]{40,}\b"), "[redacted]"),
+]
+
+
+def sanitize_error(text, *secrets, limit=300) -> str:
+    """Make provider/server text safe to store or show: strips tokens, passwords, JWTs, long
+    opaque strings and any explicitly supplied secret values; collapses whitespace; truncates."""
+    out = " ".join(str(text or "").split())
+    for secret in secrets:
+        if secret and len(str(secret)) >= 4:
+            out = out.replace(str(secret), "[redacted]")
+    for pattern, replacement in _REDACT:
+        out = pattern.sub(replacement, out)
+    return out[:limit]
+
+
+class SyncTokenExpired(ProviderError):
+    """The provider no longer honours our incremental sync token (Google 410 Gone, Graph
+    syncStateNotFound). The engine falls back to a full resync."""
+
+    def __init__(self, message="The incremental sync token expired.", status=410):
+        super().__init__(message, "sync_token_expired", status=status)

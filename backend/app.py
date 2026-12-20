@@ -37,6 +37,7 @@ load_dotenv()
 # These modules define Blueprints and do not import app.py.
 import achievements
 import ai
+import calendar_hub
 import calendar_sync
 import dashboard_data
 import db
@@ -90,6 +91,8 @@ def init_db_command():
 
 app.register_blueprint(planner.planner_bp)
 app.register_blueprint(calendar_sync.calendar_bp)
+app.register_blueprint(calendar_hub.calendar_hub_bp)
+app.register_blueprint(calendar_hub.calendar_feed_bp)
 app.register_blueprint(ai.ai_bp)
 app.register_blueprint(focus.focus_bp)
 app.register_blueprint(settings_store.settings_bp)
@@ -157,8 +160,14 @@ def apply_onboarding_schema_once():
     """Lazy Cycle 4 migration, once per process, BEFORE this request opens its own DB
     connection (see db.ensure_onboarding_schema for why the order matters). After the
     first success this is a single boolean check."""
-    if not db._onboarding_schema_ready and request.endpoint != "static":
+    if request.endpoint == "static":
+        return
+    if not db._auth_schema_ready:
+        db.ensure_auth_schema()          # Cycle 3 migration: same deadlock class, same fix
+    if not db._onboarding_schema_ready:
         db.ensure_onboarding_schema()
+    if not db._calendar_schema_ready:
+        db.ensure_calendar_schema()      # MegaCycle 1: needs is_sample from the line above
 
 
 @app.before_request
@@ -1436,31 +1445,17 @@ def calendar_page():
 
     user_tz = _get_user_timezone(user_id)
     now = datetime.now(user_tz)
-    
-    conn = db.get_db()
-    
-    # Query all active, non-deleted top-level planner tasks for the user
-    raw_tasks = conn.execute(
-        """SELECT id, title, subject, due_date, due_time,
-                  estimated_minutes, priority, completed, is_deleted
-           FROM planner_tasks
-          WHERE user_id = %s AND is_deleted = 0 AND parent_id IS NULL
-          ORDER BY completed ASC,
-                   COALESCE(due_date, '9999-12-31') ASC,
-                   priority ASC,
-                   id ASC""",
-        (user_id,),
-    ).fetchall()
-    
-    tasks = [dict(row) for row in raw_tasks]
-    today_iso = now.date().isoformat()
+    user_row = _user_row(user_id)
+    who = ((user_row["display_name"] if user_row else "") or session.get("username") or "there")
 
+    # The workspace loads events/tasks/connections/stats through /api/calendar/*;
+    # the page only needs the student's timezone and today's date to render.
     return render_template(
         "calendar.html",
-        tasks=tasks,
-        today_date=today_iso,
-        year=now.year,
-        month=now.month
+        tz_name=getattr(user_tz, "key", "UTC"),
+        today_date=now.date().isoformat(),
+        first_name=str(who).strip().split(" ")[0][:24] or "there",
+        gcal_configured=bool(os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET")),
     )
 
 # ---------------------------------------------------------------------------

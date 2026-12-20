@@ -51,6 +51,11 @@ templates/partials/onboarding_modal.html templates/partials/sample_banner.html
 static/onboarding.js static/tour.js static/tour.css
 static/vendor/driver/driver.js.iife.js static/vendor/driver/driver.css
 backend/sample_seeder.py backend/terra_context.py backend/onboarding.py
+templates/calendar.html static/calendar.js static/calendar.css static/shell.js
+backend/calendar_engine.py backend/calendar_hub.py backend/calendar_stats.py backend/secret_box.py
+backend/calendar_providers/__init__.py backend/calendar_providers/base.py backend/calendar_providers/google.py
+backend/calendar_providers/microsoft.py backend/calendar_providers/apple.py backend/calendar_providers/caldav_client.py
+backend/calendar_providers/ics.py
 "
 missing=0
 for f in $REQUIRED_FILES; do

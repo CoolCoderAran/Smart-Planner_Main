@@ -1,606 +1,777 @@
-/* ==========================================================================
-   SMART PLANNER CALENDAR ENGINE
-   Full bidirectional integration with planner.py backend and planner.js
-   ========================================================================== */
+/* /calendar workspace.
+ *
+ * Views      Day / Week / Month / Agenda, overlap lanes, click or drag to create, inline editor.
+ * Rail       connected calendars with visibility switches, sync status, Sync now.
+ * Inspector  PostgreSQL-computed stats (/api/calendar/stats), sync health, connect + feed controls.
+ * Keys       T today . <- -> navigate . D W M A switch view . N new event . Esc close.
+ *
+ * Time is always computed in the STUDENT'S saved timezone (data-tz), never the browser's, so the
+ * calendar agrees with the planner, the dashboard and the emails.
+ * Pure helpers are exposed on window.SPCal for unit tests.
+ */
+(function () {
+    "use strict";
 
-let currentView = "month"; // Options: "month" | "week" | "day"
-let currentDate = new Date();
+    var ws = document.getElementById("workspace");
+    if (!ws) return;
+    var $ = function (s, r) { return (r || document).querySelector(s); };
+    var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
-// Respect the server's idea of "today" (user timezone); fall back to the injected month.
-if (typeof serverToday !== "undefined" && /^\d{4}-\d{2}-\d{2}$/.test(serverToday)) {
-    currentDate = new Date(serverToday + "T00:00:00");
-} else if (typeof currentYear !== "undefined" && typeof currentMonth !== "undefined" && currentYear && currentMonth) {
-    currentDate = new Date(Number(currentYear), Number(currentMonth) - 1, 1);
-}
+    var TZ = ws.getAttribute("data-tz") || "UTC";
+    var WEEK_START = ws.getAttribute("data-week-start") === "monday" ? 1 : 0;
+    var H24 = ws.getAttribute("data-time-format") === "24h";
+    var HOUR_PX = 56;
+    var MIN_SNAP = 15;
+    var VIEWS = ["day", "week", "month", "agenda"];
+    var PROVIDER_NAMES = { local: "SmartPlanner", google: "Google Calendar", microsoft: "Outlook", apple: "iCloud", ics: ".ics", detached: "Imported" };
 
-let calendarEventsRequestId = 0;
-
-// 0 = Sunday-first, 1 = Monday-first (Settings -> Appearance).
-function weekStartOffset() {
-    return (window.APP_PREFS && window.APP_PREFS.week_start === "monday") ? 1 : 0;
-}
-
-function clockLabel(date) {
-    return window.AppPrefs
-        ? window.AppPrefs.formatTime(date)
-        : date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-}
-
-function applyWeekStartToHeader() {
-    const header = document.querySelector(".calendar-weekdays");
-    if (!header) return;
-    const names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    const offset = weekStartOffset();
-    header.replaceChildren(...names.map((_, i) => {
-        const cell = document.createElement("div");
-        cell.textContent = names[(i + offset) % 7];
-        return cell;
-    }));
-}
-
-document.addEventListener("DOMContentLoaded", function () {
-    updateCalendarView();
-
-    // View Picker Buttons
-    const viewBtns = document.querySelectorAll(".view-btn");
-    viewBtns.forEach(btn => {
-        btn.addEventListener("click", function () {
-            viewBtns.forEach(b => b.classList.remove("active"));
-            this.classList.add("active");
-            currentView = this.dataset.view || "month";
-            updateCalendarView();
+    /* ===================================================================== utils */
+    function esc(value) {
+        return String(value == null ? "" : value).replace(/[&<>"']/g, function (c) {
+            return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
         });
-    });
-
-    // Navigation Buttons
-    document.getElementById("prevMonthBtn")?.addEventListener("click", () => navigate(-1));
-    document.getElementById("nextMonthBtn")?.addEventListener("click", () => navigate(1));
-    document.getElementById("todayBtn")?.addEventListener("click", () => {
-        currentDate = new Date();
-        updateCalendarView();
-    });
-
-    // Google Calendar Sync Button
-    document.getElementById("gcalSyncBtn")?.addEventListener("click", syncGoogleCalendar);
-
-    applyWeekStartToHeader();
-    handleGoogleRedirectResult();
-
-    // Escape Key Handler for Modals
-    document.addEventListener("keydown", event => {
-        if (event.key === "Escape") {
-            closeCalendarModal();
-            closeCalendarEventModal();
-            if (typeof closeModal === "function") closeModal();
-        }
-    });
-});
-
-// Navigation helper across Month/Week/Day views
-function navigate(direction) {
-    if (currentView === "month") {
-        // Move by whole months without overflowing (e.g. Jan 31 + 1 month must not land in March).
-        const target = new Date(currentDate.getFullYear(), currentDate.getMonth() + direction, 1);
-        const daysInTarget = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
-        target.setDate(Math.min(currentDate.getDate(), daysInTarget));
-        currentDate = target;
-    } else if (currentView === "week") {
-        currentDate.setDate(currentDate.getDate() + (7 * direction));
-    } else if (currentView === "day") {
-        currentDate.setDate(currentDate.getDate() + direction);
     }
-    updateCalendarView();
-}
+    function pad(n) { return (n < 10 ? "0" : "") + n; }
+    function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { /* private mode */ } return null; }
+    function csrf() { var m = $('meta[name="csrf-token"]'); return m ? m.content : ""; }
 
-// Safely format dates to YYYY-MM-DD
-function formatDateISO(d) {
-    if (!d) return "";
-    if (typeof d === "string") return d.split("T")[0].split(" ")[0];
-    if (d instanceof Date) {
-        const year = d.getFullYear();
-        const month = String(d.getMonth() + 1).padStart(2, '0');
-        const day = String(d.getDate()).padStart(2, '0');
-        return `${year}-${month}-${day}`;
+    /* ------------------------------------------------------- timezone arithmetic */
+    var PARTS = new Intl.DateTimeFormat("en-US", { timeZone: TZ, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" });
+    function parts(ms) {
+        var o = {};
+        PARTS.formatToParts(new Date(ms)).forEach(function (p) { o[p.type] = parseInt(p.value, 10); });
+        return { y: o.year, m: o.month, d: o.day, h: o.hour % 24, mi: o.minute, s: o.second };
     }
-    return "";
-}
-
-// Normalize numeric priorities (1=High, 2=Medium, 3=Low)
-function normalizePriority(p) {
-    const num = Number(p);
-    if (num === 1) return { name: "High", class: "priority-high" };
-    if (num === 3) return { name: "Low", class: "priority-low" };
-    return { name: "Medium", class: "priority-medium" };
-}
-
-function getCalendarTasks() {
-    return typeof rawTasksData !== "undefined" && Array.isArray(rawTasksData) ? rawTasksData : [];
-}
-
-function getCalendarToday() {
-    return typeof serverToday !== "undefined" && serverToday ? serverToday : formatDateISO(new Date());
-}
-
-// Core View Switcher
-function updateCalendarView() {
-    const grid = document.getElementById("calendarGrid");
-    const display = document.getElementById("currentMonthYearDisplay");
-    if (!grid) return;
-
-    grid.innerHTML = "";
-    grid.className = `calendar-grid view-${currentView}`;
-
-    const weekdays = document.querySelector(".calendar-weekdays");
-    if (weekdays) weekdays.style.display = currentView === "day" ? "none" : "grid";
-
-    if (currentView === "month") renderMonthView(grid, display);
-    else if (currentView === "week") renderWeekView(grid, display);
-    else if (currentView === "day") renderDayView(grid, display);
-
-    loadCalendarEvents(grid);
-}
-
-// ---------------------------------------------------------------------------
-// Calendar events (manual, AI-scheduled and Google-synced)
-// ---------------------------------------------------------------------------
-
-function parseISODate(dateStr) {
-    return new Date(`${dateStr}T00:00:00`);
-}
-
-function addDays(date, days) {
-    const copy = new Date(date);
-    copy.setDate(copy.getDate() + days);
-    return copy;
-}
-
-// Local calendar dates (YYYY-MM-DD) that an event should appear on.
-function eventDates(ev) {
-    if (ev.is_all_day) {
-        const startStr = String(ev.start_time || "").slice(0, 10);
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(startStr)) return [];
-        const endStr = String(ev.end_time || "").slice(0, 10);
-        const start = parseISODate(startStr);
-        const endExclusive = /^\d{4}-\d{2}-\d{2}$/.test(endStr) ? parseISODate(endStr) : addDays(start, 1);
-        const dates = [];
-        for (let d = start, i = 0; d < endExclusive && i < 62; d = addDays(d, 1), i++) {
-            dates.push(formatDateISO(d));
-        }
-        return dates.length ? dates : [startStr];
+    function offsetMs(ms) {
+        var p = parts(ms);
+        return Date.UTC(p.y, p.m - 1, p.d, p.h, p.mi, p.s) - Math.floor(ms / 1000) * 1000;
     }
-    const local = new Date(ev.start_time);
-    return isNaN(local.getTime()) ? [] : [formatDateISO(local)];
-}
-
-async function loadCalendarEvents(grid) {
-    const cells = Array.from(grid.querySelectorAll(".calendar-day[data-date]"));
-    if (!cells.length) return;
-
-    const requestId = ++calendarEventsRequestId;
-    const first = parseISODate(cells[0].dataset.date);
-    const lastExclusive = addDays(parseISODate(cells[cells.length - 1].dataset.date), 1);
-
-    let feed;
-    try {
-        const params = new URLSearchParams({
-            start: first.toISOString(),
-            end: lastExclusive.toISOString()
-        });
-        const result = await apiRequest(`/api/calendar/feed?${params}`, "GET");
-        feed = Array.isArray(result.feed) ? result.feed : [];
-    } catch (error) {
-        console.error("Could not load calendar events:", error);
-        return;
+    /** Wall-clock time in TZ -> epoch ms (DST-safe: re-checks the offset at the result). */
+    function zonedToMs(y, m, d, h, mi) {
+        var guess = Date.UTC(y, m - 1, d, h || 0, mi || 0);
+        var ms = guess - offsetMs(guess);
+        return guess - offsetMs(ms);
+    }
+    function keyOf(ms) { var p = parts(ms); return p.y + "-" + pad(p.m) + "-" + pad(p.d); }
+    function keyParts(key) { var a = key.split("-"); return [parseInt(a[0], 10), parseInt(a[1], 10), parseInt(a[2], 10)]; }
+    function addDays(key, n) { var k = keyParts(key); var d = new Date(Date.UTC(k[0], k[1] - 1, k[2] + n)); return d.getUTCFullYear() + "-" + pad(d.getUTCMonth() + 1) + "-" + pad(d.getUTCDate()); }
+    function dowOf(key) { var k = keyParts(key); return new Date(Date.UTC(k[0], k[1] - 1, k[2])).getUTCDay(); }
+    function dayStartMs(key) { var k = keyParts(key); return zonedToMs(k[0], k[1], k[2], 0, 0); }
+    function weekStartKey(key) { return addDays(key, -((dowOf(key) - WEEK_START + 7) % 7)); }
+    function monthFirst(key) { var k = keyParts(key); return k[0] + "-" + pad(k[1]) + "-01"; }
+    function todayKey() { return keyOf(Date.now()); }
+    function utcDateLabel(key, opts) { var k = keyParts(key); return new Date(Date.UTC(k[0], k[1] - 1, k[2])).toLocaleDateString("en-US", Object.assign({ timeZone: "UTC" }, opts)); }
+    function timeLabel(ms) { return new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit", hour12: !H24 }).format(new Date(ms)); }
+    function hourLabel(h) { return H24 ? pad(h) + ":00" : ((h % 12) || 12) + (h < 12 ? " AM" : " PM"); }
+    function hhmm(ms) { var p = parts(ms); return pad(p.h) + ":" + pad(p.mi); }
+    function ago(iso) {
+        if (!iso) return "never";
+        var s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+        if (s < 60) return "just now";
+        if (s < 3600) return Math.floor(s / 60) + "m ago";
+        if (s < 86400) return Math.floor(s / 3600) + "h ago";
+        return Math.floor(s / 86400) + "d ago";
     }
 
-    // Ignore stale responses if the user navigated while this was loading.
-    if (requestId !== calendarEventsRequestId) return;
-
-    feed
-        .filter(ev => ev.entity_type === "event")
-        .sort((a, b) => String(a.start_time).localeCompare(String(b.start_time)))
-        .forEach(ev => {
-            eventDates(ev).forEach(dateISO => {
-                const container = grid.querySelector(`.calendar-day[data-date="${dateISO}"] .day-tasks`);
-                if (container) container.appendChild(createEventBadge(ev));
+    /* ----------------------------------------------------------- overlap lanes */
+    /** Side-by-side layout: items [{start,end}] -> adds lane/lanes. Pure, in-place. */
+    function layoutLanes(items) {
+        var sorted = items.slice().sort(function (a, b) { return a.start - b.start || a.end - b.end; });
+        var cluster = [], clusterEnd = -Infinity;
+        function flush() {
+            var lanes = [];
+            cluster.forEach(function (it) {
+                var placed = false;
+                for (var i = 0; i < lanes.length; i++) { if (lanes[i] <= it.start) { it.lane = i; lanes[i] = it.end; placed = true; break; } }
+                if (!placed) { it.lane = lanes.length; lanes.push(it.end); }
             });
-        });
-}
-
-function formatEventTime(ev) {
-    if (ev.is_all_day) return "All day";
-    const start = new Date(ev.start_time);
-    const end = new Date(ev.end_time);
-    if (isNaN(start.getTime())) return "";
-    const startLabel = clockLabel(start);
-    return isNaN(end.getTime()) ? startLabel : `${startLabel} – ${clockLabel(end)}`;
-}
-
-function createEventBadge(ev) {
-    const badge = document.createElement("button");
-    badge.type = "button";
-    badge.className = "calendar-event-badge";
-    badge.title = `${ev.title} (${formatEventTime(ev)})`;
-
-    const title = document.createElement("span");
-    title.className = "badge-title";
-    title.textContent = ev.title;
-    const time = document.createElement("span");
-    time.className = "badge-time";
-    time.textContent = ev.is_all_day ? "All day" : clockLabel(new Date(ev.start_time));
-    badge.append(title, time);
-
-    badge.addEventListener("click", e => {
-        e.stopPropagation();
-        openCalendarEventModal(ev);
-    });
-    return badge;
-}
-
-function openCalendarEventModal(ev) {
-    const modal = document.getElementById("calendarEventModal");
-    if (!modal) return;
-
-    document.getElementById("calEventTitle").textContent = ev.title || "Untitled Event";
-    document.getElementById("calEventTime").textContent = formatEventTime(ev);
-    document.getElementById("calEventLocation").textContent = ev.location || "—";
-    document.getElementById("calEventDescription").textContent = ev.description || "—";
-
-    const deleteBtn = document.getElementById("calEventDeleteBtn");
-    if (deleteBtn) {
-        deleteBtn.onclick = async () => {
-            if (!confirm("Delete this event?")) return;
-            try {
-                await apiRequest(`/api/calendar/events/delete/${encodeURIComponent(ev.id)}`, "DELETE");
-                closeCalendarEventModal();
-                window.location.reload();
-            } catch (error) {
-                alert(error.message);
-            }
-        };
-    }
-
-    modal.classList.add("active", "open");
-    modal.style.display = "flex";
-}
-
-function closeCalendarEventModal() {
-    const modal = document.getElementById("calendarEventModal");
-    if (modal) {
-        modal.classList.remove("active", "open");
-        modal.style.display = "none";
-    }
-}
-
-// Show the outcome of the Google OAuth round trip, then auto-sync after connecting.
-function handleGoogleRedirectResult() {
-    const params = new URLSearchParams(window.location.search);
-    const connected = params.get("gcal_connected");
-    const error = params.get("gcal_error");
-    if (!connected && !error) return;
-
-    window.history.replaceState(null, "", window.location.pathname);
-
-    if (error) {
-        alert(`Google Calendar could not be connected (${error}). Please try again.`);
-    } else {
-        syncGoogleCalendar();
-    }
-}
-
-// Render Month View
-function renderMonthView(grid, display) {
-    const year = currentDate.getFullYear();
-    const month = currentDate.getMonth();
-    const monthNames = ["January", "February", "March", "April", "May", "June", 
-                        "July", "August", "September", "October", "November", "December"];
-    
-    if (display) display.textContent = `${monthNames[month]} ${year}`;
-
-    const firstDayIndex = (new Date(year, month, 1).getDay() - weekStartOffset() + 7) % 7;
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
-
-    for (let i = 0; i < firstDayIndex; i++) {
-        const emptyCell = document.createElement("div");
-        emptyCell.classList.add("calendar-day", "empty");
-        grid.appendChild(emptyCell);
-    }
-
-    for (let day = 1; day <= daysInMonth; day++) {
-        const dayDate = new Date(year, month, day);
-        grid.appendChild(createDayCell(day, formatDateISO(dayDate)));
-    }
-}
-
-// Render Week View
-function renderWeekView(grid, display) {
-    const startOfWeek = new Date(currentDate);
-    startOfWeek.setDate(currentDate.getDate() - ((currentDate.getDay() - weekStartOffset() + 7) % 7));
-
-    const endOfWeek = new Date(startOfWeek);
-    endOfWeek.setDate(startOfWeek.getDate() + 6);
-
-    if (display) {
-        display.textContent = `${startOfWeek.toLocaleDateString('default', { month: 'short', day: 'numeric' })} - ${endOfWeek.toLocaleDateString('default', { month: 'short', day: 'numeric', year: 'numeric' })}`;
-    }
-
-    for (let i = 0; i < 7; i++) {
-        const dayDate = new Date(startOfWeek);
-        dayDate.setDate(startOfWeek.getDate() + i);
-        grid.appendChild(createDayCell(dayDate.getDate(), formatDateISO(dayDate), true));
-    }
-}
-
-// Render Day View
-function renderDayView(grid, display) {
-    const dateISO = formatDateISO(currentDate);
-    if (display) {
-        display.textContent = currentDate.toLocaleDateString('default', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
-    }
-
-    const dayCell = createDayCell(currentDate.getDate(), dateISO, true);
-    dayCell.classList.add("single-day-view");
-    grid.appendChild(dayCell);
-}
-
-// Construct Individual Day Cells with Task Badges and Workload Tag
-function createDayCell(dayNumber, dateISO, showWeekdayLabel = false) {
-    const dayCell = document.createElement("div");
-    dayCell.classList.add("calendar-day");
-    dayCell.dataset.date = dateISO;
-    const todayISO = getCalendarToday();
-    if (dateISO === todayISO) dayCell.classList.add("today");
-
-    let headerHTML = `<span class="day-number">${dayNumber}</span>`;
-    if (showWeekdayLabel) {
-        const d = new Date(dateISO + "T00:00:00");
-        const weekday = d.toLocaleDateString('default', { weekday: 'short' });
-        headerHTML = `<span class="weekday-label">${weekday}</span> ` + headerHTML;
-    }
-
-    const matchingTasks = getCalendarTasks().filter(t => {
-        if (!t.due_date || t.is_deleted) return false;
-        return formatDateISO(t.due_date) === dateISO;
-    });
-
-    const pendingTasks = matchingTasks.filter(t => !t.completed);
-    const totalMinutes = pendingTasks.reduce((acc, t) => acc + (parseInt(t.estimated_minutes) || 0), 0);
-
-    let workloadHTML = "";
-    if (totalMinutes > 0) {
-        const loadClass = totalMinutes > 120 ? "heavy" : (totalMinutes > 60 ? "moderate" : "light");
-        workloadHTML = `<span class="workload-tag ${loadClass}">${totalMinutes}m</span>`;
-    }
-
-    dayCell.innerHTML = `
-        <div class="day-header">
-            ${headerHTML}
-            ${workloadHTML}
-        </div>
-        <div class="day-tasks"></div>
-    `;
-
-    // Drag and Drop Event Listeners for Rescheduling Tasks
-    dayCell.addEventListener("dragover", event => {
-        event.preventDefault();
-        dayCell.classList.add("drag-over");
-    });
-    dayCell.addEventListener("dragleave", event => {
-        if (!dayCell.contains(event.relatedTarget)) dayCell.classList.remove("drag-over");
-    });
-    dayCell.addEventListener("drop", async event => {
-        event.preventDefault();
-        dayCell.classList.remove("drag-over");
-        const taskId = event.dataTransfer?.getData("text/plain");
-        if (taskId) await updateTaskDeadline(taskId, dateISO);
-    });
-
-    // Double-click cell to create new task with pre-filled due date
-    dayCell.addEventListener("dblclick", () => {
-        if (typeof openModal === "function") {
-            openModal();
-            const dueInput = document.getElementById("modalDueDate");
-            if (dueInput) dueInput.value = dateISO;
+            cluster.forEach(function (it) { it.lanes = lanes.length; });
+            cluster = []; clusterEnd = -Infinity;
         }
-    });
-
-    const tasksContainer = dayCell.querySelector(".day-tasks");
-
-    matchingTasks.forEach(task => {
-        const taskBadge = document.createElement("button");
-        taskBadge.type = "button";
-        taskBadge.draggable = true;
-        const isOverdue = !task.completed && dateISO < todayISO;
-        const prioInfo = normalizePriority(task.priority);
-
-        taskBadge.className = `calendar-task-badge ${prioInfo.class}`;
-        if (task.completed) taskBadge.classList.add("completed");
-        if (isOverdue) taskBadge.classList.add("overdue");
-
-        taskBadge.innerHTML = `
-            <span class="badge-title">${isOverdue ? '⚠️ ' : ''}${escapeHTML(task.title)}</span>
-            <span class="badge-time">${task.estimated_minutes || 30}m</span>
-        `;
-
-        taskBadge.addEventListener("dragstart", event => {
-            event.dataTransfer.setData("text/plain", String(task.id));
-            taskBadge.classList.add("is-dragging");
+        sorted.forEach(function (it) {
+            if (cluster.length && it.start >= clusterEnd) flush();
+            cluster.push(it); clusterEnd = Math.max(clusterEnd, it.end);
         });
-        taskBadge.addEventListener("dragend", () => taskBadge.classList.remove("is-dragging"));
-
-        taskBadge.addEventListener("click", (e) => {
-            e.stopPropagation();
-            openCalendarTaskModal(task);
-        });
-
-        tasksContainer.appendChild(taskBadge);
-    });
-
-    return dayCell;
-}
-
-// Drag & Drop Reschedule API Request
-async function updateTaskDeadline(taskId, newDateISO) {
-    const task = getCalendarTasks().find(t => String(t.id) === String(taskId));
-    if (!task || formatDateISO(task.due_date) === newDateISO) return;
-
-    try {
-        await apiRequest(`/planner/update/${encodeURIComponent(taskId)}`, "POST", {
-            title: task.title,
-            subject: task.subject || "",
-            due_date: newDateISO,
-            due_time: task.due_time || "23:59",
-            estimated_minutes: Number(task.estimated_minutes) || 30,
-            priority: task.priority || 2
-        });
-        window.location.reload();
-    } catch (error) {
-        alert(error.message || "Failed to reschedule task.");
-    }
-}
-
-// Task Inspection Modal Handler
-function openCalendarTaskModal(task) {
-    const modal = document.getElementById("calendarTaskModal");
-    if (!modal) return;
-
-    const prioInfo = normalizePriority(task.priority);
-
-    document.getElementById("calModalTitle").textContent = task.title || "Untitled Task";
-    document.getElementById("calModalSubject").textContent = task.subject || "General";
-    document.getElementById("calModalDueDate").textContent = formatDateISO(task.due_date) || "None";
-    document.getElementById("calModalPriority").textContent = `${prioInfo.name} (P${task.priority || 2})`;
-    document.getElementById("calModalEst").textContent = task.estimated_minutes || 30;
-    document.getElementById("calModalStatus").textContent = task.completed ? "Completed" : "Pending";
-
-    const editBtn = document.getElementById("calEditBtn");
-    const toggleBtn = document.getElementById("calToggleBtn");
-    const deleteBtn = document.getElementById("calDeleteBtn");
-
-    if (editBtn) {
-        editBtn.onclick = () => {
-            closeCalendarModal();
-            if (typeof editTask === "function") {
-                editTask(task.id, task.title, task.subject, task.estimated_minutes, task.priority, formatDateISO(task.due_date), task.due_time);
-            }
-        };
+        if (cluster.length) flush();
+        return items;
     }
 
-    if (toggleBtn) {
-        toggleBtn.onclick = async () => {
-            try {
-                await apiRequest(`/planner/toggle/${encodeURIComponent(task.id)}`, "POST");
-                closeCalendarModal();
-                window.location.reload();
-            } catch (error) {
-                alert(error.message);
-            }
-        };
-    }
-
-    if (deleteBtn) {
-        deleteBtn.onclick = async () => {
-            if (!confirm("Are you sure you want to delete this task?")) return;
-            try {
-                await apiRequest(`/planner/delete/${encodeURIComponent(task.id)}`, "DELETE");
-                closeCalendarModal();
-                window.location.reload();
-            } catch (error) {
-                alert(error.message);
-            }
-        };
-    }
-
-    modal.classList.add("active", "open");
-    modal.style.display = "flex";
-}
-
-function closeCalendarModal() {
-    const modal = document.getElementById("calendarTaskModal");
-    if (modal) {
-        modal.classList.remove("active", "open");
-        modal.style.display = "none";
-    }
-}
-
-function escapeHTML(str) {
-    return String(str || "").replace(/[&<>"']/g, c => ({
-        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
-    })[c]);
-}
-
-// Optional Google Calendar Sync API
-// Google Calendar connection-aware sync.
-// OAuth must use a top-level browser navigation so Google can display consent.
-async function syncGoogleCalendar() {
-    const button = document.getElementById("gcalSyncBtn");
-    if (!button || button.dataset.busy === "true") return;
-
-    const originalText = button.textContent;
-    button.dataset.busy = "true";
-    button.disabled = true;
-    button.textContent = "Checking Google Calendar…";
-
-    let navigatingToOAuth = false;
-
-    try {
-        // Check connection status before attempting to sync.
-        const status = await apiRequest(
-            "/api/calendar/google/status",
-            "GET"
-        );
-
-        if (!status || status.configured !== true) {
-            throw new Error(
-                "Google Calendar is not configured on the server. " +
-                "Check the Google OAuth environment variables in Render."
-            );
+    /* =================================================================== network */
+    async function api(method, url, body, isForm) {
+        var headers = { "X-CSRF-Token": csrf(), "X-Requested-With": "XMLHttpRequest", "Accept": "application/json" };
+        var opts = { method: method, credentials: "same-origin", headers: headers };
+        if (body !== undefined && body !== null) {
+            if (isForm) opts.body = body; else { headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
         }
+        var res;
+        try { res = await fetch(url, opts); }
+        catch (e) { return { ok: false, status: 0, data: { error: "Couldn’t reach the server. Check your connection and try again." } }; }
+        var data = {};
+        try { data = await res.json(); } catch (e) { /* non-JSON */ }
+        return { ok: res.ok, status: res.status, data: data };
+    }
 
-        // If not connected, redirect the browser to Google's OAuth flow.
-        if (status.connected !== true) {
-            button.textContent = "Opening Google…";
-            navigatingToOAuth = true;
+    /* ===================================================================== state */
+    var saved = store("sp_cal_view");
+    var filters = { local: true, sample: true, tasks: true };
+    try { Object.assign(filters, JSON.parse(store("sp_cal_filters") || "{}")); } catch (e) { /* ignore */ }
+    var state = {
+        view: VIEWS.indexOf(saved) >= 0 ? saved : "week",
+        cursor: ws.getAttribute("data-today") || todayKey(),
+        events: [], connections: [], providers: [], stats: null, sub: null, refreshing: false,
+        token: 0, loaded: false
+    };
 
-            window.location.assign(
-                "/api/calendar/google/connect"
-            );
+    /* ============================================================ normalisation */
+    function normalise(item) {
+        var task = item.entity_type === "task";
+        var allDay = !!item.is_all_day;
+        var ev = {
+            id: item.id, kind: task ? "task" : "event", title: item.title || "(No title)", allDay: allDay,
+            description: item.description || "", location: item.location || "", category: item.category || "",
+            provider: item.provider || "local", connectionId: item.connection_id || null,
+            sync: item.sync_status || "local", note: item.conflict_note || "", error: item.sync_error || "",
+            sample: !!item.is_sample, readOnly: !!item.read_only, done: !!item.completed, raw: item
+        };
+        if (allDay) {
+            ev.startKey = String(item.start_time).slice(0, 10);
+            ev.endKey = String(item.end_time).slice(0, 10);
+            if (ev.endKey <= ev.startKey) ev.endKey = addDays(ev.startKey, 1);
+            ev.start = dayStartMs(ev.startKey); ev.end = dayStartMs(ev.endKey);
+        } else {
+            ev.start = Date.parse(item.start_time); ev.end = Date.parse(item.end_time);
+            if (!(ev.end > ev.start)) ev.end = ev.start + 30 * 60000;
+            ev.startKey = keyOf(ev.start);
+        }
+        return ev;
+    }
+    function providerClass(ev) { return ev.sample ? "p-sample" : "p-" + ev.provider; }
+    function connectionFor(ev) { return state.connections.filter(function (c) { return c.id === ev.connectionId; })[0]; }
+    function isVisible(ev) {
+        if (ev.kind === "task") return filters.tasks;
+        if (ev.sample) return filters.sample;
+        if (ev.connectionId) { var c = connectionFor(ev); return c ? c.visible : true; }
+        return filters.local;
+    }
+    /** The slice of an event that falls on one local day (multi-day timed events split by day). */
+    function segment(ev, key) {
+        if (ev.allDay) return (ev.startKey <= key && key < ev.endKey) ? { start: dayStartMs(key), end: dayStartMs(addDays(key, 1)), allDay: true } : null;
+        var ds = dayStartMs(key), de = dayStartMs(addDays(key, 1));
+        var s = Math.max(ev.start, ds), e = Math.min(ev.end, de);
+        return e > s ? { start: s, end: e, allDay: false } : null;
+    }
+    function eventsOn(key) {
+        return state.events.filter(isVisible).map(function (ev) { var seg = segment(ev, key); return seg ? { ev: ev, seg: seg } : null; }).filter(Boolean);
+    }
 
+    /* ================================================================ rendering */
+    var view = $("#calView");
+
+    function badgesFor(ev, compact) {
+        var out = [];
+        if (ev.sample) out.push('<span class="badge badge-sample">Sample</span>');
+        if (ev.sync === "conflict") out.push('<span class="badge badge-conflict" title="' + esc(ev.note) + '"><svg class="ic" aria-hidden="true"><use href="#i-triangle-alert"/></svg>Conflict</span>');
+        else if (ev.sync === "error") out.push('<span class="badge badge-error" title="' + esc(ev.error) + '">Sync error</span>');
+        else if (ev.sync === "pending") out.push('<span class="badge badge-pending">Syncing</span>');
+        if (ev.readOnly && !compact) out.push('<span class="badge" title="Read-only calendar"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg></span>');
+        return out.length ? '<span class="ev-badges">' + out.join("") + "</span>" : "";
+    }
+    function evLabel(ev) {
+        var when = ev.allDay ? "All day" : timeLabel(ev.start) + " to " + timeLabel(ev.end);
+        return ev.title + ", " + when + (ev.sample ? ", sample" : "") + (ev.kind === "task" ? ", task" : "") + ", " + (PROVIDER_NAMES[ev.provider] || "");
+    }
+    function chip(ev) {
+        return '<button type="button" class="mo-chip ' + providerClass(ev) + (ev.kind === "task" ? " is-task" : "") + (ev.sample ? " is-sample" : "") + (ev.done ? " is-done" : "") + '" data-id="' + ev.id + '" data-kind="' + ev.kind + '" aria-label="' + esc(evLabel(ev)) + '">' +
+            (ev.allDay ? "" : '<span class="t">' + esc(timeLabel(ev.start).replace(":00", "").replace(" ", "").toLowerCase()) + "</span>") + esc(ev.title) + "</button>";
+    }
+
+    function rangeKeys() {
+        var c = state.cursor;
+        if (state.view === "day") return { from: c, to: addDays(c, 1) };
+        if (state.view === "week") { var w = weekStartKey(c); return { from: w, to: addDays(w, 7) }; }
+        if (state.view === "month") { var g = weekStartKey(monthFirst(c)); return { from: g, to: addDays(g, 42) }; }
+        return { from: c, to: addDays(c, 30) };
+    }
+    function rangeLabel() {
+        var c = state.cursor, r = rangeKeys();
+        if (state.view === "day") return utcDateLabel(c, { weekday: "long", month: "short", day: "numeric", year: "numeric" });
+        if (state.view === "month") return utcDateLabel(c, { month: "long", year: "numeric" });
+        if (state.view === "agenda") return "Next 30 days";
+        var last = addDays(r.to, -1), a = keyParts(r.from), b = keyParts(last);
+        var left = utcDateLabel(r.from, { month: "short", day: "numeric" });
+        var right = utcDateLabel(last, a[1] === b[1] ? { day: "numeric", year: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
+        return left + " – " + right;
+    }
+
+    function renderTimeGrid(days) {
+        var today = todayKey(), n = days.length;
+        var head = '<div class="wk-head"><div class="wk-cols" style="--days:' + n + '"><div></div>' + days.map(function (k) {
+            var tag = n > 1 ? "button" : "div";
+            return "<" + tag + ' class="wk-dayhead' + (k === today ? " is-today" : "") + '"' + (n > 1 ? ' type="button" data-goto="' + k + '" aria-label="' + esc(utcDateLabel(k, { weekday: "long", month: "long", day: "numeric" })) + '"' : "") + '><span class="dow">' + utcDateLabel(k, { weekday: "short" }) + '</span><span class="num">' + keyParts(k)[2] + "</span></" + tag + ">";
+        }).join("") + "</div>";
+        var allDayAny = false;
+        var allday = '<div class="wk-allday" style="--days:' + n + '"><div class="wk-allday-label">All day</div>' + days.map(function (k) {
+            var items = eventsOn(k).filter(function (x) { return x.seg.allDay; });
+            if (items.length) allDayAny = true;
+            return '<div class="wk-allday-cell">' + items.map(function (x) {
+                return '<button type="button" class="ev ' + providerClass(x.ev) + (x.ev.sample ? " is-sample" : "") + '" data-id="' + x.ev.id + '" data-kind="' + x.ev.kind + '" aria-label="' + esc(evLabel(x.ev)) + '"><span class="ev-title">' + esc(x.ev.title) + "</span>" + badgesFor(x.ev, true) + "</button>";
+            }).join("") + "</div>";
+        }).join("") + "</div>";
+        head += (allDayAny ? allday : "") + "</div>";
+
+        var gutter = '<div class="wk-gutter">' + Array.apply(null, Array(24)).map(function (_, h) { return h === 0 ? "" : '<span style="top:' + h * HOUR_PX + 'px">' + hourLabel(h) + "</span>"; }).join("") + "</div>";
+        var nowMs = Date.now();
+        var cols = days.map(function (k) {
+            var dayStart = dayStartMs(k);
+            var items = eventsOn(k).filter(function (x) { return !x.seg.allDay; }).map(function (x) {
+                return { ev: x.ev, start: x.seg.start, end: x.seg.end };
+            });
+            layoutLanes(items);
+            var html = items.map(function (it) {
+                var top = (it.start - dayStart) / 3600000 * HOUR_PX;
+                var height = Math.max((it.end - it.start) / 3600000 * HOUR_PX - 2, 20);
+                var ev = it.ev;
+                var time = timeLabel(ev.start) + " – " + timeLabel(ev.end);
+                return '<button type="button" class="ev ' + providerClass(ev) + (ev.kind === "task" ? " is-task" : "") + (ev.sample ? " is-sample" : "") + (ev.done ? " is-done" : "") + '" data-id="' + ev.id + '" data-kind="' + ev.kind + '" aria-label="' + esc(evLabel(ev)) + '" style="top:' + top.toFixed(1) + "px;height:" + height.toFixed(1) + "px;left:calc(" + (it.lane / it.lanes * 100).toFixed(2) + "% + 2px);width:calc(" + (100 / it.lanes).toFixed(2) + '% - 4px)">' +
+                    '<span class="ev-title">' + esc(ev.title) + "</span>" + (height >= 34 ? '<span class="ev-time">' + esc(time) + badgesFor(ev, height < 52) + "</span>" : "") + "</button>";
+            }).join("");
+            var now = (k === today) ? '<div class="wk-now" style="top:' + ((nowMs - dayStart) / 3600000 * HOUR_PX).toFixed(1) + 'px" aria-hidden="true"></div>' : "";
+            return '<div class="wk-col' + (k === today ? " is-today" : "") + '" data-day="' + k + '">' + html + now + "</div>";
+        }).join("");
+        return '<div class="wk' + (n === 1 ? " is-day" : "") + '">' + head + '<div class="wk-body" style="--days:' + n + '">' + gutter + cols + "</div></div>";
+    }
+
+    function renderMonth() {
+        var r = rangeKeys(), today = todayKey(), month = keyParts(state.cursor)[1];
+        var dows = [];
+        for (var i = 0; i < 7; i++) dows.push("<div>" + utcDateLabel(addDays(r.from, i), { weekday: "short" }) + "</div>");
+        var cells = [];
+        for (var d = 0; d < 42; d++) {
+            var k = addDays(r.from, d);
+            var items = eventsOn(k).sort(function (a, b) { return (b.seg.allDay - a.seg.allDay) || (a.seg.start - b.seg.start); });
+            var shown = items.slice(0, 3), more = items.length - shown.length;
+            cells.push('<div class="mo-cell' + (keyParts(k)[1] !== month ? " is-dim" : "") + (k === today ? " is-today" : "") + '" data-day="' + k + '"><span class="mo-num">' + keyParts(k)[2] + "</span>" +
+                shown.map(function (x) { return chip(x.ev); }).join("") + (more > 0 ? '<button type="button" class="mo-more" data-goto-day="' + k + '">+' + more + " more</button>" : "") + "</div>");
+        }
+        return '<div class="mo"><div class="mo-head">' + dows.join("") + '</div><div class="mo-grid">' + cells.join("") + "</div></div>";
+    }
+
+    function renderAgenda() {
+        var r = rangeKeys(), today = todayKey(), html = "";
+        for (var d = 0; d < 30; d++) {
+            var k = addDays(r.from, d);
+            var items = eventsOn(k).sort(function (a, b) { return (b.seg.allDay - a.seg.allDay) || (a.seg.start - b.seg.start); });
+            if (!items.length) continue;
+            html += '<section class="ag-day' + (k === today ? " is-today" : "") + '"><div class="ag-date"><div class="dow">' + utcDateLabel(k, { weekday: "short", month: "short" }) + '</div><div class="num">' + keyParts(k)[2] + '</div></div><div class="ag-items">' +
+                items.map(function (x) {
+                    var ev = x.ev;
+                    var time = x.seg.allDay ? "All day" : timeLabel(x.seg.start) + " – " + timeLabel(x.seg.end);
+                    var sub = [ev.location, ev.sample ? "Sample" : (PROVIDER_NAMES[ev.provider] || ""), ev.kind === "task" ? "Task" : ""].filter(Boolean).join(" · ");
+                    return '<button type="button" class="ag-item ' + providerClass(ev) + (ev.sample ? " is-sample" : "") + (ev.done ? " is-done" : "") + '" data-id="' + ev.id + '" data-kind="' + ev.kind + '" aria-label="' + esc(evLabel(ev)) + '"><span class="ag-time">' + esc(time) + '</span><span class="ag-main"><span class="ag-title">' + esc(ev.title) + '</span><span class="ag-sub">' + esc(sub) + "</span></span>" + badgesFor(ev, true) + "</button>";
+                }).join("") + "</div></section>";
+        }
+        return '<div class="ag">' + (html || '<div class="ag-empty"><svg class="ic" aria-hidden="true"><use href="#i-calendar-check"/></svg><p>Nothing scheduled in the next 30 days.</p></div>') + "</div>";
+    }
+
+    function renderView(keepScroll) {
+        var scroll = view.scrollTop, left = view.scrollLeft;
+        var html;
+        if (state.view === "month") html = renderMonth();
+        else if (state.view === "agenda") html = renderAgenda();
+        else if (state.view === "day") html = renderTimeGrid([state.cursor]);
+        else { var w = weekStartKey(state.cursor); html = renderTimeGrid([0, 1, 2, 3, 4, 5, 6].map(function (i) { return addDays(w, i); })); }
+        view.innerHTML = html;
+        $("#calRange").textContent = rangeLabel();
+        $$(".cal-views [data-view]").forEach(function (b) { b.setAttribute("aria-selected", String(b.getAttribute("data-view") === state.view)); });
+        if (keepScroll) { view.scrollTop = scroll; view.scrollLeft = left; }
+        else if (state.view === "week" || state.view === "day") view.scrollTop = Math.max(0, (parts(Date.now()).h - 1.5) * HOUR_PX);
+        else view.scrollTop = 0;
+    }
+
+    /* ============================================================ data loading */
+    async function loadEvents(keepScroll) {
+        var token = ++state.token, r = rangeKeys();
+        var res = await api("GET", "/api/calendar/feed?start=" + encodeURIComponent(new Date(dayStartMs(addDays(r.from, -1))).toISOString()) + "&end=" + encodeURIComponent(new Date(dayStartMs(addDays(r.to, 1))).toISOString()));
+        if (token !== state.token) return;                       // a newer navigation superseded this one
+        if (!res.ok) { alertBar("error", "We couldn’t load your calendar. " + esc(res.data.error || ""), "load"); return; }
+        clearAlert("load");
+        state.events = (res.data.feed || []).map(normalise);
+        state.loaded = true;
+        renderView(keepScroll);
+        renderRail();
+    }
+    async function loadConnections() {
+        var res = await api("GET", "/api/calendar/connections");
+        if (!res.ok) return;
+        state.connections = res.data.connections || []; state.providers = res.data.providers || []; state.refreshing = !!res.data.refreshing;
+        renderRail(); renderConnectPanel(); renderAlerts();
+        if (state.refreshing) setTimeout(function () { refreshAll(true); }, 4500);
+    }
+    async function loadStats() {
+        var res = await api("GET", "/api/calendar/stats");
+        if (!res.ok) { $("#inspStats").innerHTML = '<section class="insp-section"><p class="insp-note">Stats are unavailable right now.</p></section>'; return; }
+        state.stats = res.data; renderStats(); renderSyncHealth();
+    }
+    async function loadSubscription() {
+        var res = await api("GET", "/api/calendar/subscription");
+        if (res.ok) { state.sub = res.data; renderConnectPanel(); }
+    }
+    function refreshAll(keepScroll) { return Promise.all([loadEvents(keepScroll), loadConnections(), loadStats()]); }
+
+    /* ================================================================ alerts */
+    var alerts = {};
+    function alertBar(kind, html, key, action) { alerts[key] = { kind: kind, html: html, action: action }; renderAlerts(); }
+    function clearAlert(key) { if (alerts[key]) { delete alerts[key]; renderAlerts(); } }
+    function renderAlerts() {
+        var all = Object.keys(alerts).map(function (k) { return [k, alerts[k]]; });
+        state.connections.forEach(function (c) {
+            if (c.status === "needs_reauth") all.push(["conn-" + c.id, { kind: "error", html: "<strong>" + esc(c.name) + "</strong> needs to be reconnected. " + esc(c.last_error || ""), action: { label: "Reconnect", connect: c.provider } }]);
+            else if (c.status === "error" && c.last_error) all.push(["conn-" + c.id, { kind: "warn", html: "<strong>" + esc(c.name) + "</strong> couldn’t sync: " + esc(c.last_error), action: { label: "Retry", sync: c.id } }]);
+            else if (!c.can_write && (c.provider === "google" || c.provider === "microsoft")) all.push(["conn-" + c.id, { kind: "warn", html: "<strong>" + esc(c.name) + "</strong> is connected read-only, so new and edited events can’t be sent to it.", action: { label: "Reconnect with edit access", connect: c.provider } }]);
+        });
+        var box = $("#calAlerts");
+        box.innerHTML = all.map(function (a) {
+            var x = a[1], dismissible = a[0].indexOf("conn-") !== 0;
+            return '<div class="cal-alert is-' + x.kind + '" data-alert="' + esc(a[0]) + '"><span class="grow">' + x.html + "</span>" +
+                (x.action ? '<button type="button" class="btn btn-ghost btn-sm" data-alert-action="' + esc(a[0]) + '">' + esc(x.action.label) + "</button>" : "") +
+                (dismissible ? '<button type="button" class="icon-btn icon-btn-sm" data-alert-dismiss="' + esc(a[0]) + '" aria-label="Dismiss"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-x"/></svg></button>' : "") + "</div>";
+        }).join("");
+        box._map = all;
+    }
+
+    /* ==================================================================== rail */
+    function renderRail() {
+        var list = $("#calList");
+        var counts = { local: 0, sample: 0, task: 0 };
+        state.events.forEach(function (e) { if (e.kind === "task") counts.task++; else if (e.sample) counts.sample++; else if (!e.connectionId) counts.local++; });
+        function sw(on, label, attrs) { return '<button type="button" class="cal-switch" role="switch" aria-checked="' + on + '" aria-label="' + esc(label) + '" ' + attrs + "></button>"; }
+        var rows = [];
+        rows.push('<li class="cal-row p-local"><span class="dot"></span><span class="cal-row-main rail-label"><span class="cal-row-name">SmartPlanner</span><span class="cal-row-sub">' + counts.local + " in view</span></span>" + sw(filters.local, "Show SmartPlanner events", 'data-filter="local"') + "</li>");
+        rows.push('<li class="cal-row p-detached"><span class="dot"></span><span class="cal-row-main rail-label"><span class="cal-row-name">Tasks</span><span class="cal-row-sub">' + counts.task + " due in view</span></span>" + sw(filters.tasks, "Show task deadlines", 'data-filter="tasks"') + "</li>");
+        if (counts.sample) rows.push('<li class="cal-row p-sample"><span class="dot"></span><span class="cal-row-main rail-label"><span class="cal-row-name">Sample data</span><span class="cal-row-sub">' + counts.sample + " in view</span></span>" + sw(filters.sample, "Show sample events", 'data-filter="sample"') + "</li>");
+        state.connections.forEach(function (c) {
+            var sub, cls = "";
+            if (c.status === "needs_reauth") { sub = "Needs reconnect"; cls = "is-error"; }
+            else if (c.status === "error") { sub = "Error"; cls = "is-error"; }
+            else sub = "Synced " + ago(c.last_synced_at);
+            rows.push('<li class="cal-row p-' + esc(c.provider) + '" data-conn="' + c.id + '" title="' + esc(c.last_error || c.account || "") + '"><span class="dot"></span><span class="cal-row-main rail-label"><span class="cal-row-name">' + esc(c.name) + '</span><span class="cal-row-sub ' + cls + '" data-sub>' + esc(sub) + (c.account && c.status === "connected" ? " · " + esc(c.account) : "") + "</span></span>" +
+                (c.needs_reauth ? '<button type="button" class="cal-reconnect rail-label" data-connect="' + esc(c.provider) + '">Reconnect</button>' : sw(c.visible, "Show " + c.name, 'data-conn-visible="' + c.id + '"')) + "</li>");
+        });
+        var have = {}; state.connections.forEach(function (c) { have[c.provider] = true; });
+        ["google", "microsoft", "apple"].forEach(function (p) {
+            if (have[p] || !state.providers.length) return;
+            rows.push('<li class="cal-row p-' + p + ' is-idle"><span class="dot"></span><button type="button" class="cal-row-main rail-label" style="background:none;border:0;padding:0;text-align:left" data-add="' + p + '"><span class="cal-row-name">' + esc(PROVIDER_NAMES[p]) + '</span><span class="cal-row-sub">Not connected</span></button></li>');
+        });
+        list.innerHTML = rows.join("");
+    }
+    function tickRail() {
+        $$("[data-conn]").forEach(function (row) {
+            var c = state.connections.filter(function (x) { return x.id === +row.getAttribute("data-conn"); })[0], s = $("[data-sub]", row);
+            if (c && s && c.status === "connected") s.textContent = "Synced " + ago(c.last_synced_at) + (c.account ? " · " + c.account : "");
+        });
+    }
+
+    var syncing = false;
+    async function syncAll() {
+        if (syncing) return; syncing = true;
+        var btn = $("#syncAllBtn"), status = $("#syncStatus");
+        btn.disabled = true; btn.querySelector("svg").classList.add("spin"); status.classList.remove("is-error"); status.textContent = "Syncing…";
+        var res = await api("POST", "/api/calendar/sync", {});
+        btn.disabled = false; btn.querySelector("svg").classList.remove("spin"); syncing = false;
+        if (!res.ok) { status.classList.add("is-error"); status.textContent = res.data.error || "Sync failed."; return; }
+        var r = res.data.results || [], failed = r.filter(function (x) { return x.status !== "ok"; });
+        function sum(key) { return r.reduce(function (n, x) { return n + x[key]; }, 0); }
+        if (!r.length) status.textContent = "No calendars connected yet.";
+        else if (failed.length) { status.classList.add("is-error"); status.textContent = failed.length + " of " + r.length + " couldn’t sync. See the alerts above."; }
+        else status.textContent = "Up to date · " + sum("pulled") + " in, " + sum("pushed") + " out" + (sum("conflicts") ? " · " + sum("conflicts") + " conflict" + (sum("conflicts") > 1 ? "s" : "") : "");
+        await refreshAll(true);
+    }
+
+    /* =============================================================== inspector */
+    function renderStats() {
+        var s = state.stats, el = $("#inspStats");
+        if (!s) return;
+        var w = s.week, max = Math.max(w.scheduled_hours, w.last_week_hours, 1);
+        var delta = w.delta_pct == null ? "" : '<span class="trend ' + (w.delta_pct >= 0 ? "is-up" : "is-down") + '">' + (w.delta_pct > 0 ? "+" : "") + w.delta_pct + '% <span class="sr-only">versus last week</span></span>';
+        var p = s.next_72h.pressure;
+        el.innerHTML =
+            '<section class="insp-section" data-stat="week"><div class="insp-title"><h3>Scheduled this week</h3>' + delta + '</div><div class="stat-row"><span class="stat-big">' + w.scheduled_hours + '<small> h</small></span><span class="muted">' + w.events + " event" + (w.events === 1 ? "" : "s") + "</span></div>" +
+            '<div class="cmp"><div class="cmp-row"><span>This week</span><span class="meter"><span style="width:' + (w.scheduled_hours / max * 100).toFixed(0) + '%"></span></span><span class="val">' + w.scheduled_hours + 'h</span></div><div class="cmp-row"><span>Last week</span><span class="meter"><span style="width:' + (w.last_week_hours / max * 100).toFixed(0) + '%;opacity:.55"></span></span><span class="val">' + w.last_week_hours + "h</span></div></div></section>" +
+            '<section class="insp-section" data-stat="shape"><div class="insp-title"><h3>This week’s shape</h3></div>' +
+            '<p class="insp-note">' + (s.busiest_day ? "Busiest: <strong>" + esc(s.busiest_day.weekday) + "</strong> with " + s.busiest_day.hours + " h scheduled." : "Nothing scheduled yet this week.") + "</p>" +
+            '<div class="insp-title"><span class="insp-note">Overlapping events</span><span class="chip ' + (s.overlap_conflicts ? "chip-tight" : "chip-light") + '" data-stat="overlaps">' + s.overlap_conflicts + (s.overlap_conflicts ? " to resolve" : " none") + "</span></div></section>" +
+            '<section class="insp-section" data-stat="focus"><div class="insp-title"><h3>Free focus windows</h3><span class="muted">' + s.focus_free_hours + " h free</span></div>" +
+            (s.focus_windows.length ? '<ul class="win-list">' + s.focus_windows.map(function (f, i) { return '<li><button type="button" class="win-btn" data-window="' + i + '" title="Block this time"><span class="win-when">' + esc(f.weekday) + " " + esc(f.start) + " – " + esc(f.end) + '</span><span class="win-len">' + Math.floor(f.minutes / 60) + "h " + (f.minutes % 60) + "m</span></button></li>"; }).join("") + "</ul>" : '<p class="insp-note">No open gaps of 45 minutes or more in the next 3 days.</p>') + "</section>" +
+            '<section class="insp-section" data-stat="load"><div class="insp-title"><h3>Next 72 hours</h3>' + (p ? '<span class="chip chip-' + p.level + '">' + esc(p.label) + "</span>" : "") + '</div><div class="stat-row"><span class="stat-big">' + s.next_72h.scheduled_hours + '<small> h</small></span><span class="muted">' + s.next_72h.events + " scheduled</span></div>" +
+            (p ? '<div class="meter meter-' + p.level + '" role="img" aria-label="' + p.pct + ' percent of free time committed"><span style="width:' + Math.min(p.pct, 100) + '%"></span></div><p class="insp-note">' + p.task_count + " deadline" + (p.task_count === 1 ? "" : "s") + " · " + p.work_hours + " h of work vs " + p.capacity_hours + " h free</p>" : "") + "</section>";
+    }
+
+    function renderSyncHealth() {
+        var s = state.stats; if (!s) return;
+        var sy = s.sync, label = { healthy: "Healthy", attention: "Needs attention", none: "Not connected" }[sy.state];
+        var chip = { healthy: "chip-light", attention: "chip-over", none: "chip-soon" }[sy.state];
+        $("#inspSync").innerHTML = '<section class="insp-section" data-stat="sync"><div class="insp-title"><h3>Sync health</h3><span class="chip ' + chip + '">' + label + "</span></div>" +
+            '<p class="insp-note">' + sy.connections + " connected · " + sy.pending + " waiting to send · " + sy.errors + " with errors · " + sy.sync_conflicts + " sync conflict" + (sy.sync_conflicts === 1 ? "" : "s") + "</p>" +
+            (sy.history.length ? '<ul class="hist-list">' + sy.history.slice(0, 5).map(function (h) {
+                var what = h.status === "error" ? (h.error || "Failed") : "in " + h.pulled + " · out " + h.pushed + (h.deleted ? " · removed " + h.deleted : "") + (h.conflicts ? " · " + h.conflicts + " conflict" : "");
+                return '<li><span class="when">' + esc(ago(h.at)) + '</span><span class="what ' + (h.status === "error" ? "is-error" : "") + '" title="' + esc(what) + '">' + esc((PROVIDER_NAMES[h.provider] || h.provider) + ": " + what) + "</span></li>";
+            }).join("") + "</ul>" : '<p class="insp-note">No syncs yet.</p>') + "</section>";
+    }
+
+    function renderConnectPanel() {
+        var el = $("#inspConnect"); if (!el) return;
+        var writable = state.connections.filter(function (c) { return c.can_write; });
+        var target = state.connections.filter(function (c) { return c.is_default_target; })[0];
+        var provs = state.providers.filter(function (p) { return p.id !== "ics"; }).map(function (p) {
+            var off = !p.configured;
+            return '<button type="button" class="prov-btn p-' + p.id + '" data-add="' + p.id + '"' + (off ? " disabled" : "") + ' title="' + esc(p.setup_hint || "") + '"><span class="dot"></span><span class="grow">' + esc(p.label) + (off ? "<br><small>" + esc(p.setup_hint) + "</small>" : "") + "</span></button>";
+        }).join("");
+        var sub = state.sub;
+        var feed = sub && sub.enabled
+            ? '<div class="copy-row"><input id="feedUrl" readonly value="' + esc(sub.url) + '" aria-label="Private calendar link"><button type="button" class="btn btn-ghost btn-sm" data-action="copy-feed"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-copy"/></svg> Copy</button></div>' +
+              '<p class="insp-note">Paste this into Apple Calendar, Google Calendar or Outlook (“subscribe from URL”). It’s read-only and private to you. <button type="button" class="link link-btn" data-action="regen-feed">Create a new link</button> (the old one stops working) · <button type="button" class="link link-btn" data-action="disable-feed">Turn off</button></p>'
+            : '<button type="button" class="btn btn-ghost btn-block" data-action="enable-feed"><svg class="ic" aria-hidden="true"><use href="#i-rss"/></svg> Create a private subscription link</button>';
+        el.innerHTML = '<section class="insp-section" data-stat="connect"><div class="insp-title"><h3>Calendars</h3></div>' +
+            '<div class="field-row"><label class="f-label" style="margin:0" for="targetSelect">New events go to</label><select id="targetSelect" class="f-select"><option value="">SmartPlanner only</option>' +
+            writable.map(function (c) { return '<option value="' + c.id + '"' + (target && target.id === c.id ? " selected" : "") + ">" + esc(c.name + (c.account ? " (" + c.account + ")" : "")) + "</option>"; }).join("") + "</select>" +
+            '<p class="insp-note">Edits and deletes sync both ways. Sample events never leave SmartPlanner.</p></div><div class="prov-list">' + provs + '<button type="button" class="prov-btn p-ics" data-add="ics"><span class="dot"></span><span class="grow">Import or subscribe (.ics)</span></button></div></section>' +
+            '<section class="insp-section" data-stat="export"><div class="insp-title"><h3>Subscribe &amp; export</h3></div>' + feed +
+            '<a class="btn btn-ghost btn-block" href="/calendar/export.ics" download><svg class="ic" aria-hidden="true"><use href="#i-download"/></svg> Download .ics</a></section>';
+    }
+
+    /* ================================================================== modals */
+    var openModal = null, returnFocus = null;
+    function showModal(el) {
+        returnFocus = document.activeElement; openModal = el; el.hidden = false; document.body.classList.add("ob-lock"); ws.setAttribute("inert", "");
+        var first = $("input:not([type=hidden]):not([disabled]), select, textarea, button.cn-card:not([disabled])", el) || $(".cal-dialog", el);
+        setTimeout(function () { first.focus(); }, 0);
+    }
+    function hideModal(el) {
+        el.hidden = true; if (openModal === el) openModal = null; document.body.classList.remove("ob-lock"); ws.removeAttribute("inert");
+        if (returnFocus && returnFocus.focus) returnFocus.focus();
+    }
+    document.addEventListener("keydown", function (e) {
+        if (!openModal) return;
+        if (e.key === "Escape") { hideModal(openModal); return; }
+        if (e.key !== "Tab") return;
+        var f = $$("button:not([disabled]):not([hidden]), input:not([disabled]):not([type=hidden]), select, textarea", openModal);
+        if (!f.length) return;
+        var first = f[0], last = f[f.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    });
+    $$(".cal-modal").forEach(function (m) {
+        m.addEventListener("mousedown", function (e) { if (e.target === m) hideModal(m); });
+        $$("[data-close]", m).forEach(function (b) { b.addEventListener("click", function () { hideModal(m); }); });
+    });
+
+    /* ------------------------------------------------------------ event editor */
+    var editor = { item: null, kind: "event" };
+    var evModal = $("#eventModal");
+    function setKind(kind) {
+        editor.kind = kind;
+        $$("#evKind [data-kind]").forEach(function (b) { b.setAttribute("aria-selected", String(b.getAttribute("data-kind") === kind)); });
+        $$("[data-event-only]", evModal).forEach(function (n) { n.hidden = kind !== "event"; });
+        $$("[data-task-only]", evModal).forEach(function (n) { n.hidden = kind !== "task"; });
+        syncAllDay();
+    }
+    function syncAllDay() { var all = $("#evAllDay").checked && editor.kind === "event"; $$("[data-timed]", evModal).forEach(function (n) { n.hidden = all; }); }
+    function evError(msg) { var n = $("#evError"); n.textContent = msg || ""; n.hidden = !msg; }
+    function roundedNow() { var ms = Date.now(); return Math.ceil(ms / (MIN_SNAP * 60000)) * MIN_SNAP * 60000; }
+
+    function openEditor(opts) {
+        var item = opts.item || null; editor.item = item; evError("");
+        var isTask = opts.kind === "task" || (item && item.kind === "task");
+        $("#evKind").hidden = !!item;                                        // the type is fixed once saved
+        setKind(isTask ? "task" : "event");
+        $("#evTitleHead").textContent = item ? (isTask ? "Task" : "Event") : "New " + (isTask ? "task" : "event");
+        $("#evTitle").value = item ? item.title : (opts.title || "");
+        var banner = $("#evBanner"), meta = $("#evMeta"); banner.hidden = true; banner.className = "cal-note"; meta.textContent = "";
+        var readOnly = !!(item && item.readOnly && item.kind === "event");
+        if (item) {
+            $("#evDate").value = item.startKey;
+            $("#evAllDay").checked = item.allDay;
+            $("#evStart").value = item.allDay ? "09:00" : hhmm(item.start); $("#evEnd").value = item.allDay ? "10:00" : hhmm(item.end);
+            $("#evLocation").value = item.location; $("#evDesc").value = item.kind === "event" ? item.description : "";
+            if (isTask) { $("#tkSubject").value = item.raw.subject || ""; $("#tkMinutes").value = item.raw.estimated_minutes || 30; $("#tkPriority").value = String(item.raw.priority || 2); }
+            if (item.sync === "conflict") { banner.className = "cal-note is-warn"; banner.innerHTML = "<strong>Sync conflict.</strong> " + esc(item.note || "A newer change replaced your edit.") + ' <button type="button" class="link link-btn" id="evDismiss">Dismiss</button>'; banner.hidden = false; }
+            else if (item.sync === "error") { banner.className = "cal-note is-warn"; banner.innerHTML = "<strong>Couldn’t sync this event.</strong> " + esc(item.error || ""); banner.hidden = false; }
+            else if (readOnly) { banner.textContent = "This event comes from a read-only calendar, so it can’t be edited here. You can hide it by deleting it."; banner.hidden = false; }
+            var c = connectionFor(item);
+            meta.textContent = item.sample ? "Sample event: it stays on SmartPlanner and is never sent to your real calendars." : (c ? "From " + c.name : (item.kind === "event" ? "SmartPlanner event" : "Task deadline"));
+        } else {
+            var base = opts.start != null ? opts.start : roundedNow(); var end = opts.end != null ? opts.end : base + 3600000;
+            $("#evDate").value = opts.date || keyOf(base); $("#evAllDay").checked = !!opts.allDay;
+            $("#evStart").value = hhmm(base); $("#evEnd").value = hhmm(end);
+            $("#evLocation").value = ""; $("#evDesc").value = ""; $("#tkSubject").value = ""; $("#tkMinutes").value = 30; $("#tkPriority").value = "2";
+        }
+        syncAllDay();
+        $$("#evForm input, #evForm textarea, #evForm select").forEach(function (n) { n.disabled = readOnly; });
+        $("#evSave").hidden = readOnly; $("#evDelete").hidden = !item;
+        var tog = $("#evToggle"); tog.hidden = !(item && item.kind === "task"); if (item && item.kind === "task") $("span", tog).textContent = item.done ? "Mark incomplete" : "Mark complete";
+        showModal(evModal);
+    }
+
+    async function saveEditor(e) {
+        e.preventDefault();
+        var title = $("#evTitle").value.trim(), date = $("#evDate").value;
+        if (!title) return evError("Give it a title.");
+        if (!date) return evError("Pick a date.");
+        var btn = $("#evSave"); btn.disabled = true; var res;
+        if (editor.kind === "task") {
+            var body = { title: title, due_date: date, due_time: $("#evStart").value || null, estimated_minutes: parseInt($("#tkMinutes").value, 10) || 30, subject: $("#tkSubject").value.trim(), priority: parseInt($("#tkPriority").value, 10) || 2 };
+            res = await api("POST", editor.item ? "/planner/update/" + editor.item.id : "/planner/add", body);
+        } else {
+            var allDay = $("#evAllDay").checked, start = $("#evStart").value, end = $("#evEnd").value;
+            if (!allDay && (!start || !end)) { btn.disabled = false; return evError("Set a start and end time."); }
+            if (!allDay && end <= start) { btn.disabled = false; return evError("The end time has to be after the start."); }
+            var payload = { title: title, location: $("#evLocation").value.trim(), description: $("#evDesc").value.trim(), is_all_day: allDay,
+                start_time: allDay ? date : date + "T" + start, end_time: allDay ? date : date + "T" + end };
+            res = await api("POST", editor.item ? "/api/calendar/events/update/" + editor.item.id : "/api/calendar/events/add", payload);
+        }
+        btn.disabled = false;
+        if (!res.ok) return evError(res.data.error || "Couldn’t save that. Please try again.");
+        hideModal(evModal);
+        await Promise.all([loadEvents(true), loadStats()]); setTimeout(loadConnections, 1500);
+    }
+    async function deleteEditor() {
+        var btn = $("#evDelete");
+        if (!btn.getAttribute("data-confirm")) {
+            btn.setAttribute("data-confirm", "1"); btn.lastChild.textContent = " Click again to delete";
+            setTimeout(function () { btn.removeAttribute("data-confirm"); btn.lastChild.textContent = " Delete"; }, 3500); return;
+        }
+        btn.removeAttribute("data-confirm"); btn.lastChild.textContent = " Delete";
+        var it = editor.item;
+        var res = it.kind === "task" ? await api("POST", "/planner/delete/" + it.id, {}) : await api("POST", "/api/calendar/events/delete/" + it.id, {});
+        if (!res.ok) return evError(res.data.error || "Couldn’t delete that.");
+        hideModal(evModal); await Promise.all([loadEvents(true), loadStats()]); setTimeout(loadConnections, 1500);
+    }
+    $("#evForm").addEventListener("submit", saveEditor);
+    $("#evDelete").addEventListener("click", deleteEditor);
+    $("#evAllDay").addEventListener("change", syncAllDay);
+    $$("#evKind [data-kind]").forEach(function (b) { b.addEventListener("click", function () { if (!editor.item) setKind(b.getAttribute("data-kind")); }); });
+    $("#evToggle").addEventListener("click", async function () {
+        var res = await api("POST", "/planner/toggle/" + editor.item.id, {});
+        if (!res.ok) return evError(res.data.error || "Couldn’t update that task.");
+        hideModal(evModal); await Promise.all([loadEvents(true), loadStats()]);
+    });
+    evModal.addEventListener("click", async function (e) {
+        if (e.target.id === "evDismiss") { await api("POST", "/api/calendar/events/" + editor.item.id + "/dismiss-conflict", {}); hideModal(evModal); loadEvents(true); }
+    });
+
+    /* ------------------------------------------------------------ connect dialog */
+    var cnModal = $("#connectModal");
+    function showConnectStep(step) {
+        $("#cnChoose").hidden = step !== "choose"; $("#cnApple").hidden = step !== "apple"; $("#cnIcs").hidden = step !== "ics";
+        $("#cnTitle").textContent = { choose: "Add a calendar", apple: "Apple iCloud", ics: "Import .ics" }[step];
+    }
+    function renderChoose() {
+        var provs = state.providers.length ? state.providers : [{ id: "google", label: "Google Calendar", configured: true }, { id: "microsoft", label: "Microsoft Outlook", configured: false, setup_hint: "" }, { id: "apple", label: "Apple iCloud", configured: true }, { id: "ics", label: ".ics calendar", configured: true }];
+        var blurbs = { google: "Two-way sync. New and edited events go to Google, and changes there come back.", microsoft: "Outlook / Microsoft 365 with two-way sync.", apple: "iCloud calendars via an app-specific password. Two-way sync.", ics: "No account needed: import a file or link from Canvas, your university or any calendar app." };
+        $("#cnChoose").innerHTML = provs.map(function (p) {
+            return '<button type="button" class="cn-card p-' + p.id + '" data-pick="' + p.id + '"' + (p.configured ? "" : " disabled") + '><strong><span class="dot"></span> ' + esc(p.label) + "</strong><span>" + esc(blurbs[p.id] || "") + "</span>" + (p.configured ? "" : '<span class="hint">' + esc(p.setup_hint || "Not set up on this server.") + "</span>") + "</button>";
+        }).join("");
+    }
+    function openConnect(provider) {
+        if (provider === "google") { window.location.href = "/api/calendar/google/connect"; return; }
+        if (provider === "microsoft") { window.location.href = "/api/calendar/microsoft/connect"; return; }
+        renderChoose(); showConnectStep(provider === "apple" || provider === "ics" ? provider : "choose");
+        $("#apError").hidden = true; $("#icsError").hidden = true; $("#icsResult").hidden = true;
+        if (openModal !== cnModal) showModal(cnModal);
+    }
+    cnModal.addEventListener("click", function (e) {
+        var pick = e.target.closest("[data-pick]");
+        if (pick) { var id = pick.getAttribute("data-pick"); if (id === "apple" || id === "ics") showConnectStep(id); else openConnect(id); }
+        if (e.target.closest("[data-back]")) showConnectStep("choose");
+    });
+    $("#appleForm").addEventListener("submit", async function (e) {
+        e.preventDefault();
+        var id = $("#apAppleId").value.trim(), pw = $("#apPassword").value.trim(), err = $("#apError"), btn = $("#apSubmit");
+        err.hidden = true;
+        if (!id || !pw) { err.textContent = "Enter your Apple ID and an app-specific password."; err.hidden = false; return; }
+        btn.disabled = true; btn.textContent = "Connecting…";
+        var res = await api("POST", "/api/calendar/apple/connect", { apple_id: id, app_password: pw });
+        btn.disabled = false; btn.textContent = "Connect iCloud";
+        $("#apPassword").value = "";                                  // never keep it in the page longer than needed
+        if (!res.ok) { err.textContent = res.data.error || "Couldn’t connect to iCloud."; err.hidden = false; return; }
+        hideModal(cnModal); alertBar("ok", "<strong>iCloud connected.</strong> Your first sync is running.", "apple"); setTimeout(function () { clearAlert("apple"); }, 8000);
+        $("#apAppleId").value = ""; await loadConnections(); setTimeout(function () { refreshAll(true); }, 3000);
+    });
+    var icsMode = "file";
+    $$("#icsMode [data-mode]").forEach(function (b) {
+        b.addEventListener("click", function () {
+            icsMode = b.getAttribute("data-mode");
+            $$("#icsMode [data-mode]").forEach(function (x) { x.setAttribute("aria-selected", String(x === b)); });
+            $$("[data-mode-panel]", cnModal).forEach(function (p) { p.hidden = p.getAttribute("data-mode-panel") !== icsMode; });
+        });
+    });
+    $("#icsForm").addEventListener("submit", async function (e) {
+        e.preventDefault();
+        var err = $("#icsError"), out = $("#icsResult"), btn = $("#icsSubmit"); err.hidden = true; out.hidden = true;
+        var res;
+        if (icsMode === "file") {
+            var f = $("#icsFile").files[0]; if (!f) { err.textContent = "Choose an .ics file first."; err.hidden = false; return; }
+            var form = new FormData(); form.append("file", f);
+            btn.disabled = true; res = await api("POST", "/api/calendar/ics/import", form, true);
+        } else if (icsMode === "url") {
+            var url = $("#icsUrl").value.trim(); if (!url) { err.textContent = "Paste the calendar link."; err.hidden = false; return; }
+            btn.disabled = true; res = await api("POST", "/api/calendar/ics/import", { url: url, subscribe: $("#icsSubscribe").checked, name: $("#icsName").value.trim() });
+        } else {
+            var text = $("#icsText").value.trim(); if (!text) { err.textContent = "Paste the calendar text first."; err.hidden = false; return; }
+            btn.disabled = true; res = await api("POST", "/api/calendar/ics/import", { text: text });
+        }
+        btn.disabled = false;
+        if (!res.ok) { err.textContent = res.data.error || "Couldn’t import that calendar."; err.hidden = false; return; }
+        var r = res.data.result || {};
+        out.textContent = "Done: " + (r.created || 0) + " added, " + (r.updated || 0) + " updated, " + (r.unchanged || 0) + " already there" + (r.skipped ? ", " + r.skipped + " skipped" : "") + ".";
+        out.className = "cal-note is-ok"; out.hidden = false;
+        await refreshAll(true);
+    });
+
+    /* ============================================================ interactions */
+    function go(delta) {
+        var c = state.cursor;
+        if (state.view === "day") c = addDays(c, delta);
+        else if (state.view === "week") c = addDays(c, 7 * delta);
+        else if (state.view === "month") { var k = keyParts(c); var d = new Date(Date.UTC(k[0], k[1] - 1 + delta, 1)); c = d.getUTCFullYear() + "-" + pad(d.getUTCMonth() + 1) + "-01"; }
+        else c = addDays(c, 30 * delta);
+        state.cursor = c; renderView(); loadEvents(true);
+    }
+    function setView(v) { if (VIEWS.indexOf(v) < 0 || v === state.view) return; state.view = v; store("sp_cal_view", v); renderView(); loadEvents(true); }
+    function goToday() { state.cursor = todayKey(); renderView(); loadEvents(); }
+    $("#calPrev").addEventListener("click", function () { go(-1); });
+    $("#calNext").addEventListener("click", function () { go(1); });
+    $("#calToday").addEventListener("click", goToday);
+    $$(".cal-views [data-view]").forEach(function (b) { b.addEventListener("click", function () { setView(b.getAttribute("data-view")); }); });
+    $("#newEventBtn").addEventListener("click", function () { openEditor({}); });
+    $("#syncAllBtn").addEventListener("click", syncAll);
+    $("#addCalendarBtn").addEventListener("click", function () { openConnect("choose"); });
+
+    function findItem(id, kind) { return state.events.filter(function (e) { return e.id === id && e.kind === kind; })[0]; }
+    view.addEventListener("click", function (e) {
+        var more = e.target.closest("[data-goto-day]"); if (more) { state.cursor = more.getAttribute("data-goto-day"); state.view = "day"; store("sp_cal_view", "day"); renderView(); loadEvents(true); return; }
+        var goto = e.target.closest("[data-goto]"); if (goto) { state.cursor = goto.getAttribute("data-goto"); state.view = "day"; store("sp_cal_view", "day"); renderView(); loadEvents(true); return; }
+        var item = e.target.closest("[data-id]");
+        if (item) { var it = findItem(+item.getAttribute("data-id"), item.getAttribute("data-kind")); if (it) openEditor({ item: it }); return; }
+        var cell = e.target.closest(".mo-cell");
+        if (cell) { var day = cell.getAttribute("data-day"); var base = dayStartMs(day) + 9 * 3600000; openEditor({ date: day, start: base, end: base + 3600000 }); }
+    });
+
+    /* drag (or click) on an empty column to create */
+    var drag = null;
+    function minuteAt(col, clientY) {
+        var rect = col.getBoundingClientRect(), y = clientY - rect.top;
+        return Math.max(0, Math.min(24 * 60, Math.round(y / HOUR_PX * 60 / MIN_SNAP) * MIN_SNAP));
+    }
+    view.addEventListener("mousedown", function (e) {
+        var col = e.target.closest(".wk-col"); if (!col || e.target.closest(".ev") || e.button !== 0) return;
+        var m = minuteAt(col, e.clientY); drag = { col: col, from: m, to: m, moved: false, ghost: null };
+        e.preventDefault();
+    });
+    document.addEventListener("mousemove", function (e) {
+        if (!drag) return;
+        var m = minuteAt(drag.col, e.clientY); if (m === drag.to) return; drag.to = m; drag.moved = true;
+        var a = Math.min(drag.from, drag.to), b = Math.max(drag.from, drag.to, a + MIN_SNAP);
+        if (!drag.ghost) { drag.ghost = document.createElement("div"); drag.ghost.className = "wk-ghost"; drag.col.appendChild(drag.ghost); }
+        drag.ghost.style.top = (a / 60 * HOUR_PX) + "px"; drag.ghost.style.height = ((b - a) / 60 * HOUR_PX) + "px";
+        drag.ghost.textContent = pad(Math.floor(a / 60)) + ":" + pad(a % 60) + " – " + pad(Math.floor(b / 60)) + ":" + pad(b % 60);
+    });
+    document.addEventListener("mouseup", function () {
+        if (!drag) return;
+        var d = drag; drag = null; if (d.ghost) d.ghost.remove();
+        var day = d.col.getAttribute("data-day"), a = Math.min(d.from, d.to), b = d.moved ? Math.max(d.from, d.to) : a + 60;
+        if (b <= a) b = a + MIN_SNAP;
+        var k = keyParts(day), cap = Math.min(b, 1439);
+        var startMs = zonedToMs(k[0], k[1], k[2], Math.floor(a / 60), a % 60), endMs = zonedToMs(k[0], k[1], k[2], Math.floor(cap / 60), cap % 60);
+        openEditor({ date: day, start: startMs, end: Math.max(endMs, startMs + MIN_SNAP * 60000) });
+    });
+
+    /* rail + inspector + alerts: one delegated handler each */
+    $("#calList").addEventListener("click", async function (e) {
+        var f = e.target.closest("[data-filter]");
+        if (f) { var key = f.getAttribute("data-filter"); filters[key] = !filters[key]; store("sp_cal_filters", JSON.stringify(filters)); renderRail(); renderView(true); return; }
+        var v = e.target.closest("[data-conn-visible]");
+        if (v) {
+            var id = +v.getAttribute("data-conn-visible"), c = state.connections.filter(function (x) { return x.id === id; })[0]; if (!c) return;
+            c.visible = !c.visible; renderRail(); renderView(true);
+            var res = await api("PATCH", "/api/calendar/connections/" + id, { visible: c.visible });
+            if (!res.ok) { c.visible = !c.visible; renderRail(); renderView(true); } else loadStats();
             return;
         }
-
-        // The account is connected, so syncing is now appropriate.
-        button.textContent = "Syncing…";
-
-        const response = await apiRequest(
-            "/api/calendar/google/sync",
-            "POST"
-        );
-
-        alert(
-            `Google Calendar synced successfully!\n` +
-            `Imported: ${response.pulled ?? 0}\n` +
-            `Exported: ${response.pushed ?? 0}`
-        );
-
-        window.location.reload();
-
-    } catch (error) {
-        alert(
-            error?.message ||
-            "Google Calendar could not be connected or synced. Please try again."
-        );
-
-    } finally {
-        // Keep the button disabled while navigating to Google.
-        if (!navigatingToOAuth) {
-            button.disabled = false;
-            button.textContent = originalText;
-            delete button.dataset.busy;
-        }
+        var rc = e.target.closest("[data-connect]"); if (rc) { openConnect(rc.getAttribute("data-connect")); return; }
+        var add = e.target.closest("[data-add]"); if (add) openConnect(add.getAttribute("data-add"));
+    });
+    function timeToMinutes(text) {
+        var m = /(\d+):(\d+)\s*(AM|PM)?/i.exec(text), h = +m[1] % (m[3] ? 12 : 24);
+        if (m[3] && m[3].toUpperCase() === "PM") h += 12;
+        return h * 60 + +m[2];
     }
-}
+    $("#inspector").addEventListener("click", async function (e) {
+        var add = e.target.closest("[data-add]"); if (add) { openConnect(add.getAttribute("data-add")); return; }
+        var w = e.target.closest("[data-window]");
+        if (w && state.stats) {
+            var f = state.stats.focus_windows[+w.getAttribute("data-window")], k = keyParts(f.date), mins = timeToMinutes(f.start);
+            var s = zonedToMs(k[0], k[1], k[2], Math.floor(mins / 60), mins % 60);
+            openEditor({ date: f.date, start: s, end: s + Math.min(f.minutes, 90) * 60000, title: "Focus block" }); return;
+        }
+        var act = e.target.closest("[data-action]"); if (!act) return;
+        var a = act.getAttribute("data-action");
+        if (a === "enable-feed") { var r1 = await api("POST", "/api/calendar/subscription/enable", {}); if (r1.ok) { state.sub = r1.data; renderConnectPanel(); } }
+        if (a === "regen-feed") { var r2 = await api("POST", "/api/calendar/subscription/regenerate", {}); if (r2.ok) { state.sub = r2.data; renderConnectPanel(); } }
+        if (a === "disable-feed") { var r3 = await api("POST", "/api/calendar/subscription/disable", {}); if (r3.ok) { state.sub = { enabled: false }; renderConnectPanel(); } }
+        if (a === "copy-feed") {
+            var input = $("#feedUrl");
+            try { await navigator.clipboard.writeText(input.value); } catch (err) { input.select(); if (document.execCommand) document.execCommand("copy"); }
+            act.lastChild.textContent = " Copied"; setTimeout(function () { act.lastChild.textContent = " Copy"; }, 1800);
+        }
+    });
+    $("#inspector").addEventListener("change", async function (e) {
+        if (e.target.id !== "targetSelect") return;
+        var value = e.target.value ? parseInt(e.target.value, 10) : null;
+        var res = await api("POST", "/api/calendar/default-target", { connection_id: value });
+        if (res.ok) { state.connections = res.data.connections; renderRail(); renderConnectPanel(); }
+        else alertBar("error", esc(res.data.error || "Couldn’t change that."), "target");
+    });
+    $("#calAlerts").addEventListener("click", function (e) {
+        var d = e.target.closest("[data-alert-dismiss]"); if (d) { clearAlert(d.getAttribute("data-alert-dismiss")); return; }
+        var a = e.target.closest("[data-alert-action]"); if (!a) return;
+        var entry = ($("#calAlerts")._map || []).filter(function (x) { return x[0] === a.getAttribute("data-alert-action"); })[0]; if (!entry) return;
+        var act = entry[1].action;
+        if (act.connect) openConnect(act.connect);
+        else if (act.sync) api("POST", "/api/calendar/connections/" + act.sync + "/sync", {}).then(function () { refreshAll(true); });
+    });
 
+    /* keyboard */
+    document.addEventListener("keydown", function (e) {
+        if (openModal || e.metaKey || e.ctrlKey || e.altKey) return;
+        var t = e.target; if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+        var k = e.key;
+        if (k === "t" || k === "T") goToday();
+        else if (k === "ArrowLeft") { e.preventDefault(); go(-1); }
+        else if (k === "ArrowRight") { e.preventDefault(); go(1); }
+        else if (k === "d" || k === "D") setView("day");
+        else if (k === "w" || k === "W") setView("week");
+        else if (k === "m" || k === "M") setView("month");
+        else if (k === "a" || k === "A") setView("agenda");
+        else if (k === "n" || k === "N") { e.preventDefault(); openEditor({}); }
+    });
 
+    /* ================================================================== boot */
+    (function consumeRedirectParams() {
+        var q = new URLSearchParams(window.location.search), changed = false;
+        function take(name) { if (q.has(name)) { q.delete(name); changed = true; return true; } return false; }
+        if (take("gcal_connected")) alertBar("ok", "<strong>Google Calendar connected.</strong> Your first sync is running.", "oauth");
+        if (take("gcal_readonly")) alertBar("warn", "<strong>Google is connected read-only.</strong> You didn’t allow editing, so SmartPlanner can import events but not send them. Reconnect and keep “View and edit events” ticked.", "oauth-ro", { label: "Reconnect", connect: "google" });
+        if (take("gcal_error")) alertBar("error", "Google Calendar couldn’t be connected. Please try again.", "oauth-err");
+        if (take("outlook_connected")) alertBar("ok", "<strong>Outlook connected.</strong> Your first sync is running.", "oauth");
+        if (take("outlook_error")) alertBar("error", "Outlook couldn’t be connected. Please try again.", "oauth-err");
+        if (changed && window.history.replaceState) window.history.replaceState({}, "", window.location.pathname + (q.toString() ? "?" + q : ""));
+    })();
 
+    renderView();
+    refreshAll(false);
+    loadSubscription();
+    setInterval(tickRail, 30000);
 
+    window.SPCal = { zonedToMs: zonedToMs, keyOf: keyOf, addDays: addDays, weekStartKey: weekStartKey, dayStartMs: dayStartMs, layoutLanes: layoutLanes, normalise: normalise, ago: ago, state: state, setView: setView, go: go, openEditor: openEditor, parts: parts };
+})();

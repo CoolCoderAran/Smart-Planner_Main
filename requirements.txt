@@ -15,4 +15,10 @@ psycopg[binary]>=3.2.10
 psycopg-pool==3.2.6
 resend==2.58.0
 
-
+# Calendar sync (MegaCycle 1). Each pin is the newest release that was >= 14 days old when chosen.
+cryptography==51.0.1          # encrypts OAuth tokens + Apple app-specific passwords at rest
+icalendar==7.3.2              # safe .ics parsing and generation
+recurring-ical-events==3.8.2  # expands RRULEs in university/Canvas feeds
+python-dateutil==2.9.0.post0  # required by the two above (3.8.2 is incompatible with dateutil 4.x)
+tzdata==2026.6
+defusedxml==0.7.1             # hardened XML parsing for CalDAV responses

@@ -24,6 +24,7 @@ module.exports = {
     './templates/partials/site_footer.html',
     // Dashboard workspace
     './templates/dashboard.html',
+    './templates/calendar.html',
     './templates/partials/verify_banner.html',
     './templates/partials/sample_banner.html',
     './templates/partials/onboarding_modal.html',
@@ -34,6 +35,8 @@ module.exports = {
     './static/dashboard.js',
     './static/onboarding.js',
     './static/tour.js',
+    './static/calendar.js',
+    './static/shell.js',
     './static/theme.js',
   ],
   theme: {
