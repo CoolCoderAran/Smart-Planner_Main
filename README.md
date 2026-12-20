@@ -7,7 +7,7 @@
 ---
 
 ## 🌐 Live Application
-Deploy it on Render (or any host that runs Flask + PostgreSQL) and put your production URL here.
+Deployed on Render at [smart-planner.wmjd.onrender.com ](url)
 
 ---
 
