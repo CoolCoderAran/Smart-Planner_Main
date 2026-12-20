@@ -103,7 +103,7 @@ function playChime() {
 function showPhaseNotification(title, body) {
     if (!PREFS.notify_timer_end || !("Notification" in window) || Notification.permission !== "granted") return;
     try {
-        new Notification(title, { body, tag: "smart-planner-timer" });
+        new Notification(title, { body, tag: "syllabix-timer" });
     } catch (_) { /* some browsers block constructor notifications */ }
 }
 
@@ -589,6 +589,8 @@ document.addEventListener("DOMContentLoaded", () => {
     restoreActiveSession();
     initFocusNotes();
 });
+
+
 
 
 

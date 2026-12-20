@@ -1,5 +1,5 @@
 // ==========================================
-// SMARTPLANNER AI ASSISTANT FRONTEND CONTROLLER
+// SYLLABIX AI ASSISTANT FRONTEND CONTROLLER
 // Handles UI state, proposals, AJAX & user-scoped localStorage persistence
 // ==========================================
 
@@ -88,7 +88,7 @@ function appendToStoredHistory(msgObj) {
  * Clears saved chat history for the active user from localStorage and resets UI.
  */
 function clearChatHistory() {
-    if (confirm("Are you sure you want to clear your chat history with SmartPlanner Intelligence?")) {
+    if (confirm("Are you sure you want to clear your chat history with Syllabix Intelligence?")) {
         const key = getStorageKey();
         localStorage.removeItem(key);
         const chatContainer = document.getElementById("chatMessages");
@@ -106,9 +106,9 @@ function clearChatHistory() {
             
             const chipsContainer = chatContainer.querySelector("#defaultChips");
             const defaultPrompts = [
-                { label: "📚 Plan exam schedule", query: "Help me plan my study schedule for final exams next week." },
-                { label: "📝 Break down assignment", query: "Break down my term paper into subtasks with deadlines." },
-                { label: "⚡ Optimize today's schedule", query: "Organize my tasks for today by priority." }
+                { label: "Plan exam schedule", query: "Help me plan my study schedule for final exams next week." },
+                { label: "Break down assignment", query: "Break down my term paper into subtasks with deadlines." },
+                { label: "Optimize today's schedule", query: "Organize my tasks for today by priority." }
             ];
 
             defaultPrompts.forEach(p => {
@@ -332,7 +332,7 @@ async function handleChatSubmit(event) {
         renderProposals(data);
     } catch (err) {
         console.error("Chat request failed:", err);
-        appendTerraBubbleUI({ message: err.message || "Could not connect to SmartPlanner AI. Please check your connection.", suggested_actions: [] }, true);
+        appendTerraBubbleUI({ message: err.message || "Could not connect to Syllabix AI. Please check your connection.", suggested_actions: [] }, true);
     } finally {
         inputArea.disabled = false;
         if (sendBtn) sendBtn.disabled = false;
@@ -359,6 +359,8 @@ function handleKeyDown(event) {
 document.addEventListener("DOMContentLoaded", () => {
     restoreChatHistoryUI();
 });
+
+
 
 
 

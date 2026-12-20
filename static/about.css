@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SmartPlanner — About / manifesto (templates/about.html)
+   Syllabix — About / manifesto (templates/about.html)
    Loaded after landing-home.css (tokens, glow, grid). Only what Tailwind
    utilities can't express cleanly lives here.
    ========================================================================== */
@@ -131,5 +131,7 @@
         radial-gradient(60% 90% at 50% 0%, rgba(99, 102, 241, 0.18), transparent 70%),
         var(--panel);
 }
+
+
 
 

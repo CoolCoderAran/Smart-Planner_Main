@@ -27,3 +27,5 @@ def get_provider(name: str) -> Provider:
         from .ics import IcsProvider
         return IcsProvider()
     raise ValueError(f"Unknown calendar provider: {name}")
+
+

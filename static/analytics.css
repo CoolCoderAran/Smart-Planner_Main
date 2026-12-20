@@ -1,15 +1,4 @@
-/* Analytics Module */
-.glass-container {
-    max-width: 1200px;
-    margin: 0 auto;
-    padding: 24px;
-    box-sizing: border-box;
-    width: 100%;
-}
-
-header { margin-bottom: 24px; }
-header h1 { margin: 0; font-size: 2rem; color: var(--text-title); word-break: break-word; }
-header p { color: var(--text-muted); margin-top: 4px; }
+/* Analytics Module — content only; the page frame lives in shell.css */
 
 .metrics-grid {
     display: grid;
@@ -156,10 +145,7 @@ header p { color: var(--text-muted); margin-top: 4px; }
 
 /* Tablets & Small Laptops (Max Width: 992px) */
 @media screen and (max-width: 992px) {
-    .glass-container {
-        padding: 20px;
-    }
-
+    
     .charts-grid {
         grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
         gap: 16px;
@@ -168,14 +154,7 @@ header p { color: var(--text-muted); margin-top: 4px; }
 
 /* Tablets & Mobile Devices (Max Width: 768px) */
 @media screen and (max-width: 768px) {
-    .glass-container {
-        padding: 16px;
-    }
-
-    header h1 {
-        font-size: 1.6rem;
-    }
-
+    
     .metrics-grid {
         grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
         gap: 12px;
@@ -200,14 +179,7 @@ header p { color: var(--text-muted); margin-top: 4px; }
 
 /* Mobile Screens (Max Width: 480px) */
 @media screen and (max-width: 480px) {
-    .glass-container {
-        padding: 12px;
-    }
-
-    header h1 {
-        font-size: 1.35rem;
-    }
-
+    
     .metrics-grid {
         grid-template-columns: 1fr;
     }
@@ -230,10 +202,7 @@ header p { color: var(--text-muted); margin-top: 4px; }
    ANALYTICS RESPONSIVE SCALING
    ========================================================================== */
 @media (max-width: 768px) {
-    .glass-container {
-        padding: 12px 8px;
-    }
-
+    
     .metrics-grid {
         grid-template-columns: repeat(2, 1fr);
         gap: 10px;
@@ -267,3 +236,40 @@ header p { color: var(--text-muted); margin-top: 4px; }
 
 
 
+
+
+
+
+/* ==========================================================================
+   SYLLABIX POLISH
+   ========================================================================== */
+.metrics-grid { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.metrics-grid .glass-card, .chart-card, .achievements-section {
+    background: var(--bg-surface); border: 1px solid var(--border-hairline); border-radius: 16px; box-shadow: none; backdrop-filter: none;
+}
+.metrics-grid .glass-card { padding: 18px 20px; display: flex; flex-direction: column; gap: 6px; }
+.metrics-grid h3 { margin: 0; font-size: 12px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-muted); }
+.stat-value { color: var(--text-primary); font-size: 1.9rem; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.stat-value.text-alert { color: var(--danger); }
+
+.chart-card { padding: 20px; min-height: 320px; }
+.chart-card h3, .achievements-section h3 { margin: 0 0 14px; font-size: 14px; font-weight: 700; color: var(--text-primary); letter-spacing: -0.005em; }
+.chart-card canvas { flex: 1; min-height: 0; }
+.chart-card.is-empty canvas { display: none; }
+.chart-empty {
+    flex: 1; display: grid; place-items: center; text-align: center; margin: 0; padding: 0 24px;
+    border: 1px dashed var(--border-strong); border-radius: 12px; color: var(--text-muted); font-size: 13.5px; line-height: 1.5;
+}
+.achievements-section { padding: 20px; }
+.achievements-section .section-h { display: flex; align-items: center; gap: 8px; }
+.achievements-section .section-h .ic { color: var(--warning); }
+
+.achievement-card { background: var(--bg-elevated); border: 1px solid var(--border-hairline); }
+.achievement-card.locked { background: transparent; border: 1px dashed var(--border-strong); opacity: 0.75; }
+.achievement-card.locked .achievement-icon { filter: none; opacity: 1; color: var(--text-muted); display: grid; place-items: center; width: 40px; height: 40px; }
+.achievement-card.locked .achievement-icon .ic { width: 20px; height: 20px; }
+.achievement-card.unlocked { background: var(--accent-soft); border-color: var(--ai-card-border, var(--accent-primary)); box-shadow: none; }
+.achievement-info h4 { color: var(--text-primary); }
+.earned-date { color: var(--success); }
+.locked-text { color: var(--text-muted); }
+@media (max-width: 760px) { .charts-grid { grid-template-columns: minmax(0, 1fr); } .chart-card { height: auto; min-height: 280px; } }

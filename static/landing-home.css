@@ -1,9 +1,8 @@
 /* ==========================================================================
-   SmartPlanner — public landing page (templates/home.html)
-   Dedicated stylesheet. Intentionally separate from landing.css, which is
-   still shared by login, signup and (via style.css) the legal/about pages.
-   Tailwind (CDN) handles layout; this file holds tokens, keyframes and the
-   few pieces that should not depend on runtime class generation.
+   Syllabix — public landing page (templates/home.html)
+   Shared by every public page (home, about, login/signup, legal, errors).
+   Tailwind (compiled by build.sh) handles layout; this file holds tokens,
+   keyframes and the few pieces that should not depend on utility classes.
    ========================================================================== */
 
 :root {
@@ -229,3 +228,28 @@ h1, h2, h3 {
 }
 
 
+
+
+
+
+/* ------------------------------------------------------------------ brand */
+.sx-mark { display: block; flex: none; border-radius: 22%; }
+.sx-wordmark { letter-spacing: -0.02em; line-height: 1; }
+.sx-x {
+    background: linear-gradient(135deg, #8b93ff 0%, #a855f7 100%);
+    -webkit-background-clip: text; background-clip: text;
+    -webkit-text-fill-color: transparent; color: #a78bfa;
+}
+
+/* Soft ambient glow behind the simple pages (errors, contact). */
+.sx-glow {
+    position: absolute; inset: 0; pointer-events: none;
+    background:
+        radial-gradient(48% 42% at 50% 18%, rgba(99, 102, 241, 0.22), transparent 70%),
+        radial-gradient(36% 36% at 85% 90%, rgba(139, 92, 246, 0.12), transparent 70%);
+}
+.sx-error-code {
+    font-size: clamp(88px, 18vw, 148px); font-weight: 800; line-height: 1; letter-spacing: -0.06em;
+    background: linear-gradient(180deg, #c7cbff 0%, #6a5cf5 55%, rgba(106, 92, 245, 0.15) 100%);
+    -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; color: #818cf8;
+}

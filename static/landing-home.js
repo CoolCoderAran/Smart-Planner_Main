@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SmartPlanner — landing page behaviour (templates/home.html)
+   Syllabix — landing page behaviour (templates/home.html)
    Pure client-side. Loaded with `defer` BEFORE Alpine so the components
    below are registered when Alpine boots.
    ========================================================================== */
@@ -332,5 +332,7 @@
         if (window.lucide) { window.lucide.createIcons(); }
     });
 })();
+
+
 
 

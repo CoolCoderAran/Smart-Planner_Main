@@ -92,7 +92,7 @@
         $("#confirmBody").textContent = body;
         const ok = $("#confirmOk");
         ok.textContent = okLabel || "Confirm";
-        ok.className = "btn " + (danger === false ? "btn-primary" : "btn-danger");
+        ok.className = "sbtn " + (danger === false ? "sbtn-primary" : "sbtn-danger");
         dialog.returnValue = "";
         return new Promise(resolve => {
             dialog.addEventListener("close", () => resolve(dialog.returnValue === "ok"), { once: true });
@@ -837,7 +837,7 @@
     gcal.disconnect.addEventListener("click", async () => {
         const approved = await confirmDialog({
             title: "Disconnect Google Calendar?",
-            body: "Smart Planner stops syncing. Events already imported stay in your calendar.",
+            body: "Syllabix stops syncing. Events already imported stay in your calendar.",
             okLabel: "Disconnect"
         });
         if (!approved) return;
@@ -934,5 +934,7 @@
     loadGoogle();
     if (window.lucide) window.lucide.createIcons();
 })();
+
+
 
 

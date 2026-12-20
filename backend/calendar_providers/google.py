@@ -251,3 +251,5 @@ class GoogleProvider(Provider):
             return _to_remote(self._request(conn, "GET", self._events_url(conn, external_id)).json())
         except RemoteGone:
             return None
+
+

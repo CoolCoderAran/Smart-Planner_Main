@@ -1,4 +1,5 @@
-/* Workspace shell shared by workspace pages (rail collapse, drawers, theme pill).
+/* Workspace shell shared by every signed-in page (rail collapse, drawers, theme pill).
+ * Pages without an inspector (Planner, AI, Focus, Analytics, Settings) simply omit #inspector.
  * Uses the same localStorage keys as the dashboard so the layout a student chose carries over.
  *   window.SPShell.{openInspector, closeInspector, isInspectorOpen} */
 (function () {
@@ -36,7 +37,7 @@
     function setInspector(open, remember) {
         ws.setAttribute("data-inspector", open ? "open" : "closed");
         if (toggle) toggle.setAttribute("aria-expanded", String(open));
-        if (open) inspector.removeAttribute("inert"); else inspector.setAttribute("inert", "");
+        if (inspector) { if (open) inspector.removeAttribute("inert"); else inspector.setAttribute("inert", ""); }
         if (remember) store("sp_ws_inspector", open ? "open" : "closed");
         syncScrim();
         document.dispatchEvent(new CustomEvent("shell:inspector", { detail: { open: open } }));
@@ -92,3 +93,5 @@
         });
     }
 })();
+
+

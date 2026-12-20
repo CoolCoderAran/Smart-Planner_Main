@@ -107,7 +107,7 @@ SECTIONS = {
 
 # Keys safe to expose to every page (no email, no free-text about-me).
 PUBLIC_KEYS = (
-    "timezone", "default_focus_mins", "break_mins",
+    "display_name", "timezone", "default_focus_mins", "break_mins",
     "theme", "interface_size", "reduce_motion", "time_format", "week_start",
     "long_break_mins", "long_break_every", "auto_start_breaks", "auto_start_focus",
     "daily_goal_mins", "sound_enabled", "sound_volume", "notify_timer_end",
@@ -765,7 +765,7 @@ def export_data(user_id):
         return Response(
             json.dumps(export, indent=2, default=str),
             mimetype="application/json",
-            headers={"Content-Disposition": f"attachment; filename=smart-planner-export-{stamp}.json"},
+            headers={"Content-Disposition": f"attachment; filename=syllabix-export-{stamp}.json"},
         )
 
     buffer = io.StringIO()
@@ -788,7 +788,9 @@ def export_data(user_id):
     return Response(
         buffer.getvalue(),
         mimetype="text/csv",
-        headers={"Content-Disposition": f"attachment; filename=smart-planner-export-{stamp}.csv"},
+        headers={"Content-Disposition": f"attachment; filename=syllabix-export-{stamp}.csv"},
     )
+
+
 
 

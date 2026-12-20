@@ -86,7 +86,7 @@ def safe_fetch(url: str, max_bytes: int = MAX_ICS_BYTES) -> str:
         try:
             response = http.request("GET", current, timeout=FETCH_TIMEOUT, allow_redirects=False, stream=True,
                                     headers={"Accept": "text/calendar, text/plain;q=0.8, */*;q=0.5",
-                                             "User-Agent": "SmartPlanner-Calendar/1.0"})
+                                             "User-Agent": "Syllabix-Calendar/1.0"})
         except Exception:  # noqa: BLE001 - requests exceptions; never echo the URL (may hold a secret token)
             raise ProviderError("We couldn't reach that calendar link.", "network", retryable=True) from None
         if response.status_code in (301, 302, 303, 307, 308):
@@ -211,11 +211,11 @@ def _aware_utc(text):
     return datetime.strptime(str(text)[:19].replace("T", " "), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
 
 
-def build_ics(events, calendar_name="SmartPlanner") -> bytes:
+def build_ics(events, calendar_name="Syllabix") -> bytes:
     """Local events -> VCALENDAR bytes. UIDs are stable (sp-<id>@smartplanner) so subscribers
     update instead of duplicating."""
     cal = icalendar.Calendar()
-    cal.add("PRODID", "-//SmartPlanner//Calendar//EN")
+    cal.add("PRODID", "-//Syllabix//Calendar//EN")
     cal.add("VERSION", "2.0")
     cal.add("CALSCALE", "GREGORIAN")
     cal.add("METHOD", "PUBLISH")
@@ -225,6 +225,7 @@ def build_ics(events, calendar_name="SmartPlanner") -> bytes:
     now = datetime.now(timezone.utc)
     for row in events:
         vevent = icalendar.Event()
+        # UID suffix kept from before the Syllabix rename so subscribed calendars do not duplicate events.
         vevent.add("UID", f"sp-{row['id']}@smartplanner")
         vevent.add("DTSTAMP", now)
         vevent.add("SUMMARY", row["title"])
@@ -268,3 +269,5 @@ class IcsProvider(Provider):
         text = safe_fetch(conn.source_url)
         events, _skipped = parse_ics(text, conn.user_tz, window)
         return PullResult(events=events, next_sync_token=None, full=True)
+
+

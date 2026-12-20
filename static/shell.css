@@ -1,0 +1,220 @@
+/* ==========================================================================
+   SHELL.CSS — the signed-in workspace frame shared by every app page
+   (rail | canvas | optional inspector, topbar, buttons, theme pill, drawers).
+   hub.css supplies the theme tokens; dashboard.css and calendar.css add page content.
+   ========================================================================== */
+
+
+.ws-body {
+    margin: 0;
+    padding: 0;                       /* hub.css pads <body>; the workspace owns its edges */
+    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+    -webkit-font-smoothing: antialiased;
+}
+.ws-body *, .ws-body *::before, .ws-body *::after { box-sizing: border-box; }
+/* Resets use :where() so they never out-rank component classes (.btn-primary, .rail-link, ...). */
+:where(.ws-body) a { color: inherit; text-decoration: none; }
+:where(.ws-body) button { font: inherit; color: inherit; cursor: pointer; }
+:where(.ws-body) ul { list-style: none; margin: 0; padding: 0; }
+:where(.ws-body) :is(h1, h2, h3, p) { margin: 0; }
+.ws-body [hidden] { display: none !important; }
+
+.sr-only {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+:where(.ws-body) :focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; border-radius: 6px; }
+
+.ic { width: 18px; height: 18px; flex: none; }
+.ic-sm { width: 14px; height: 14px; }
+.ic-lg { width: 28px; height: 28px; }
+
+/* ---------------------------------------------------------------- layout */
+.ws {
+    --rail-w: 252px;
+    --insp-w: 392px;
+    --pad-x: clamp(20px, 3.2vw, 56px);
+    display: grid;
+    grid-template-columns: var(--rail-w) minmax(0, 1fr) var(--insp-w);
+    transition: grid-template-columns 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+    color: var(--text-secondary);
+}
+.ws[data-rail="collapsed"] { --rail-w: 76px; }
+.ws[data-inspector="closed"] { --insp-w: 0px; }
+
+.ws-rail, .ws-inspector {
+    position: sticky; top: 0; height: 100vh; overflow-x: hidden; overflow-y: auto;
+    background: var(--bg-canvas);
+    scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent;
+}
+.ws-rail { border-right: 1px solid var(--border-hairline); display: flex; flex-direction: column; padding: 20px 14px 16px; z-index: 40; }
+.ws-inspector { border-left: 1px solid var(--border-hairline); z-index: 40; min-width: 0; }
+.ws[data-inspector="closed"] .ws-inspector { visibility: hidden; border-left-color: transparent; transition: visibility 0s linear 0.28s; }
+
+.ws-main { min-width: 0; display: flex; flex-direction: column; min-height: 100vh; }
+.ws-canvas { flex: 1; padding: 8px var(--pad-x) 80px; display: flex; flex-direction: column; gap: clamp(28px, 4vw, 48px); }
+
+/* Simple workspace pages (Planner, AI, Focus, Analytics, Settings): rail + one canvas, no inspector. */
+.ws-simple { min-height: 100vh; grid-template-columns: var(--rail-w) minmax(0, 1fr); }
+.ws-page { flex: 1; width: 100%; max-width: 1280px; margin: 0 auto; padding: 28px var(--pad-x) 72px; }
+
+/* ------------------------------------------------------------------ rail */
+.rail-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 6px 22px; }
+.rail-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.rail-brand img { border-radius: 8px; flex: none; }
+.rail-wordmark { font-weight: 700; font-size: 15px; letter-spacing: -0.01em; color: var(--text-primary); white-space: nowrap; }
+
+.rail-nav, .rail-bottom { display: flex; flex-direction: column; gap: 2px; }
+.rail-nav { flex: 1; }
+.rail-link {
+    display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 12px;
+    border-radius: 10px; color: var(--text-secondary); font-weight: 600; font-size: 14px;
+    transition: background-color 0.15s, color 0.15s; white-space: nowrap;
+}
+.rail-link:hover { background: var(--bg-elevated); color: var(--text-primary); }
+.rail-link.is-active { background: var(--accent-soft); color: var(--accent-text); }
+
+.rail-bottom { padding-top: 14px; border-top: 1px solid var(--border-hairline); margin-top: 14px; }
+.rail-account { display: flex; align-items: center; gap: 10px; padding: 10px 6px 0; min-width: 0; }
+.rail-account-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); font-weight: 600; }
+.rail-logout { margin: 0; display: flex; }
+.avatar {
+    width: 30px; height: 30px; flex: none; border-radius: 50%; display: grid; place-items: center;
+    background: var(--accent-soft); color: var(--accent-text); font-weight: 700; font-size: 13px;
+    border: 1px solid var(--border-hairline);
+}
+
+.icon-btn {
+    display: inline-grid; place-items: center; width: 36px; height: 36px; flex: none; padding: 0;
+    background: transparent; border: 1px solid transparent; border-radius: 10px; color: var(--text-secondary);
+    transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+}
+.icon-btn:hover { background: var(--bg-elevated); color: var(--text-primary); border-color: var(--border-hairline); }
+.ic-collapse { transition: transform 0.28s; }
+
+@media (min-width: 900px) {
+    .ws[data-rail="collapsed"] .rail-label,
+    .ws[data-rail="collapsed"] .rail-account-name { display: none; }
+    .ws[data-rail="collapsed"] .rail-top { flex-direction: column; padding-bottom: 14px; gap: 14px; }
+    .ws[data-rail="collapsed"] .rail-link { justify-content: center; padding: 0; }
+    .ws[data-rail="collapsed"] .rail-account { flex-direction: column; padding-top: 12px; }
+    .ws[data-rail="collapsed"] .ic-collapse { transform: rotate(180deg); }
+}
+
+/* ---------------------------------------------------------------- topbar */
+.ws-topbar {
+    position: sticky; top: 0; z-index: 30;
+    display: flex; align-items: center; gap: 16px; min-height: 76px;
+    padding: 14px var(--pad-x);
+    background: var(--bg-header);
+    -webkit-backdrop-filter: saturate(1.4) blur(14px); backdrop-filter: saturate(1.4) blur(14px);
+    border-bottom: 1px solid var(--border-hairline);
+}
+.topbar-title { flex: 1 1 200px; min-width: 0; }
+.topbar-title h1 { font-size: clamp(18px, 1.6vw, 22px); font-weight: 700; letter-spacing: -0.02em; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; text-wrap: balance; }
+.topbar-title p { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 13px; color: var(--text-muted); }
+.topbar-actions { display: flex; align-items: center; gap: 10px; }
+
+.btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 38px; padding: 0 16px;
+    border-radius: 10px; font-weight: 600; font-size: 13.5px; border: 1px solid transparent; white-space: nowrap;
+    transition: box-shadow 0.15s, background-color 0.15s, border-color 0.15s, transform 0.15s;
+}
+.btn-primary { background: var(--accent-primary); color: var(--on-accent); }
+.btn-primary:hover { box-shadow: 0 0 0 4px var(--accent-soft); }
+.btn-primary:active { transform: translateY(1px); }
+.btn-ghost { background: transparent; color: var(--text-primary); border-color: var(--border-strong); }
+.btn-ghost:hover { background: var(--bg-elevated); }
+.btn-lg { height: 44px; padding: 0 22px; font-size: 14px; }
+.btn-block { width: 100%; }
+.btn:disabled { opacity: 0.55; cursor: not-allowed; box-shadow: none; }
+
+/* theme selector pill */
+.theme-pill { position: relative; }
+.pill-btn {
+    display: inline-flex; align-items: center; gap: 9px; height: 38px; padding: 0 12px 0 11px;
+    background: var(--bg-surface); border: 1px solid var(--border-hairline); border-radius: 999px;
+    color: var(--text-primary); font-weight: 600; font-size: 13px;
+    -webkit-backdrop-filter: var(--backdrop-blur); backdrop-filter: var(--backdrop-blur);
+    transition: border-color 0.15s, background-color 0.15s;
+}
+.pill-btn:hover, .pill-btn[aria-expanded="true"] { border-color: var(--border-strong); background: var(--bg-elevated); }
+.swatch { width: 14px; height: 14px; border-radius: 50%; flex: none; border: 1px solid var(--border-strong); background: var(--accent-primary); }
+/* Theme previews: these intentionally show *other* themes' colours. */
+.swatch-obsidian { background: linear-gradient(135deg, #09090B 50%, #5C5FEE 50%); }
+.swatch-modern   { background: linear-gradient(135deg, #F8FAFC 50%, #4F46E5 50%); }
+.swatch-glass    { background: linear-gradient(135deg, #1E1B4B 50%, #38BDF8 50%); }
+.swatch-midnight { background: linear-gradient(135deg, #000000 50%, #06B6D4 50%); }
+
+.theme-menu {
+    position: absolute; right: 0; top: calc(100% + 8px); z-index: 60; width: 248px; padding: 6px;
+    background: var(--bg-canvas); border: 1px solid var(--border-strong); border-radius: 14px; box-shadow: var(--shadow-pop);
+}
+.theme-menu button {
+    display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 10px; text-align: left;
+    background: transparent; border: 0; border-radius: 9px; color: var(--text-primary);
+}
+.theme-menu button:hover, .theme-menu button:focus-visible { background: var(--bg-elevated); }
+.menu-copy { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.25; }
+.menu-copy strong { font-size: 13px; font-weight: 600; }
+.menu-copy small { font-size: 12px; color: var(--text-muted); }
+.menu-check { color: var(--accent-text); opacity: 0; }
+.theme-menu button[aria-checked="true"] .menu-check { opacity: 1; }
+
+.only-compact { display: none; }
+
+
+/* ------------------------------------------------------ drawers (responsive) */
+.ws-scrim { position: fixed; inset: 0; z-index: 35; background: var(--scrim); }
+
+@media (max-width: 1279px) {
+    .ws, .ws[data-inspector="closed"], .ws[data-inspector="open"] { grid-template-columns: var(--rail-w) minmax(0, 1fr); }
+    .ws-inspector {
+        position: fixed; right: 0; top: 0; bottom: 0; height: auto; width: min(400px, 92vw); z-index: 50;
+        box-shadow: var(--shadow-pop); transform: translateX(100%); visibility: hidden;
+        transition: transform 0.28s cubic-bezier(0.4, 0, 0.2, 1), visibility 0s linear 0.28s;
+    }
+    .ws[data-inspector="open"] .ws-inspector { transform: none; visibility: visible; transition-delay: 0s; }
+    .ws[data-inspector="closed"] .ws-inspector { border-left-color: var(--border-hairline); }
+}
+
+@media (max-width: 899px) {
+    /* Higher specificity than the 1279px block above, otherwise a phantom rail column stays reserved. */
+    .ws[data-rail][data-inspector] { grid-template-columns: minmax(0, 1fr); }
+    .ws-rail {
+        position: fixed; left: 0; top: 0; bottom: 0; height: auto; width: min(284px, 86vw); z-index: 50;
+        box-shadow: var(--shadow-pop); transform: translateX(-100%); visibility: hidden;
+        transition: transform 0.28s cubic-bezier(0.4, 0, 0.2, 1), visibility 0s linear 0.28s;
+    }
+    .ws[data-rail-open="true"] .ws-rail { transform: none; visibility: visible; transition-delay: 0s; }
+    .rail-collapse { display: none; }
+    .only-compact { display: inline-flex; }
+    .hide-compact { display: none; }
+    .topbar-title p { display: none; }
+}
+
+@media (max-width: 480px) {
+    .topbar-actions { gap: 6px; }
+    .pill-text { display: none; }
+    .pill-btn { padding: 0 10px; }
+}
+
+/* ----------------------------------------------------------- reduced motion */
+[data-reduce-motion="true"] .ws, [data-reduce-motion="true"] .ws *, [data-reduce-motion="true"] .ws *::before { transition: none !important; animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+    .ws, .ws *, .ws *::before { transition: none !important; animation: none !important; }
+}
+
+/* With the inspector open the topbar is tight: show the theme pill as just its swatch. */
+@media (max-width: 1680px) { .ws[data-inspector="open"] .topbar-actions .pill-text { display: none; } .ws[data-inspector="open"] .pill-btn { padding: 0 10px; } }
+
+/* Phones: give the page title room by tightening the topbar and dropping secondary buttons. */
+@media (max-width: 560px) {
+    .ws-topbar { gap: 8px; padding-inline: 14px; min-height: 64px; }
+    .ws-topbar .hide-phone { display: none; }
+    .topbar-title h1 { font-size: 17px; }
+    .ws-page { padding-top: 20px; }
+}

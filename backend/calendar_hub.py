@@ -423,13 +423,13 @@ def private_feed(token):
     if user_id is None:
         throttle.record("feed_bad_ip", ip)
         return Response("Not found.", status=404, mimetype="text/plain")
-    body = ics_module.build_ics(engine.feed_events(conn, user_id), "SmartPlanner")
+    body = ics_module.build_ics(engine.feed_events(conn, user_id), "Syllabix")
     etag = '"' + hashlib.sha1(_stable(body)).hexdigest() + '"'
     if request.headers.get("If-None-Match") == etag:
         response = Response(status=304)
         response.headers["ETag"] = etag
         return response
-    return _ics_response(body, filename="smartplanner.ics", etag=etag)
+    return _ics_response(body, filename="syllabix.ics", etag=etag)
 
 
 def _stable(body: bytes) -> bytes:
@@ -440,8 +440,8 @@ def _stable(body: bytes) -> bytes:
 @calendar_feed_bp.route("/calendar/export.ics", methods=["GET"])
 @require_auth
 def export_ics(user_id):
-    body = ics_module.build_ics(engine.feed_events(db.get_db(), user_id), "SmartPlanner")
-    return _ics_response(body, filename="smartplanner-calendar.ics", disposition="attachment")
+    body = ics_module.build_ics(engine.feed_events(db.get_db(), user_id), "Syllabix")
+    return _ics_response(body, filename="syllabix-calendar.ics", disposition="attachment")
 
 
 # ===========================================================================
@@ -475,3 +475,5 @@ def dismiss_conflict(user_id, event_id):
                      "WHERE id = %s AND user_id = %s AND sync_status = 'conflict'", (event_id, user_id)).rowcount
     conn.commit()
     return jsonify({"dismissed": n > 0})
+
+

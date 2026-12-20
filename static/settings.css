@@ -57,7 +57,7 @@ body.settings-page {
     gap: 20px;
 }
 
-.rail-title h1 {
+.sets-title h1 {
     font-size: 1.9rem;
     line-height: 1.1;
     font-weight: 800;
@@ -65,8 +65,8 @@ body.settings-page {
     color: var(--text-title);
     margin: 0;
 }
-.rail-title p { margin: 6px 0 0; font-size: 0.85rem; color: var(--text-muted); }
-.rail-title strong { color: var(--text-title); font-weight: 700; }
+.sets-title p { margin: 6px 0 0; font-size: 0.85rem; color: var(--text-muted); }
+.sets-title strong { color: var(--text-title); font-weight: 700; }
 
 .settings-search {
     position: relative;
@@ -103,8 +103,8 @@ body.settings-page {
     color: var(--text-muted);
 }
 
-.rail-nav { display: flex; flex-direction: column; gap: 2px; }
-.rail-nav a {
+.sets-nav { display: flex; flex-direction: column; gap: 2px; }
+.sets-nav a {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -117,15 +117,15 @@ body.settings-page {
     border-left: 3px solid transparent;
     transition: background 0.15s ease, color 0.15s ease;
 }
-.rail-nav a svg, .rail-nav a i { width: 17px; height: 17px; flex: none; }
-.rail-nav a span { flex: 1; }
-.rail-nav a:hover { background: var(--card-bg-hover); color: var(--text-title); }
-.rail-nav a[aria-current="true"] {
+.sets-nav a svg, .sets-nav a i { width: 17px; height: 17px; flex: none; }
+.sets-nav a span { flex: 1; }
+.sets-nav a:hover { background: var(--card-bg-hover); color: var(--text-title); }
+.sets-nav a[aria-current="true"] {
     color: var(--accent-primary);
     border-left-color: var(--accent-primary);
     background: var(--card-bg);
 }
-.rail-nav a.is-hidden { display: none; }
+.sets-nav a.is-hidden { display: none; }
 
 .dirty-dot {
     width: 8px;
@@ -373,7 +373,7 @@ textarea.field { resize: vertical; min-height: 110px; line-height: 1.5; }
 .range-line output { min-width: 3.2em; text-align: right; font-weight: 700; color: var(--text-title); font-variant-numeric: tabular-nums; }
 
 /* ---------- Buttons ---------- */
-.btn {
+.sbtn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -389,22 +389,22 @@ textarea.field { resize: vertical; min-height: 110px; line-height: 1.5; }
     white-space: nowrap;
     transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
 }
-.btn[disabled], .btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
-.btn[hidden] { display: none; }
-.btn-primary { background: var(--accent-primary); color: #fff; }
-.btn-primary:hover:not([disabled]) { background: var(--accent-hover, var(--accent-primary)); }
-.btn-secondary { background: var(--card-bg); color: var(--text-title); border-color: var(--card-border-light, var(--card-border)); }
-.btn-secondary:hover:not([disabled]) { background: var(--card-bg-hover); }
-.btn-quiet { background: transparent; color: var(--text-body); }
-.btn-quiet:hover:not([disabled]) { background: var(--card-bg-hover); color: var(--text-title); }
-.btn-danger { background: var(--s-danger); color: #fff; }
-.btn-danger:hover:not([disabled]) { background: #dc2626; }
-.btn-danger-quiet {
+.sbtn[disabled], .sbtn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.sbtn[hidden] { display: none; }
+.sbtn-primary { background: var(--accent-primary); color: #fff; }
+.sbtn-primary:hover:not([disabled]) { background: var(--accent-hover, var(--accent-primary)); }
+.sbtn-secondary { background: var(--card-bg); color: var(--text-title); border-color: var(--card-border-light, var(--card-border)); }
+.sbtn-secondary:hover:not([disabled]) { background: var(--card-bg-hover); }
+.sbtn-quiet { background: transparent; color: var(--text-body); }
+.sbtn-quiet:hover:not([disabled]) { background: var(--card-bg-hover); color: var(--text-title); }
+.sbtn-danger { background: var(--s-danger); color: #fff; }
+.sbtn-danger:hover:not([disabled]) { background: #dc2626; }
+.sbtn-danger-quiet {
     background: color-mix(in srgb, var(--s-danger) 10%, transparent);
     color: var(--s-danger);
     border-color: color-mix(in srgb, var(--s-danger) 35%, transparent);
 }
-.btn-danger-quiet:hover:not([disabled]) { background: color-mix(in srgb, var(--s-danger) 18%, transparent); }
+.sbtn-danger-quiet:hover:not([disabled]) { background: color-mix(in srgb, var(--s-danger) 18%, transparent); }
 
 .button-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .inline-form { margin: 0; display: inline; }
@@ -668,10 +668,10 @@ textarea.field { resize: vertical; min-height: 110px; line-height: 1.5; }
         backdrop-filter: var(--backdrop-blur);
         border-bottom: 1px solid var(--card-border);
     }
-    .rail-title { display: none; }
-    .rail-nav { flex-direction: row; overflow-x: auto; gap: 6px; padding-bottom: 4px; scrollbar-width: thin; }
-    .rail-nav a { white-space: nowrap; border-left: 0; border-bottom: 3px solid transparent; border-radius: 8px 8px 0 0; padding: 8px 12px; }
-    .rail-nav a[aria-current="true"] { border-bottom-color: var(--accent-primary); }
+    .sets-title { display: none; }
+    .sets-nav { flex-direction: row; overflow-x: auto; gap: 6px; padding-bottom: 4px; scrollbar-width: thin; }
+    .sets-nav a { white-space: nowrap; border-left: 0; border-bottom: 3px solid transparent; border-radius: 8px 8px 0 0; padding: 8px 12px; }
+    .sets-nav a[aria-current="true"] { border-bottom-color: var(--accent-primary); }
 
     .settings-main { gap: 48px; }
     .s-row { grid-template-columns: minmax(0, 1fr); gap: 10px; }
@@ -702,3 +702,17 @@ textarea.field { resize: vertical; min-height: 110px; line-height: 1.5; }
 }
 
 
+
+
+
+
+/* ==========================================================================
+   SYLLABIX POLISH — settings live inside the shared workspace shell
+   ========================================================================== */
+body.settings-page { background: var(--bg-canvas); }
+html { scroll-padding-top: 100px; }
+.settings-shell { max-width: 1120px; margin: 0; padding: 0 0 120px; gap: 48px; }
+.settings-rail { top: 100px; gap: 16px; }
+.sets-title p { margin: 0; }
+.sets-nav a[aria-current="true"] { background: var(--accent-soft); color: var(--accent-text); }
+@media (max-width: 899px) { .settings-shell { grid-template-columns: minmax(0, 1fr); gap: 20px; } .settings-rail { position: static; } }

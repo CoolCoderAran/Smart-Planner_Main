@@ -11,7 +11,7 @@ INVARIANTS (each is covered by tests/mc1_*.py)
   3. Conflict rule = last-write-wins on modification time, with a visible badge:
      both sides changed -> the newer change wins; if the remote one wins the event is flagged
      sync_status='conflict' with a note so the student can see their edit was replaced.
-  4. is_sample rows NEVER leave SmartPlanner: they are never queued, pushed, or exported.
+  4. is_sample rows NEVER leave Syllabix: they are never queued, pushed, or exported.
   5. Local deletes become tombstones (is_deleted + deleted_at) that are pushed as remote DELETEs,
      and a tombstoned event is never resurrected by a later pull.
   6. Failures are classified and recorded (sync_history + connection.last_error, redacted),
@@ -39,14 +39,14 @@ from calendar_providers import ics as ics_module
 from calendar_providers.base import (Connection, ProviderError, RemoteConflict, RemoteEvent,
                                      RemoteGone, Window, naive_utc, sanitize_error, utc_str)
 
-logger = logging.getLogger("smartplanner.calendar")
+logger = logging.getLogger("syllabix.calendar")
 
 STALE_AFTER = timedelta(minutes=5)       # opportunistic sync threshold
 HISTORY_KEEP = 40
 PUSH_BATCH = 100
 FEED_PAST_DAYS = 120
 COMPARE_FIELDS = ("title", "description", "location", "start_time", "end_time", "is_all_day")
-LOCAL_ORIGIN_SOURCES = ("calendar", "ai")     # events SmartPlanner itself created
+LOCAL_ORIGIN_SOURCES = ("calendar", "ai")     # events Syllabix itself created
 
 
 def _now() -> datetime:
@@ -189,7 +189,7 @@ def set_visibility(conn, user_id, connection_id, visible):
 
 
 def set_default_target(conn, user_id, connection_id):
-    """Choose where NEW events go (a writable connection), or None for 'SmartPlanner only'."""
+    """Choose where NEW events go (a writable connection), or None for 'Syllabix only'."""
     conn.execute("UPDATE calendar_connections SET is_default_target = FALSE WHERE user_id = %s", (user_id,))
     if connection_id is not None:
         n = conn.execute("UPDATE calendar_connections SET is_default_target = TRUE "
@@ -557,7 +557,7 @@ def push_pending(conn, user_id, only_connection_id=None, trigger="push"):
                     stats["pushed"] += 1
                 elif _is_read_only(ev, c_row):
                     conn.execute("UPDATE events SET sync_status = 'local', conflict_note = %s WHERE id = %s",
-                                 ("Edits to this event stay on SmartPlanner.", ev["id"]))
+                                 ("Edits to this event stay on Syllabix.", ev["id"]))
                 else:
                     _synced(conn, ev["id"], provider.push_update(c, ev), c_row["provider"], target_id, now)
                     stats["pushed"] += 1
@@ -828,7 +828,7 @@ def user_for_feed_token(conn, token):
 
 
 def feed_events(conn, user_id):
-    """Events SmartPlanner itself owns: local-origin only (imports already live in the student's
+    """Events Syllabix itself owns: local-origin only (imports already live in the student's
     other calendars, and exporting them back would duplicate), never samples, never deleted."""
     cutoff = utc_str(datetime.now(timezone.utc) - timedelta(days=FEED_PAST_DAYS))
     return [dict(r) for r in conn.execute(
@@ -842,3 +842,5 @@ def sync_in_background(user_id, connection_ids):
     """Run a first/refresh sync off the request thread (used right after connecting)."""
     if connection_ids:
         _spawn(_auto_sync_worker, user_id, list(connection_ids))
+
+

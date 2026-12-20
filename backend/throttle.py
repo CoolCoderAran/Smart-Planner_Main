@@ -31,7 +31,7 @@ from flask import current_app, request
 
 import db
 
-logger = logging.getLogger("smartplanner.throttle")
+logger = logging.getLogger("syllabix.throttle")
 
 _PURGE_AFTER = timedelta(days=1)
 
@@ -114,5 +114,7 @@ def retry_message(seconds: int) -> str:
     else:
         wait = f"{seconds} seconds"
     return f"Too many attempts. Please try again in {wait}."
+
+
 
 

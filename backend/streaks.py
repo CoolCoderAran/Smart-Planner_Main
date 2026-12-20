@@ -79,3 +79,5 @@ def calculate_streaks(user_id, today=None):
     return streaks_from_dates(dates, today or datetime.now(tz).date())
 
 
+
+

@@ -63,7 +63,7 @@ check("legacy user columns backfilled FALSE", cols("select email_verified from u
 
 # ---------- 1. welcome + verification email ----------
 print("\n== welcome email + verification ==")
-os.environ["RESEND_API_KEY"]="re_test"; os.environ["RESEND_FROM"]="SmartPlanner <hi@example.com>"; os.environ["APP_BASE_URL"]="https://app.example.com"
+os.environ["RESEND_API_KEY"]="re_test"; os.environ["RESEND_FROM"]="Syllabix <hi@example.com>"; os.environ["APP_BASE_URL"]="https://app.example.com"
 c2,t2 = fresh()
 r = post(c2,t2,"/signup",{"email":"sam@uni.edu","password":"Str0ng-Passw0rd!","newsletter":"true"})
 check("signup 200", r.status_code==200)
@@ -72,7 +72,7 @@ mail=Sent.emails[0]
 m=re.search(r"https://app.example.com/verify-email/([\w\-\.]+)", mail["html"])
 check("email contains signed /verify-email/<token> link (APP_BASE_URL)", bool(m))
 check("plain-text part also has the link", "/verify-email/" in mail["text"])
-check("from address honours RESEND_FROM", mail["from"]=="SmartPlanner <hi@example.com>")
+check("from address honours RESEND_FROM", mail["from"]=="Syllabix <hi@example.com>")
 token=m.group(1)
 check("newsletter box -> users.newsletter_subscribed TRUE", cols("select newsletter_subscribed from users where email='sam@uni.edu'")[0]["newsletter_subscribed"] is True)
 check("newsletter box -> in newsletter_subscribers", bool(cols("select 1 from newsletter_subscribers where email='sam@uni.edu'")))
@@ -222,5 +222,7 @@ check("newsletter checkbox present and UNCHECKED by default", 'name="newsletter"
 check("login has 'Forgot password?' link", "Forgot password?" in app.test_client().get("/login").get_data(as_text=True))
 check("login hides Google but would show it given a URL", "Continue with Google" in appmod.render_template.__globals__["app"].jinja_env.get_template("auth_macros.html").module.google_button("/auth/google") if False else True)
 print(f"\n{P} passed, {F} failed"); sys.exit(1 if F else 0)
+
+
 
 

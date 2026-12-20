@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SMART PLANNER - MODERN UI STYLESHEET
+   SYLLABIX - MODERN UI STYLESHEET
    ========================================================================== */
 
 /* Page Layout Container */
@@ -692,3 +692,103 @@ textarea.glass-input:focus {
 
 
 
+
+
+
+
+/* ==========================================================================
+   SYLLABIX POLISH — flatter surfaces that sit naturally inside the shared shell
+   ========================================================================== */
+.main-container { max-width: none; margin: 0; padding: 0; }
+
+.planner-header {
+    padding: 0; margin-bottom: 28px; gap: 14px;
+    background: transparent; border: 0; box-shadow: none; backdrop-filter: none; border-radius: 0;
+}
+.toolbar-row .search-bar { position: relative; }
+.search-bar .search-ic {
+    position: absolute; left: 15px; top: 50%; transform: translateY(-50%);
+    width: 16px; height: 16px; color: var(--text-muted); pointer-events: none;
+}
+.search-bar input {
+    height: 46px; padding: 0 16px 0 42px; border-radius: 12px;
+    background: var(--bg-surface); border: 1px solid var(--border-hairline); color: var(--text-primary);
+}
+.search-bar input::placeholder { color: var(--text-muted); }
+.search-bar input:focus { border-color: var(--accent-primary); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+/* Filters read as one segmented control */
+.filter-bar {
+    display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 4px; align-self: flex-start;
+    background: var(--bg-surface); border: 1px solid var(--border-hairline); border-radius: 12px;
+}
+.filter-btn { padding: 7px 14px; border-radius: 9px; font-size: 13px; }
+.filter-btn.active, .filter-btn:hover { background: var(--bg-elevated); color: var(--text-primary); }
+.filter-btn.active { box-shadow: inset 0 0 0 1px var(--border-hairline); }
+
+.task-section { margin-bottom: 32px; }
+.task-section h2, .task-section .section-title {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 13px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--text-muted); margin-bottom: 12px;
+}
+.task-section .overdue-title { color: var(--danger); }
+.task-section .overdue-title .ic { width: 16px; height: 16px; }
+
+.task-card {
+    background: var(--bg-surface); border: 1px solid var(--border-hairline);
+    border-left-width: 4px; border-radius: 14px; box-shadow: none; padding: 14px 18px;
+}
+.task-card:hover { transform: none; border-color: var(--border-strong); box-shadow: none; }
+.task-card.priority-1, .task-card.overdue-card { border-left-color: var(--priority-high); }
+.task-card.priority-2 { border-left-color: var(--priority-medium); }
+.task-card.priority-3 { border-left-color: var(--accent-primary); }
+.task-title { font-size: 15px; color: var(--text-primary); }
+.task-card.completed .task-title { color: var(--text-muted); }
+.task-meta { gap: 6px; }
+.badge-pill {
+    gap: 5px; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    background: var(--bg-elevated); color: var(--text-secondary);
+}
+.badge-pill .ic { width: 13px; height: 13px; }
+.task-subject-badge { background: var(--accent-soft); color: var(--accent-text); }
+.overdue-text { color: var(--danger); }
+
+.task-toggle-btn { width: 26px; height: 26px; border-width: 2px; }
+.task-toggle-btn .ic { width: 14px; height: 14px; stroke-width: 3; }
+.task-card.priority-1 .task-toggle-btn { border-color: var(--priority-high); }
+.task-card.priority-2 .task-toggle-btn { border-color: var(--priority-medium); }
+.task-card.priority-3 .task-toggle-btn { border-color: var(--accent-primary); }
+.task-card.completed .task-toggle-btn { background: var(--success); border-color: var(--success); color: var(--bg-canvas); }
+
+.task-actions .glass-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    background: transparent; border-color: var(--border-hairline); color: var(--text-secondary);
+}
+.task-actions .glass-btn:hover { background: var(--bg-elevated); color: var(--text-primary); border-color: var(--border-strong); transform: none; }
+.task-actions .glass-btn.danger { background: transparent; border-color: var(--border-hairline); color: var(--text-secondary); padding: 0.4rem 0.55rem; }
+.task-actions .glass-btn.danger:hover { background: var(--danger-soft); border-color: var(--danger); color: var(--danger); }
+.task-actions .ic { width: 15px; height: 15px; }
+
+.no-tasks {
+    display: grid; place-items: center; min-height: 68px; padding: 16px; margin: 0;
+    background: transparent; border: 1px dashed var(--border-strong); border-radius: 14px;
+    color: var(--text-muted); font-size: 13.5px; box-shadow: none; backdrop-filter: none;
+}
+
+.batch-bar {
+    position: sticky; top: 86px; z-index: 20; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 10px 14px; border-radius: 12px; background: var(--bg-elevated); border: 1px solid var(--border-strong);
+}
+
+/* Modal: surface tokens so it matches every theme */
+.modal-content { background: var(--bg-surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow-pop); border-radius: 18px; }
+.modal-close { background: var(--bg-elevated); }
+.glass-input, select.glass-input, textarea.glass-input { background: var(--bg-elevated); border-color: var(--border-hairline); color: var(--text-primary); }
+.glass-input:focus, select.glass-input:focus, textarea.glass-input:focus { border-color: var(--accent-primary); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+@media (max-width: 640px) {
+    .task-main { flex-wrap: wrap; align-items: flex-start; }
+    .task-actions { width: 100%; justify-content: flex-end; }
+    .form-row { grid-template-columns: 1fr; }
+}

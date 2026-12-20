@@ -241,7 +241,7 @@ def ai_chat():
     except Exception:
         current_app.logger.exception("AI request failed")
         return _json_error(
-            "SmartPlanner could not process that request. Please try again.",
+            "Syllabix could not process that request. Please try again.",
             "AI_ERROR",
             500,
         )
@@ -491,7 +491,7 @@ def query_terra_ai(user_query, task_context, user_tz=timezone.utc, tone="balance
     time_str = now_local.strftime("%H:%M")
 
     system_instructions = (
-        f"You are SmartPlanner Intelligence, an intelligent, dedicated study and scheduling assistant embedded in Smart Planner.\n"
+        f"You are Syllabix Intelligence, an intelligent, dedicated study and scheduling assistant embedded in Syllabix.\n"
         f"CURRENT DATE & TIME ANCHOR: Today is {today_str} ({iso_date_str}), current local time {time_str}.\n\n"
         "CRITICAL SCHEDULING RULES:\n"
         "1. RELATIVE DATES: Use the CURRENT DATE ANCHOR to accurately compute relative dates.\n"
@@ -549,9 +549,9 @@ def query_terra_ai(user_query, task_context, user_tz=timezone.utc, tone="balance
         parsed = json.loads(raw_content)
     except json.JSONDecodeError as exc:
         current_app.logger.error(
-            "SmartPlanner model returned invalid JSON: %s", raw_content[:1000]
+            "Syllabix model returned invalid JSON: %s", raw_content[:1000]
         )
-        raise ValueError("SmartPlanner returned an invalid response format.") from exc
+        raise ValueError("Syllabix returned an invalid response format.") from exc
 
     return _validate_ai_payload(parsed)
 
@@ -606,6 +606,8 @@ def validate_scope(query):
         )
 
     return True, None
+
+
 
 
 

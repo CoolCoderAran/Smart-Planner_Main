@@ -173,3 +173,5 @@ class CalDAVClient:
 
     def delete(self, resource_url: str, *, etag=None):
         self._request("DELETE", resource_url, headers={"If-Match": etag} if etag else {})
+
+

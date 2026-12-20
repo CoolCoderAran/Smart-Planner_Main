@@ -40,7 +40,7 @@ def init_pool(*, min_size: int = 1, max_size: int = 10) -> ConnectionPool:
                 max_size=max_size,
                 kwargs={"row_factory": dict_row},
                 open=False,
-                name="smart-planner-postgres",
+                name="syllabix-postgres",
             )
             try:
                 pool.open(wait=True)
@@ -156,7 +156,7 @@ def ensure_auth_schema() -> None:
         _auth_schema_ready = True
     except Exception:  # noqa: BLE001 - surface via normal query errors instead
         import logging
-        logging.getLogger("smartplanner.db").warning(
+        logging.getLogger("syllabix.db").warning(
             "Could not apply auth schema (will retry); run `flask init-db`.", exc_info=True
         )
 
@@ -262,7 +262,7 @@ def ensure_onboarding_schema() -> None:
         _onboarding_schema_ready = True
     except Exception:  # noqa: BLE001 - surface via normal query errors instead
         import logging
-        logging.getLogger("smartplanner.db").warning(
+        logging.getLogger("syllabix.db").warning(
             "Could not apply onboarding schema (will retry); run `flask init-db`.", exc_info=True
         )
 
@@ -421,7 +421,7 @@ def ensure_calendar_schema() -> None:
         _calendar_schema_ready = True
     except Exception:  # noqa: BLE001
         import logging
-        logging.getLogger("smartplanner.db").warning(
+        logging.getLogger("syllabix.db").warning(
             "Could not apply calendar schema (will retry); run `flask init-db`.", exc_info=True
         )
 
@@ -685,5 +685,7 @@ def close_pool() -> None:
         pool, _pool = _pool, None
     if pool is not None:
         pool.close()
+
+
 
 

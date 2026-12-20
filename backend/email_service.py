@@ -20,11 +20,11 @@ Rules this module holds to
 Environment
 -----------
 RESEND_API_KEY       Resend API key.
-RESEND_FROM_EMAIL    Sender, e.g. "SmartPlanner <hello@yourdomain.com>".
+RESEND_FROM_EMAIL    Sender, e.g. "Syllabix <hello@yourdomain.com>".
                      (``RESEND_FROM`` is accepted as a legacy alias.)
 RESEND_AUDIENCE_ID   Optional Resend audience for newsletter contacts.
 APP_BASE_URL         Public origin used in emailed links, e.g.
-                     "https://smart-planner-wmjd.onrender.com".
+                     "https://your-app.onrender.com".
 EMAIL_SEND_SYNC=1    Run sends inline (tests only).
 """
 from __future__ import annotations
@@ -38,8 +38,10 @@ from typing import Callable, Optional, Tuple
 from flask import current_app, has_request_context, render_template, request
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
-logger = logging.getLogger("smartplanner.email")
+logger = logging.getLogger("syllabix.email")
 
+# Legacy salts from before the Syllabix rename. Keep them: changing a salt invalidates
+# every link already sent (including newsletter unsubscribe links).
 VERIFY_SALT = "smartplanner-email-verify-v1"
 RESET_SALT = "smartplanner-password-reset-v1"
 UNSUBSCRIBE_SALT = "smartplanner-newsletter-unsubscribe-v1"
@@ -178,6 +180,9 @@ def _queue_email(kind: str, to: str, subject: str, html: str, text: str, *,
 
 def _render(name: str, **context) -> Tuple[str, str]:
     """Render ``templates/email/<name>.html`` and its plain-text twin."""
+    base = _base_url()
+    # Absolute URL so mail clients can fetch the logo; empty -> template falls back to a plain tile.
+    context.setdefault("logo_url", f"{base}/static/icon-192.png" if base else "")
     return (render_template(f"email/{name}.html", **context),
             render_template(f"email/{name}.txt", **context))
 
@@ -293,7 +298,7 @@ def send_welcome_and_verification_email(user_email: str, *, newsletter: bool = F
             unsubscribe_url=unsubscribe_url(email) if newsletter else None,
         )
         return _queue_email("welcome-verify", email,
-                            "Welcome to SmartPlanner: confirm your email",
+                            "Welcome to Syllabix: confirm your email",
                             html, text, link=link)
     except Exception:  # noqa: BLE001
         logger.warning("Could not prepare welcome/verification email.", exc_info=True)
@@ -309,7 +314,7 @@ def send_password_reset_email(user_email: str, user_id: int, password_hash: str)
         link = reset_url(user_id, password_hash)
         html, text = _render("password_reset", cta_url=link)
         return _queue_email("password-reset", email,
-                            "Reset your SmartPlanner password",
+                            "Reset your Syllabix password",
                             html, text, link=link)
     except Exception:  # noqa: BLE001
         logger.warning("Could not prepare password-reset email.", exc_info=True)
@@ -326,7 +331,7 @@ def send_newsletter_welcome_email(user_email: str) -> bool:
         html, text = _render("newsletter_welcome", unsubscribe_url=link)
         return _queue_email(
             "newsletter-welcome", email,
-            "You’re on the list: weekly study tactics from SmartPlanner",
+            "You’re on the list: weekly study tactics from Syllabix",
             html, text, link=link,
             headers={
                 "List-Unsubscribe": f"<{link}>",
@@ -420,5 +425,7 @@ def sync_newsletter_contact(email: str, subscribed: bool = True) -> bool:
     except Exception:  # noqa: BLE001
         logger.warning("Could not queue newsletter contact sync.", exc_info=True)
         return False
+
+
 
 

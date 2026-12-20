@@ -355,3 +355,5 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
         "readiness": readiness,
         "unscheduled": unscheduled,
     }
+
+

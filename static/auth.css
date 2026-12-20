@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SmartPlanner — login / signup / email-verification pages.
+   Syllabix — login / signup / email-verification pages.
    Loaded after landing-home.css (shared tokens, font stack, .sp-spinner).
    Layout utilities come from the compiled Tailwind build; everything that
    defines a form component lives here so it never depends on which utility
@@ -441,5 +441,7 @@
 @media (prefers-reduced-motion: reduce) {
     .sc-block, .sc-stats { transition: none; }
 }
+
+
 
 

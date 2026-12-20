@@ -369,3 +369,5 @@ def has_sample_data(conn, user_id):
         conn.commit()
         return False
     return True
+
+

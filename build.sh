@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ---------------------------------------------------------------------------
-# Production build for Smart Planner (Render).
+# Production build for Syllabix (Render).
 #   1. Install pinned Python dependencies into the Render virtualenv.
 #   2. Compile Tailwind CSS (landing + legal + auth templates) into static/
 #      so production does not depend on the Tailwind play CDN.
@@ -40,12 +40,15 @@ test -s static/landing-tailwind.css || { echo "ERROR: Tailwind output is empty."
 REQUIRED_FILES="
 templates/partials/site_header.html templates/partials/site_footer.html
 templates/partials/verify_banner.html templates/partials/icons.html
+templates/partials/brand.html templates/partials/head_icons.html templates/partials/app_rail.html
+templates/partials/page_open.html templates/partials/page_close.html templates/partials/theme_pill.html
+templates/simple_base.html templates/error.html templates/contact.html
 templates/email/base.html templates/email/_macros.html
 templates/email/welcome_verify.html templates/email/welcome_verify.txt
 templates/email/password_reset.html templates/email/password_reset.txt
 templates/email/newsletter_welcome.html templates/email/newsletter_welcome.txt
 templates/auth_macros.html templates/dashboard.html
-static/logo.svg static/hub.css static/dashboard.css static/dashboard.js
+static/logo.svg static/favicon.svg static/favicon.ico static/apple-touch-icon.png static/site.webmanifest static/hub.css static/dashboard.css static/dashboard.js
 static/theme-boot.js static/theme.js static/prefs.js static/legal.css static/legal.js
 templates/partials/onboarding_modal.html templates/partials/sample_banner.html
 static/onboarding.js static/tour.js static/tour.css
@@ -80,5 +83,7 @@ for a in pink brown rain cafe fire beta; do
 done
 
 echo "Built static/landing-tailwind.css ($(wc -c < static/landing-tailwind.css) bytes)"
+
+
 
 

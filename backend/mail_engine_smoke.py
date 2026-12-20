@@ -28,7 +28,7 @@ def check(name, cond, extra=""):
 class LogCap(logging.Handler):
     def __init__(s): super().__init__(); s.lines=[]
     def emit(s, r): s.lines.append(r.getMessage())
-cap=LogCap(); logging.getLogger("smartplanner.email").addHandler(cap); logging.getLogger("smartplanner.email").setLevel(logging.DEBUG)
+cap=LogCap(); logging.getLogger("syllabix.email").addHandler(cap); logging.getLogger("syllabix.email").setLevel(logging.DEBUG)
 import resend
 class Sent: emails=[]; contacts=[]; updates=[]; delay=0.0; fail=False
 def fake_send(p):
@@ -55,7 +55,7 @@ def post(c,t,path,data=None,ajax=True,ip="9.9.9.9"):
     if ajax: h["X-Requested-With"]="XMLHttpRequest"
     return c.post(path,data=data or {},headers=h)
 def configure(on=True):
-    if on: os.environ.update(RESEND_API_KEY="re_test", RESEND_FROM_EMAIL="SmartPlanner <hi@example.com>", APP_BASE_URL="https://app.example.com")
+    if on: os.environ.update(RESEND_API_KEY="re_test", RESEND_FROM_EMAIL="Syllabix <hi@example.com>", APP_BASE_URL="https://app.example.com")
     else:
         for k in ("RESEND_API_KEY","RESEND_FROM_EMAIL","RESEND_FROM"): os.environ.pop(k,None)
 def last_link(path):
@@ -122,7 +122,7 @@ old_hash=sql("select password_hash from users where email='mia@uni.edu'")[0]["pa
 a,ta=fresh(); r=post(a,ta,"/forgot-password",{"email":"MIA@uni.edu"}); email_service.wait_for_pending()
 msg=r.get_json()["message"]
 check("forgot-password -> generic 200", r.status_code==200 and "If an account exists" in msg)
-check("exactly one reset email, to the right address, right subject", len(Sent.emails)==1 and Sent.emails[0]["to"]==["mia@uni.edu"] and "Reset your SmartPlanner password" in Sent.emails[0]["subject"])
+check("exactly one reset email, to the right address, right subject", len(Sent.emails)==1 and Sent.emails[0]["to"]==["mia@uni.edu"] and "Reset your Syllabix password" in Sent.emails[0]["subject"])
 m=Sent.emails[0]; link=last_link("reset-password")
 check("email has HTML + plain-text parts both containing the link", bool(link) and f"/reset-password/{link}" in m["text"])
 check("HTML email is dark + client-compat (color-scheme meta, bulletproof button, preheader)", 'name="color-scheme"' in m["html"] and 'bgcolor="#FAFAFA"' in m["html"] and "display:none;max-height:0" in m["html"])
@@ -262,5 +262,7 @@ check("/login 'Forgot password?' now points at /forgot-password", 'href="/forgot
 check("old Cycle-1 route /resend-verification and /verify-email still present", "resend_verification" in app.view_functions and "verify_email" in app.view_functions)
 
 print(f"\n{P} passed, {F} failed"); sys.exit(1 if F else 0)
+
+
 
 

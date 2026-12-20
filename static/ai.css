@@ -385,3 +385,33 @@
 
 
 
+
+
+
+
+/* ==========================================================================
+   SYLLABIX POLISH — fit the chat inside the shared workspace shell
+   ========================================================================== */
+.ws-ai .ws-main { height: 100vh; }
+.ws-ai .ws-page { display: flex; min-height: 0; max-width: none; padding-top: 20px; padding-bottom: 24px; }
+.ws-ai .ai-layout { flex: 1; min-height: 0; height: auto; max-width: none; padding: 0; gap: 20px; }
+
+.chat-card, .proposal-card { background: var(--bg-surface); border: 1px solid var(--border-hairline); border-radius: 18px; box-shadow: none; backdrop-filter: none; }
+.chat-header { background: transparent; border-bottom: 1px solid var(--border-hairline); }
+.chip { display: inline-flex; align-items: center; gap: 7px; }
+.chip .ic { width: 15px; height: 15px; flex: none; }
+.chat-messages { scroll-behavior: smooth; }
+
+@media (max-width: 1100px) {
+    .ws-ai .ai-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+    .proposal-card { max-height: 38vh; overflow: auto; }
+}
+@media (max-width: 899px) { .ws-ai .ws-page { padding-inline: 14px; } }
+
+/* Stacked layout (tablet / phone): the page scrolls, the chat keeps a comfortable fixed height */
+@media (max-width: 1100px) {
+    .ws-ai .ws-main { height: auto; min-height: 100vh; }
+    .ws-ai .ai-layout { display: flex; flex-direction: column; gap: 16px; }
+    .ws-ai .chat-card { height: min(72vh, 640px); min-height: 420px; flex: none; }
+    .ws-ai .proposal-card { max-height: none; }
+}

@@ -20,6 +20,10 @@ module.exports = {
     './templates/forgot_password.html',
     './templates/reset_password.html',
     './templates/unsubscribe.html',
+    './templates/simple_base.html',
+    './templates/error.html',
+    './templates/contact.html',
+    './templates/partials/brand.html',
     './templates/partials/site_header.html',
     './templates/partials/site_footer.html',
     // Dashboard workspace
@@ -71,3 +75,5 @@ module.exports = {
   },
   plugins: [],
 };
+
+

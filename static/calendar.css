@@ -28,9 +28,9 @@
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--ev-color, var(--cal-local)); }
 
 /* ---------------------------------------------------------------- topbar */
-.cal-topbar { gap: 14px; }
-.cal-nav { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
-.cal-range { font-size: clamp(16px, 1.5vw, 21px); font-weight: 700; letter-spacing: -0.02em; color: var(--text-primary); margin-left: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cal-topbar { gap: 10px 14px; flex-wrap: wrap; height: auto; min-height: 64px; }
+.cal-nav { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 340px; }
+.cal-range { font-size: clamp(16px, 1.5vw, 21px); font-weight: 700; letter-spacing: -0.02em; color: var(--text-primary); margin-left: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 9ch; }
 .cal-views, .seg {
     display: inline-flex; padding: 3px; gap: 2px; background: var(--bg-surface); border: 1px solid var(--border-hairline); border-radius: 11px;
     -webkit-backdrop-filter: var(--backdrop-blur); backdrop-filter: var(--backdrop-blur);
@@ -234,3 +234,5 @@ textarea.f-input { resize: vertical; min-height: 64px; }
 }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } .cal-modal, .cal-dialog { animation: none; } }
 [data-reduce-motion="true"] .spin, [data-reduce-motion="true"] .cal-modal, [data-reduce-motion="true"] .cal-dialog { animation: none !important; }
+
+

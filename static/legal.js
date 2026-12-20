@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SmartPlanner — legal pages behaviour. Dependency-free.
+   Syllabix — legal pages behaviour. Dependency-free.
    - Mobile header menu
    - Scroll-spy for the table of contents (desktop sidebar + mobile bar)
    ========================================================================== */
@@ -87,5 +87,7 @@
         if (target && target.matches('h2[id]')) activate(target.id);
     }
 })();
+
+
 
 

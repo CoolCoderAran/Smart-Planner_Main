@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SmartPlanner — legal pages (templates/terms.html, templates/privacy.html)
+   Syllabix — legal pages (templates/terms.html, templates/privacy.html)
    Loaded after landing-home.css, which supplies the shared tokens, font stack
    and .sp-nav-link. Header/footer utilities come from the compiled Tailwind
    build; everything document-specific lives here so it never depends on
@@ -346,5 +346,7 @@
     .lg-doc p.caps, .lg-callout { background: none !important; border-color: #bbb !important; }
     .lg-doc a { color: #000 !important; }
 }
+
+
 
 

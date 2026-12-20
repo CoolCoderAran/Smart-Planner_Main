@@ -157,3 +157,5 @@ def compute(conn, user_id, now=None):
             "history": history,
         },
     }
+
+

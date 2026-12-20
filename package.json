@@ -1,9 +1,11 @@
 {
-  "name": "smartplanner-frontend-build",
+  "name": "syllabix-frontend-build",
   "private": true,
   "devDependencies": {
     "tailwindcss": "3.4.17"
   }
 }
+
+
 
 

@@ -413,3 +413,13 @@ html[data-reduce-motion="true"] *::after {
 }
 
 
+
+
+
+
+/* ------------------------------------------------------------------ brand */
+.sx-x {
+    background: linear-gradient(135deg, #8b93ff 0%, #a855f7 100%);
+    -webkit-background-clip: text; background-clip: text;
+    -webkit-text-fill-color: transparent; color: #a78bfa;
+}

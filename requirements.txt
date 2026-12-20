@@ -22,3 +22,5 @@ recurring-ical-events==3.8.2  # expands RRULEs in university/Canvas feeds
 python-dateutil==2.9.0.post0  # required by the two above (3.8.2 is incompatible with dateutil 4.x)
 tzdata==2026.6
 defusedxml==0.7.1             # hardened XML parsing for CalDAV responses
+
+

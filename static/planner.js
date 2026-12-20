@@ -31,7 +31,7 @@ async function apiRequest(url, method = "GET", payload = null) {
         response = await fetch(url, options);
     } catch (networkError) {
         console.error(`Network failure calling ${url}:`, networkError);
-        throw new Error("Could not reach Smart Planner. Check your connection and try again.");
+        throw new Error("Could not reach Syllabix. Check your connection and try again.");
     }
 
     const responseText = await response.text();
@@ -313,6 +313,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
     applyFilters();
 });
+
+
 
 
 

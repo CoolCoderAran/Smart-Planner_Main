@@ -65,7 +65,7 @@ app = Flask(
 SECRET_KEY = os.environ.get("SECRET_KEY")
 if not SECRET_KEY:
     raise RuntimeError(
-        "SECRET_KEY must be configured before starting Smart Planner."
+        "SECRET_KEY must be configured before starting Syllabix."
     )
 
 app.secret_key = SECRET_KEY
@@ -86,7 +86,7 @@ db.init_app(app)
 def init_db_command():
     """Create the PostgreSQL schema and seed canonical achievements."""
     db.init_db()
-    print("SmartPlanner PostgreSQL schema initialized.")
+    print("Syllabix PostgreSQL schema initialized.")
 
 
 app.register_blueprint(planner.planner_bp)
@@ -105,6 +105,8 @@ def inject_csrf_token():
 
 
 _NAV_SECTIONS = (
+    ("/dashboard", "dashboard"),
+    ("/settings", "settings"),
     ("/planner", "planner"),
     ("/calendar", "calendar"),
     ("/ai", "ai"),
@@ -139,7 +141,7 @@ def clock_filter(value):
 
 @app.context_processor
 def inject_active_page():
-    """Tell navbar.html which pill to highlight."""
+    """Tell the workspace sidebar which link to highlight."""
     path = request.path
     for prefix, name in _NAV_SECTIONS:
         if path == prefix or path.startswith(prefix + "/"):
@@ -213,6 +215,22 @@ def add_security_headers(response):
 # Error handlers
 # ---------------------------------------------------------------------------
 
+_ERROR_COPY = {
+    404: ("Page not found", "That page doesn't exist or has moved. Check the address, or head back and pick up where you left off."),
+    403: ("Access denied", "You don't have permission to open this page."),
+    405: ("That didn't work", "This page can't be used that way. Head back and try again."),
+    429: ("Slow down a little", "You're making requests faster than we can keep up with. Wait a moment and try again."),
+    500: ("Something went wrong", "That one's on us. Your work is safe. Try again in a moment, and tell us if it keeps happening."),
+}
+
+
+def _error_page(code, name=None):
+    title, message = _ERROR_COPY.get(code) or _ERROR_COPY[500 if code >= 500 else 404]
+    if code not in _ERROR_COPY and name:
+        title = name
+    return render_template("error.html", code=code, title=title, message=message)
+
+
 def _wants_json():
     return (
         request.path.startswith("/api/")
@@ -225,7 +243,7 @@ def _wants_json():
 def not_found(e):
     if _wants_json():
         return jsonify({"error": "Not found.", "code": "NOT_FOUND"}), 404
-    return render_template("404.html"), 404
+    return _error_page(404), 404
 
 
 @app.errorhandler(500)
@@ -233,7 +251,7 @@ def internal_error(e):
     app.logger.exception("Unhandled server error")
     if _wants_json():
         return jsonify({"error": "An internal server error occurred.", "code": "INTERNAL_ERROR"}), 500
-    return render_template("500.html"), 500
+    return _error_page(500), 500
 
 
 @app.errorhandler(Exception)
@@ -246,12 +264,12 @@ def handle_unexpected_error(e):
                 "error": e.description,
                 "code": e.name.upper().replace(" ", "_"),
             }), e.code
-        return e
+        return _error_page(e.code or 500, e.name), (e.code or 500)
 
     app.logger.exception("Unexpected error")
     if _wants_json():
         return jsonify({"error": "An unexpected error occurred.", "code": "UNEXPECTED_ERROR"}), 500
-    return render_template("500.html"), 500
+    return _error_page(500), 500
 
 
 def _json_error(message, code, status):
@@ -425,7 +443,7 @@ VERIFY_RESEND_MINUTE = (1, 60)         # verification emails per user: 1 per 60 
 VERIFY_RESEND_HOURLY = (5, 60 * 60)      # ...and 5 per hour
 
 # Burned on unknown accounts so response time doesn't reveal which emails exist.
-_DUMMY_PASSWORD_HASH = generate_password_hash("smartplanner-dummy-password")
+_DUMMY_PASSWORD_HASH = generate_password_hash("syllabix-dummy-password")
 
 
 def _is_ajax():
@@ -1381,6 +1399,11 @@ def privacy():
 
 
 
+@app.route("/favicon.ico")
+def favicon():
+    return redirect(url_for("static", filename="favicon.ico"), code=301)
+
+
 @app.route("/contact")
 def contact():
     return render_template("contact.html")
@@ -1557,5 +1580,7 @@ if __name__ == "__main__":
         debug=os.environ.get("FLASK_DEBUG", "").lower() in {"1", "true", "yes"},
         port=int(os.environ.get("PORT", "5000")),
     )
+
+
 
 

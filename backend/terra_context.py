@@ -318,3 +318,5 @@ def format_prompt(s):
                  f"scheduled events remain in the next 7 days; {w['open_tasks']} open tasks "
                  f"(~{w['open_task_hours']}h of work).{busiest}")
     return "\n".join(lines)
+
+

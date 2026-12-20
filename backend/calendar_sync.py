@@ -693,3 +693,5 @@ RETURNING id""",
         ),
         "event_ids": created_ids,
     }), 201
+
+

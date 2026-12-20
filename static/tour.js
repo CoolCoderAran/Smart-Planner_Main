@@ -68,7 +68,7 @@
     /* Final step: offer "Clear sample data & start fresh" next to "Keep exploring". */
     function decoratePopover(popover, opts) {
         popover.wrapper.setAttribute("role", "dialog");
-        popover.wrapper.setAttribute("aria-label", "SmartPlanner tour");
+        popover.wrapper.setAttribute("aria-label", "Syllabix tour");
         var total = opts.config.steps.length;
         if (opts.state.activeIndex !== total - 1 || !hasSample()) return;
         if (popover.wrapper.querySelector(".sp-tour-cta")) return;
@@ -144,3 +144,5 @@
         window.setTimeout(start, 500);
     }
 })();
+
+

@@ -23,7 +23,7 @@
     var HOUR_PX = 56;
     var MIN_SNAP = 15;
     var VIEWS = ["day", "week", "month", "agenda"];
-    var PROVIDER_NAMES = { local: "SmartPlanner", google: "Google Calendar", microsoft: "Outlook", apple: "iCloud", ics: ".ics", detached: "Imported" };
+    var PROVIDER_NAMES = { local: "Syllabix", google: "Google Calendar", microsoft: "Outlook", apple: "iCloud", ics: ".ics", detached: "Imported" };
 
     /* ===================================================================== utils */
     function esc(value) {
@@ -199,8 +199,9 @@
         if (state.view === "agenda") return "Next 30 days";
         var last = addDays(r.to, -1), a = keyParts(r.from), b = keyParts(last);
         var left = utcDateLabel(r.from, { month: "short", day: "numeric" });
-        var right = utcDateLabel(last, a[1] === b[1] ? { day: "numeric", year: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
-        return left + " – " + right;
+        // Same month: "Dec 20 – 26, 2026". (Asking Intl for day+year alone yields "2026 (day: 26)".)
+        if (a[1] === b[1]) return left + " – " + b[2] + ", " + b[0];
+        return left + " – " + utcDateLabel(last, { month: "short", day: "numeric", year: "numeric" });
     }
 
     function renderTimeGrid(days) {
@@ -346,7 +347,7 @@
         state.events.forEach(function (e) { if (e.kind === "task") counts.task++; else if (e.sample) counts.sample++; else if (!e.connectionId) counts.local++; });
         function sw(on, label, attrs) { return '<button type="button" class="cal-switch" role="switch" aria-checked="' + on + '" aria-label="' + esc(label) + '" ' + attrs + "></button>"; }
         var rows = [];
-        rows.push('<li class="cal-row p-local"><span class="dot"></span><span class="cal-row-main rail-label"><span class="cal-row-name">SmartPlanner</span><span class="cal-row-sub">' + counts.local + " in view</span></span>" + sw(filters.local, "Show SmartPlanner events", 'data-filter="local"') + "</li>");
+        rows.push('<li class="cal-row p-local"><span class="dot"></span><span class="cal-row-main rail-label"><span class="cal-row-name">Syllabix</span><span class="cal-row-sub">' + counts.local + " in view</span></span>" + sw(filters.local, "Show Syllabix events", 'data-filter="local"') + "</li>");
         rows.push('<li class="cal-row p-detached"><span class="dot"></span><span class="cal-row-main rail-label"><span class="cal-row-name">Tasks</span><span class="cal-row-sub">' + counts.task + " due in view</span></span>" + sw(filters.tasks, "Show task deadlines", 'data-filter="tasks"') + "</li>");
         if (counts.sample) rows.push('<li class="cal-row p-sample"><span class="dot"></span><span class="cal-row-main rail-label"><span class="cal-row-name">Sample data</span><span class="cal-row-sub">' + counts.sample + " in view</span></span>" + sw(filters.sample, "Show sample events", 'data-filter="sample"') + "</li>");
         state.connections.forEach(function (c) {
@@ -432,9 +433,9 @@
               '<p class="insp-note">Paste this into Apple Calendar, Google Calendar or Outlook (“subscribe from URL”). It’s read-only and private to you. <button type="button" class="link link-btn" data-action="regen-feed">Create a new link</button> (the old one stops working) · <button type="button" class="link link-btn" data-action="disable-feed">Turn off</button></p>'
             : '<button type="button" class="btn btn-ghost btn-block" data-action="enable-feed"><svg class="ic" aria-hidden="true"><use href="#i-rss"/></svg> Create a private subscription link</button>';
         el.innerHTML = '<section class="insp-section" data-stat="connect"><div class="insp-title"><h3>Calendars</h3></div>' +
-            '<div class="field-row"><label class="f-label" style="margin:0" for="targetSelect">New events go to</label><select id="targetSelect" class="f-select"><option value="">SmartPlanner only</option>' +
+            '<div class="field-row"><label class="f-label" style="margin:0" for="targetSelect">New events go to</label><select id="targetSelect" class="f-select"><option value="">Syllabix only</option>' +
             writable.map(function (c) { return '<option value="' + c.id + '"' + (target && target.id === c.id ? " selected" : "") + ">" + esc(c.name + (c.account ? " (" + c.account + ")" : "")) + "</option>"; }).join("") + "</select>" +
-            '<p class="insp-note">Edits and deletes sync both ways. Sample events never leave SmartPlanner.</p></div><div class="prov-list">' + provs + '<button type="button" class="prov-btn p-ics" data-add="ics"><span class="dot"></span><span class="grow">Import or subscribe (.ics)</span></button></div></section>' +
+            '<p class="insp-note">Edits and deletes sync both ways. Sample events never leave Syllabix.</p></div><div class="prov-list">' + provs + '<button type="button" class="prov-btn p-ics" data-add="ics"><span class="dot"></span><span class="grow">Import or subscribe (.ics)</span></button></div></section>' +
             '<section class="insp-section" data-stat="export"><div class="insp-title"><h3>Subscribe &amp; export</h3></div>' + feed +
             '<a class="btn btn-ghost btn-block" href="/calendar/export.ics" download><svg class="ic" aria-hidden="true"><use href="#i-download"/></svg> Download .ics</a></section>';
     }
@@ -498,7 +499,7 @@
             else if (item.sync === "error") { banner.className = "cal-note is-warn"; banner.innerHTML = "<strong>Couldn’t sync this event.</strong> " + esc(item.error || ""); banner.hidden = false; }
             else if (readOnly) { banner.textContent = "This event comes from a read-only calendar, so it can’t be edited here. You can hide it by deleting it."; banner.hidden = false; }
             var c = connectionFor(item);
-            meta.textContent = item.sample ? "Sample event: it stays on SmartPlanner and is never sent to your real calendars." : (c ? "From " + c.name : (item.kind === "event" ? "SmartPlanner event" : "Task deadline"));
+            meta.textContent = item.sample ? "Sample event: it stays on Syllabix and is never sent to your real calendars." : (c ? "From " + c.name : (item.kind === "event" ? "Syllabix event" : "Task deadline"));
         } else {
             var base = opts.start != null ? opts.start : roundedNow(); var end = opts.end != null ? opts.end : base + 3600000;
             $("#evDate").value = opts.date || keyOf(base); $("#evAllDay").checked = !!opts.allDay;
@@ -761,7 +762,7 @@
         var q = new URLSearchParams(window.location.search), changed = false;
         function take(name) { if (q.has(name)) { q.delete(name); changed = true; return true; } return false; }
         if (take("gcal_connected")) alertBar("ok", "<strong>Google Calendar connected.</strong> Your first sync is running.", "oauth");
-        if (take("gcal_readonly")) alertBar("warn", "<strong>Google is connected read-only.</strong> You didn’t allow editing, so SmartPlanner can import events but not send them. Reconnect and keep “View and edit events” ticked.", "oauth-ro", { label: "Reconnect", connect: "google" });
+        if (take("gcal_readonly")) alertBar("warn", "<strong>Google is connected read-only.</strong> You didn’t allow editing, so Syllabix can import events but not send them. Reconnect and keep “View and edit events” ticked.", "oauth-ro", { label: "Reconnect", connect: "google" });
         if (take("gcal_error")) alertBar("error", "Google Calendar couldn’t be connected. Please try again.", "oauth-err");
         if (take("outlook_connected")) alertBar("ok", "<strong>Outlook connected.</strong> Your first sync is running.", "oauth");
         if (take("outlook_error")) alertBar("error", "Outlook couldn’t be connected. Please try again.", "oauth-err");
@@ -775,3 +776,5 @@
 
     window.SPCal = { zonedToMs: zonedToMs, keyOf: keyOf, addDays: addDays, weekStartKey: weekStartKey, dayStartMs: dayStartMs, layoutLanes: layoutLanes, normalise: normalise, ago: ago, state: state, setView: setView, go: go, openEditor: openEditor, parts: parts };
 })();
+
+

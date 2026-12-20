@@ -1,24 +1,26 @@
-# Smart Planner 🎓
+<p align="center"><img src="static/logo-wordmark-light.svg" alt="Syllabix" height="56"></p>
 
-> An intelligent, full-stack student productivity suite featuring natural language task shortcuts, automated study scheduling via SmartPlanner AI, custom focus sessions, and bidirectional Google Calendar integration. Built for the Congressional App Challenge.
+<p align="center"><b>Turn a messy syllabus into a conflict-free week.</b></p>
+
+> An intelligent, full-stack student productivity suite featuring natural language task shortcuts, automated study scheduling via Syllabix AI, custom focus sessions, and bidirectional Google Calendar integration. 
 
 ---
 
 ## 🌐 Live Application
-Access the production application: [smart-planner-wmjd.onrender.com](http://smart-planner-wmjd.onrender.com)
+Deploy it on Render (or any host that runs Flask + PostgreSQL) and put your production URL here.
 
 ---
 
 ## 📸 Overview
 
-Managing academic deadlines, extra-curriculars, and study schedules can quickly overwhelm students. **Smart Planner** bridges this gap by combining fast task capturing with an AI assistant (**Terra AI**) that transforms multi-day assignment goals into structured, realistic study blocks.
+Managing academic deadlines, extra-curriculars, and study schedules can quickly overwhelm students. **Syllabix** bridges this gap by combining fast task capturing with an AI assistant (**Terra**) that transforms multi-day assignment goals into structured, realistic study blocks.
 
 ---
 
 ## ✨ Key Features
 
 - **⚡ Fast Task Entry & Shortcuts**: Enter tasks using natural language shortcuts (e.g., `p1 tomorrow` for high-priority tasks due the next day).
-- **🤖 SmartPlanner AI Assistant**: Multi-turn conversational planning assistant powered by OpenAI (`gpt-6-luna`) that breaks down complex homework assignments and proposes schedule blocks.
+- **🤖 Syllabix AI Assistant**: Multi-turn conversational planning assistant powered by OpenAI (`gpt-6-luna`) that breaks down complex homework assignments and proposes schedule blocks.
 - **⏱️ Focus Mode & Soundscapes**: Built-in Pomodoro, Deep Work, and Exam Crunch focus timers with persistent state restoration across browser reloads.
 - **📅 Google Calendar Sync**: OAuth 2.0 integration to sync focus blocks and deadlines directly with Google Calendar.
 - **🎮 Gamification & Achievements**: Dynamic achievement tracking for study streaks, session counts, and focus time milestones.
@@ -38,9 +40,9 @@ Managing academic deadlines, extra-curriculars, and study schedules can quickly 
 ## 📁 Repository Structure
 
 ```text
-Smart-Planner_Main/
+syllabix/
 ├── backend/
-│   ├── ai.py               # SmartPlanner Intelligence AI route handlers & prompt logic
+│   ├── ai.py               # Syllabix Intelligence AI route handlers & prompt logic
 │   ├── app.py              # Flask app factory & core blueprint registration
 │   ├── auth.py             # User authentication & session management
 │   ├── db.py               # Canonical database schema & connection helper
@@ -48,15 +50,16 @@ Smart-Planner_Main/
 │   ├── planner.py          # Task CRUD & subtask recursive logic
 │   └── validator.py        # Schedule payload validation
 ├── static/
-│   ├── ai.js               # SmartPlanner Intelligence AI frontend chat controller
+│   ├── logo.svg            # Syllabix mark (also favicon.svg, logo-wordmark*.svg, PNG/ICO exports)
+│   ├── shell.css           # Shared workspace shell (rail, topbar, drawers)
+│   ├── ai.js               # Syllabix Intelligence AI frontend chat controller
 │   ├── focus.js            # Focus session timer & audio controls
 │   ├── hub.css             # Main stylesheet & theme definitions
 │   └── planner.js          # Task manager frontend controller
 ├── templates/              # Jinja2 HTML layout templates
 ├── .env.example            # Environment setup template
 ├── .gitignore              # Repository exclusions
-├── build.sh                # Production build pipeline
-├── LICENSE                 # GNU AGPLv3 License
+├── build.sh                # Production build pipeline (compiles Tailwind)
 ├── README.md               # Repository documentation
 └── requirements.txt        # Python package dependencies
 ```
@@ -73,8 +76,8 @@ Smart-Planner_Main/
 
 1. **Clone the repository:**
    ```bash
-   git clone https://github.com/CoolCoderAran/Smart-Planner_Main.git
-   cd Smart-Planner_Main
+   git clone https://github.com/<your-username>/syllabix.git
+   cd syllabix
    ```
 
 2. **Set up a virtual environment:**
@@ -100,7 +103,14 @@ Smart-Planner_Main/
    ```
    The application requires PostgreSQL; there is no SQLite fallback. Back up and migrate any existing SQLite data before switching production traffic.
 
-6. **Run the development server:**
+6. **Build the landing-page CSS** (needs Node 18+):
+   ```bash
+   npm ci
+   npx tailwindcss --config tailwind.config.js --input frontend/landing-tailwind.src.css --output static/landing-tailwind.css --minify
+   ```
+   This compiles Tailwind into `static/landing-tailwind.css` (generated, not committed). On Render, `build.sh` does this for you.
+
+7. **Run the development server:**
    ```bash
    python app.py
    ```
@@ -118,19 +128,9 @@ Smart-Planner_Main/
 
 ## 📜 License
 
-Distributed under the **GNU AGPLv3 License**. See `LICENSE` for more information.
+Add a `LICENSE` file for the license you choose before publishing.
 
-## 🔐 Demo / Guest Credentials
+## 🎨 Brand
 
-To explore the application without creating a new account, you can log in using the following test credentials:
-
-| Parameter | Credential |
-| :--- | :--- |
-| **Username** | `guest_student` |
-| **Password** | `SmartPlanner2026!` |
-
-> **Note:** The guest account includes pre-populated sample tasks, focus sessions, and achievements to give judges, testers, and auditors an instant view of the application's full feature set.
-
-
-
-
+The Syllabix mark is an **S** drawn from syllabus lines with an amber deadline dot. Source files live in `static/`:
+`logo.svg` / `favicon.svg` (mark), `logo-wordmark.svg` (for dark backgrounds), `logo-wordmark-light.svg` (for light backgrounds), plus `logo-512.png`, `icon-192.png`, `apple-touch-icon.png` and `favicon.ico`. Templates use the macros in `templates/partials/brand.html`.

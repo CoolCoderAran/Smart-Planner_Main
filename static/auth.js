@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SmartPlanner — login / signup behaviour.
+   Syllabix — login / signup behaviour.
    Loaded with `defer` BEFORE Alpine so components register before it boots.
    Forms still work as plain POSTs without JavaScript; this adds inline
    errors, a loading state and the password helpers on top.
@@ -268,5 +268,7 @@
         });
     });
 })();
+
+
 
 

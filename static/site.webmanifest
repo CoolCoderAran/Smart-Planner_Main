@@ -1,0 +1,13 @@
+{
+  "name": "Syllabix",
+  "short_name": "Syllabix",
+  "description": "Turn your syllabus into a schedule you can actually follow.",
+  "start_url": "/dashboard",
+  "display": "standalone",
+  "background_color": "#09090B",
+  "theme_color": "#09090B",
+  "icons": [
+    { "src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/static/logo-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

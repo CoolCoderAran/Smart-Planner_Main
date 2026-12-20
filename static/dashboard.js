@@ -1,9 +1,9 @@
-/* SmartPlanner workspace controller.
+/* Syllabix workspace controller.
  * Everything here is progressive enhancement: with JavaScript off, the page still
  * renders today's schedule and every task checkbox still works (plain form POSTs).
  *
  * Hooks for upcoming modules (nothing here talks to a vendor yet):
- *   window.SmartPlannerDictation   voice capture. Assign a `provider` ({start, stop}) and call
+ *   window.SyllabixDictation   voice capture. Assign a `provider` ({start, stop}) and call
  *                                  setTranscript(text, {final}) from it (AssemblyAI goes here).
  *   document "sp:rebalance-week"   fired by the Rebalance Week button (AI auto-rebalancing).
  *   document "sp:terra-connect"    fired by "Connect a wearable" (readiness data source).
@@ -163,7 +163,7 @@
         });
     });
 
-    /* ------------------------------------- SmartPlanner dictation bar */
+    /* ------------------------------------- Syllabix dictation bar */
     var bar = $("#dictation"), input = $("#dictInput"), mic = $("#dictMic"), send = $("#dictSend");
     var transcript = $("#dictTranscript");
     var IDLE_TEXT = transcript.textContent;
@@ -198,7 +198,7 @@
             if (dictation.provider) dictation.provider.stop(dictation);
         }
     };
-    window.SmartPlannerDictation = dictation;
+    window.SyllabixDictation = dictation;
 
     mic.addEventListener("click", function () {
         if (dictation.listening) { dictation.stop(); say(IDLE_TEXT); return; }
@@ -269,3 +269,5 @@
         if (!event.defaultPrevented) terraStatus.textContent = "Wearable connections aren’t available yet. We’ll tell you when they are.";
     });
 })();
+
+
