@@ -766,7 +766,9 @@ def _abs_to_dt(abs_min, cfg, day0):
     day, minute = divmod(abs_min, DAY)
     d = day0 + timedelta(days=day)
     naive = datetime(d.year, d.month, d.day) + timedelta(minutes=minute)
-    return naive.replace(tzinfo=cfg.tz)
+    # Round-trip through UTC so a wall time skipped by a DST jump (e.g. 02:30 on spring-forward
+    # day) becomes the real instant it denotes instead of a time that never occurs.
+    return naive.replace(tzinfo=cfg.tz).astimezone(timezone.utc).astimezone(cfg.tz)
 
 
 def _describe(problem, state, reward, comps, profile, day0, existing_abs):

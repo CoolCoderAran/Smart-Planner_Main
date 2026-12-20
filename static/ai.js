@@ -153,6 +153,8 @@ async function importLegacyHistory() {
         localStorage.removeItem(key);
         return res.thread_id;
     } catch (e) {
+        // Nothing usable, or already imported from this browser: don't retry on every visit.
+        if (e.code === "ALREADY_IMPORTED" || e.code === "NOTHING_TO_IMPORT") localStorage.removeItem(key);
         console.warn("Legacy chat import skipped:", e.message);
         return null;
     }

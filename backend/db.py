@@ -65,6 +65,23 @@ def get_db():
     return g.db
 
 
+def lock_user_schedule(connection, user_id) -> None:
+    """Serialize writers of one student's AI-managed schedule (rebalance apply, syllabus import,
+    undo/restore) for the rest of the transaction. Two tabs applying two plans at once would
+    otherwise both read the same blocks and both create replacements."""
+    connection.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended('syllabix-schedule:' || %s::text, 0))",
+        (user_id,),
+    )
+
+
+def release_db() -> None:
+    """Hand the request connection back to the pool before a long wait (an OpenAI call), so a
+    slow upstream can't pin pool connections. Commit first: unfinished work is rolled back,
+    exactly as at teardown. The next get_db() in this request checks out a connection again."""
+    close_db()
+
+
 def close_db(exception=None) -> None:
     """Roll back unfinished request work and return the connection to the pool."""
     connection = g.pop("db", None)
@@ -352,6 +369,9 @@ CALENDAR_SCHEMA_STATEMENTS = (
     "ALTER TABLE events ADD COLUMN IF NOT EXISTS remote_modified_at TIMESTAMP WITHOUT TIME ZONE",
     "ALTER TABLE events ADD COLUMN IF NOT EXISTS sync_error TEXT",
     "ALTER TABLE events ADD COLUMN IF NOT EXISTS conflict_note TEXT",
+    # Free/busy as the provider reports it ('opaque' = busy, 'transparent' = free). Pulled from
+    # Google transparency, Microsoft showAs and ICS TRANSP; the study scheduler skips free events.
+    "ALTER TABLE events ADD COLUMN IF NOT EXISTS transparency TEXT NOT NULL DEFAULT 'opaque'",
     """
     DO $$
     BEGIN
@@ -371,6 +391,7 @@ CALENDAR_SCHEMA_STATEMENTS = (
 _CALENDAR_EVENT_COLUMNS = {
     "provider", "connection_id", "external_id", "etag", "sync_status", "last_synced_at",
     "deleted_at", "local_modified_at", "remote_modified_at", "sync_error", "conflict_note",
+    "transparency",
 }
 _calendar_schema_ready = False
 
@@ -427,27 +448,161 @@ def ensure_calendar_schema() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Syllabix Intelligence v2: chat history, prerequisite DAG, revisions, proposals, metrics.
-# The statements live in backend/migrations/intelligence_v2.sql (one versioned file, every
-# statement idempotent). They are applied by init-db and lazily, with the same lock-free
-# fast path / lock_timeout / advisory-lock pattern as the migrations above.
+# Syllabix Intelligence v2: scheduling prefs, prerequisite DAG, chat history, proposals,
+# revisions and metrics. Same lock-free, idempotent, lazily applied pattern as the calendar
+# migration above (catalog fast path -> lock_timeout -> advisory lock). Additive only.
+#
+# Not created here on purpose (the calendar migration already has them):
+#   * hidden calendars      -> calendar_connections.is_visible
+#   * remote event identity -> events.connection_id / external_id / etag / sync_status
+#   * update/delete outbox  -> calendar_engine.after_local_change + push_pending
 # ---------------------------------------------------------------------------
-INTELLIGENCE_SCHEMA_FILE = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "migrations", "intelligence_v2.sql"
+INTELLIGENCE_SCHEMA_STATEMENTS = (
+    # Scheduler-only knobs, one row per user (absent row = defaults). Working hours are NOT
+    # here: they live in settings_store (Settings -> AI) so the prompt and optimizer agree.
+    """
+    CREATE TABLE IF NOT EXISTS user_schedule_prefs (
+        user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        work_days TEXT NOT NULL DEFAULT '0,1,2,3,4,5,6',
+        peak_start TEXT NOT NULL DEFAULT '09:00',
+        peak_end TEXT NOT NULL DEFAULT '12:00',
+        buffer_minutes INTEGER NOT NULL DEFAULT 15 CHECK (buffer_minutes >= 10),
+        block_minutes INTEGER NOT NULL DEFAULT 50 CHECK (block_minutes BETWEEN 15 AND 180),
+        max_daily_minutes INTEGER NOT NULL DEFAULT 240 CHECK (max_daily_minutes BETWEEN 30 AND 960),
+        horizon_days INTEGER NOT NULL DEFAULT 14 CHECK (horizon_days BETWEEN 1 AND 60),
+        semester_start_date DATE,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_events_user_source ON events (user_id, source, is_deleted)",
+    "CREATE INDEX IF NOT EXISTS idx_events_user_task ON events (user_id, planner_task_id)",
+    # Task metadata.
+    "ALTER TABLE planner_tasks ADD COLUMN IF NOT EXISTS difficulty INTEGER NOT NULL DEFAULT 2",
+    "ALTER TABLE planner_tasks ADD COLUMN IF NOT EXISTS origin TEXT NOT NULL DEFAULT 'manual'",
+    """
+    DO $$
+    BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'planner_tasks_difficulty_check') THEN
+            ALTER TABLE planner_tasks
+                ADD CONSTRAINT planner_tasks_difficulty_check CHECK (difficulty BETWEEN 1 AND 3);
+        END IF;
+    END $$
+    """,
+    # Prerequisite DAG (acyclicity is enforced in task_dag.py before every write).
+    """
+    CREATE TABLE IF NOT EXISTS task_dependencies (
+        user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        task_id BIGINT NOT NULL REFERENCES planner_tasks(id) ON DELETE CASCADE,
+        depends_on_task_id BIGINT NOT NULL REFERENCES planner_tasks(id) ON DELETE CASCADE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        PRIMARY KEY (task_id, depends_on_task_id),
+        CHECK (task_id <> depends_on_task_id)
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_task_deps_user ON task_dependencies (user_id)",
+    # Persistent Terra chat (follows the student across devices).
+    """
+    CREATE TABLE IF NOT EXISTS chat_threads (
+        id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+        user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        title TEXT NOT NULL DEFAULT 'New conversation',
+        is_archived BOOLEAN NOT NULL DEFAULT FALSE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_chat_threads_user ON chat_threads (user_id, updated_at DESC)",
+    """
+    CREATE TABLE IF NOT EXISTS chat_messages (
+        id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+        thread_id BIGINT NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE,
+        user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+        content TEXT NOT NULL DEFAULT '',
+        payload JSONB,
+        status TEXT NOT NULL DEFAULT 'complete'
+            CHECK (status IN ('complete', 'refused', 'error', 'partial')),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_chat_messages_thread ON chat_messages (thread_id, id)",
+    # Server-held previews (rebalance plans, ingest previews), applied once by id. Also the
+    # per-user ledger for the rebalance rate limit; pruned per user on write (intelligence.py).
+    """
+    CREATE TABLE IF NOT EXISTS ai_proposals (
+        id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+        user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('rebalance', 'ingest')),
+        payload JSONB NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        consumed_at TIMESTAMPTZ
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_ai_proposals_user ON ai_proposals (user_id, kind, created_at DESC)",
+    # Conflict-safe revisions (revisions.py). Only tasks and events are snapshotted;
+    # task_dependencies rows follow their tasks (they are filtered out while a task is deleted).
+    """
+    CREATE TABLE IF NOT EXISTS ai_revisions (
+        id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+        user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        summary TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'applied'
+            CHECK (status IN ('applied', 'undone', 'partially_undone')),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        reverted_at TIMESTAMPTZ
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_ai_revisions_user ON ai_revisions (user_id, created_at DESC)",
+    """
+    CREATE TABLE IF NOT EXISTS ai_revision_items (
+        id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+        revision_id BIGINT NOT NULL REFERENCES ai_revisions(id) ON DELETE CASCADE,
+        entity_type TEXT NOT NULL CHECK (entity_type IN ('task', 'event')),
+        entity_id BIGINT NOT NULL,
+        action TEXT NOT NULL CHECK (action IN ('create', 'update', 'delete')),
+        before_snapshot JSONB,
+        after_snapshot JSONB,
+        before_checksum TEXT,
+        after_checksum TEXT,
+        entity_updated_at TIMESTAMP WITHOUT TIME ZONE,
+        state TEXT NOT NULL DEFAULT 'applied'
+            CHECK (state IN ('applied', 'reverted', 'kept_manual')),
+        is_cascade BOOLEAN NOT NULL DEFAULT FALSE
+    )
+    """,
+    # Study blocks that an undo removed together with their task (see revisions.py).
+    "ALTER TABLE ai_revision_items ADD COLUMN IF NOT EXISTS is_cascade BOOLEAN NOT NULL DEFAULT FALSE",
+    "CREATE INDEX IF NOT EXISTS idx_ai_revision_items_rev ON ai_revision_items (revision_id)",
+    # Structured request metrics (ai_request_log stays the AI rate-limit ledger).
+    """
+    CREATE TABLE IF NOT EXISTS ai_request_metrics (
+        id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+        user_id BIGINT REFERENCES users(id) ON DELETE CASCADE,
+        endpoint TEXT NOT NULL,
+        model TEXT,
+        status TEXT NOT NULL,
+        error_code TEXT,
+        latency_ms INTEGER NOT NULL DEFAULT 0,
+        prompt_tokens INTEGER,
+        completion_tokens INTEGER,
+        total_tokens INTEGER,
+        mcts_iterations INTEGER,
+        reward_score DOUBLE PRECISION,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_ai_metrics_user_time ON ai_request_metrics (user_id, created_at DESC)",
+    "CREATE INDEX IF NOT EXISTS idx_ai_metrics_time ON ai_request_metrics (created_at)",
 )
 _INTELLIGENCE_TABLES = {
     "user_schedule_prefs", "task_dependencies", "chat_threads", "chat_messages",
     "ai_proposals", "ai_revisions", "ai_revision_items", "ai_request_metrics",
 }
-_INTELLIGENCE_COLUMNS = {("events", "transparency"), ("planner_tasks", "difficulty"),
-                         ("planner_tasks", "origin")}
+_INTELLIGENCE_COLUMNS = {("planner_tasks", "difficulty"), ("planner_tasks", "origin"),
+                         ("ai_revision_items", "is_cascade")}
 _intelligence_schema_ready = False
 _intelligence_lock_id = 741852965
-
-
-def _intelligence_sql() -> str:
-    with open(INTELLIGENCE_SCHEMA_FILE, encoding="utf-8") as handle:
-        return handle.read()
 
 
 def _intelligence_schema_complete(connection) -> bool:
@@ -462,8 +617,8 @@ def _intelligence_schema_complete(connection) -> bool:
     columns = {
         (row["table_name"], row["column_name"]) for row in connection.execute(
             """SELECT table_name, column_name FROM information_schema.columns
-                WHERE table_schema = current_schema()
-                  AND column_name IN ('transparency', 'difficulty', 'origin')"""
+                WHERE table_schema = current_schema() AND column_name = ANY(%s)""",
+            ([column for _table, column in _INTELLIGENCE_COLUMNS],),
         ).fetchall()
     }
     constraint = connection.execute(
@@ -474,8 +629,8 @@ def _intelligence_schema_complete(connection) -> bool:
 
 
 def _apply_intelligence_schema(connection) -> None:
-    # No parameters, so psycopg sends the whole file as one multi-statement query.
-    connection.execute(_intelligence_sql())
+    for statement in INTELLIGENCE_SCHEMA_STATEMENTS:
+        connection.execute(statement)
 
 
 def ensure_intelligence_schema() -> None:

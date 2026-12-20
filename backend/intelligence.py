@@ -30,13 +30,24 @@ from flask import Blueprint, current_app, jsonify, request
 import calendar_engine
 import db
 from auth import require_auth
-from services import mcts_scheduler, openai_client, rebalance, revisions, scheduling_data, syllabus_ingest
-from services.dag import CycleError, validate_dag
-from services.request_log import Timer, log_request
+import mcts_scheduler
+import openai_client
+import rebalance
+import revisions
+import scheduling_data
+import syllabus_ingest
+from task_dag import CycleError, validate_dag
+from ai_metrics import Timer, log_request
 
 intelligence_bp = Blueprint("intelligence", __name__, url_prefix="/api/intelligence")
 
 PROPOSAL_TTL = timedelta(hours=24)
+# ai_proposals doubles as the rebalance rate-limit ledger, so rows are kept a little past the
+# TTL (long enough to count today's previews) and then pruned per user on write, the same way
+# calendar_engine prunes sync_history.
+PROPOSAL_KEEP = timedelta(hours=48)
+REBALANCE_PER_MINUTE = 6
+REBALANCE_PER_DAY = 150
 
 
 def api_error(message, code, status, **extra):
@@ -63,10 +74,29 @@ def _push_if(user_id, needed):
 # ---------------------------------------------------------------------------
 
 def _store_proposal(conn, user_id, kind, payload):
+    now = _now()
+    conn.execute("DELETE FROM ai_proposals WHERE user_id = %s AND created_at < %s",
+                 (user_id, now - PROPOSAL_KEEP))
     return conn.execute(
         "INSERT INTO ai_proposals (user_id, kind, payload, created_at) VALUES (%s, %s, %s, %s) RETURNING id",
-        (user_id, kind, revisions.jsonb(payload), _now()),
+        (user_id, kind, revisions.jsonb(payload), now),
     ).fetchone()["id"]
+
+
+def _rebalance_rate_error(conn, user_id):
+    """The optimizer is CPU-bound (up to ~0.5 s a run), so previews get their own quota. AI
+    quotas (ai_request_log) are untouched: a rebalance makes no model call."""
+    now = _now()
+    counts = conn.execute(
+        """SELECT COUNT(*) FILTER (WHERE created_at >= %s) AS recent, COUNT(*) AS daily
+             FROM ai_proposals WHERE user_id = %s AND kind = 'rebalance' AND created_at >= %s""",
+        (now - timedelta(minutes=1), user_id, now - timedelta(days=1)),
+    ).fetchone()
+    if counts["daily"] >= REBALANCE_PER_DAY:
+        return "You've rebalanced a lot today. Try again tomorrow."
+    if counts["recent"] >= REBALANCE_PER_MINUTE:
+        return "Too many rebalances in a short period. Please wait a moment and try again."
+    return None
 
 
 def _load_proposal(conn, user_id, proposal_id, kind):
@@ -259,8 +289,12 @@ def rebalance_preview(user_id):
                                        scheduling_data.MAX_BUDGET_MS),
     }
     conn = db.get_db()
+    rate_error = _rebalance_rate_error(conn, user_id)
+    if rate_error:
+        return api_error(rate_error, "RATE_LIMITED", 429)
     timer = Timer()
-    tasks, events, existing, cfg, meta = scheduling_data.load_inputs(conn, user_id, overrides=overrides)
+    now = _now()
+    tasks, events, existing, cfg, meta = scheduling_data.load_inputs(conn, user_id, now=now, overrides=overrides)
     if not tasks:
         log_request(user_id, "rebalance", "empty", latency_ms=timer.ms, mcts_iterations=0)
         return jsonify({"success": True, "empty": True,
@@ -277,11 +311,15 @@ def rebalance_preview(user_id):
     payload.update({
         "velocity": meta["velocity"],
         "timezone": meta["timezone"],
-        "generated_at": _now().isoformat(timespec="seconds"),
+        "generated_at": now.isoformat(timespec="seconds"),
         "task_count": len(tasks),
         "existing_block_count": len(existing),
     })
-    proposal_id = _store_proposal(conn, user_id, "rebalance", payload)
+    since = scheduling_data.utc_text(now)
+    stored = dict(payload, blocks_since=since,
+                  blocks_fingerprint=scheduling_data.blocks_fingerprint(
+                      scheduling_data.study_blocks_since(conn, user_id, since)))
+    proposal_id = _store_proposal(conn, user_id, "rebalance", stored)
     conn.commit()
     log_request(user_id, "rebalance", "ok", latency_ms=timer.ms,
                 mcts_iterations=result.iterations, reward_score=result.reward)
@@ -305,7 +343,9 @@ def rebalance_apply(user_id):
     if not _consume(conn, user_id, data.get("proposal_id")):
         return api_error("This proposal was already applied.", "PROPOSAL_CONSUMED", 409)
     try:
-        summary = rebalance.apply_option(conn, user_id, option)
+        summary = rebalance.apply_option(conn, user_id, option,
+                                         fingerprint=payload.get("blocks_fingerprint"),
+                                         fingerprint_since=payload.get("blocks_since"))
     except rebalance.StalePlanError as exc:
         conn.rollback()
         log_request(user_id, "rebalance_apply", "stale", error_code="PLAN_STALE", latency_ms=timer.ms)
@@ -326,6 +366,11 @@ def rebalance_apply(user_id):
 def ingest_preview(user_id):
     import ai  # local import keeps blueprint modules independent at import time
 
+    if not openai_client.is_configured():
+        return api_error(
+            "Syllabus import needs Terra, and the AI service isn't set up on this server (OPENAI_API_KEY).",
+            "AI_NOT_CONFIGURED", 503, ai_configured=False,
+        )
     conn = db.get_db()
     data = _json() if request.is_json else request.form
     text = str(data.get("text") or "").strip()
@@ -346,24 +391,17 @@ def ingest_preview(user_id):
         semester_start = date.fromisoformat(str(semester_raw)) if semester_raw else None
     except ValueError:
         return api_error("semester_start_date must be YYYY-MM-DD.", "VALIDATION_ERROR", 400)
-    if semester_start and data.get("semester_start_date") and not prefs.get("semester_start_date"):
-        prefs["semester_start_date"] = semester_start.isoformat()
-        if scheduling_data.save_prefs(conn, user_id, prefs) is None:
-            conn.commit()
-        else:
-            conn.rollback()
+    # A semester start typed here becomes the saved default, but only once the import worked.
+    remember_semester = bool(semester_start and data.get("semester_start_date")
+                             and not prefs.get("semester_start_date"))
 
-    if not openai_client.is_configured():
-        return api_error(
-            "Syllabus import needs Terra, and the AI service isn't set up on this server (OPENAI_API_KEY).",
-            "AI_NOT_CONFIGURED", 503, ai_configured=False,
-        )
     allowed, rate_error = ai.check_rate_limit(user_id)
     if not allowed:
         return api_error(rate_error, "RATE_LIMITED", 429)
 
     tz = scheduling_data.user_tz(conn, user_id)
     anchor = datetime.now(tz).date()
+    db.release_db()     # nothing pending; don't pin a pool connection for the model call
     timer = Timer()
     try:
         result = syllabus_ingest.extract_with_ai(text, anchor, str(tz), semester_start)
@@ -376,8 +414,13 @@ def ingest_preview(user_id):
                     error_code=exc.code, latency_ms=timer.ms)
         return api_error(exc.message, exc.code, exc.status, retryable=exc.retryable)
 
+    conn = db.get_db()
     preview = syllabus_ingest.normalize_extraction(result.parsed, anchor, semester_start)
     preview["source_chars"] = len(text)
+    if remember_semester:
+        prefs["semester_start_date"] = semester_start.isoformat()
+        if scheduling_data.save_prefs(conn, user_id, prefs) is not None:
+            conn.rollback()     # preference not saved; the preview below still is
     proposal_id = _store_proposal(conn, user_id, "ingest", preview)
     conn.commit()
     log_request(user_id, "ingest", "ok", model=result.model, latency_ms=timer.ms, usage=result.usage)
@@ -405,6 +448,7 @@ def ingest_apply(user_id):
                 if dep not in selected:
                     selected.add(dep)
                     stack.append(dep)
+    db.lock_user_schedule(conn, user_id)
     if not _consume(conn, user_id, data.get("proposal_id")):
         return api_error("This proposal was already applied.", "PROPOSAL_CONSUMED", 409)
     try:
@@ -450,6 +494,7 @@ def _revert(user_id, revision_id, direction):
     if not isinstance(resolutions, dict):
         return api_error("resolutions must be an object.", "VALIDATION_ERROR", 400)
     conn = db.get_db()
+    db.lock_user_schedule(conn, user_id)
     try:
         result = revisions.revert(conn, user_id, revision_id, direction, resolutions)
     except LookupError:

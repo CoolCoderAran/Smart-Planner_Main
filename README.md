@@ -22,10 +22,10 @@ Managing academic deadlines, extra-curriculars, and study schedules can quickly 
 - **⚡ Fast Task Entry & Shortcuts**: Enter tasks using natural language shortcuts (e.g., `p1 tomorrow` for high-priority tasks due the next day).
 - **🤖 Syllabix AI Assistant**: Multi-turn conversational planning assistant powered by OpenAI (`gpt-6-luna`) that breaks down complex homework assignments and proposes schedule blocks. Replies use OpenAI Structured Outputs (strict Pydantic schemas), stream over Server-Sent Events, and conversations are stored server-side so they follow you across devices. A missing `OPENAI_API_KEY`, a refusal or a timeout each get a clear UI state.
 - **🧠 Syllabix Intelligence v2**:
-  - **Rebalance**: a Monte Carlo Tree Search (UCT) scheduler re-plans Syllabix study blocks around your calendar (500–2000 iterations, 250–500 ms cap). It respects task prerequisites, working hours and days, busy events (all-day events block the day; hidden calendars are ignored) and buffers (default 15 min, minimum 10). It returns *Recommended*, *Balanced Pacing* and *Front-Loaded Before Exams* plans with per-day load and risk. Your own events are never moved.
+  - **Rebalance**: a Monte Carlo Tree Search (UCT) scheduler re-plans Syllabix study blocks around your calendar (500–2000 iterations, 250–500 ms cap). It respects task prerequisites, working hours and days, busy events and buffers (default 15 min, minimum 10). Free/busy comes from each calendar (Google transparency, Outlook showAs, ICS TRANSP), so a holiday marked free leaves the day open while a busy all-day event blocks it; hidden calendars are ignored. It returns *Recommended*, *Balanced Pacing* and *Front-Loaded Before Exams* plans with per-day load and risk, shown in your profile timezone. Your own events are never moved, and a plan goes stale (instead of overwriting anything) if you move a study block or your calendar changes before you apply it.
   - **Syllabus import**: from a PDF (pypdf) or pasted text. Relative dates ("due Friday", "next Tuesday", "Week 3", "end of month") are resolved deterministically against today, your timezone and the semester start, and prerequisites are validated as a DAG.
-  - **Undo / restore**: every AI change is a revision with per-item snapshots and checksums. A 3-way check flags anything you edited afterwards and lets you keep your edit or overwrite it. Synced Google, Outlook and iCloud events are updated or deleted on the provider, never orphaned.
-  - **Metrics**: model, latency, tokens, MCTS iterations, reward and status are logged per request to `ai_request_metrics`.
+  - **Undo / restore**: every AI change is a revision with per-item snapshots and checksums. A 3-way check flags anything you edited afterwards and lets you keep your edit or overwrite it. Undoing a task also removes the study blocks scheduled for it, and restore brings them back. Synced Google, Outlook and iCloud events are updated or deleted on the provider, never orphaned.
+  - **Metrics**: model, latency, tokens, MCTS iterations, reward and status are logged per request to `ai_request_metrics` (latest 500 rows per user).
 - **⏱️ Focus Mode & Soundscapes**: Built-in Pomodoro, Deep Work, and Exam Crunch focus timers with persistent state restoration across browser reloads.
 - **📅 Google Calendar Sync**: OAuth 2.0 integration to sync focus blocks and deadlines directly with Google Calendar.
 - **🎮 Gamification & Achievements**: Dynamic achievement tracking for study streaks, session counts, and focus time milestones.
@@ -49,8 +49,15 @@ syllabix/
 ├── backend/
 │   ├── ai.py               # Syllabix Intelligence AI route handlers & prompt logic
 │   ├── intelligence.py     # /api/intelligence: rebalance, syllabus import, revisions, metrics
-│   ├── migrations/         # intelligence_v2.sql (applied by `flask init-db` and lazily at startup)
-│   ├── services/           # MCTS scheduler, date resolver, DAG, revisions, OpenAI client, metrics
+│   ├── mcts_scheduler.py   # MCTS (UCT) study-block optimizer (pure, no I/O)
+│   ├── scheduling_data.py  # Loads optimizer inputs from PostgreSQL; scheduling preferences
+│   ├── rebalance.py        # Applies a plan as one revision through the calendar outbox
+│   ├── revisions.py        # Conflict-safe undo/restore of every AI change
+│   ├── syllabus_ingest.py  # Syllabus PDF/text -> tasks + prerequisite DAG
+│   ├── relative_dates.py   # Deterministic "due Friday" / "Week 3" resolver
+│   ├── task_dag.py         # DAG validation and cycle breaking
+│   ├── openai_client.py    # Structured Outputs wrapper and error mapping
+│   ├── ai_metrics.py       # ai_request_metrics logging
 │   ├── app.py              # Flask app factory & core blueprint registration
 │   ├── auth.py             # User authentication & session management
 │   ├── db.py               # Canonical database schema & connection helper
@@ -127,8 +134,8 @@ syllabix/
 
 8. **Run the tests** against a THROWAWAY PostgreSQL database:
    ```bash
-   DATABASE_URL=postgresql://user:pw@localhost/syllabix_test python -m pytest tests -q   # Intelligence v2 suites
-   DATABASE_URL=postgresql://user:pw@localhost/syllabix_test bash tests/run_megacycle1.sh # calendar sync suites
+   DATABASE_URL=postgresql://user:pw@localhost/syllabix_test bash tests/run_intelligence.sh # Intelligence v2 suites
+   DATABASE_URL=postgresql://user:pw@localhost/syllabix_test bash tests/run_megacycle1.sh   # calendar sync suites
    ```
 
 ---

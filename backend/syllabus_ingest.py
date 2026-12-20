@@ -7,7 +7,7 @@ Pipeline
    ``additionalProperties: false``) with an injected anchor context:
    ``current_date``, user timezone and ``semester_start_date``.
 3. :func:`normalize_extraction` re-resolves every ``due_expression`` with the
-   deterministic resolver in ``services.dates`` ("due Friday", "next Tuesday",
+   deterministic resolver in ``relative_dates`` ("due Friday", "next Tuesday",
    "Week 3", "end of month" ...), falling back to the model's ISO date only when
    the expression is not understood, then validates ``depends_on`` edges as a
    DAG (cycles are broken and reported as warnings).
@@ -22,8 +22,8 @@ from typing import List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from services import dates
-from services.dag import break_cycles, validate_dag
+import relative_dates
+from task_dag import break_cycles, validate_dag
 
 MAX_SOURCE_CHARS = 60_000
 MAX_PDF_BYTES = 10 * 1024 * 1024
@@ -164,7 +164,7 @@ def build_messages(source_text, anchor_date: date, tz_name: str, semester_start:
 
 
 def extract_with_ai(source_text, anchor_date, tz_name, semester_start, client=None):
-    from services import openai_client
+    import openai_client
 
     return openai_client.parse_structured(
         build_messages(source_text, anchor_date, tz_name, semester_start),
@@ -196,7 +196,7 @@ def _valid_time(value):
 
 def _resolve(expression, model_iso, anchor, semester_start):
     """Deterministic resolution first; model ISO as fallback. Returns (iso, time, source)."""
-    resolved = dates.resolve_relative_date(expression, anchor, semester_start) if expression else None
+    resolved = relative_dates.resolve_relative_date(expression, anchor, semester_start) if expression else None
     if resolved:
         t = resolved.time.strftime("%H:%M") if resolved.time else None
         return resolved.date.isoformat(), t, f"rule:{resolved.rule}"
@@ -305,7 +305,7 @@ def apply_ingest(conn, user_id, preview, selected_refs=None, subject=None):
 
     Re-validates the DAG server-side. Returns a summary dict; caller commits.
     """
-    from services.revisions import RevisionRecorder
+    from revisions import RevisionRecorder
 
     items = [it for it in preview["items"] if selected_refs is None or it["ref"] in selected_refs]
     refs = [it["ref"] for it in items]

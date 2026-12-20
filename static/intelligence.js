@@ -7,6 +7,9 @@
 (function () {
     const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
     let lastPlan = null;
+    // The student's profile timezone (from the server), so plan times match the calendar
+    // even when this browser is set to a different zone.
+    let profileTz = document.body?.dataset.timezone || null;
     let lastIngest = null;
 
     function el(tag, attrs = {}, ...children) {
@@ -30,7 +33,11 @@
 
     function fmtTime(iso) {
         const d = new Date(iso);
-        return d.toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+        const opts = { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
+        if (profileTz) {
+            try { return d.toLocaleString(undefined, { ...opts, timeZone: profileTz }); } catch (e) { /* unknown zone */ }
+        }
+        return d.toLocaleString(undefined, opts);
     }
 
     function pct(x) { return `${Math.round((x || 0) * 100)}%`; }
@@ -140,6 +147,7 @@
         try {
             const plan = await postJson("/api/intelligence/rebalance", {});
             lastPlan = plan;
+            if (plan.timezone) profileTz = plan.timezone;
             renderPlan(plan);
         } catch (e) {
             notice(out, e.message, "error");
@@ -325,7 +333,8 @@
                 return;
             }
             revisions.forEach(rev => {
-                const changes = rev.changes.map(c => `${c.n} ${c.entity_type} ${c.action}`).join(", ") || "no changes";
+                const linked = rev.linked_blocks ? `, ${rev.linked_blocks} linked study block(s)` : "";
+                const changes = (rev.changes.map(c => `${c.n} ${c.entity_type} ${c.action}`).join(", ") || "no changes") + linked;
                 const row = el("div", { class: `revision status-${rev.status}` },
                     el("div", { class: "plan-head" },
                         el("strong", { text: rev.summary || rev.kind }),
@@ -355,10 +364,12 @@
             const sync = res.pending_calendar_sync
                 ? ` ${res.pending_calendar_sync} synced calendar event(s) are being updated on your connected calendar.` : "";
             const kept = res.kept_manual ? ` Kept ${res.kept_manual} manual edit(s).` : "";
+            const linkedNote = res.linked_blocks_removed
+                ? ` Also removed ${res.linked_blocks_removed} study block(s) scheduled for those tasks.` : "";
             await refreshRevisions();
             const box = document.getElementById("revisionList");
             box.prepend(el("div", { class: "intel-notice success",
-                text: `${direction === "undo" ? "Undone" : "Restored"}: ${res.changed} change(s).${kept}${sync}` }));
+                text: `${direction === "undo" ? "Undone" : "Restored"}: ${res.changed} change(s).${kept}${linkedNote}${sync}` }));
         } catch (e) {
             if (e.code === "REVISION_CONFLICT") {
                 showConflicts(revisionId, direction, row, e.data.conflicts);

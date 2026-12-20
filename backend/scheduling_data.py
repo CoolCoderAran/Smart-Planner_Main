@@ -7,13 +7,15 @@ semester start).
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import re
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import settings_store
-from services.mcts_scheduler import CalendarEvent, SchedulerConfig, TaskSpec
+from mcts_scheduler import CalendarEvent, SchedulerConfig, TaskSpec
 
 # Event sources that are Syllabix-owned study blocks ('ai' is what this repo's AI schedule
 # writes). Only these are ever moved or deleted by the optimizer; every other event is the user's.
@@ -241,6 +243,34 @@ VISIBLE_EVENT_SQL = """
      WHERE e.user_id = %s AND e.is_deleted = 0
        AND e.end_time >= %s AND e.start_time < %s
 """
+
+
+def study_blocks_since(conn, user_id, since_utc):
+    """The movable study blocks rebalance may touch: Syllabix-owned, linked to a task, starting
+    at/after ``since_utc`` ('YYYY-MM-DD HH:MM:SS', UTC)."""
+    return [dict(r) for r in conn.execute(
+        """SELECT id, planner_task_id, title, start_time, end_time, updated_at
+             FROM events
+            WHERE user_id = %s AND is_deleted = 0 AND source = ANY(%s)
+              AND planner_task_id IS NOT NULL AND start_time >= %s
+            ORDER BY start_time, id""",
+        (user_id, list(STUDY_BLOCK_SOURCES), since_utc),
+    ).fetchall()]
+
+
+def blocks_fingerprint(blocks):
+    """SHA-256 over the blocks a plan was computed against. Rebalance apply recomputes it under
+    the schedule lock; any manual move, delete, rename or concurrent apply changes it."""
+    rows = sorted(
+        (b["id"], b["planner_task_id"], b["title"], str(b["start_time"]), str(b["end_time"]),
+         str(b["updated_at"]))
+        for b in blocks
+    )
+    return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
+
+
+def utc_text(moment):
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _clamp(value, lo, hi, default):

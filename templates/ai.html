@@ -16,7 +16,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='ai.css') }}">
     <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
 </head>
-<body class="ws-body ai-body" data-ai-configured="{{ 'true' if ai_configured else 'false' }}">
+<body class="ws-body ai-body" data-ai-configured="{{ 'true' if ai_configured else 'false' }}" data-timezone="{{ user_timezone }}">
 {% set shell_title = 'AI Assistant' %}
 {% set shell_sub = 'Plan, break down and reschedule work by just asking' %}
 {% set shell_class = 'ws-ai' %}

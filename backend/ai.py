@@ -3,11 +3,11 @@
 * Replies use OpenAI Structured Outputs: ``client.chat.completions.parse`` with the strict
   Pydantic v2 model :class:`TerraReply` (``additionalProperties: false``).
 * Refusals (``message.refusal``), timeouts, SDK errors and a missing ``OPENAI_API_KEY`` map to
-  explicit error codes the UI renders as distinct states (services/openai_client.py).
+  explicit error codes the UI renders as distinct states (openai_client.py).
 * ``/api/ai/chat`` returns one JSON reply; ``/api/ai/chat/stream`` streams Server-Sent Events
   (``meta``, ``delta``, ``refusal``, ``final``, ``error``).
 * Conversations persist in ``chat_threads`` / ``chat_messages`` so history follows the student.
-* Every request writes a structured ``ai_request_metrics`` row (services/request_log.py).
+* Every request writes a structured ``ai_request_metrics`` row (ai_metrics.py).
 """
 import json
 import os
@@ -38,10 +38,10 @@ import settings_store
 import terra_context
 from auth import get_authenticated_user_id
 from db import get_db
-from services import openai_client
-from services.openai_client import AIError, AIRefusal
-from services.request_log import Timer, log_request
-from services.revisions import RevisionRecorder, jsonb, reconcile_event, to_jsonable
+import openai_client
+from openai_client import AIError, AIRefusal
+from ai_metrics import Timer, log_request
+from revisions import RevisionRecorder, jsonb, reconcile_event, to_jsonable
 from validator import validate_schedule
 
 load_dotenv()
@@ -55,6 +55,8 @@ AI_REQUEST_TIMEOUT_SECONDS = 20
 MAX_CONTEXT_TASKS = 50
 MAX_HISTORY_MESSAGES = 16
 MAX_IMPORT_MESSAGES = 200
+IMPORTED_THREAD_TITLE = "Imported from this device"
+MAX_IMPORTS_PER_DAY = 3        # one per device; the browser clears its copy after importing
 NOT_CONFIGURED_MESSAGE = (
     "Terra isn't available right now because the AI service isn't set up on this server."
 )
@@ -187,9 +189,11 @@ def _get_ai_profile(conn, user_id):
 
 @ai_bp.route("/ai")
 def ai_page():
-    if get_authenticated_user_id() is None:
+    user_id = get_authenticated_user_id()
+    if user_id is None:
         return _auth_redirect()
-    return render_template("ai.html", ai_configured=openai_client.is_configured())
+    return render_template("ai.html", ai_configured=openai_client.is_configured(),
+                           user_timezone=str(_get_user_timezone(db.get_db(), user_id)))
 
 
 @ai_bp.route("/api/ai/status", methods=["GET"])
@@ -361,7 +365,13 @@ def import_local_history():
     if not isinstance(items, list) or not items:
         return _json_error("No messages to import.", "NOTHING_TO_IMPORT", 400)
     conn = db.get_db()
-    thread_id = _new_thread(conn, user_id, "Imported from this device")
+    recent = conn.execute(
+        "SELECT COUNT(*) AS n FROM chat_threads WHERE user_id = %s AND title = %s AND created_at >= %s",
+        (user_id, IMPORTED_THREAD_TITLE, _utcnow() - timedelta(days=1)),
+    ).fetchone()["n"]
+    if recent >= MAX_IMPORTS_PER_DAY:
+        return _json_error("This history was already imported.", "ALREADY_IMPORTED", 429)
+    thread_id = _new_thread(conn, user_id, IMPORTED_THREAD_TITLE)
     imported = 0
     for item in items[-MAX_IMPORT_MESSAGES:]:
         if not isinstance(item, dict):
@@ -438,6 +448,9 @@ def _prepare_chat(user_id):
         live_context=_live_context_prompt(conn, user_id),
         history=history,
     )
+    # Everything above is committed or read-only. Return the connection to the pool for the
+    # (up to ~50 s) model call; the handlers check one out again to save the reply.
+    db.release_db()
     return {"thread_id": thread_id, "user_message_id": user_message_id, "messages": messages}, None
 
 
@@ -456,11 +469,11 @@ def ai_chat():
     if error:
         return error
 
-    conn = db.get_db()
     timer = Timer()
     try:
         result = openai_client.parse_structured(ctx["messages"], TerraReply, client=_client())
     except AIRefusal as exc:
+        conn = db.get_db()
         payload = _refusal_payload(exc.refusal)
         message_id = _save_message(conn, user_id, ctx["thread_id"], "assistant", exc.refusal, payload, "refused")
         conn.commit()
@@ -468,7 +481,7 @@ def ai_chat():
                     latency_ms=timer.ms, usage=exc.usage)
         return jsonify({**payload, "thread_id": ctx["thread_id"], "message_id": message_id})
     except AIError as exc:
-        conn.rollback()
+        conn = db.get_db()
         _save_message(conn, user_id, ctx["thread_id"], "assistant", exc.message, None, "error")
         conn.commit()
         log_request(user_id, "chat", "error", model=openai_client.model_name(),
@@ -476,12 +489,12 @@ def ai_chat():
         return _json_error(exc.message, exc.code, exc.status, retryable=exc.retryable,
                            thread_id=ctx["thread_id"])
     except Exception:
-        conn.rollback()
         current_app.logger.exception("AI request failed")
         log_request(user_id, "chat", "error", model=openai_client.model_name(),
                     error_code="AI_ERROR", latency_ms=timer.ms)
         return _json_error("Syllabix could not process that request. Please try again.", "AI_ERROR", 500)
 
+    conn = db.get_db()
     payload = _validate_ai_payload(result.parsed, user_id=user_id)
     message_id = _save_message(conn, user_id, ctx["thread_id"], "assistant", payload["message"], payload)
     conn.commit()
@@ -504,12 +517,13 @@ def ai_chat_stream():
         return error
 
     def generate():
-        conn = db.get_db()
+        # No DB connection is held while tokens stream; one is checked out to save the reply.
         timer = Timer()
-        yield _sse("meta", {"thread_id": ctx["thread_id"], "user_message_id": ctx["user_message_id"]})
         sent_text = ""
         refusal_text = ""
         try:
+            # Inside the try: a client that hangs up right after "meta" is still recorded.
+            yield _sse("meta", {"thread_id": ctx["thread_id"], "user_message_id": ctx["user_message_id"]})
             client = _client()
             with client.chat.completions.stream(
                 model=openai_client.model_name(),
@@ -538,6 +552,7 @@ def ai_chat_stream():
             choices = getattr(completion, "choices", None) or []
             message = choices[0].message if choices else None
             refusal = (getattr(message, "refusal", None) if message else None) or refusal_text
+            conn = db.get_db()
             if refusal:
                 payload = _refusal_payload(refusal)
                 mid = _save_message(conn, user_id, ctx["thread_id"], "assistant", refusal, payload, "refused")
@@ -557,17 +572,24 @@ def ai_chat_stream():
                         latency_ms=timer.ms, usage=usage)
             yield _sse("final", {**payload, "thread_id": ctx["thread_id"], "message_id": mid})
         except GeneratorExit:
-            # Client disconnected: keep whatever streamed so far.
+            # Client disconnected: keep whatever streamed so far, or note that nothing did, so
+            # the thread never ends on an unanswered question ('error' rows stay out of the
+            # model's history).
+            conn = db.get_db()
+            conn.rollback()
             if sent_text:
-                conn.rollback()
                 _save_message(conn, user_id, ctx["thread_id"], "assistant", sent_text,
                               {"message": sent_text}, "partial")
-                conn.commit()
+            else:
+                _save_message(conn, user_id, ctx["thread_id"], "assistant",
+                              "Stopped before Terra replied.", None, "error")
+            conn.commit()
             raise
         except Exception as exc:  # noqa: BLE001 - mapped to a UI-safe error event
             err = openai_client.map_exception(exc)
             if not isinstance(exc, AIError) and err.code == "AI_ERROR":
                 current_app.logger.exception("Terra stream failed")
+            conn = db.get_db()
             conn.rollback()
             _save_message(conn, user_id, ctx["thread_id"], "assistant", sent_text or err.message,
                           {"message": sent_text} if sent_text else None,
@@ -667,6 +689,7 @@ def apply_proposed_schedule():
     conn = db.get_db()
     user_tz = _get_user_timezone(conn, user_id)
     created_events = []
+    db.lock_user_schedule(conn, user_id)
     recorder = RevisionRecorder(conn, user_id, "chat_apply", f"Terra added {len(sanitized)} study block(s)")
     needs_push = False
 
@@ -900,7 +923,7 @@ def query_terra_ai(user_query, task_context, user_tz=timezone.utc, tone="balance
                    live_context=None, history=None):
     """One Structured Outputs call (``chat.completions.parse`` + strict TerraReply).
 
-    Raises AIRefusal / AIError (see services/openai_client.py); returns the sanitized payload.
+    Raises AIRefusal / AIError (see openai_client.py); returns the sanitized payload.
     """
     messages = build_terra_messages(user_query, task_context, user_tz=user_tz, tone=tone,
                                     profile=profile, live_context=live_context, history=history)

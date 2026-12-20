@@ -45,7 +45,7 @@ STALE_AFTER = timedelta(minutes=5)       # opportunistic sync threshold
 HISTORY_KEEP = 40
 PUSH_BATCH = 100
 FEED_PAST_DAYS = 120
-COMPARE_FIELDS = ("title", "description", "location", "start_time", "end_time", "is_all_day")
+COMPARE_FIELDS = ("title", "description", "location", "start_time", "end_time", "is_all_day", "transparency")
 LOCAL_ORIGIN_SOURCES = ("calendar", "ai")     # events Syllabix itself created
 
 
@@ -347,15 +347,16 @@ def apply_remote(conn, user_id, c_row, remote: RemoteEvent, now, tz):
         row = conn.execute(
             """INSERT INTO events (user_id, planner_task_id, title, description, location, category, start_time,
                                    end_time, is_all_day, source, google_event_id, provider, connection_id,
-                                   external_id, etag, sync_status, last_synced_at, remote_modified_at, is_sample)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'synced', %s, %s, FALSE)
+                                   external_id, etag, sync_status, last_synced_at, remote_modified_at, is_sample,
+                                   transparency)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'synced', %s, %s, FALSE, %s)
                ON CONFLICT (connection_id, external_id)
                    WHERE connection_id IS NOT NULL AND external_id IS NOT NULL DO NOTHING
                RETURNING id""",
             (user_id, task_id, remote.title or "(No title)", remote.description, remote.location,
              remote.category, remote.start_time, remote.end_time, remote.is_all_day, provider,
              remote.external_id if provider == "google" else None, provider, c_row["id"], remote.external_id,
-             remote.etag, now, remote.modified_at)).fetchone()
+             remote.etag, now, remote.modified_at, remote.transparency)).fetchone()
         if row is not None:
             return "created"
         ex = conn.execute("SELECT * FROM events WHERE connection_id = %s AND external_id = %s",
@@ -364,8 +365,10 @@ def apply_remote(conn, user_id, c_row, remote: RemoteEvent, now, tz):
     if ex["is_deleted"]:
         return "unchanged"                      # tombstone: never resurrect (invariant 5)
 
-    if remote.etag and ex["etag"] == remote.etag:
+    if remote.etag and ex["etag"] == remote.etag and ex["transparency"] == remote.transparency:
         return "unchanged"                      # echo of our own push / nothing changed (invariant 2)
+    # (A free/busy mismatch under the same etag is a row synced before transparency was
+    # imported: fall through so the next full listing backfills it.)
 
     if all(ex[f] == getattr(remote, f) for f in COMPARE_FIELDS):
         conn.execute("UPDATE events SET etag = %s, remote_modified_at = %s, last_synced_at = %s WHERE id = %s",
@@ -383,20 +386,20 @@ def apply_remote(conn, user_id, c_row, remote: RemoteEvent, now, tz):
             return "conflict"
         conn.execute(
             """UPDATE events SET title = %s, description = %s, location = %s, start_time = %s, end_time = %s,
-                      is_all_day = %s, etag = %s, remote_modified_at = %s, last_synced_at = %s,
+                      is_all_day = %s, transparency = %s, etag = %s, remote_modified_at = %s, last_synced_at = %s,
                       sync_status = 'conflict', sync_error = NULL, conflict_note = %s, updated_at = %s
                 WHERE id = %s""",
             (remote.title, remote.description, remote.location, remote.start_time, remote.end_time,
-             remote.is_all_day, remote.etag, remote.modified_at, now,
+             remote.is_all_day, remote.transparency, remote.etag, remote.modified_at, now,
              f"A newer change on {label} replaced your unsynced edit.", now, ex["id"]))
         return "conflict"
 
     conn.execute(
         """UPDATE events SET title = %s, description = %s, location = %s, start_time = %s, end_time = %s,
-                  is_all_day = %s, etag = %s, remote_modified_at = %s, last_synced_at = %s,
+                  is_all_day = %s, transparency = %s, etag = %s, remote_modified_at = %s, last_synced_at = %s,
                   sync_status = 'synced', sync_error = NULL, conflict_note = NULL, updated_at = %s WHERE id = %s""",
         (remote.title or "(No title)", remote.description, remote.location, remote.start_time, remote.end_time,
-         remote.is_all_day, remote.etag, remote.modified_at, now, now, ex["id"]))
+         remote.is_all_day, remote.transparency, remote.etag, remote.modified_at, now, now, ex["id"]))
     return "updated"
 
 
@@ -511,10 +514,10 @@ def _resolve_push_conflict(conn, provider, c_row, c, ev, now, stats):
     else:
         conn.execute(
             """UPDATE events SET title = %s, description = %s, location = %s, start_time = %s, end_time = %s,
-                      is_all_day = %s, etag = %s, remote_modified_at = %s, last_synced_at = %s,
+                      is_all_day = %s, transparency = %s, etag = %s, remote_modified_at = %s, last_synced_at = %s,
                       sync_status = 'conflict', sync_error = NULL, conflict_note = %s, updated_at = %s WHERE id = %s""",
             (remote.title, remote.description, remote.location, remote.start_time, remote.end_time,
-             remote.is_all_day, remote.etag, remote.modified_at, now,
+             remote.is_all_day, remote.transparency, remote.etag, remote.modified_at, now,
              f"A newer change on {label} replaced your unsynced edit.", now, ev["id"]))
 
 

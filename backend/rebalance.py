@@ -5,13 +5,20 @@ or soft-deleted here; the student's own calendar events are read only. Blocks ar
 task so unchanged blocks are kept (minimal churn) and moved blocks reuse their event row, so a
 block already synced to Google/Outlook/iCloud is PATCHed on the provider (through the
 calendar_engine outbox) rather than deleted and re-created.
+
+Staleness: the preview stores a fingerprint of the study blocks it planned around. Apply takes
+the per-user schedule lock (db.lock_user_schedule) and recomputes it, so a block the student
+moved by hand, or a second plan applied from another tab, makes this plan stale instead of
+being silently overwritten or duplicated.
 """
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from services.revisions import RevisionRecorder, reconcile_event
-from services.scheduling_data import STUDY_BLOCK_SOURCES, VISIBLE_EVENT_SQL, parse_event_time, user_tz
+import db
+from revisions import RevisionRecorder, reconcile_event
+from scheduling_data import (STUDY_BLOCK_SOURCES, VISIBLE_EVENT_SQL, blocks_fingerprint, parse_event_time,
+                             study_blocks_since, user_tz, utc_text)
 
 NEW_BLOCK_SOURCE = "ai"   # this repo's source tag for AI-scheduled blocks
 
@@ -39,17 +46,27 @@ def _busy_now(conn, user_id, lo, hi, tz):
     return out
 
 
-def apply_option(conn, user_id, option, now=None):
+def apply_option(conn, user_id, option, *, fingerprint=None, fingerprint_since=None, now=None):
     """Write ``option['blocks']`` as study blocks. Returns a summary dict.
 
-    Raises StalePlanError if the calendar changed so a block now overlaps a busy event, or a
-    task is gone/completed. Caller commits, then calls calendar_engine.schedule_push when
-    ``needs_push`` is set.
+    Raises StalePlanError if, since the preview: the study blocks changed (``fingerprint``
+    over the blocks from ``fingerprint_since``), a block now overlaps a busy event or lies in
+    the past, or a task is gone/completed. Caller commits, then calls
+    calendar_engine.schedule_push when ``needs_push`` is set.
     """
+    db.lock_user_schedule(conn, user_id)
     tz = user_tz(conn, user_id)
     now = now or datetime.now(timezone.utc)
-    now_utc = now.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    now_utc = utc_text(now)
     blocks = option.get("blocks") or []
+
+    if fingerprint is not None and fingerprint_since:
+        if blocks_fingerprint(study_blocks_since(conn, user_id, fingerprint_since)) != fingerprint:
+            raise StalePlanError("Your study blocks changed since this plan was generated.")
+
+    past = [b["title"] for b in blocks if b["start_utc"] < now_utc]
+    if past:
+        raise StalePlanError("Part of this plan is already in the past.", past)
 
     task_ids = sorted({int(b["task_id"]) for b in blocks})
     live = {
@@ -77,14 +94,7 @@ def apply_option(conn, user_id, option, now=None):
         if clashes:
             raise StalePlanError("Your calendar changed since this plan was generated.", clashes)
 
-    existing = [dict(r) for r in conn.execute(
-        """SELECT id, planner_task_id, title, start_time, end_time
-             FROM events
-            WHERE user_id = %s AND is_deleted = 0 AND source = ANY(%s)
-              AND planner_task_id IS NOT NULL AND start_time >= %s
-            ORDER BY start_time""",
-        (user_id, list(STUDY_BLOCK_SOURCES), now_utc),
-    ).fetchall()]
+    existing = study_blocks_since(conn, user_id, now_utc)
 
     label = option.get("label", "plan")
     recorder = RevisionRecorder(conn, user_id, "rebalance", f"Rebalanced schedule ({label})")

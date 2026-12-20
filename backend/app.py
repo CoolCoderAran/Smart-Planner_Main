@@ -37,6 +37,7 @@ load_dotenv()
 # These modules define Blueprints and do not import app.py.
 import achievements
 import ai
+import ai_metrics
 import calendar_hub
 import calendar_sync
 import dashboard_data
@@ -81,6 +82,7 @@ app.config.update(
 # Register request cleanup. Database schema setup is an explicit deployment
 # step (`flask --app app init-db`), not an import-time side effect.
 db.init_app(app)
+ai_metrics.init_app(app)
 
 
 @app.cli.command("init-db")
@@ -176,7 +178,7 @@ def apply_onboarding_schema_once():
     if not db._calendar_schema_ready:
         db.ensure_calendar_schema()      # MegaCycle 1: needs is_sample from the line above
     if not db._intelligence_schema_ready:
-        db.ensure_intelligence_schema()  # Intelligence v2 (backend/migrations/intelligence_v2.sql)
+        db.ensure_intelligence_schema()  # Syllabix Intelligence v2
 
 
 @app.before_request
