@@ -67,3 +67,5 @@ json.dump(api, open(os.path.join(OUT, "cal_api.json"), "w"), default=str)
 open(os.path.join(OUT, "cal_page.html"), "w").write(html)
 q("DELETE FROM users WHERE email='cal@dom.test'")
 print("calendar fixtures written:", len(html), "bytes html;", len(api["feed"]["feed"]), "feed items")
+
+

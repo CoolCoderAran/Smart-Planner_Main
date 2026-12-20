@@ -2,23 +2,25 @@
 <html lang="en" data-theme="{{ user_prefs.theme if user_prefs.authenticated else '' }}">
 <head>
     <meta charset="UTF-8">
+    {% include 'partials/head_icons.html' %}
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>SmartPlanner Intelligence • Smart Planner</title>
-    
-    <!-- Design System Stylesheets -->
+    <meta name="color-scheme" content="dark light">
+    <title>AI Assistant — Syllabix</title>
+    <script src="{{ url_for('static', filename='theme-boot.js') }}"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.0">
     <link rel="stylesheet" href="{{ url_for('static', filename='ai.css') }}">
-    
-    <!-- Lucide Icons Library -->
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
 </head>
-
-<script src="{{ url_for('static', filename='theme-boot.js') }}"></script>
-    <body class="ai-body">
-
-    <!-- NAVIGATION BAR INCLUDE -->
-    {% include 'navbar.html' %}
+<body class="ws-body ai-body">
+{% set shell_title = 'AI Assistant' %}
+{% set shell_sub = 'Plan, break down and reschedule work by just asking' %}
+{% set shell_class = 'ws-ai' %}
+{% include 'partials/page_open.html' %}
 
     <main class="ai-layout">
         
@@ -32,7 +34,7 @@
                         <i data-lucide="sparkles"></i>
                     </div>
                     <div>
-                        <h2>SmartPlanner AI Engine</h2>
+                        <h2>Syllabix AI Engine</h2>
                         <span class="terra-status">
                             <span class="status-dot"></span> Ready to assist
                         </span>
@@ -55,19 +57,19 @@
                         <i data-lucide="sparkles"></i>
                     </div>
                     <div class="msg-bubble">
-                        <p>Hello, <strong>{{ session.get('username', 'Student') }}</strong>! I'm <strong>SmartPlanner Intelligence</strong>, your AI scheduling assistant.</p>
+                        <p>Hello, <strong>{{ (user_prefs.display_name.split(' ')[0] if user_prefs.display_name else session.get('username', 'Student')) }}</strong>! I'm <strong>Syllabix Intelligence</strong>, your AI scheduling assistant.</p>
                         <p>I can help you build study schedules, break complex assignments into manageable subtasks, organize your calendar, or optimize your daily workload. What are we planning today?</p>
                         
                         <!-- SUGGESTION CHIPS -->
                         <div class="suggestion-chips">
                             <button type="button" class="chip" onclick="usePrompt('Help me plan my study schedule for final exams next week.')">
-                                📚 Plan exam schedule
+                                <svg class="ic" aria-hidden="true"><use href="#i-book-open"/></svg> Plan exam schedule
                             </button>
                             <button type="button" class="chip" onclick="usePrompt('Break down my term paper into subtasks with deadlines.')">
-                                📝 Break down assignment
+                                <svg class="ic" aria-hidden="true"><use href="#i-notebook-pen"/></svg> Break down assignment
                             </button>
                             <button type="button" class="chip" onclick="usePrompt('Organize my tasks for today by priority.')">
-                                ⚡ Optimize today's schedule
+                                <svg class="ic" aria-hidden="true"><use href="#i-zap"/></svg> Optimize today's schedule
                             </button>
                         </div>
                     </div>
@@ -83,7 +85,7 @@
                         <textarea 
                             id="userInput" 
                             class="glass-textarea" 
-                            placeholder="Ask SmartPlanner to schedule, organize, or break down tasks..." 
+                            placeholder="Ask Syllabix to schedule, organize, or break down tasks..." 
                             rows="1" 
                             required
                             onkeydown="handleKeyDown(event)"></textarea>
@@ -105,14 +107,14 @@
             </div>
 
             <p class="proposal-intro" id="proposalIntro">
-                When SmartPlanner Intelligence suggests schedule changes or new tasks, structured proposals will appear here for your review and one-click application.
+                When Syllabix Intelligence suggests schedule changes or new tasks, structured proposals will appear here for your review and one-click application.
             </p>
 
             <!-- DYNAMIC PROPOSALS CONTAINER -->
             <div id="proposalContainer" class="proposal-list">
                 <div class="empty-proposal-state">
                     <i data-lucide="bot"></i>
-                    <p>No active proposals. Chat with SmartPlanner AI to generate automated task structures or calendar events.</p>
+                    <p>No active proposals. Chat with Syllabix AI to generate automated task structures or calendar events.</p>
                 </div>
             </div>
 
@@ -127,6 +129,7 @@
     </main>
 
     <!-- FRONTEND LOGIC SCRIPT -->
+    {% include 'partials/page_close.html' %}
     <script src="{{ url_for('static', filename='ai.js') }}"></script>
     <script>
         // Initial render for Lucide SVG icons
@@ -138,6 +141,8 @@
     </script>
 </body>
 </html>
+
+
 
 
 

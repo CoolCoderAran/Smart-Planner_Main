@@ -144,9 +144,12 @@ for theme in ("obsidian", "modern", "glass", "midnight"):
     check(f"theme '{theme}' defines the full semantic contract", not miss, miss)
 check("obsidian canvas/surface/hairline match the brief",
       "--bg-canvas: #09090B" in css and "--bg-surface: #111114" in css and "--border-hairline: rgba(255, 255, 255, 0.08)" in css and "--text-primary: #FAFAFA" in css and "--text-secondary: #A1A1AA" in css)
-dash = open(os.path.join(ROOT, "static/dashboard.css")).read()
+# The theme pill (and its 4 preview swatches) now lives in the shared shell stylesheet.
+dash = open(os.path.join(ROOT, "static/dashboard.css")).read() + open(os.path.join(ROOT, "static/shell.css")).read()
 literal = [m for m in re.findall(r"#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)", dash) if True]
-check("dashboard.css: only the 4 theme-preview swatches use literal colours (8 values)", len(literal) == 8, literal)
+check("dashboard.css + shell.css: only the 4 theme-preview swatches use literal colours (8 values)", len(literal) == 8, literal)
 
 q("DELETE FROM users WHERE email LIKE '%@ws.test'")
 print(f"\n{P} passed, {F} failed"); sys.exit(1 if F else 0)
+
+

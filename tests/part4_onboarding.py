@@ -333,3 +333,5 @@ for path in ("/static/vendor/driver/driver.js.iife.js", "/static/tour.css", "/st
 
 q("DELETE FROM users WHERE email LIKE '%@ob.test'")
 print(f"\n{P} passed, {F} failed"); sys.exit(1 if F else 0)
+
+

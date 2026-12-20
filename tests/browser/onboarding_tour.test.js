@@ -91,7 +91,7 @@ const next = (w) => { w.document.querySelector(".driver-popover .driver-popover-
     ok("B: help/tour button in the header", !!$("#tourBtn") && /tour/i.test($("#tourBtn").getAttribute("aria-label")));
     ok("B: SPTour.start() begins the tour", w.SPTour.start() === true);
     let pop = $(".driver-popover");
-    ok("B: popover themed with sp-tour; labelled dialog", pop && pop.classList.contains("sp-tour") && pop.getAttribute("role") === "dialog" && pop.getAttribute("aria-label") === "SmartPlanner tour");
+    ok("B: popover themed with sp-tour; labelled dialog", pop && pop.classList.contains("sp-tour") && pop.getAttribute("role") === "dialog" && pop.getAttribute("aria-label") === "Syllabix tour");
     ok("B: step 1 = Dictation Bar", /Capture anything, hands-free/.test(pop.querySelector(".driver-popover-title").textContent) && /Typing works today/.test(pop.querySelector(".driver-popover-description").textContent));
     ok("B: progress '1 of 3'", /1 of 3/.test(pop.querySelector(".driver-popover-progress-text").textContent), pop.querySelector(".driver-popover-progress-text").textContent);
     ok("B: step 1 highlights #dictation", $("#dictation").classList.contains("driver-active-element"));
@@ -160,3 +160,5 @@ const next = (w) => { w.document.querySelector(".driver-popover .driver-popover-
   }
   console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })();
+
+

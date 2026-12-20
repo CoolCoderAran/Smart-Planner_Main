@@ -66,3 +66,5 @@ run("""
 with db.get_pool().connection() as c: c.execute("DELETE FROM users WHERE email = 'lock2@mc1.test'")
 """)
 print(f"\n{P} passed, {F} failed"); sys.exit(1 if F else 0)
+
+

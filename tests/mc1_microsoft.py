@@ -106,3 +106,5 @@ c = one("SELECT status, can_write, last_error FROM calendar_connections WHERE id
 check("403 -> needs_reauth + can_write False + clear message", c["status"] == "needs_reauth" and c["can_write"] is False and "permission" in c["last_error"].lower(), dict(c))
 check("no token text in stored errors", "EwB" not in str(c["last_error"]) and "M.R3" not in str(c["last_error"]))
 cleanup(); summary()
+
+

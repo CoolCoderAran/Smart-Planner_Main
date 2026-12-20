@@ -8,7 +8,7 @@ token endpoint are stubbed). Use a THROWAWAY database:
 import base64, json, os, re, sys, time, urllib.parse
 os.environ.setdefault("DATABASE_URL", "postgresql://sp:sp@localhost/spdb")
 os.environ.update(SECRET_KEY="test-secret", OPENAI_API_KEY="x",
-                  RESEND_API_KEY="re_test", RESEND_FROM_EMAIL="SmartPlanner <hi@example.com>",
+                  RESEND_API_KEY="re_test", RESEND_FROM_EMAIL="Syllabix <hi@example.com>",
                   RESEND_AUDIENCE_ID="aud_123", APP_BASE_URL="https://sp.example.com",
                   GOOGLE_CLIENT_ID="cid.apps.googleusercontent.com", GOOGLE_CLIENT_SECRET="gsecret")
 os.environ.pop("EMAIL_SEND_SYNC", None)
@@ -220,3 +220,5 @@ check("Resend outage during deletion is swallowed; account still deleted", r.sta
 
 q("DELETE FROM users WHERE email LIKE '%@smoke.test'")
 print(f"\n{P} passed, {F} failed"); sys.exit(1 if F else 0)
+
+

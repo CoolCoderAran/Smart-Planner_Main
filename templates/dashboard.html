@@ -2,10 +2,11 @@
 <html lang="en" data-theme="{{ user_prefs.theme if user_prefs.authenticated else '' }}">
 <head>
     <meta charset="UTF-8">
+    {% include 'partials/head_icons.html' %}
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <meta name="color-scheme" content="dark light">
-    <title>Dashboard — SmartPlanner</title>
+    <title>Dashboard — Syllabix</title>
 
     <!-- Before first paint: no flash of the wrong theme -->
     <script src="{{ url_for('static', filename='theme-boot.js') }}"></script>
@@ -17,7 +18,8 @@
     <!-- Compiled Tailwind (build.sh) for layout utilities; colours come from theme tokens -->
     <link rel="stylesheet" href="{{ url_for('static', filename='landing-tailwind.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}?v=2.1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.0">
+    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}?v=3.0">
     <!-- Driver.js (vendored, pinned) + our theme-aware skin -->
     <link rel="stylesheet" href="{{ url_for('static', filename='vendor/driver/driver.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='tour.css') }}?v=1.0">
@@ -58,39 +60,7 @@
      data-onboarding="{{ 'required' if show_onboarding else 'done' }}">
 
     <!-- =========================================================== RAIL -->
-    <aside class="ws-rail" id="rail" aria-label="Workspace navigation">
-        <div class="rail-top">
-            <a href="/dashboard" class="rail-brand" aria-label="SmartPlanner dashboard">
-                <img src="{{ url_for('static', filename='logo.svg') }}" alt="" width="28" height="28">
-                <span class="rail-label rail-wordmark">SmartPlanner</span>
-            </a>
-            <button type="button" class="icon-btn rail-collapse" id="railCollapse" aria-label="Collapse sidebar" aria-pressed="false" title="Collapse sidebar">
-                {{ icon('panel-left-close', 'ic ic-collapse') }}
-            </button>
-        </div>
-
-        <nav class="rail-nav" aria-label="Primary">
-            <a href="/dashboard" class="rail-link is-active" aria-current="page" title="Dashboard">{{ icon('layout-dashboard') }}<span class="rail-label">Dashboard</span></a>
-            <a href="/planner"   class="rail-link" title="Planner">{{ icon('list-checks') }}<span class="rail-label">Planner</span></a>
-            <a href="/calendar"  class="rail-link" title="Calendar">{{ icon('calendar-days') }}<span class="rail-label">Calendar</span></a>
-            <a href="/ai"        class="rail-link" title="AI Assistant">{{ icon('sparkles') }}<span class="rail-label">AI Assistant</span></a>
-            <a href="/focus"     class="rail-link" title="Focus Mode">{{ icon('timer') }}<span class="rail-label">Focus Mode</span></a>
-            <a href="/analytics" class="rail-link" title="Analytics">{{ icon('chart-column') }}<span class="rail-label">Analytics</span></a>
-        </nav>
-
-        <div class="rail-bottom">
-            <a href="/settings" class="rail-link" title="Settings">{{ icon('settings') }}<span class="rail-label">Settings</span></a>
-            <div class="rail-account">
-                <span class="avatar" aria-hidden="true">{{ (first_name or 'U')[0]|upper }}</span>
-                <span class="rail-label rail-account-name">{{ session.get('username') or first_name }}</span>
-                <form action="/logout" method="POST" class="rail-logout">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <button type="submit" class="icon-btn" aria-label="Log out" title="Log out">{{ icon('log-out') }}</button>
-                </form>
-            </div>
-        </div>
-    </aside>
-    <div class="ws-scrim" id="scrim" hidden></div>
+    {% include 'partials/app_rail.html' %}
 
     <!-- ========================================================== MAIN -->
     <div class="ws-main">
@@ -106,25 +76,9 @@
             </div>
 
             <div class="topbar-actions">
-                <!-- Theme selector pill -->
-                <div class="theme-pill" id="themePill">
-                    <button type="button" class="pill-btn" id="themeBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="themeMenu">
-                        <span class="swatch" aria-hidden="true"></span>
-                        <span class="pill-text" id="themeName">Calm Obsidian</span>
-                        {{ icon('chevron-down', 'ic ic-sm') }}
-                    </button>
-                    <div class="theme-menu" id="themeMenu" role="menu" aria-label="Choose a theme" hidden>
-                        {% for t in [('obsidian','Calm Obsidian','Deep, quiet dark'),('modern','Modern Light','Clean and bright'),('glass','Glassmorphism','Frosted gradient'),('midnight','Midnight Cyber','True black, cyan')] %}
-                        <button type="button" role="menuitemradio" aria-checked="false" data-theme-choice="{{ t[0] }}">
-                            <span class="swatch swatch-{{ t[0] }}" aria-hidden="true"></span>
-                            <span class="menu-copy"><strong>{{ t[1] }}</strong><small>{{ t[2] }}</small></span>
-                            {{ icon('check', 'ic ic-sm menu-check') }}
-                        </button>
-                        {% endfor %}
-                    </div>
-                </div>
+                {% include 'partials/theme_pill.html' %}
 
-                <button type="button" class="icon-btn" id="tourBtn" aria-label="Take the 3-step tour" title="Take the tour">
+                <button type="button" class="icon-btn hide-phone" id="tourBtn" aria-label="Take the 3-step tour" title="Take the tour">
                     {{ icon('circle-help') }}
                 </button>
                 <a href="/planner" class="btn btn-ghost hide-compact">{{ icon('plus') }} New task</a>
@@ -137,13 +91,13 @@
 
         <main class="ws-canvas" id="main">
 
-            <!-- ------------------------------------------ SmartPlanner dictation bar -->
-            <section class="dictation" id="dictation" aria-label="SmartPlanner command bar" data-provider="none">
+            <!-- ------------------------------------------ Syllabix dictation bar -->
+            <section class="dictation" id="dictation" aria-label="Syllabix command bar" data-provider="none">
                 <button type="button" class="mic" id="dictMic" aria-pressed="false" aria-label="Start voice capture" title="Voice capture">
                     {{ icon('mic') }}<span class="mic-ring" aria-hidden="true"></span>
                 </button>
                 <div class="dict-field">
-                    <label class="sr-only" for="dictInput">Tell SmartPlanner what to plan</label>
+                    <label class="sr-only" for="dictInput">Tell Syllabix what to plan</label>
                     <input id="dictInput" type="text" autocomplete="off" spellcheck="false" maxlength="255"
                            placeholder="Say or type a task: “Chem lab report p1 tomorrow”">
                     <div class="dict-transcript" aria-live="polite">
@@ -432,3 +386,5 @@
 <script src="{{ url_for('static', filename='tour.js') }}?v=1.0"></script>
 </body>
 </html>
+
+

@@ -101,7 +101,7 @@ const titleOf = (el) => (el.querySelector(".ev-title, .ag-title") || el).textCon
 
   /* ===== left rail ===== */
   const rows = $$(w, "#calList .cal-row").map(r => r.textContent.replace(/\s+/g, " ").trim());
-  ok("rail lists SmartPlanner, Tasks, Sample data and each connection", ["SmartPlanner", "Tasks", "Sample data", "Google Calendar", "iCloud Home", "Canvas"].every(n => rows.some(r => r.includes(n))), rows);
+  ok("rail lists Syllabix, Tasks, Sample data and each connection", ["Syllabix", "Tasks", "Sample data", "Google Calendar", "iCloud Home", "Canvas"].every(n => rows.some(r => r.includes(n))), rows);
   ok("status badges: 'Synced 2m ago', 'Error', 'Synced 3h ago', 'Not connected'", rows.some(r => /Google Calendar\s*Synced [0-9]m ago/.test(r)) && rows.some(r => /iCloud Home\s*Error/.test(r)) && rows.some(r => r.includes("Synced 3h ago")) && rows.some(r => /Outlook\s*Not connected/.test(r)), rows);
   ok("per-provider colour dots (class per provider)", ["p-google", "p-apple", "p-ics", "p-local", "p-sample"].every(c => $(w, "#calList ." + c)));
   const gSwitch = $(w, '[data-conn-visible="' + API.ids.conn_google + '"]');
@@ -144,7 +144,7 @@ const titleOf = (el) => (el.querySelector(".ev-title, .ag-title") || el).textCon
   ok("read-only .ics event: banner shown, inputs disabled, Save hidden", /read-only/.test($(w, "#evBanner").textContent) && $(w, "#evTitle").disabled && $(w, "#evSave").hidden);
   key(w, "Escape");
   click(w, ag("AP Chemistry (class)")); await sleep(10);
-  ok("sample event editor states it never leaves SmartPlanner", /never sent to your real calendars/.test($(w, "#evMeta").textContent));
+  ok("sample event editor states it never leaves Syllabix", /never sent to your real calendars/.test($(w, "#evMeta").textContent));
   key(w, "Escape");
   click(w, ag("Moved lab")); await sleep(10);
   ok("conflict event shows the explanation + Dismiss", /newer change on Google Calendar/.test($(w, "#evBanner").textContent) && !!$(w, "#evDismiss"));
@@ -235,7 +235,7 @@ const titleOf = (el) => (el.querySelector(".ev-title, .ag-title") || el).textCon
   click(w, $(w, '[data-action="regen-feed"]')); await sleep(30); ok("regenerating swaps in the new link", $(w, "#feedUrl").value.endsWith("TOKEN2.ics"));
   click(w, $(w, '[data-action="disable-feed"]')); await sleep(30); ok("turning it off hides the link again", !$(w, "#feedUrl"));
   ok("download button links to the .ics export", $(w, 'a[href="/calendar/export.ics"][download]'));
-  const sel = $(w, "#targetSelect"); ok("'New events go to' lists only writable calendars + 'SmartPlanner only'", [...sel.options].map(o => o.textContent).some(t => /Google Calendar/.test(t)) && sel.options[0].textContent === "SmartPlanner only" && ![...sel.options].some(o => /Canvas/.test(o.textContent)));
+  const sel = $(w, "#targetSelect"); ok("'New events go to' lists only writable calendars + 'Syllabix only'", [...sel.options].map(o => o.textContent).some(t => /Google Calendar/.test(t)) && sel.options[0].textContent === "Syllabix only" && ![...sel.options].some(o => /Canvas/.test(o.textContent)));
   sel.value = ""; sel.dispatchEvent(new w.Event("change", { bubbles: true })); await sleep(20); ok("changing it posts to /default-target", JSON.parse(calls(w, "POST", "/api/calendar/default-target")[0].body).connection_id === null);
 
   /* ===== shell ===== */
@@ -250,3 +250,5 @@ const titleOf = (el) => (el.querySelector(".ev-title, .ag-title") || el).textCon
     ok("...and the query string is removed from the address bar", w2.location.search === ""); }
   console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })();
+
+

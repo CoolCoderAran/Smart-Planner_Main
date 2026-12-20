@@ -2,8 +2,10 @@
 <html lang="en" data-theme="{{ settings_data.theme }}">
 <head>
     <meta charset="UTF-8">
+    {% include 'partials/head_icons.html' %}
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Settings — Smart Planner</title>
+    <meta name="color-scheme" content="dark light">
+    <title>Settings — Syllabix</title>
 
     <!-- Theme pre-loader (prevents a flash of the wrong theme) -->
     <script>
@@ -17,11 +19,11 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
 
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='navbar.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='settings.css') }}?v=2.0">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.0">
+    <link rel="stylesheet" href="{{ url_for('static', filename='settings.css') }}?v=3.0">
 </head>
 
 {# ---------- reusable control macros ---------- #}
@@ -77,21 +79,22 @@
         <p>{{ blurb }}</p>
     </div>
     {% if resettable %}
-    <button type="button" class="btn btn-quiet" data-reset-section="{{ id }}">Restore defaults</button>
+    <button type="button" class="sbtn sbtn-quiet" data-reset-section="{{ id }}">Restore defaults</button>
     {% endif %}
 </header>
 {%- endmacro %}
 
-<body class="settings-page">
-    {% include 'navbar.html' %}
+<body class="ws-body settings-page">
+{% set shell_title = 'Settings' %}
+{% set shell_sub = 'Account, appearance and integrations' %}
+{% include 'partials/page_open.html' %}
 
     <div class="settings-shell">
 
         <!-- ================= SECTION RAIL ================= -->
         <aside class="settings-rail">
-            <div class="rail-title">
-                <h1>Settings</h1>
-                <p>Signed in as <strong>{{ settings_data.username }}</strong></p>
+            <div class="sets-title">
+                <p>Signed in as <strong>{{ settings_data.email or settings_data.username }}</strong></p>
             </div>
 
             <div class="settings-search">
@@ -100,7 +103,7 @@
                 <kbd aria-hidden="true">/</kbd>
             </div>
 
-            <nav class="rail-nav" id="railNav" aria-label="Settings sections">
+            <nav class="sets-nav" id="railNav" aria-label="Settings sections">
                 <a href="#profile" data-nav="profile"><i data-lucide="user-round" aria-hidden="true"></i><span>Profile</span><b class="dirty-dot" hidden></b></a>
                 <a href="#appearance" data-nav="appearance"><i data-lucide="palette" aria-hidden="true"></i><span>Appearance</span><b class="dirty-dot" hidden></b></a>
                 <a href="#focus" data-nav="focus"><i data-lucide="timer" aria-hidden="true"></i><span>Focus timer</span><b class="dirty-dot" hidden></b></a>
@@ -119,7 +122,7 @@
 
             <!-- ---------- PROFILE ---------- -->
             <section class="s-section" id="profile" data-section="profile" aria-labelledby="h-profile">
-                {{ sectionHead('profile', 'Profile', 'How you appear in Smart Planner and which clock it follows.') }}
+                {{ sectionHead('profile', 'Profile', 'How you appear in Syllabix and which clock it follows.') }}
                 <div class="s-rows">
                     {% call row('display_name', 'Display name', 'Used in greetings and on your dashboard.', 'name nickname') %}
                         {{ text('display_name', maxlength=100, placeholder=settings_data.username, autocomplete='nickname') }}
@@ -138,7 +141,7 @@
                             <input type="text" id="f-timezone" class="field" list="timezoneList" data-setting="timezone" data-kind="text"
                                    autocomplete="off" spellcheck="false" aria-describedby="d-timezone tzPreview">
                             <datalist id="timezoneList"></datalist>
-                            <button type="button" class="btn btn-quiet" id="detectTimezone">Detect</button>
+                            <button type="button" class="sbtn sbtn-quiet" id="detectTimezone">Detect</button>
                         </div>
                         <p class="hint" id="tzPreview" aria-live="polite"></p>
                     {% endcall %}
@@ -251,7 +254,7 @@
                         <div class="range-line">
                             <input type="range" id="f-sound_volume" data-setting="sound_volume" data-kind="int" min="0" max="100" step="5" aria-describedby="d-sound_volume">
                             <output id="volumeOut" for="f-sound_volume">60%</output>
-                            <button type="button" class="btn btn-quiet" id="testChime">Play</button>
+                            <button type="button" class="sbtn sbtn-quiet" id="testChime">Play</button>
                         </div>
                     {% endcall %}
 
@@ -287,7 +290,7 @@
 
             <!-- ---------- AI ASSISTANT ---------- -->
             <section class="s-section" id="ai" data-section="ai" aria-labelledby="h-ai">
-                {{ sectionHead('ai', 'AI assistant', 'Shape how SmartPlanner Intelligence talks to you and when it schedules your work.', true) }}
+                {{ sectionHead('ai', 'AI assistant', 'Shape how Syllabix Intelligence talks to you and when it schedules your work.', true) }}
                 <div class="s-rows">
                     {% call row('ai_tone', 'Coaching style', 'How firm the assistant is about deadlines and accountability.', 'persona tone strict supportive gentle coach') %}
                         {{ segmented('ai_tone', [('supportive', 'Supportive'), ('balanced', 'Balanced'), ('strict', 'Strict')]) }}
@@ -321,14 +324,14 @@
                     {% endcall %}
 
                     {% call row('ai_history', 'Chat history', 'Conversations are stored only in this browser. Clear them from this device.', 'conversation messages delete clear privacy') %}
-                        <button type="button" class="btn btn-secondary" id="clearChat">Clear chat history</button>
+                        <button type="button" class="sbtn sbtn-secondary" id="clearChat">Clear chat history</button>
                     {% endcall %}
                 </div>
             </section>
 
             <!-- ---------- INTEGRATIONS ---------- -->
             <section class="s-section" id="integrations" data-section="integrations" aria-labelledby="h-integrations">
-                {{ sectionHead('integrations', 'Integrations', 'Connect Smart Planner to the tools you already use.') }}
+                {{ sectionHead('integrations', 'Integrations', 'Connect Syllabix to the tools you already use.') }}
                 <div class="s-rows">
                     {% call row('google', 'Google Calendar', 'Pull your Google events into the calendar and push events you create here back to Google.', 'sync gcal connect account') %}
                         <div class="status-line">
@@ -336,9 +339,9 @@
                             <span class="hint" id="gcalDetail"></span>
                         </div>
                         <div class="button-row">
-                            <button type="button" class="btn btn-primary" id="gcalConnect" hidden>Connect</button>
-                            <button type="button" class="btn btn-secondary" id="gcalSync" hidden>Sync now</button>
-                            <button type="button" class="btn btn-quiet" id="gcalDisconnect" hidden>Disconnect</button>
+                            <button type="button" class="sbtn sbtn-primary" id="gcalConnect" hidden>Connect</button>
+                            <button type="button" class="sbtn sbtn-secondary" id="gcalSync" hidden>Sync now</button>
+                            <button type="button" class="sbtn sbtn-quiet" id="gcalDisconnect" hidden>Disconnect</button>
                         </div>
                     {% endcall %}
                 </div>
@@ -377,20 +380,20 @@
                                 <p class="field-error" data-error-for="confirm_password" role="alert" hidden></p>
                             </div>
                             <div class="button-row">
-                                <button type="submit" class="btn btn-primary" id="passwordSubmit">Update password</button>
-                                <button type="button" class="btn btn-quiet" id="pwToggle" aria-pressed="false">Show passwords</button>
+                                <button type="submit" class="sbtn sbtn-primary" id="passwordSubmit">Update password</button>
+                                <button type="button" class="sbtn sbtn-quiet" id="pwToggle" aria-pressed="false">Show passwords</button>
                             </div>
                         </form>
                     {% endcall %}
 
                     {% call row('revoke', 'Other devices', 'Sign out everywhere else, for example if you used a shared computer.', 'sessions logout log out devices browsers') %}
-                        <button type="button" class="btn btn-secondary" id="revokeSessions">Sign out other devices</button>
+                        <button type="button" class="sbtn sbtn-secondary" id="revokeSessions">Sign out other devices</button>
                     {% endcall %}
 
                     {% call row('signout', 'This device', 'End your session on this browser.', 'logout log out sign out') %}
                         <form action="/logout" method="POST" class="inline-form">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                            <button type="submit" class="btn btn-secondary">Sign out</button>
+                            <button type="submit" class="sbtn sbtn-secondary">Sign out</button>
                         </form>
                     {% endcall %}
                 </div>
@@ -410,25 +413,25 @@
                 </dl>
 
                 <div class="s-rows">
-                    {% call row('export', 'Download a copy', 'Everything you’ve created in Smart Planner. CSV opens in Excel or Sheets; JSON keeps full detail.', 'export backup csv json download gdpr') %}
+                    {% call row('export', 'Download a copy', 'Everything you’ve created in Syllabix. CSV opens in Excel or Sheets; JSON keeps full detail.', 'export backup csv json download gdpr') %}
                         <div class="button-row">
-                            <a class="btn btn-secondary" href="/settings/export?format=csv" download>Download CSV</a>
-                            <a class="btn btn-secondary" href="/settings/export?format=json" download>Download JSON</a>
+                            <a class="sbtn sbtn-secondary" href="/settings/export?format=csv" download>Download CSV</a>
+                            <a class="sbtn sbtn-secondary" href="/settings/export?format=json" download>Download JSON</a>
                         </div>
                     {% endcall %}
 
                     {% call row('clear_tasks', 'Completed tasks', 'Permanently delete every finished task, plus anything you previously deleted.', 'delete remove clean up tidy') %}
-                        <button type="button" class="btn btn-danger-quiet" data-clear="completed-tasks"
+                        <button type="button" class="sbtn sbtn-danger-quiet" data-clear="completed-tasks"
                                 data-title="Delete completed tasks?" data-body="Finished tasks and previously deleted tasks will be removed for good. Your open tasks aren’t touched.">Delete completed tasks</button>
                     {% endcall %}
 
                     {% call row('clear_focus', 'Focus history', 'Remove all past focus sessions. Your totals, streaks and charts will reset.', 'sessions delete remove reset analytics') %}
-                        <button type="button" class="btn btn-danger-quiet" data-clear="focus-history"
+                        <button type="button" class="sbtn sbtn-danger-quiet" data-clear="focus-history"
                                 data-title="Clear focus history?" data-body="Every finished or abandoned focus session will be deleted, so your streaks and analytics start from zero. A session in progress is kept.">Clear focus history</button>
                     {% endcall %}
 
                     {% call row('clear_badges', 'Achievements', 'Reset your badges. They’ll be earned again the next time you hit the milestones.', 'badges reset trophies') %}
-                        <button type="button" class="btn btn-danger-quiet" data-clear="achievements"
+                        <button type="button" class="sbtn sbtn-danger-quiet" data-clear="achievements"
                                 data-title="Reset achievements?" data-body="All unlocked badges will be removed. You can earn them again as you keep studying.">Reset achievements</button>
                     {% endcall %}
                 </div>
@@ -438,7 +441,7 @@
                         <h3>Delete account</h3>
                         <p>Permanently removes your account, tasks, focus history, calendar events and connections. This can’t be undone.</p>
                     </div>
-                    <button type="button" class="btn btn-danger" id="deleteAccountBtn">Delete my account</button>
+                    <button type="button" class="sbtn sbtn-danger" id="deleteAccountBtn">Delete my account</button>
                 </div>
             </section>
         </main>
@@ -448,8 +451,8 @@
     <div class="save-tray" id="saveTray" role="region" aria-label="Unsaved changes" hidden>
         <p id="saveTrayText">You have unsaved changes</p>
         <div class="tray-actions">
-            <button type="button" class="btn btn-quiet" id="discardBtn">Discard</button>
-            <button type="button" class="btn btn-primary" id="saveBtn">Save changes</button>
+            <button type="button" class="sbtn sbtn-quiet" id="discardBtn">Discard</button>
+            <button type="button" class="sbtn sbtn-primary" id="saveBtn">Save changes</button>
         </div>
     </div>
 
@@ -461,8 +464,8 @@
             <h3 id="confirmTitle">Are you sure?</h3>
             <p id="confirmBody"></p>
             <div class="dialog-actions">
-                <button type="submit" value="cancel" class="btn btn-quiet" id="confirmCancel">Cancel</button>
-                <button type="submit" value="ok" class="btn btn-danger" id="confirmOk">Confirm</button>
+                <button type="submit" value="cancel" class="sbtn sbtn-quiet" id="confirmCancel">Cancel</button>
+                <button type="submit" value="ok" class="sbtn sbtn-danger" id="confirmOk">Confirm</button>
             </div>
         </form>
     </dialog>
@@ -482,15 +485,18 @@
                 <p class="field-error" data-error-for="confirmation" role="alert" hidden></p>
             </div>
             <div class="dialog-actions">
-                <button type="button" class="btn btn-quiet" id="deleteCancel">Keep my account</button>
-                <button type="submit" class="btn btn-danger" id="deleteSubmit" disabled>Delete everything</button>
+                <button type="button" class="sbtn sbtn-quiet" id="deleteCancel">Keep my account</button>
+                <button type="submit" class="sbtn sbtn-danger" id="deleteSubmit" disabled>Delete everything</button>
             </div>
         </form>
     </dialog>
 
+{% include 'partials/page_close.html' %}
     <script type="application/json" id="settings-data">{{ {"settings": settings_data, "defaults": settings_defaults} | tojson }}</script>
     <script src="{{ url_for('static', filename='settings.js') }}?v=2.1"></script>
 </body>
 </html>
+
+
 
 

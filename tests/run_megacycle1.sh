@@ -12,3 +12,5 @@ echo "== mc1_migration_lock (fresh processes)"; timeout 90 $PY tests/mc1_migrati
 echo "== browser: /calendar UI"
 $PY tests/browser/dump_calendar.py >/dev/null && (cd tests/browser && timeout 90 node calendar.test.js) || fail=1
 exit $fail
+
+

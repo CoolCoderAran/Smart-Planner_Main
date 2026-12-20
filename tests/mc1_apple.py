@@ -129,3 +129,5 @@ check("a redirect off *.icloud.com is refused (credentials never forwarded)", ok
 all_logs = log_stream.getvalue(); history = json.dumps([dict(r) for r in q("SELECT error FROM sync_history WHERE user_id=%s", uid)], default=str)
 check("app-specific password appears in NO log line, history row, or stored error", APP_PW not in all_logs and APP_PW not in history and APP_PW not in str(one("SELECT last_error FROM calendar_connections WHERE id=%s", cid)))
 cleanup(); summary()
+
+

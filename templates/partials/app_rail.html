@@ -1,0 +1,45 @@
+{# Shared workspace sidebar. Used by every signed-in page so navigation never changes shape.
+   Expects: active_page (set by app.py's context processor).
+   Optional: rail_extra (HTML placed between the nav and the footer, e.g. the calendar list). #}
+{% macro _i(name, cls='ic') -%}<svg class="{{ cls }}" aria-hidden="true" focusable="false"><use href="#i-{{ name }}"/></svg>{%- endmacro %}
+{% set _nav = [
+    ('dashboard', '/dashboard', 'Dashboard',    'layout-dashboard'),
+    ('planner',   '/planner',   'Planner',      'list-checks'),
+    ('calendar',  '/calendar',  'Calendar',     'calendar-days'),
+    ('ai',        '/ai',        'AI Assistant', 'sparkles'),
+    ('focus',     '/focus',     'Focus Mode',   'timer'),
+    ('analytics', '/analytics', 'Analytics',    'chart-column'),
+] %}
+{% set _name = user_prefs.display_name or session.get('username') or 'Student' %}
+<aside class="ws-rail" id="rail" aria-label="Workspace navigation">
+    <div class="rail-top">
+        <a href="/dashboard" class="rail-brand" aria-label="Syllabix dashboard">
+            <img src="{{ url_for('static', filename='logo.svg') }}" alt="" width="30" height="30">
+            <span class="rail-label rail-wordmark">Syllabi<span class="sx-x">x</span></span>
+        </a>
+        <button type="button" class="icon-btn rail-collapse" id="railCollapse" aria-label="Collapse sidebar" aria-pressed="false" title="Collapse sidebar">
+            {{ _i('panel-left-close', 'ic ic-collapse') }}
+        </button>
+    </div>
+
+    <nav class="rail-nav{% if rail_extra %} rail-nav-compact{% endif %}" aria-label="Primary">
+        {% for key, href, label, icon in _nav %}
+        <a href="{{ href }}" class="rail-link{% if active_page == key %} is-active{% endif %}"{% if active_page == key %} aria-current="page"{% endif %} title="{{ label }}">{{ _i(icon) }}<span class="rail-label">{{ label }}</span></a>
+        {% endfor %}
+    </nav>
+
+    {% if rail_extra %}{{ rail_extra }}{% endif %}
+
+    <div class="rail-bottom">
+        <a href="/settings" class="rail-link{% if active_page == 'settings' %} is-active{% endif %}"{% if active_page == 'settings' %} aria-current="page"{% endif %} title="Settings">{{ _i('settings') }}<span class="rail-label">Settings</span></a>
+        <div class="rail-account">
+            <span class="avatar" aria-hidden="true">{{ (_name or 'U')[0]|upper }}</span>
+            <span class="rail-label rail-account-name">{{ _name }}</span>
+            <form action="/logout" method="POST" class="rail-logout">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="icon-btn" aria-label="Log out" title="Log out">{{ _i('log-out') }}</button>
+            </form>
+        </div>
+    </div>
+</aside>
+<div class="ws-scrim" id="scrim" hidden></div>

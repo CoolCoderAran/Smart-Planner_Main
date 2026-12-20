@@ -1,10 +1,12 @@
+{%- from 'partials/brand.html' import mark, wordmark -%}
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    {% include 'partials/head_icons.html' %}
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SmartPlanner — Your syllabus, simulated and scheduled in seconds</title>
-    <meta name="description" content="SmartPlanner turns chaotic coursework into an adaptive, burnout-proof weekly schedule. Try the live sandbox, no sign-up needed.">
+    <title>Syllabix — Your syllabus, simulated and scheduled in seconds</title>
+    <meta name="description" content="Syllabix turns chaotic coursework into an adaptive, burnout-proof weekly schedule. Try the live sandbox, no sign-up needed.">
     <meta name="theme-color" content="#09090B">
     <meta name="color-scheme" content="dark">
 
@@ -13,28 +15,8 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-    <!-- Tailwind (CDN, no build step) -->
-    <script src="https://cdn.tailwindcss.com/3.4.17"></script>
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    fontFamily: {
-                        sans: ['"Plus Jakarta Sans"', 'ui-sans-serif', 'system-ui', '-apple-system', 'sans-serif']
-                    },
-                    colors: {
-                        ink: '#09090B',
-                        panel: '#111114',
-                        fg: '#FAFAFA',
-                        mute: '#A1A1AA',
-                        hair: 'rgba(255,255,255,0.08)',
-                        accent: '#6366F1'
-                    }
-                }
-            }
-        };
-    </script>
-
+    <!-- Compiled Tailwind (build.sh): no runtime CDN, no flash of unstyled content -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='landing-tailwind.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='landing-home.css') }}">
 
     <!-- Order matters: our components must register before Alpine boots -->
@@ -51,20 +33,9 @@
             x-data="{ menu: false }" @keydown.escape.window="menu = false">
         <div class="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
 
-            <a href="/" class="flex items-center gap-2.5" aria-label="SmartPlanner home">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                    <defs>
-                        <linearGradient id="sp-mark" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
-                            <stop stop-color="#818CF8"/>
-                            <stop offset="1" stop-color="#7C3AED"/>
-                        </linearGradient>
-                    </defs>
-                    <rect width="24" height="24" rx="7" fill="url(#sp-mark)"/>
-                    <rect x="6" y="6.5" width="8" height="3" rx="1.5" fill="#fff"/>
-                    <rect x="9" y="10.5" width="9" height="3" rx="1.5" fill="#fff" fill-opacity=".85"/>
-                    <rect x="6" y="14.5" width="6" height="3" rx="1.5" fill="#fff" fill-opacity=".65"/>
-                </svg>
-                <span class="text-[15px] font-semibold tracking-tight text-fg">SmartPlanner</span>
+            <a href="/" class="flex items-center gap-2.5" aria-label="Syllabix home">
+                {{ mark(24) }}
+                {{ wordmark('text-[15px]') }}
             </a>
 
             <nav class="hidden items-center gap-1 md:flex" aria-label="Primary">
@@ -115,7 +86,7 @@
                         Your syllabus, simulated and scheduled in seconds.
                     </h1>
                     <p class="mx-auto mt-5 max-w-xl text-base leading-relaxed text-mute sm:text-lg">
-                        SmartPlanner turns chaotic coursework into an adaptive, burnout-proof schedule that re-plans itself the moment your week changes.
+                        Syllabix turns chaotic coursework into an adaptive, burnout-proof schedule that re-plans itself the moment your week changes.
                     </p>
 
                     <div class="mt-8 flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:items-center">
@@ -207,7 +178,7 @@
                             <!-- RIGHT: output -->
                             <div class="flex flex-col p-4 sm:p-5" aria-live="polite">
                                 <div class="flex items-center justify-between gap-3">
-                                    <h2 class="text-sm font-semibold tracking-tight">SmartPlanner Output</h2>
+                                    <h2 class="text-sm font-semibold tracking-tight">Syllabix Output</h2>
                                     <p class="text-xs text-mute">This week</p>
                                 </div>
 
@@ -414,7 +385,7 @@
                                 <div class="mt-2 flex items-start gap-2 rounded-lg border border-amber-300/15 bg-amber-300/[0.06] px-2.5 py-2">
                                     <span class="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-amber-300"></span>
                                     <p class="text-[11px] leading-snug text-amber-100/90">
-                                        Wednesday pace was 18% behind. SmartPlanner added a 45 minute buffer and moved one block earlier.
+                                        Wednesday pace was 18% behind. Syllabix added a 45 minute buffer and moved one block earlier.
                                     </p>
                                 </div>
                             </div>
@@ -427,7 +398,7 @@
                         </div>
                     </article>
 
-                    <!-- Card 3: SmartPlanner Intelligence -->
+                    <!-- Card 3: Syllabix Intelligence -->
                     <article class="flex flex-col overflow-hidden rounded-[20px] border border-hair bg-panel md:col-span-2 lg:col-span-1"
                              x-data="{ moved: false }">
                         <div class="flex flex-1 p-4 sm:p-5">
@@ -435,7 +406,7 @@
                                 <div class="flex items-center gap-2.5">
                                     <span class="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-indigo-400 to-violet-600 text-xs font-bold text-white" aria-hidden="true">T</span>
                                     <div>
-                                        <p class="text-xs font-semibold text-fg">SmartPlanner AI</p>
+                                        <p class="text-xs font-semibold text-fg">Syllabix AI</p>
                                         <p class="text-[11px] text-mute">Tuesday, 12:10 AM</p>
                                     </div>
                                 </div>
@@ -485,7 +456,7 @@
                             </div>
                         </div>
                         <div class="border-t border-hair p-5 sm:p-6">
-                            <h3 class="text-lg font-semibold">SmartPlanner Intelligence Co-Pilot</h3>
+                            <h3 class="text-lg font-semibold">Syllabix Intelligence Co-Pilot</h3>
                             <p class="mt-2 text-sm leading-relaxed text-mute">
                                 When a block runs long, AI offers a better slot, so one late night doesn&rsquo;t wreck tomorrow.
                             </p>
@@ -506,7 +477,7 @@
                     <li>
                         <span class="flex h-8 w-8 items-center justify-center rounded-full border border-hair text-sm font-semibold text-fg">1</span>
                         <h3 class="mt-4 text-lg font-semibold">Drop in your coursework</h3>
-                        <p class="mt-2 text-sm leading-relaxed text-mute">Paste a syllabus or type a quick list. SmartPlanner pulls out every deadline and the limits on your time.</p>
+                        <p class="mt-2 text-sm leading-relaxed text-mute">Paste a syllabus or type a quick list. Syllabix pulls out every deadline and the limits on your time.</p>
                     </li>
                     <li>
                         <span class="flex h-8 w-8 items-center justify-center rounded-full border border-hair text-sm font-semibold text-fg">2</span>
@@ -534,7 +505,7 @@
 
                 <div class="relative grid gap-8 md:grid-cols-2 md:items-center">
                     <div>
-                        <h2 class="text-balance text-2xl font-bold leading-tight sm:text-3xl">Get weekly study systems &amp; SmartPlanner drops</h2>
+                        <h2 class="text-balance text-2xl font-bold leading-tight sm:text-3xl">Get weekly study systems &amp; Syllabix drops</h2>
                         <p class="mt-3 text-sm leading-relaxed text-mute">Short, free, and written for students who have too much to do.</p>
                     </div>
 
@@ -580,14 +551,9 @@
             </div>
 
             <div class="mt-12 flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
-                <a href="/" class="flex items-center gap-2.5" aria-label="SmartPlanner home">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                        <rect width="24" height="24" rx="7" fill="url(#sp-mark)"/>
-                        <rect x="6" y="6.5" width="8" height="3" rx="1.5" fill="#fff"/>
-                        <rect x="9" y="10.5" width="9" height="3" rx="1.5" fill="#fff" fill-opacity=".85"/>
-                        <rect x="6" y="14.5" width="6" height="3" rx="1.5" fill="#fff" fill-opacity=".65"/>
-                    </svg>
-                    <span class="text-sm font-semibold tracking-tight text-fg">SmartPlanner</span>
+                <a href="/" class="flex items-center gap-2.5" aria-label="Syllabix home">
+                    {{ mark(20) }}
+                    {{ wordmark('text-sm') }}
                 </a>
 
                 <nav class="flex flex-wrap gap-x-6 gap-y-2 text-sm" aria-label="Footer">
@@ -599,11 +565,13 @@
                 </nav>
             </div>
 
-            <p class="mt-8 border-t border-hair pt-6 text-xs text-zinc-500">&copy; 2026 SmartPlanner. All rights reserved.</p>
+            <p class="mt-8 border-t border-hair pt-6 text-xs text-zinc-500">&copy; 2026 Syllabix. All rights reserved.</p>
         </div>
     </footer>
 
 </body>
 </html>
+
+
 
 

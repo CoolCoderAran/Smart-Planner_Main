@@ -57,3 +57,5 @@ class FakeResp:
         return self._body
     def iter_content(self, chunk_size=65536):
         for i in range(0, len(self.content), chunk_size): yield self.content[i:i + chunk_size]
+
+

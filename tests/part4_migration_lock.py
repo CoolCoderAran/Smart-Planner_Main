@@ -90,3 +90,5 @@ check("...and succeeds on retry once the lock is gone", "retry after the lock is
 
 run("with a.app_context(): db.init_db()")     # leave the DB fully migrated
 print(f"\n{P} passed, {F} failed"); sys.exit(1 if F else 0)
+
+

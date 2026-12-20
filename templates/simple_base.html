@@ -1,0 +1,44 @@
+{%- from 'partials/brand.html' import mark, wordmark -%}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    {% include 'partials/head_icons.html' %}
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Syllabix{% endblock %} — Syllabix</title>
+    <meta name="theme-color" content="#09090B">
+    <meta name="color-scheme" content="dark">
+    <meta name="robots" content="noindex">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='landing-tailwind.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='landing-home.css') }}">
+</head>
+<body class="bg-ink font-sans text-mute antialiased">
+<div class="relative flex min-h-screen flex-col overflow-hidden">
+    <div class="sx-glow" aria-hidden="true"></div>
+
+    <header class="relative z-10 mx-auto flex w-full max-w-6xl items-center px-5 py-5 sm:px-8">
+        <a href="/" class="flex items-center gap-2.5" aria-label="Syllabix home">
+            {{ mark(28) }}
+            {{ wordmark('text-base') }}
+        </a>
+    </header>
+
+    <main class="relative z-10 mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center px-5 pb-24 text-center sm:px-8">
+        {% block content %}{% endblock %}
+    </main>
+
+    <footer class="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between px-5 py-6 text-[13px] text-zinc-500 sm:px-8">
+        <span>&copy; 2026 Syllabix</span>
+        <span class="flex gap-5">
+            <a href="/terms" class="transition-colors hover:text-fg">Terms</a>
+            <a href="/privacy" class="transition-colors hover:text-fg">Privacy</a>
+            <a href="/contact" class="transition-colors hover:text-fg">Contact</a>
+        </span>
+    </footer>
+</div>
+</body>
+</html>

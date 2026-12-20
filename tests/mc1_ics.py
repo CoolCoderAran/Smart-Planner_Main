@@ -109,9 +109,9 @@ check("only a hash + ciphertext are stored (never the token)", tok1 not in str(d
 titles = {e["title"] for e in feed}
 check("feed = local-origin events only", {"My own study block", "AI planned session", "Reading week"} <= titles)
 check("feed EXCLUDES samples, deleted events, and imported (would duplicate)", not ({"SAMPLE class", "Deleted one", "Imported from Google", "Essay 2 due (extended)"} & titles), titles)
-cal = icalendar.Calendar.from_ical(icsmod.build_ics(feed, "SmartPlanner"))
+cal = icalendar.Calendar.from_ical(icsmod.build_ics(feed, "Syllabix"))
 vs = list(cal.walk("VEVENT"))
-check("valid VCALENDAR with stable UIDs", len(vs) == len(feed) and all(str(v["UID"]).startswith("sp-") and str(v["UID"]).endswith("@smartplanner") for v in vs))
+check("valid VCALENDAR with stable UIDs", len(vs) == len(feed) and all(str(v["UID"]).startswith("sp-") and str(v["UID"]).endswith("@smartplanner") for v in vs))  # UID suffix is frozen (legacy brand); see calendar_providers/ics.py
 check("all-day event emitted as DATE; timed as UTC", any(not hasattr(v["DTSTART"].dt, "hour") for v in vs) and any(str(v["SUMMARY"]) == "My own study block" and v["DTSTART"].dt.tzinfo is not None for v in vs))
 check("text with commas/semicolons round-trips", any(str(v.get("DESCRIPTION")) == "x, y; z" for v in vs))
 with app.app_context():
@@ -122,3 +122,5 @@ with app.app_context():
 check("regenerating kills the old URL immediately and issues a new one", tok2 != tok1 and old is None and new == uid)
 
 cleanup(); summary()
+
+

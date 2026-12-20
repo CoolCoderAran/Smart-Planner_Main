@@ -1,0 +1,10 @@
+{# Syllabix brand macros. One place for the mark + wordmark so every page stays in sync.
+   {% from 'partials/brand.html' import mark, wordmark %}
+   {{ mark(24) }}  {{ wordmark('text-[15px]') }}  #}
+{% macro mark(size=24, cls='') -%}
+<img src="{{ url_for('static', filename='logo.svg') }}" width="{{ size }}" height="{{ size }}" alt="" class="sx-mark {{ cls }}" decoding="async">
+{%- endmacro %}
+
+{% macro wordmark(cls='text-[15px]') -%}
+<span class="sx-wordmark font-bold tracking-tight text-fg {{ cls }}">Syllabi<span class="sx-x">x</span></span>
+{%- endmacro %}

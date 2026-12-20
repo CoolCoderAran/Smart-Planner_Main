@@ -1,0 +1,17 @@
+{# Theme switcher pill, driven by shell.js. #}
+<div class="theme-pill" id="themePill">
+    <button type="button" class="pill-btn" id="themeBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="themeMenu">
+        <span class="swatch" aria-hidden="true"></span>
+        <span class="pill-text" id="themeName">Calm Obsidian</span>
+        <svg class="ic ic-sm" aria-hidden="true" focusable="false"><use href="#i-chevron-down"/></svg>
+    </button>
+    <div class="theme-menu" id="themeMenu" role="menu" aria-label="Choose a theme" hidden>
+        {% for t in [('obsidian','Calm Obsidian','Deep, quiet dark'),('modern','Modern Light','Clean and bright'),('glass','Glassmorphism','Frosted gradient'),('midnight','Midnight Cyber','True black, cyan')] %}
+        <button type="button" role="menuitemradio" aria-checked="false" data-theme-choice="{{ t[0] }}">
+            <span class="swatch swatch-{{ t[0] }}" aria-hidden="true"></span>
+            <span class="menu-copy"><strong>{{ t[1] }}</strong><small>{{ t[2] }}</small></span>
+            <svg class="ic ic-sm menu-check" aria-hidden="true" focusable="false"><use href="#i-check"/></svg>
+        </button>
+        {% endfor %}
+    </div>
+</div>

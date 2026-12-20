@@ -1,21 +1,26 @@
 <!DOCTYPE html>
 <html lang="en" data-theme="{{ user_prefs.theme if user_prefs.authenticated else '' }}">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Smart Planner — Analytics</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='analytics.css') }}">
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"></script>
+    <meta charset="UTF-8">
+    {% include 'partials/head_icons.html' %}
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <meta name="color-scheme" content="dark light">
+    <title>Analytics — Syllabix</title>
+    <script src="{{ url_for('static', filename='theme-boot.js') }}"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.0">
+    <link rel="stylesheet" href="{{ url_for('static', filename='analytics.css') }}">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"></script>
 </head>
-<script src="{{ url_for('static', filename='theme-boot.js') }}"></script>
-    <body>
-  <div class="glass-container">
-    {% include 'navbar.html' %}
-    <header style="margin-top: 20px;">
-      <h1>📊 Analytics Dashboard</h1>
-      <p>Performance patterns directly from your Planner and Focus sessions.</p>
-    </header>
+<body class="ws-body analytics-body">
+{% set shell_title = 'Analytics' %}
+{% set shell_sub = 'Patterns from your planner and focus sessions' %}
+{% include 'partials/page_open.html' %}
+
 
     <!-- Core Metrics Cards -->
     <section class="metrics-grid">
@@ -33,7 +38,7 @@
       </div>
       <div class="glass-card">
         <h3>Active Streak</h3>
-        <span id="metric-streak" class="stat-value">🔥 0 Days</span>
+        <span id="metric-streak" class="stat-value">0 Days</span>
       </div>
       <div class="glass-card">
         <h3>Planned vs Actual Focus</h3>
@@ -59,14 +64,15 @@
 
     <!-- Achievements Section -->
     <section class="glass-card achievements-section">
-      <h3>🏆 Achievements</h3>
+      <h3 class="section-h"><svg class="ic" aria-hidden="true"><use href="#i-trophy"/></svg> Achievements</h3>
       <div id="achievements-container" class="achievements-grid"></div>
     </section>
-  </div>
-
+{% include 'partials/page_close.html' %}
   <script src="{{ url_for('static', filename='analytics.js') }}"></script>
 </body>
 </html>
+
+
 
 
 

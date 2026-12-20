@@ -2,17 +2,19 @@
 <html lang="en" data-theme="{{ user_prefs.theme if user_prefs.authenticated else '' }}">
 <head>
     <meta charset="UTF-8">
+    {% include 'partials/head_icons.html' %}
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <meta name="color-scheme" content="dark light">
-    <title>Calendar — SmartPlanner</title>
+    <title>Calendar — Syllabix</title>
     <script src="{{ url_for('static', filename='theme-boot.js') }}"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='landing-tailwind.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}?v=2.1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.0">
+    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}?v=3.0">
     <link rel="stylesheet" href="{{ url_for('static', filename='calendar.css') }}?v=3.0">
 </head>
 <body class="ws-body cal-body">
@@ -26,26 +28,7 @@
      data-time-format="{{ user_prefs.time_format }}" data-gcal="{{ 'true' if gcal_configured else 'false' }}">
 
     <!-- ============================================================ RAIL -->
-    <aside class="ws-rail" id="rail" aria-label="Workspace navigation">
-        <div class="rail-top">
-            <a href="/dashboard" class="rail-brand" aria-label="SmartPlanner dashboard">
-                <img src="{{ url_for('static', filename='logo.svg') }}" alt="" width="28" height="28">
-                <span class="rail-label rail-wordmark">SmartPlanner</span>
-            </a>
-            <button type="button" class="icon-btn rail-collapse" id="railCollapse" aria-label="Collapse sidebar" aria-pressed="false" title="Collapse sidebar">
-                {{ icon('panel-left-close', 'ic ic-collapse') }}
-            </button>
-        </div>
-
-        <nav class="rail-nav rail-nav-compact" aria-label="Primary">
-            <a href="/dashboard" class="rail-link" title="Dashboard">{{ icon('layout-dashboard') }}<span class="rail-label">Dashboard</span></a>
-            <a href="/planner"   class="rail-link" title="Planner">{{ icon('list-checks') }}<span class="rail-label">Planner</span></a>
-            <a href="/calendar"  class="rail-link is-active" aria-current="page" title="Calendar">{{ icon('calendar-days') }}<span class="rail-label">Calendar</span></a>
-            <a href="/ai"        class="rail-link" title="AI Assistant">{{ icon('sparkles') }}<span class="rail-label">AI Assistant</span></a>
-            <a href="/focus"     class="rail-link" title="Focus Mode">{{ icon('timer') }}<span class="rail-label">Focus Mode</span></a>
-            <a href="/analytics" class="rail-link" title="Analytics">{{ icon('chart-column') }}<span class="rail-label">Analytics</span></a>
-        </nav>
-
+    {% set rail_extra %}
         <!-- Connected calendars -->
         <section class="cal-rail" aria-labelledby="calRailTitle">
             <div class="cal-rail-head">
@@ -58,20 +41,8 @@
                 <p class="cal-sync-status" id="syncStatus" role="status" aria-live="polite"></p>
             </div>
         </section>
-
-        <div class="rail-bottom">
-            <a href="/settings" class="rail-link" title="Settings">{{ icon('settings') }}<span class="rail-label">Settings</span></a>
-            <div class="rail-account">
-                <span class="avatar" aria-hidden="true">{{ (first_name or 'U')[0]|upper }}</span>
-                <span class="rail-label rail-account-name">{{ session.get('username') or first_name }}</span>
-                <form action="/logout" method="POST" class="rail-logout">
-                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <button type="submit" class="icon-btn" aria-label="Log out" title="Log out">{{ icon('log-out') }}</button>
-                </form>
-            </div>
-        </div>
-    </aside>
-    <div class="ws-scrim" id="scrim" hidden></div>
+    {% endset %}
+    {% include 'partials/app_rail.html' %}
 
     <!-- =========================================================== MAIN -->
     <div class="ws-main">
@@ -95,22 +66,7 @@
             </div>
 
             <div class="topbar-actions">
-                <div class="theme-pill" id="themePill">
-                    <button type="button" class="pill-btn" id="themeBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="themeMenu">
-                        <span class="swatch" aria-hidden="true"></span>
-                        <span class="pill-text" id="themeName">Calm Obsidian</span>
-                        {{ icon('chevron-down', 'ic ic-sm') }}
-                    </button>
-                    <div class="theme-menu" id="themeMenu" role="menu" aria-label="Choose a theme" hidden>
-                        {% for t in [('obsidian','Calm Obsidian','Deep, quiet dark'),('modern','Modern Light','Clean and bright'),('glass','Glassmorphism','Frosted gradient'),('midnight','Midnight Cyber','True black, cyan')] %}
-                        <button type="button" role="menuitemradio" aria-checked="false" data-theme-choice="{{ t[0] }}">
-                            <span class="swatch swatch-{{ t[0] }}" aria-hidden="true"></span>
-                            <span class="menu-copy"><strong>{{ t[1] }}</strong><small>{{ t[2] }}</small></span>
-                            {{ icon('check', 'ic ic-sm menu-check') }}
-                        </button>
-                        {% endfor %}
-                    </div>
-                </div>
+                {% include 'partials/theme_pill.html' %}
                 <button type="button" class="btn btn-primary" id="newEventBtn" title="New event (N)">{{ icon('plus') }} <span class="hide-compact">New</span></button>
                 <button type="button" class="icon-btn" id="inspectorToggle" aria-label="Toggle stats panel" aria-expanded="false" aria-controls="inspector" title="Calendar stats">
                     {{ icon('panel-right-open') }}
@@ -235,6 +191,8 @@
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <script src="{{ url_for('static', filename='prefs.js') }}"></script>
 <script src="{{ url_for('static', filename='shell.js') }}?v=1.0"></script>
-<script src="{{ url_for('static', filename='calendar.js') }}?v=3.0"></script>
+<script src="{{ url_for('static', filename='calendar.js') }}?v=3.1"></script>
 </body>
 </html>
+
+

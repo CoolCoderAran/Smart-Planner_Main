@@ -210,7 +210,7 @@ q("UPDATE events SET title='Edit vs delete', sync_status='pending', local_modifi
 fake.remote_cancel("cf1"); sync()
 check("remote deletion beats an unsynced edit (noted, not silently lost)", ev(cf1)["is_deleted"] == 1 and "Deleted on" in (ev(cf1)["conflict_note"] or ""))
 
-print("\n== is_sample NEVER leaves SmartPlanner ==")
+print("\n== is_sample NEVER leaves Syllabix ==")
 n_writes = len(fake.writes)
 s1 = add_event(uid, "Sample class", "2026-12-21 09:00:00", "2026-12-21 09:50:00", is_sample=True)
 check("after_local_change refuses to queue a sample event (create)", local_change(s1, "create") is False and ev(s1)["sync_status"] == "local")
@@ -234,3 +234,5 @@ blob = json.dumps([dict(r, **{k: str(v) for k, v in r.items()}) for r in q("SELE
 check("no access/refresh token in sync_history, last_error or event errors", GOOD_ACCESS not in blob and GOOD_REFRESH not in blob and "ya29." not in blob and "1//" not in blob)
 
 cleanup(); summary()
+
+

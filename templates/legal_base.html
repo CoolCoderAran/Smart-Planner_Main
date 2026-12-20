@@ -1,9 +1,11 @@
+{%- from 'partials/brand.html' import mark, wordmark -%}
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    {% include 'partials/head_icons.html' %}
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}Legal{% endblock %} — Smart Planner</title>
+    <title>{% block title %}Legal{% endblock %} — Syllabix</title>
     <meta name="description" content="{% block description %}{% endblock %}">
     <meta name="theme-color" content="#09090B">
     <meta name="color-scheme" content="dark">
@@ -27,20 +29,9 @@
     <header class="sticky top-0 z-50 border-b border-hair bg-ink/70 backdrop-blur-xl">
         <div class="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
 
-            <a href="/" class="flex items-center gap-2.5" aria-label="SmartPlanner home">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                    <defs>
-                        <linearGradient id="sp-mark" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
-                            <stop stop-color="#818CF8"/>
-                            <stop offset="1" stop-color="#7C3AED"/>
-                        </linearGradient>
-                    </defs>
-                    <rect width="24" height="24" rx="7" fill="url(#sp-mark)"/>
-                    <rect x="6" y="6.5" width="8" height="3" rx="1.5" fill="#fff"/>
-                    <rect x="9" y="10.5" width="9" height="3" rx="1.5" fill="#fff" fill-opacity=".85"/>
-                    <rect x="6" y="14.5" width="6" height="3" rx="1.5" fill="#fff" fill-opacity=".65"/>
-                </svg>
-                <span class="text-[15px] font-semibold tracking-tight text-fg">SmartPlanner</span>
+            <a href="/" class="flex items-center gap-2.5" aria-label="Syllabix home">
+                {{ mark(24) }}
+                {{ wordmark('text-[15px]') }}
             </a>
 
             <nav class="hidden items-center gap-1 md:flex" aria-label="Primary">
@@ -94,7 +85,7 @@
             <div class="pb-10 pt-12 sm:pb-14 sm:pt-16">
                 <p class="lg-badge">Last Updated: December 2026</p>
                 <h1 class="mt-5 text-balance text-4xl font-bold leading-[1.05] sm:text-5xl">{% block heading %}{% endblock %}</h1>
-                <p class="lg-meta mt-4">Version {% block version %}3.0{% endblock %}. Applies to the Smart Planner web application at smart_planner_for_school.onrender.com.</p>
+                <p class="lg-meta mt-4">Version {% block version %}3.0{% endblock %}. Applies to the Syllabix web application.</p>
             </div>
 
             <!-- Mobile: collapsible, pinned "On this page" bar -->
@@ -144,14 +135,9 @@
     <footer class="border-t border-hair px-4 pb-10 pt-12 sm:px-6">
         <div class="mx-auto max-w-6xl">
             <div class="flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
-                <a href="/" class="flex items-center gap-2.5" aria-label="SmartPlanner home">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                        <rect width="24" height="24" rx="7" fill="url(#sp-mark)"/>
-                        <rect x="6" y="6.5" width="8" height="3" rx="1.5" fill="#fff"/>
-                        <rect x="9" y="10.5" width="9" height="3" rx="1.5" fill="#fff" fill-opacity=".85"/>
-                        <rect x="6" y="14.5" width="6" height="3" rx="1.5" fill="#fff" fill-opacity=".65"/>
-                    </svg>
-                    <span class="text-sm font-semibold tracking-tight text-fg">SmartPlanner</span>
+                <a href="/" class="flex items-center gap-2.5" aria-label="Syllabix home">
+                    {{ mark(20) }}
+                    {{ wordmark('text-sm') }}
                 </a>
 
                 <nav class="flex flex-wrap gap-x-6 gap-y-2 text-sm" aria-label="Footer">
@@ -163,11 +149,13 @@
                 </nav>
             </div>
 
-            <p class="mt-8 border-t border-hair pt-6 text-xs text-zinc-500">&copy; 2026 SmartPlanner. All rights reserved.</p>
+            <p class="mt-8 border-t border-hair pt-6 text-xs text-zinc-500">&copy; 2026 Syllabix. All rights reserved.</p>
         </div>
     </footer>
 
 </body>
 </html>
+
+
 
 

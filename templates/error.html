@@ -1,0 +1,15 @@
+{% extends "simple_base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<p class="sx-error-code" aria-hidden="true">{{ code }}</p>
+<h1 class="mt-2 text-balance text-3xl font-bold tracking-tight text-fg sm:text-4xl">{{ title }}</h1>
+<p class="mt-4 max-w-md text-balance text-[15px] leading-relaxed">{{ message }}</p>
+<div class="mt-8 flex flex-wrap items-center justify-center gap-3">
+    {% if session.get('user_id') %}
+    <a href="/dashboard" class="inline-flex h-10 items-center rounded-lg bg-fg px-5 text-sm font-semibold text-ink transition-colors hover:bg-white">Back to dashboard</a>
+    {% else %}
+    <a href="/" class="inline-flex h-10 items-center rounded-lg bg-fg px-5 text-sm font-semibold text-ink transition-colors hover:bg-white">Back to home</a>
+    {% endif %}
+    <a href="/contact" class="inline-flex h-10 items-center rounded-lg border border-hair px-5 text-sm font-semibold text-fg transition-colors hover:bg-white/5">Contact us</a>
+</div>
+{% endblock %}

@@ -2,16 +2,24 @@
 <html lang="en" data-theme="{{ user_prefs.theme if user_prefs.authenticated else '' }}">
 <head>
     <meta charset="UTF-8">
+    {% include 'partials/head_icons.html' %}
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>Planner • Smart Planner</title>
+    <meta name="color-scheme" content="dark light">
+    <title>Planner — Syllabix</title>
+    <script src="{{ url_for('static', filename='theme-boot.js') }}"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='navbar.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.0">
     <link rel="stylesheet" href="{{ url_for('static', filename='planner.css') }}">
 </head>
-<body class="planner-body">
-<script src="{{ url_for('static', filename='theme-boot.js') }}"></script>
-    {% include 'navbar.html' %}
+<body class="ws-body planner-body">
+{% set shell_title = 'Planner' %}
+{% set shell_sub %}<svg class="ic ic-sm" aria-hidden="true"><use href="#i-calendar-days"/></svg> <span id="current-date"></span>{% endset %}
+{% set shell_actions %}<button type="button" class="btn btn-primary" onclick="openModal()"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg> New task</button>{% endset %}
+{% include 'partials/page_open.html' %}
 
 <div id="mainContent" class="main-container">
     <header class="planner-header">
@@ -23,11 +31,10 @@
         </div>
 
         <div class="toolbar-row">
-            <button class="open-btn glass-btn" onclick="toggleSidebar()">&#9776; Menu</button>
             <div class="search-bar">
-                <input id="search" type="search" placeholder="🔍 Search or quick-add (e.g., 'Submit lab report p1 tomorrow')..." aria-label="Search tasks">
+                <svg class="ic search-ic" aria-hidden="true"><use href="#i-search"/></svg>
+                <input id="search" type="search" placeholder="Search tasks, or quick-add: “Lab report p1 tomorrow”" aria-label="Search tasks">
             </div>
-            <button class="add-task-btn glass-btn primary" onclick="openModal()">+ Add Task</button>
         </div>
 
         <div class="filter-bar">
@@ -40,8 +47,6 @@
     </header>
 
     <main class="task-grid-container">
-        <p class="date-display">Today: <span id="current-date"></span></p>
-
         {% macro render_task_node(task, category, overdue=false) %}
 <div class="task-card priority-{{ task.priority }}{% if overdue %} overdue-card{% endif %}{% if task.completed %} completed{% endif %}"
      data-task-id="{{ task.id }}"
@@ -57,19 +62,19 @@
                    aria-label="Select {{ task.title }}">
             
             <button class="task-toggle-btn" onclick="toggleTask({{ task.id }})" aria-label="Toggle task status">
-                ✓
+                <svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>
             </button>
 
             <div class="task-info">
                 <div class="task-title">{{ task.title }}</div>
                 <div class="task-meta">
                     {% if task.subject %}<span class="badge-pill task-subject-badge">{{ task.subject }}</span>{% endif %}
-                    <span class="badge-pill">⏱ {{ task.estimated_minutes }}m</span>
+                    <span class="badge-pill"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-clock"/></svg>{{ task.estimated_minutes }}m</span>
                     <span class="badge-pill {% if overdue %}overdue-text{% endif %}">
-                        📅 {% if task.completed %}Completed{% else %}{{ task.due_date or 'No date' }}{% if task.due_time %} {{ task.due_time | clock }}{% endif %}{% endif %}
+                        <svg class="ic ic-sm" aria-hidden="true"><use href="#i-calendar-days"/></svg>{% if task.completed %}Completed{% else %}{{ task.due_date or 'No date' }}{% if task.due_time %} {{ task.due_time | clock }}{% endif %}{% endif %}
                     </span>
                     {% if task.subtasks %}
-                    <span class="badge-pill">🌿 {{ task.subtasks|length }} subtask{% if task.subtasks|length > 1 %}s{% endif %}</span>
+                    <span class="badge-pill"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-list-checks"/></svg>{{ task.subtasks|length }} subtask{% if task.subtasks|length > 1 %}s{% endif %}</span>
                     {% endif %}
                 </div>
             </div>
@@ -81,7 +86,7 @@
                     onclick='editTask({{ task.id }}, {{ task.title | tojson }}, {{ (task.subject or "") | tojson }}, {{ task.estimated_minutes or 30 }}, {{ task.priority or 2 }}, {{ (task.due_date or "") | tojson }}, {{ (task.due_time or "") | tojson }}, {{ (task.notes or "") | tojson }})'>
                 Edit
             </button>
-            <button type="button" class="glass-btn danger" onclick="deleteTask({{ task.id }})">🗑</button>
+            <button type="button" class="glass-btn danger" onclick="deleteTask({{ task.id }})" aria-label="Delete task" title="Delete task"><svg class="ic" aria-hidden="true"><use href="#i-trash-2"/></svg></button>
         </div>
     </div> <!-- Close .task-main HERE -->
 
@@ -114,7 +119,7 @@
         </section>
 
         <section class="task-section" data-section="overdue">
-            <h2 class="section-title overdue-title">⚠️ Overdue</h2>
+            <h2 class="section-title overdue-title"><svg class="ic" aria-hidden="true"><use href="#i-triangle-alert"/></svg> Overdue</h2>
             <div id="overdue-tasks" class="task-list">
                 {% for task in tasks if not task.completed and task.is_overdue %}
                     {{ render_task_node(task, 'overdue', true) }}
@@ -199,9 +204,12 @@
     </div>
 </div>
 
+{% include 'partials/page_close.html' %}
 <script src="{{ url_for('static', filename='planner.js') }}"></script>
 </body>
 </html>
+
+
 
 
 

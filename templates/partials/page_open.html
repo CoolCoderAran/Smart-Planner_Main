@@ -1,0 +1,21 @@
+{# Opens the workspace shell for the simple (rail + canvas) pages: Planner, AI, Focus, Analytics, Settings.
+   Set before including:  shell_title (required), shell_sub, shell_actions (HTML), shell_class.
+   Close with partials/page_close.html. #}
+{% include 'partials/icons.html' %}
+<div id="workspace" class="ws ws-simple {{ shell_class or '' }}" data-rail="expanded" data-inspector="closed">
+    {% include 'partials/app_rail.html' %}
+
+    <div class="ws-main">
+        {% include 'partials/verify_banner.html' %}
+        <header class="ws-topbar">
+            <button type="button" class="icon-btn only-compact" id="railOpen" aria-label="Open navigation" aria-controls="rail"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-menu"/></svg></button>
+            <div class="topbar-title">
+                <h1>{{ shell_title }}</h1>
+                {% if shell_sub %}<p>{{ shell_sub }}</p>{% endif %}
+            </div>
+            <div class="topbar-actions">
+                {% if shell_actions %}{{ shell_actions }}{% endif %}
+                {% include 'partials/theme_pill.html' %}
+            </div>
+        </header>
+        <div class="ws-page">

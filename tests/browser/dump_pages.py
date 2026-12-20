@@ -21,3 +21,5 @@ c.post("/api/onboarding/complete", json={"study_mode": "finals_crunch"}, headers
 c.post("/api/onboarding/clear-sample", json={}, headers={"X-CSRF-Token": token()}); dump("dom_clear.html")
 with db.get_pool().connection() as cn: cn.execute("DELETE FROM users WHERE email LIKE '%@dom.test'")
 print("pages written to", OUT)
+
+

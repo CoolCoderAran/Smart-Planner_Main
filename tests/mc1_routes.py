@@ -133,7 +133,7 @@ check("visibility toggle persists", r.status_code == 200 and one("SELECT is_visi
 r = jpost(f"/api/calendar/connections/{ro}", {"is_default_target": True})
 check("a read-only calendar can't be the default target", r.status_code == 400 and r.get_json()["code"] == "NOT_WRITABLE")
 r = jpost("/api/calendar/default-target", {"connection_id": None})
-check("'SmartPlanner only' = no default target", r.status_code == 200 and one("SELECT COUNT(*) n FROM calendar_connections WHERE user_id=%s AND is_default_target", uid)["n"] == 0)
+check("'Syllabix only' = no default target", r.status_code == 200 and one("SELECT COUNT(*) n FROM calendar_connections WHERE user_id=%s AND is_default_target", uid)["n"] == 0)
 remote.calls.clear(); r = jpost("/api/calendar/events/add", {"title": "Stays local", "start_time": start(6), "end_time": start(6, 11)})
 check("with no default target, new events stay local (nothing pushed)", remote.writes() == [] and ev(r.get_json()["event_id"])["sync_status"] == "local")
 jpost("/api/calendar/default-target", {"connection_id": g})
@@ -239,3 +239,5 @@ blob = "\n".join(captured)
 check("no OAuth token, legacy token or Apple password in any response", not any(x in blob for x in (ACCESS, REFRESH, "LEGACY-PLAIN", "abcd-efgh-ijkl-mnop", "ya29.", "access_token", "refresh_token", "credentials")), [x for x in (ACCESS, "ya29.", "access_token", "credentials") if x in blob])
 check("the private feed token appears ONLY in the owner's subscription responses (not in connections/stats/history/errors)", token not in blob and new_token not in blob)
 cleanup(); summary()
+
+

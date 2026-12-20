@@ -2,15 +2,24 @@
 <html lang="en" data-theme="{{ user_prefs.theme if user_prefs.authenticated else '' }}">
 <head>
     <meta charset="UTF-8">
+    {% include 'partials/head_icons.html' %}
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>Focus Mode — Smart Planner</title>
+    <meta name="color-scheme" content="dark light">
+    <title>Focus Mode — Syllabix</title>
+    <script src="{{ url_for('static', filename='theme-boot.js') }}"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.0">
     <link rel="stylesheet" href="{{ url_for('static', filename='study.css') }}">
 </head>
-<script src="{{ url_for('static', filename='theme-boot.js') }}"></script>
-    <body class="focus-body">
-    {% include 'navbar.html' %}
+<body class="ws-body focus-body">
+{% set shell_title = 'Focus Mode' %}
+{% set shell_sub = 'One task, one timer, no noise' %}
+{% include 'partials/page_open.html' %}
+
     
     <main class="study-container">
         <!-- TIMER GLASS CARD -->
@@ -78,14 +87,14 @@
             <!-- STREAK DISPLAY -->
             <div class="streak-wrapper">
                 <div class="streak-box">
-                    <span class="streak-icon">🔥</span>
+                    <span class="streak-icon"><svg class="ic" aria-hidden="true"><use href="#i-flame"/></svg></span>
                     <div class="streak-info">
                         <span class="streak-count" id="currentStreak">0 Days</span>
                         <span class="streak-label">Current Streak</span>
                     </div>
                 </div>
                 <div class="streak-box">
-                    <span class="streak-icon">🏆</span>
+                    <span class="streak-icon"><svg class="ic" aria-hidden="true"><use href="#i-trophy"/></svg></span>
                     <div class="streak-info">
                         <span class="streak-count" id="bestStreak">0 Days</span>
                         <span class="streak-label">Best Streak</span>
@@ -155,22 +164,22 @@
             
             <div class="ambient-grid">
                 <button type="button" class="ambient-btn" onclick="toggleAudio(this, 'pink')">
-                    <span class="ambient-icon">📻</span><span>Pink Noise</span>
+                    <span class="ambient-icon"><svg class="ic" aria-hidden="true"><use href="#i-radio"/></svg></span><span>Pink Noise</span>
                 </button>
                 <button type="button" class="ambient-btn" onclick="toggleAudio(this, 'brown')">
-                    <span class="ambient-icon">🤎</span><span>Brown Noise</span>
+                    <span class="ambient-icon"><svg class="ic" aria-hidden="true"><use href="#i-audio-lines"/></svg></span><span>Brown Noise</span>
                 </button>
                 <button type="button" class="ambient-btn" onclick="toggleAudio(this, 'rain')">
-                    <span class="ambient-icon">🌧️</span><span>Rainstorm</span>
+                    <span class="ambient-icon"><svg class="ic" aria-hidden="true"><use href="#i-cloud-rain"/></svg></span><span>Rainstorm</span>
                 </button>
                 <button type="button" class="ambient-btn" onclick="toggleAudio(this, 'cafe')">
-                    <span class="ambient-icon">☕</span><span>Café</span>
+                    <span class="ambient-icon"><svg class="ic" aria-hidden="true"><use href="#i-coffee"/></svg></span><span>Café</span>
                 </button>
                 <button type="button" class="ambient-btn" onclick="toggleAudio(this, 'fire')">
-                    <span class="ambient-icon">🔥</span><span>Fireplace</span>
+                    <span class="ambient-icon"><svg class="ic" aria-hidden="true"><use href="#i-flame"/></svg></span><span>Fireplace</span>
                 </button>
                 <button type="button" class="ambient-btn" onclick="toggleAudio(this, 'beta')">
-                    <span class="ambient-icon">🧠</span><span>Beta Waves (14Hz)</span>
+                    <span class="ambient-icon"><svg class="ic" aria-hidden="true"><use href="#i-brain"/></svg></span><span>Beta Waves (14Hz)</span>
                 </button>
             </div>
         </div>
@@ -183,9 +192,12 @@
         <audio id="audioBeta" src="{{ url_for('static', filename='audio/beta.mp3') }}" loop preload="none"></audio>
     </section>
 
+{% include 'partials/page_close.html' %}
     <script src="{{ url_for('static', filename='study.js') }}"></script>
 </body>
 </html>
+
+
 
 
 
