@@ -339,7 +339,7 @@
                 option: plan.best
             });
             await refreshSchedule();
-            setRebalanceStatus((result.summary || "Week rebalanced") + ". Undo anytime from Terra → History.", "success");
+            setRebalanceStatus((result.summary || "Week rebalanced") + ". Undo anytime from Syllabix AI → History.", "success");
         } catch (err) {
             var message = err.message || "Couldn’t reach the server. Check your connection.";
             if (err.code === "PLAN_STALE") message = "Your schedule changed while planning. Press Rebalance Week again.";
@@ -358,7 +358,7 @@
         if (!event.defaultPrevented) runRebalance();
     });
 
-    /* ------------------------------------------- Terra: wearable hook */
+    /* ------------------------- Syllabix Intelligence: wearable hook */
     var terra = $("#terraConnect"), terraStatus = $("#terraConnectStatus");
     if (terra) terra.addEventListener("click", function () {
         var event = new CustomEvent("sp:terra-connect", { cancelable: true });

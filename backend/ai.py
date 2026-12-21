@@ -64,7 +64,7 @@ MAX_IMPORT_MESSAGES = 200
 IMPORTED_THREAD_TITLE = "Imported from this device"
 MAX_IMPORTS_PER_DAY = 3        # one per device; the browser clears its copy after importing
 NOT_CONFIGURED_MESSAGE = (
-    "Terra isn't available right now because the AI service isn't set up on this server."
+    "Syllabix AI isn't available right now because the AI service isn't set up on this server."
 )
 
 MAX_DAILY_REQUESTS = 50
@@ -615,7 +615,7 @@ def ai_chat_stream():
                 return
             parsed = getattr(message, "parsed", None) if message else None
             if parsed is None:
-                raise AIError("AI_EMPTY", "Terra returned an empty response. Please try again.", 502, True)
+                raise AIError("AI_EMPTY", "Syllabix AI returned an empty response. Please try again.", 502, True)
             payload = _validate_ai_payload(parsed, user_id=user_id)
             mid = _save_message(conn, user_id, ctx["thread_id"], "assistant", payload["message"], payload)
             conn.commit()
@@ -634,7 +634,7 @@ def ai_chat_stream():
                               {"message": sent_text}, "partial")
             else:
                 _save_message(conn, user_id, ctx["thread_id"], "assistant",
-                              "Stopped before Terra replied.", None, "error")
+                              "Stopped before Syllabix AI replied.", None, "error")
             conn.commit()
             raise
         except Exception as exc:  # noqa: BLE001 - mapped to a UI-safe error event
@@ -696,8 +696,8 @@ def accept_proposed_task():
         validated_tasks.append(validated)
 
     conn = db.get_db()
-    label = (f"Terra added task: {validated_tasks[0]['title']}" if len(validated_tasks) == 1
-             else f"Terra added {len(validated_tasks)} tasks")
+    label = (f"Syllabix AI added task: {validated_tasks[0]['title']}" if len(validated_tasks) == 1
+             else f"Syllabix AI added {len(validated_tasks)} tasks")
     recorder = RevisionRecorder(conn, user_id, "chat_apply", label)
     task_ids = []
     for validated in validated_tasks:
@@ -765,7 +765,7 @@ def apply_proposed_schedule():
     user_tz = _get_user_timezone(conn, user_id)
     created_events = []
     db.lock_user_schedule(conn, user_id)
-    recorder = RevisionRecorder(conn, user_id, "chat_apply", f"Terra added {len(sanitized)} study block(s)")
+    recorder = RevisionRecorder(conn, user_id, "chat_apply", f"Syllabix AI added {len(sanitized)} study block(s)")
     needs_push = False
 
     for block in sanitized:
@@ -958,7 +958,7 @@ def build_terra_messages(user_query, task_context, user_tz=timezone.utc, tone="b
     )
 
     sections = [
-        "You are Syllabix Intelligence (Terra), the study-planning assistant inside Syllabix. You help "
+        "You are Syllabix AI, the study-planning assistant of Syllabix Intelligence inside Syllabix. You help "
         "students turn coursework into realistic schedules: prioritise, break work down, and pace it.\n"
         f"CURRENT DATE & TIME ANCHOR: Today is {today_str} ({iso_date_str}), current local time {time_str}. "
         "Compute every relative date from this anchor in the student's local time: 'today' is "

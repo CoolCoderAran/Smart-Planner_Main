@@ -121,7 +121,7 @@ _PACING = {
 def pacing_advice(summary):
     """One or two sentences of proactive pacing advice from the structured summary."""
     if summary["empty"]:
-        return "Add your first task, or ask Terra to plan your week, and pacing advice appears here."
+        return "Add your first task, or ask Syllabix AI to plan your week, and pacing advice appears here."
     parts = []
     overdue = summary["overdue"]
     if overdue["count"]:

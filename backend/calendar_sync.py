@@ -608,7 +608,7 @@ def apply_schedule(user_id):
 
     created_ids = []
     db.lock_user_schedule(conn, user_id)
-    recorder = RevisionRecorder(conn, user_id, "chat_apply", f"Terra added {len(sanitized)} study block(s)")
+    recorder = RevisionRecorder(conn, user_id, "chat_apply", f"Syllabix AI added {len(sanitized)} study block(s)")
 
     for block in sanitized:
         task_id = block.get("task_id")

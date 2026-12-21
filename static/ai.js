@@ -76,7 +76,7 @@ function setAiConfigured(configured) {
     if (banner) banner.hidden = configured;
     const statusText = document.getElementById("terraStatusText");
     const status = document.getElementById("terraStatus");
-    if (statusText) statusText.textContent = configured ? "Ready to assist" : "AI not configured";
+    if (statusText) statusText.textContent = configured ? "Ready to assist" : "Syllabix AI not configured";
     if (status) status.classList.toggle("offline", !configured);
 }
 
@@ -171,7 +171,7 @@ function resetChatUI() {
     if (!chat) return;
     chat.replaceChildren();
     const handles = appendTerraBubbleUI({
-        message: "Hello! I'm Syllabix Intelligence, your AI scheduling assistant. What are we planning today?",
+        message: "Hello! I'm Syllabix AI, your scheduling assistant powered by Syllabix Intelligence. What are we planning today?",
         suggested_actions: []
     });
     if (handles) {

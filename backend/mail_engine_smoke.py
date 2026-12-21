@@ -254,7 +254,7 @@ for path,needle in [("/about","Your planner plans for a week that never happens.
     r=cl.get(path); check(f"GET {path} renders", r.status_code in (200,400) and needle in r.get_data(as_text=True), f"{r.status_code}")
 b=cl.get("/about").get_data(as_text=True)
 check("/about: shared navbar anchors point at the landing page", all(f'href="/#{x}"' in b for x in ("demo","engine","how")))
-check("/about: three principles present", all(x in b for x in ("Zero-Friction Capture","Context-Aware Pacing (Terra)","Deterministic Control")))
+check("/about: three principles present", all(x in b for x in ("Zero-Friction Capture","Context-Aware Pacing (Syllabix Intelligence)","Deterministic Control")))
 check("/about: CTA -> live demo and free signup", 'href="/#demo"' in b and 'href="/signup"' in b)
 check("/about: footer newsletter capture (same component + endpoint as landing)", 'x-data="newsletter"' in b and 'action="/subscribe"' in b and 'name="csrf_token"' in b)
 check("/about: footer links Log in / Sign up / About / Privacy / Terms", all(f'href="/{x}"' in b for x in ("login","signup","about","privacy","terms")))
