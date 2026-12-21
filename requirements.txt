@@ -15,6 +15,10 @@ psycopg[binary]>=3.2.10
 psycopg-pool==3.2.6
 resend==2.58.0
 
+# Syllabix Intelligence v2
+pydantic==2.14.4              # strict Structured Outputs schemas (also required by openai)
+pypdf==7.4.2                  # syllabus PDF text extraction
+
 # Calendar sync (MegaCycle 1). Each pin is the newest release that was >= 14 days old when chosen.
 cryptography==51.0.1          # encrypts OAuth tokens + Apple app-specific passwords at rest
 icalendar==7.3.2              # safe .ics parsing and generation

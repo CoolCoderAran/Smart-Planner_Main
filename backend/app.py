@@ -37,12 +37,14 @@ load_dotenv()
 # These modules define Blueprints and do not import app.py.
 import achievements
 import ai
+import ai_metrics
 import calendar_hub
 import calendar_sync
 import dashboard_data
 import db
 import email_service
 import focus
+import intelligence
 import onboarding
 import planner
 import sample_seeder
@@ -80,6 +82,7 @@ app.config.update(
 # Register request cleanup. Database schema setup is an explicit deployment
 # step (`flask --app app init-db`), not an import-time side effect.
 db.init_app(app)
+ai_metrics.init_app(app)
 
 
 @app.cli.command("init-db")
@@ -97,6 +100,10 @@ app.register_blueprint(ai.ai_bp)
 app.register_blueprint(focus.focus_bp)
 app.register_blueprint(settings_store.settings_bp)
 app.register_blueprint(onboarding.onboarding_bp)
+app.register_blueprint(intelligence.intelligence_bp)
+
+# 25 MB cap for syllabus PDF uploads (the ingest service enforces 10 MB per PDF).
+app.config.setdefault("MAX_CONTENT_LENGTH", 25 * 1024 * 1024)
 
 
 @app.context_processor
@@ -170,6 +177,8 @@ def apply_onboarding_schema_once():
         db.ensure_onboarding_schema()
     if not db._calendar_schema_ready:
         db.ensure_calendar_schema()      # MegaCycle 1: needs is_sample from the line above
+    if not db._intelligence_schema_ready:
+        db.ensure_intelligence_schema()  # Syllabix Intelligence v2
 
 
 @app.before_request

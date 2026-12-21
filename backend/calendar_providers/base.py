@@ -75,6 +75,7 @@ class RemoteEvent:
     deleted: bool = False
     category: str = "General"
     read_only: bool = False                     # e.g. one instance of a recurring series
+    transparency: str = "opaque"                # "transparent" = free time (does not block study)
 
 
 @dataclass

@@ -178,6 +178,11 @@ def parse_ics(text: str, user_tz=timezone.utc, window: Window = None):
             description = _clean(comp.get("DESCRIPTION"), 2000)
             location = _clean(comp.get("LOCATION"), 255)
             status = str(comp.get("STATUS") or "").upper()
+            # RFC 5545 TRANSP (default OPAQUE); Outlook exports use X-MICROSOFT-CDO-BUSYSTATUS.
+            transp = str(comp.get("TRANSP") or "").upper()
+            busy_status = str(comp.get("X-MICROSOFT-CDO-BUSYSTATUS") or "").upper()
+            transparency = ("transparent" if transp == "TRANSPARENT" or (not transp and busy_status == "FREE")
+                            else "opaque")
             uid = _clean(comp.get("UID"), 255) or hashlib.sha1(f"{summary}|{start_text}".encode()).hexdigest()
             key = f"{uid}#{start_text}" if uid in recurring_uids else uid
             if key in seen:                 # duplicate inside the same file
@@ -190,13 +195,14 @@ def parse_ics(text: str, user_tz=timezone.utc, window: Window = None):
                 stamp = modified.dt if modified.dt.tzinfo else modified.dt.replace(tzinfo=timezone.utc)
                 modified_at = naive_utc(stamp)
             fingerprint = hashlib.sha1(json.dumps(
-                [summary, description, location, start_text, end_text, all_day, status, str(comp.get("SEQUENCE") or "")]
+                [summary, description, location, start_text, end_text, all_day, status, str(comp.get("SEQUENCE") or ""),
+                 transparency]
             ).encode()).hexdigest()
             events.append(RemoteEvent(
                 external_id=key[:500], title=summary, description=description, location=location,
                 start_time=start_text, end_time=end_text, is_all_day=1 if all_day else 0,
                 etag=fingerprint, modified_at=modified_at, deleted=(status == "CANCELLED"),
-                category="Calendar", read_only=True,
+                category="Calendar", read_only=True, transparency=transparency,
             ))
         except Exception:  # noqa: BLE001 - one malformed VEVENT must not sink the whole import
             skipped += 1

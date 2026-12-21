@@ -99,7 +99,9 @@ def _to_remote(item: dict) -> RemoteEvent:
         location=((item.get("location") or {}).get("displayName") or "")[:255],
         start_time=start_time, end_time=end_time, is_all_day=is_all_day,
         etag=item.get("@odata.etag"), modified_at=naive_utc(parse_dt(item.get("lastModifiedDateTime"))),
-        category="Outlook")
+        category="Outlook",
+        # showAs: free | tentative | busy | oof | workingElsewhere | unknown. Only "free" is free time.
+        transparency="transparent" if str(item.get("showAs") or "").lower() == "free" else "opaque")
 
 
 def _body(event: dict) -> dict:

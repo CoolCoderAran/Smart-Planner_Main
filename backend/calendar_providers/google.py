@@ -95,6 +95,8 @@ def _to_remote(item: dict) -> RemoteEvent:
         location=(item.get("location") or "")[:255],
         start_time=start_time, end_time=end_time, is_all_day=is_all_day,
         etag=item.get("etag"), modified_at=naive_utc(modified), category="Google Calendar",
+        # Google omits the field for busy events; all-day events are created "free" by default.
+        transparency="transparent" if item.get("transparency") == "transparent" else "opaque",
     )
 
 
