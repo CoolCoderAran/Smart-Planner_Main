@@ -5,7 +5,9 @@
  * Hooks for upcoming modules (nothing here talks to a vendor yet):
  *   window.SyllabixDictation   voice capture. Assign a `provider` ({start, stop}) and call
  *                                  setTranscript(text, {final}) from it (AssemblyAI goes here).
- *   document "sp:rebalance-week"   fired by the Rebalance Week button (AI auto-rebalancing).
+ *   document "sp:rebalance-week"   fired by the Rebalance Week button before it runs the MCTS
+ *                                  rebalance (/api/intelligence/rebalance + /apply); a handler
+ *                                  that calls preventDefault() takes over instead.
  *   document "sp:terra-connect"    fired by "Connect a wearable" (readiness data source).
  */
 (function () {
@@ -139,7 +141,7 @@
     });
 
     /* ------------------------------------------------- week day tabs */
-    var tabs = $$(".week-day");
+    var tabs = [];
     function selectDay(tab, focus) {
         tabs.forEach(function (t) {
             var on = t === tab;
@@ -151,17 +153,22 @@
         });
         if (focus) tab.focus();
     }
-    tabs.forEach(function (tab, i) {
-        tab.addEventListener("click", function () { selectDay(tab, false); });
-        tab.addEventListener("keydown", function (e) {
-            var next = null;
-            if (e.key === "ArrowRight") next = tabs[(i + 1) % tabs.length];
-            if (e.key === "ArrowLeft") next = tabs[(i - 1 + tabs.length) % tabs.length];
-            if (e.key === "Home") next = tabs[0];
-            if (e.key === "End") next = tabs[tabs.length - 1];
-            if (next) { e.preventDefault(); selectDay(next, true); }
+    /* (Re)binds the day tabs; called again after the schedule is refreshed in place. */
+    function bindWeekTabs() {
+        tabs = $$(".week-day");
+        tabs.forEach(function (tab, i) {
+            tab.addEventListener("click", function () { selectDay(tab, false); });
+            tab.addEventListener("keydown", function (e) {
+                var next = null;
+                if (e.key === "ArrowRight") next = tabs[(i + 1) % tabs.length];
+                if (e.key === "ArrowLeft") next = tabs[(i - 1 + tabs.length) % tabs.length];
+                if (e.key === "Home") next = tabs[0];
+                if (e.key === "End") next = tabs[tabs.length - 1];
+                if (next) { e.preventDefault(); selectDay(next, true); }
+            });
         });
-    });
+    }
+    bindWeekTabs();
 
     /* ------------------------------------- Syllabix dictation bar */
     var bar = $("#dictation"), input = $("#dictInput"), mic = $("#dictMic"), send = $("#dictSend");
@@ -250,15 +257,105 @@
     input.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); addFromBar(); } });
     input.addEventListener("input", function () { if (bar.classList.contains("is-error")) say(IDLE_TEXT); });
 
-    /* ------------------------------------------------ Rebalance Week */
+    /* ------------------------------------------------ Rebalance Week
+       Runs the existing MCTS engine: POST /api/intelligence/rebalance builds a 7-day plan
+       (stored server-side as a proposal), POST /api/intelligence/rebalance/apply saves its
+       recommended option as one undoable revision, then the 7-day schedule is re-rendered
+       in place from a fresh copy of this page. */
     var rebalance = $("#rebalanceBtn"), rebalanceStatus = $("#rebalanceStatus");
+    var REBALANCE_HORIZON_DAYS = 7;
+
+    async function postJSON(url, body) {
+        var res = await fetch(url, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRF-Token": csrf(),
+                "X-Requested-With": "XMLHttpRequest",
+                "Accept": "application/json"
+            },
+            body: JSON.stringify(body || {})
+        });
+        var data = {};
+        try { data = await res.json(); } catch (e) { /* non-JSON error page */ }
+        if (!res.ok || data.success === false) {
+            var err = new Error(data.error || "Request failed (HTTP " + res.status + ").");
+            err.code = data.code;
+            err.status = res.status;
+            throw err;
+        }
+        return data;
+    }
+
+    function setRebalanceStatus(text, kind) {
+        rebalanceStatus.textContent = text;
+        rebalanceStatus.classList.toggle("is-error", kind === "error");
+        rebalanceStatus.classList.toggle("is-success", kind === "success");
+    }
+
+    /* Swap the week tabs + day panels for freshly rendered ones, keeping the selected day. */
+    async function refreshSchedule() {
+        var current = $("#schedule");
+        var selected = $(".week-day.is-selected");
+        var selectedDay = selected ? selected.getAttribute("data-day") : null;
+        var res = await fetch(window.location.pathname, {
+            credentials: "same-origin",
+            headers: { "Accept": "text/html", "X-Requested-With": "XMLHttpRequest" }
+        });
+        if (!res.ok) throw new Error("Saved, but the schedule couldn’t be refreshed. Reload the page to see it.");
+        var doc = new DOMParser().parseFromString(await res.text(), "text/html");
+        var fresh = doc.getElementById("schedule");
+        var head = current && $(".section-head", current);
+        if (!fresh || !head) throw new Error("Saved, but the schedule couldn’t be refreshed. Reload the page to see it.");
+        while (head.nextSibling) current.removeChild(head.nextSibling);
+        var freshHead = $(".section-head", fresh);
+        var node = freshHead ? freshHead.nextSibling : fresh.firstChild;
+        while (node) {
+            var next = node.nextSibling;
+            current.appendChild(document.importNode(node, true));
+            node = next;
+        }
+        bindWeekTabs();
+        var keep = selectedDay && tabs.filter(function (t) { return t.getAttribute("data-day") === selectedDay; })[0];
+        if (keep) selectDay(keep, false);
+    }
+
+    async function runRebalance() {
+        if (rebalance.disabled) return;
+        rebalance.disabled = true;
+        rebalance.setAttribute("aria-busy", "true");
+        $("#schedule").setAttribute("aria-busy", "true");
+        setRebalanceStatus("Rebalancing your week…", "");
+        try {
+            var plan = await postJSON("/api/intelligence/rebalance", { horizon_days: REBALANCE_HORIZON_DAYS });
+            if (plan.empty) {
+                setRebalanceStatus(plan.message || "No open tasks need study time right now.", "");
+                return;
+            }
+            setRebalanceStatus("Saving the new plan…", "");
+            var result = await postJSON("/api/intelligence/rebalance/apply", {
+                proposal_id: plan.proposal_id,
+                option: plan.best
+            });
+            await refreshSchedule();
+            setRebalanceStatus((result.summary || "Week rebalanced") + ". Undo anytime from Terra → History.", "success");
+        } catch (err) {
+            var message = err.message || "Couldn’t reach the server. Check your connection.";
+            if (err.code === "PLAN_STALE") message = "Your schedule changed while planning. Press Rebalance Week again.";
+            setRebalanceStatus(message, "error");
+        } finally {
+            rebalance.disabled = false;
+            rebalance.removeAttribute("aria-busy");
+            $("#schedule").removeAttribute("aria-busy");
+        }
+    }
+
     if (rebalance) rebalance.addEventListener("click", function () {
         var event = new CustomEvent("sp:rebalance-week", { cancelable: true });
         document.dispatchEvent(event);
-        // If a future module handles the event it calls preventDefault() and owns the UI.
-        if (!event.defaultPrevented) {
-            rebalanceStatus.textContent = "AI auto-rebalancing is coming soon. Your plan hasn’t been changed.";
-        }
+        // A module that handles the event calls preventDefault() and owns the UI.
+        if (!event.defaultPrevented) runRebalance();
     });
 
     /* ------------------------------------------- Terra: wearable hook */

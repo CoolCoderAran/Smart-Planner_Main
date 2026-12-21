@@ -16,7 +16,7 @@ function getStorageKey() {
     return `terra_chat_history_${username}`;
 }
 
-let pendingTaskProposal = null;
+let pendingTasks = [];          // Terra proposes 1-5 tasks per reply
 let pendingSchedule = [];
 let currentThreadId = null;
 let aiConfigured = document.body?.dataset.aiConfigured !== "false";
@@ -287,16 +287,33 @@ function renderActions(bubble, actions) {
 // Proposals
 // ------------------------------------------------------------------
 
+const MAX_PROPOSED_TASKS = 5;
+
+/** 1-5 proposed tasks from a reply; older stored replies carry a single `proposed_task`. */
+function proposedTasksOf(data) {
+    const tasks = Array.isArray(data?.proposed_tasks) ? data.proposed_tasks
+        : (data?.proposed_task ? [data.proposed_task] : []);
+    return tasks.filter(t => t && typeof t === "object" && t.title).slice(0, MAX_PROPOSED_TASKS);
+}
+
 function renderProposals(data) {
     const container = document.getElementById("proposalContainer");
     const actions = document.getElementById("proposalActions");
     if (!container || !actions) return;
 
     container.replaceChildren();
-    pendingTaskProposal = data.proposed_task || null;
-    pendingSchedule = data.proposed_schedule || [];
+    pendingTasks = proposedTasksOf(data);
+    pendingSchedule = data?.proposed_schedule || [];
+    renderProposalList(container, actions);
+}
 
-    if (!pendingTaskProposal && !pendingSchedule.length) {
+function renderProposalList(container, actions) {
+    container = container || document.getElementById("proposalContainer");
+    actions = actions || document.getElementById("proposalActions");
+    if (!container || !actions) return;
+    container.replaceChildren();
+
+    if (!pendingTasks.length && !pendingSchedule.length) {
         const empty = document.createElement("div");
         empty.className = "empty-proposal-state";
         empty.textContent = "No active proposals.";
@@ -305,19 +322,37 @@ function renderProposals(data) {
         return;
     }
 
-    if (pendingTaskProposal) {
-        const card = document.createElement("div");
-        card.className = "proposal-item";
-        const title = document.createElement("strong");
-        title.textContent = pendingTaskProposal.title || "Untitled task";
-        card.appendChild(title);
-        const details = document.createElement("p");
-        details.textContent =
-            `Due ${pendingTaskProposal.due_date || "unscheduled"} · ` +
-            `Priority ${pendingTaskProposal.priority ?? 2} · ` +
-            `${pendingTaskProposal.estimated_minutes ?? 30} minutes`;
-        card.appendChild(details);
-        container.appendChild(card);
+    if (pendingTasks.length) {
+        const heading = document.createElement("h4");
+        heading.textContent = `Proposed task${pendingTasks.length === 1 ? "" : "s"} (${pendingTasks.length})`;
+        container.appendChild(heading);
+        pendingTasks.forEach(task => {
+            const card = document.createElement("div");
+            card.className = "proposal-item proposal-task";
+            const body = document.createElement("div");
+            body.className = "proposal-task-body";
+            const title = document.createElement("strong");
+            title.className = "proposal-title";
+            title.textContent = task.title || "Untitled task";
+            const details = document.createElement("p");
+            details.className = "proposal-meta";
+            details.textContent = [
+                task.subject,
+                `Due ${task.due_date || "unscheduled"}${task.due_time ? " " + task.due_time : ""}`,
+                `Priority ${task.priority ?? 2}`,
+                `${task.estimated_minutes ?? 30} min`
+            ].filter(Boolean).join(" · ");
+            body.append(title, details);
+
+            const add = document.createElement("button");
+            add.type = "button";
+            add.className = "glass-btn proposal-add";
+            add.textContent = "Add";
+            add.setAttribute("aria-label", `Add “${task.title}” to Planner`);
+            add.addEventListener("click", () => acceptTasks([task], add));
+            card.append(body, add);
+            container.appendChild(card);
+        });
     }
 
     if (pendingSchedule.length) {
@@ -333,23 +368,49 @@ function renderProposals(data) {
     actions.style.display = "block";
 }
 
-/** Applies active task or schedule proposals (each is recorded as an undoable revision). */
+/** Adds the given proposed tasks in one request (one undoable revision) and drops them from
+ *  the pending list so a retry can never add a task twice. */
+async function acceptTasks(tasks, button) {
+    if (!tasks.length) return 0;
+    if (button) button.disabled = true;
+    try {
+        await postJson("/planner/accept-proposal", { proposed_tasks: tasks.slice(0, MAX_PROPOSED_TASKS) });
+        pendingTasks = pendingTasks.filter(t => !tasks.includes(t));
+        if (button) {      // a single-task "Add": confirm inline, refresh the list
+            appendTerraBubbleUI({
+                message: `Added “${tasks[0].title}” to Planner. You can undo this from the History tab.`,
+                suggested_actions: []
+            });
+            renderProposalList();
+            if (window.refreshRevisions) window.refreshRevisions();
+        }
+        return tasks.length;
+    } catch (error) {
+        if (button) {
+            button.disabled = false;
+            appendTerraBubbleUI({ message: error.message, suggested_actions: [], status: "error" });
+            return 0;
+        }
+        throw error;
+    }
+}
+
+/** Applies every remaining task and schedule proposal (each is recorded as an undoable revision). */
 async function applyAllProposals() {
-    if (!pendingTaskProposal && !pendingSchedule.length) return;
+    if (!pendingTasks.length && !pendingSchedule.length) return;
     const applyBtn = document.querySelector('[onclick="applyAllProposals()"]');
     if (applyBtn) applyBtn.disabled = true;
 
     const confirmations = [];
     try {
-        if (pendingTaskProposal) {
-            await postJson("/planner/accept-proposal", pendingTaskProposal);
-            confirmations.push("the proposed task was added to Planner");
-            // Clear it right away so a retry after a schedule failure can't duplicate the task.
-            pendingTaskProposal = null;
+        if (pendingTasks.length) {
+            const added = await acceptTasks(pendingTasks.slice());
+            confirmations.push(added === 1 ? "1 task was added to Planner" : `${added} tasks were added to Planner`);
         }
         if (pendingSchedule.length) {
             const result = await postJson("/api/calendar/apply-schedule", { blocks: pendingSchedule });
             confirmations.push(result.message || `${pendingSchedule.length} schedule block(s) were added to Calendar`);
+            pendingSchedule = [];
         }
         appendTerraBubbleUI({
             message: `Done — ${confirmations.join(" and ")}. You can undo this from the History tab.`,
@@ -359,9 +420,8 @@ async function applyAllProposals() {
         if (window.refreshRevisions) window.refreshRevisions();
     } catch (error) {
         appendTerraBubbleUI({ message: error.message, suggested_actions: [], status: "error" });
-        if (!pendingTaskProposal && pendingSchedule.length) {
-            renderProposals({ proposed_schedule: pendingSchedule });
-        }
+        renderProposalList();     // whatever wasn't applied stays reviewable
+        if (confirmations.length && window.refreshRevisions) window.refreshRevisions();
     } finally {
         if (applyBtn) applyBtn.disabled = false;
     }

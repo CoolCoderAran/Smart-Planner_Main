@@ -282,7 +282,7 @@ captured = {}
 class FakeCompletions:   # Structured Outputs: chat.completions.parse(response_format=TerraReply)
     def parse(self, **kw):
         captured["input"] = kw["messages"]
-        parsed = kw["response_format"].model_validate({"message": "ok", "suggested_actions": [], "proposed_schedule": [], "proposed_task": None})
+        parsed = kw["response_format"].model_validate({"message": "ok", "suggested_actions": [], "proposed_schedule": [], "proposed_tasks": None})
         msg = types.SimpleNamespace(parsed=parsed, refusal=None)
         return types.SimpleNamespace(choices=[types.SimpleNamespace(message=msg)], usage=None, model="fake")
 class FakeOpenAI:
@@ -294,8 +294,8 @@ r = J(cai, "/api/ai/chat", {"query": "What should I work on tonight?"})
 check("chat 200 with a fake OpenAI client", r.status_code == 200 and r.get_json()["message"] == "ok", r.get_data(as_text=True)[:120])
 sysmsg = captured["input"][0]["content"]
 check("system prompt carries the LIVE STUDENT CONTEXT block", "LIVE STUDENT CONTEXT" in sysmsg and "Finals Crunch" in sysmsg and "Chemistry final: study guide" in sysmsg)
-check("system prompt has the context-usage rules + sample note", "5. LIVE CONTEXT" in sysmsg and "SAMPLE data" in sysmsg)
-check("existing structure untouched (date anchor, USER_TASKS_CONTEXT, user query)", "CURRENT DATE & TIME ANCHOR" in sysmsg and captured["input"][1]["content"].startswith("USER_TASKS_CONTEXT:") and captured["input"][-1] == {"role": "user", "content": "What should I work on tonight?"})
+check("system prompt has the context-usage rules + sample note", "LIVE CONTEXT (use it, never expose it)" in sysmsg and "SAMPLE data" in sysmsg)
+check("existing structure untouched (date anchor, USER_TASKS_CONTEXT, user query)", "CURRENT DATE & TIME ANCHOR" in sysmsg and "USER_TASKS_CONTEXT" in sysmsg and [m["role"] for m in captured["input"]].count("system") == 1 and captured["input"][-1] == {"role": "user", "content": "What should I work on tonight?"})
 # zero-task user
 cz, uidz = signup("aizero@ob.test")
 r = J(cz, "/api/ai/chat", {"query": "Plan my week"})

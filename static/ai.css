@@ -315,6 +315,22 @@
     color: var(--text-muted);
 }
 
+/* Multi-task proposals (1-5): each task card has its own "Add" button. */
+.proposal-task {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+.proposal-task-body { min-width: 0; }
+.proposal-task-body .proposal-meta { margin: 2px 0 0; }
+.proposal-add {
+    flex: none;
+    padding: 6px 12px;
+    font-size: 0.8rem;
+    border-radius: 8px;
+}
+
 /* Standardized Accept Button Container */
 .proposal-actions {
     margin-top: 16px;

@@ -5,7 +5,7 @@ set -u
 cd "$(dirname "$0")/.."
 PY=${PYTHON:-python}
 fail=0
-for t in intel_scheduler intel_ingest intel_chat intel_revisions intel_sync; do
+for t in intel_scheduler intel_ingest intel_chat intel_terra_upgrades intel_revisions intel_sync; do
   echo "== $t"; timeout 30 $PY tests/$t.py || fail=1
 done
 echo "== intel_migration_lock (fresh processes)"; timeout 90 $PY tests/intel_migration_lock.py || fail=1
