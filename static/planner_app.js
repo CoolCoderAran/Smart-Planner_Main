@@ -23,8 +23,11 @@
 
     var CAN_DRAG = window.matchMedia("(hover: hover) and (pointer: fine)").matches;   // HTML5 drag-and-drop needs a mouse
     var VIEWS = { today: "Today", next7: "Next 7 days", blocked: "Blocked / waiting", active: "All active", completed: "Completed" };
+    var SORTS = { mcts: "MCTS order", due: "Due date", priority: "Priority" };
     var state = {
         view: store("sp_planner_view") in VIEWS ? store("sp_planner_view") : "today",
+        sort: store("sp_planner_sort") in SORTS ? store("sp_planner_sort") : "mcts",
+        allRules: [], risk: null,
         filters: { priority: new Set(), course: new Set(), rule: new Set() },
         query: "", parsed: null, aiParsed: null, aiText: "",
         selectedId: null, details: null,
@@ -122,14 +125,19 @@
     /* ------------------------------------------------------------------ data access */
     function byId(id) { id = Number(id); return data.tasks.filter(function (t) { return t.id === id; })[0] || null; }
     function openTasks() { return data.tasks.filter(function (t) { return !t.completed; }); }
+    /* Sort keys. Manual (drag-and-drop) order is the first tie-break in every mode, so dragging
+       always sticks among rows the chosen key considers equal. */
+    function kManual(t) { return t.sort_order == null ? 1e9 : t.sort_order; }
+    function kPriority(t) { return t.priority; }
+    function kDue(t) { return (t.due_date || "9999") + " " + (t.due_time || "99"); }
+    function kSlot(t) { return t.next_block && !t.completed ? t.next_block.start : "9999"; }
+    var SORT_KEYS = { mcts: [kSlot, kManual, kPriority, kDue], due: [kDue, kManual, kPriority], priority: [kPriority, kManual, kDue] };
     function cmp(a, b) {
-        var sa = a.sort_order == null ? 1e9 : a.sort_order, sb = b.sort_order == null ? 1e9 : b.sort_order;
-        if (sa !== sb) return sa - sb;
-        if (a.priority !== b.priority) return a.priority - b.priority;
-        var da = a.due_date || "9999", db = b.due_date || "9999";
-        if (da !== db) return da < db ? -1 : 1;
-        var ta = a.due_time || "99", tb = b.due_time || "99";
-        if (ta !== tb) return ta < tb ? -1 : 1;
+        var keys = SORT_KEYS[state.sort] || SORT_KEYS.mcts;
+        for (var i = 0; i < keys.length; i++) {
+            var x = keys[i](a), y = keys[i](b);
+            if (x !== y) return x < y ? -1 : 1;
+        }
         return a.id - b.id;
     }
 
@@ -195,7 +203,7 @@
         return el("button", { type: "button", class: "pl-chip pl-rulechip" + (hard ? " is-hard" : " is-soft"), "data-action": "rules",
                               title: findings.map(function (f) { return f.message || f.error || f.rule; }).join("\n"),
                               "aria-label": "Rules shaping this task: " + names.join(", ") },
-                  icon("brain"), names.length === 1 ? names[0] : names.length + " rules");
+                  icon("brain"), el("span", { class: "pl-rulechip-label", text: names.length === 1 ? names[0] : names.length + " rules" }));
     }
     function dueChip(t) {
         if (t.completed || !t.due_date) return null;
@@ -216,7 +224,7 @@
             ruleBadge(t),
             t.recurrence ? el("span", { class: "pl-chip pl-rec", title: fmtRecurrence(t.recurrence) }, icon("refresh-cw"), el("span", { class: "sr-only", text: fmtRecurrence(t.recurrence) })) : null,
             dueChip(t),
-            t.subject && t.subject !== "General" ? el("span", { class: "pl-course" }, "#" + t.subject) : null
+            t.subject && t.subject !== "General" ? el("span", { class: "pl-course", style: "--course:" + courseColor(t.subject) }, "#" + t.subject) : null
         );
         var row = el("li", { class: "pl-row prio-" + t.priority + (t.completed ? " is-done" : "") + (t.is_overdue && !t.completed ? " is-overdue" : "") +
                              (state.selectedId === t.id ? " is-selected" : ""),
@@ -282,7 +290,7 @@
     }
     function updateChrome() {
         $("#plViewTitle").textContent = VIEWS[state.view];
-        $("#plViewSelect").value = state.view;
+        $("#plSort").value = state.sort;
         $$(".pl-view").forEach(function (b) { b.setAttribute("aria-selected", String(b.dataset.view === state.view)); });
         var counts = {};
         Object.keys(VIEWS).forEach(function (v) {
@@ -304,6 +312,11 @@
         }
         $("#plViewMeta").textContent = meta;
         $("#plClearFilters").hidden = !anyFilter();
+        var nf = state.filters.priority.size + state.filters.course.size + state.filters.rule.size;
+        $("#plFilterCount").textContent = nf ? String(nf) : "";
+        $("#plFilterBtn").classList.toggle("is-active", nf > 0);
+        renderCourseChips();
+        renderPulse();
     }
 
     /* ------------------------------------------------------------------ rail: views + filters */
@@ -315,7 +328,25 @@
         if (ws.getAttribute("data-rail-open") === "true") { ws.removeAttribute("data-rail-open"); var s = $("#scrim"); if (s) s.hidden = true; }
     }
     $$(".pl-view").forEach(function (b) { b.addEventListener("click", function () { setView(b.dataset.view); }); });
-    $("#plViewSelect").addEventListener("change", function (e) { setView(e.target.value); });
+    $("#plSort").addEventListener("change", function (e) {
+        state.sort = e.target.value in SORTS ? e.target.value : "mcts";
+        store("sp_planner_sort", state.sort);
+        render();
+    });
+    var filterBtn = $("#plFilterBtn"), filterMenu = $("#plFilterMenu");
+    function setFilterMenu(open) {
+        filterMenu.hidden = !open;
+        filterBtn.setAttribute("aria-expanded", String(open));
+    }
+    filterBtn.addEventListener("click", function () { setFilterMenu(filterMenu.hidden); });
+    document.addEventListener("click", function (e) {
+        if (!filterMenu.hidden && !e.composedPath().some(function (n) { return n.classList && n.classList.contains("pl-filter-pop"); })) setFilterMenu(false);
+    });
+    $$(".pl-mod").forEach(function (d) {
+        var key = "sp_planner_mod_" + d.dataset.mod;
+        if (store(key) === "closed") d.open = false;
+        d.addEventListener("toggle", function () { store(key, d.open ? "open" : "closed"); });
+    });
     document.addEventListener("click", function (e) {
         var chip = e.target.closest(".pl-fchip");
         if (!chip) return;
@@ -329,27 +360,80 @@
         $$(".pl-fchip").forEach(function (c) { c.setAttribute("aria-pressed", "false"); });
         render();
     });
-    function renderCourseChips() {
+    /* ------------------------------------------------------------------ rail context modules */
+    var COURSE_COLORS = ["var(--accent-primary)", "var(--success)", "var(--warning)", "var(--danger)",
+                         "var(--priority-low)", "var(--accent-text)", "var(--priority-medium)", "var(--text-secondary)"];
+    function courseColor(name) {
+        var h = 0, s = String(name || "").toLowerCase();
+        for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+        return COURSE_COLORS[h % COURSE_COLORS.length];
+    }
+    function renderCourseChips() {      // module 2: courses / workspaces (click filters the list)
         var box = $("#plCourseChips");
         box.replaceChildren();
         if (!data.courses.length) { box.appendChild(el("span", { class: "pl-empty-note", text: "No courses yet" })); return; }
+        var counts = {};
+        openTasks().forEach(function (t) { if (t.subject) counts[t.subject] = (counts[t.subject] || 0) + 1; });
         data.courses.forEach(function (c) {
-            box.appendChild(el("button", { type: "button", class: "pl-fchip", "data-filter": "course", "data-value": c,
-                                           "aria-pressed": String(state.filters.course.has(c)) }, "#" + c));
+            box.appendChild(el("button", { type: "button", class: "pl-fchip pl-course-row", "data-filter": "course", "data-value": c,
+                                           "aria-pressed": String(state.filters.course.has(c)), style: "--course:" + courseColor(c) },
+                el("span", { class: "pl-course-dot", "aria-hidden": "true" }), el("span", { class: "pl-course-name", text: "#" + c }),
+                el("span", { class: "pl-count", text: counts[c] ? String(counts[c]) : "" })));
         });
     }
-    function renderRuleChips() {
+    function renderPulse() {             // module 1: today's capacity vs sustainable budget
+        var box = $("#plPulse"), dot = $("#plPulseDot");
+        if (!box) return;
+        var today = data.days[0] ? data.days[0].scheduled_minutes : 0;
+        var budget = data.sustainable_daily_minutes || Math.round(0.75 * data.max_daily_minutes);
+        var spikes = state.risk ? state.risk.summary.spike_days
+            : data.days.filter(function (d) { return d.scheduled_minutes > 1.3 * budget; }).length;
+        var pct = budget ? Math.min(100, Math.round(today / budget * 100)) : 0;
+        var level = spikes ? (today > 1.3 * budget ? "is-high" : "is-warn") : "is-ok";
+        dot.className = "pl-mod-dot " + level;
+        box.replaceChildren(
+            el("p", { class: "pl-pulse-num" }, el("strong", { text: fmtHours(today) + "h" }), " / " + fmtHours(budget) + "h today"),
+            el("span", { class: "pl-load-bar is-wide pl-pulse-bar " + level, title: fmtMinutes(today) + " of study blocks scheduled today" },
+                el("span", { style: "width:" + pct + "%" })),
+            el("p", { class: "pl-pulse-status " + level }, el("span", { class: "pl-mod-dot " + level, "aria-hidden": "true" }),
+                spikes ? spikes + " overloaded day" + (spikes === 1 ? "" : "s") : "Balanced"),
+            el("p", { class: "pl-empty-note", text: data.sustainable_source === "learned" ? "Budget learned from your focus history"
+                                                                                        : "Default budget until you log 5 focus days" }));
+    }
+    function renderRuleChips() {         // module 3: active Lisp rules with on/off toggles
         var box = $("#plRuleChips");
         box.replaceChildren();
-        if (!state.rules.length) {
-            box.appendChild(el("span", { class: "pl-empty-note", text: state.rulesLoaded ? "No active rules. Type /rule … in the bar." : "Checking rules…" }));
-            return;
-        }
-        state.rules.forEach(function (r) {
-            box.appendChild(el("button", { type: "button", class: "pl-fchip pl-fchip-rule is-" + r.kind, "data-filter": "rule", "data-value": r.name,
-                                           "aria-pressed": String(state.filters.rule.has(r.name)), title: (r.kind === "hard" ? "Hard rule" : "Soft rule") + (r.doc ? ": " + r.doc : "") },
-                icon("brain"), r.name));
+        if (!state.rulesLoaded) { box.appendChild(el("span", { class: "pl-empty-note", text: "Checking rules…" })); return; }
+        var addRule = el("button", { type: "button", class: "pl-addrule", onclick: startRule }, icon("plus"), "Add rule (/rule …)");
+        if (!state.allRules.length) { box.appendChild(addRule); return; }
+        var affected = {};
+        Object.keys(state.rulesByTask).forEach(function (tid) {
+            (state.rulesByTask[tid] || []).forEach(function (f) { affected[f.rule] = (affected[f.rule] || 0) + 1; });
         });
+        state.allRules.forEach(function (r) {
+            box.appendChild(el("div", { class: "pl-rulerow" + (r.is_active ? "" : " is-off") },
+                el("button", { type: "button", class: "pl-switch pl-switch-sm", role: "switch", "aria-checked": String(!!r.is_active),
+                               "aria-label": (r.is_active ? "Turn off " : "Turn on ") + r.name, onclick: function () { toggleRule(r); } }),
+                el("button", { type: "button", class: "pl-fchip pl-fchip-rule is-" + r.kind, "data-filter": "rule", "data-value": r.name,
+                               "aria-pressed": String(state.filters.rule.has(r.name)), disabled: !r.is_active,
+                               title: (r.kind === "hard" ? "Hard rule" : "Soft rule") + " · click to show the tasks it shapes" },
+                    el("span", { class: "pl-rule-name", text: r.name }),
+                    affected[r.name] ? el("span", { class: "pl-count", text: String(affected[r.name]) }) : null)));
+        });
+        box.appendChild(addRule);
+    }
+    function startRule() {
+        input.value = "/rule ";
+        onBarInput();
+        input.focus();
+        if (ws.getAttribute("data-rail-open") === "true") { ws.removeAttribute("data-rail-open"); var sc = $("#scrim"); if (sc) sc.hidden = true; }
+    }
+    async function toggleRule(r) {
+        var res = await request("/api/rules/" + r.id, "POST", { is_active: !r.is_active });
+        if (!res.ok) { status(res.data.error || "Couldn’t update the rule.", "error"); return; }
+        status("Rule “" + r.name + "” is " + (r.is_active ? "off" : "on") + ". Rebalance Week will " + (r.is_active ? "ignore" : "respect") + " it.", "success");
+        loadRuleInsights();
+        loadRisk(true);
     }
 
     /* ------------------------------------------------------------------ row actions */
@@ -459,6 +543,9 @@
         var body = { ordered_ids: ids, moved_id: movedId }, t = byId(movedId), what = "Order saved.";
         if (crossed && ul.dataset.priority) { body.priority = Number(ul.dataset.priority); what = "Moved to P" + body.priority + "."; }
         if (crossed && ul.dataset.due) { body.due_date = ul.dataset.due; what = "Now due " + fmtDay(ul.dataset.due, true) + "."; }
+        if (!crossed && state.sort === "mcts" && t && t.next_block) {
+            what = "Order saved. Rows with a planned study block follow the MCTS plan in this sort; switch to Priority or Due date to arrange them freely.";
+        }
         ids.forEach(function (id, i) { var x = byId(id); if (x) x.sort_order = (i + 1) * 10; });
         if (t && body.priority) t.priority = body.priority;
         if (t && body.due_date) t.due_date = body.due_date;
@@ -683,7 +770,9 @@
 
     /* ------------------------------------------------------------------ rule insights (badges) */
     async function loadRuleInsights() {
-        var res = await request("/planner/insights/rules");
+        var both = await Promise.all([request("/planner/insights/rules"), request("/api/rules")]);
+        var res = both[0];
+        if (both[1].ok) state.allRules = both[1].data.rules || [];
         state.rulesLoaded = true;
         if (res.ok) {
             state.rules = res.data.rules || [];
@@ -1025,6 +1114,8 @@
         }, now ? 0 : 400);
     }
     function renderRisk(r) {
+        state.risk = r;
+        renderPulse();
         var s = r.summary;
         riskEl.replaceChildren();
         if (!s.rescue_recommended && !s.bottlenecks) { riskEl.hidden = true; return; }
@@ -1074,6 +1165,27 @@
         await refresh();
         loadRisk(true);
     }
+
+    /* Inspector: a slide-over that starts closed; Esc or a click outside closes it. */
+    document.addEventListener("keydown", function (e) {
+        if (e.key !== "Escape") return;
+        if (!filterMenu.hidden) { setFilterMenu(false); filterBtn.focus(); return; }
+        if (document.querySelector(".modal-overlay.active") || e.target === input) return;
+        if (ws.getAttribute("data-inspector") === "open") {
+            var id = state.selectedId;
+            closeInspector();
+            var row = id && $('.pl-row[data-id="' + id + '"]', list);
+            if (row) row.focus();
+        }
+    });
+    document.addEventListener("click", function (e) {
+        if (ws.getAttribute("data-inspector") !== "open") return;
+        var inside = e.composedPath().some(function (n) {
+            return n.nodeType === 1 && (n.id === "inspector" || n.id === "inspectorToggle" || n.id === "taskModal" ||
+                   n.classList.contains("pl-row") || n.classList.contains("theme-pill") || n.classList.contains("fsrs-prompt"));
+        });
+        if (!inside) closeInspector();
+    });
 
     /* ------------------------------------------------------------------ boot */
     renderCourseChips();

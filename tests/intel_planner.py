@@ -32,10 +32,17 @@ r = c.raw.get("/planner")
 html = r.get_data(as_text=True)
 check("page renders the 3-pane workspace", r.status_code == 200 and 'id="planner-data"' in html and 'id="inspector"' in html
       and 'id="plInput"' in html and 'data-view="blocked"' in html and 'id="taskModal"' in html)
+check("view tabs + sort/filter sit under the bar; the rail holds the context modules", 'role="tablist"' in html
+      and 'id="plSort"' in html and 'id="plFilterMenu"' in html and all(f'data-mod="{m}"' in html for m in ("pulse", "courses", "rules"))
+      and html.index('id="plBar"') < html.index('role="tablist"') < html.index('id="plRescue"'))
+check("inspector starts closed and the header 'New task' button is gone", 'data-inspector-default="closed"' in html
+      and ">New task<" not in html.split('id="taskModal"')[0])
 check("legacy JSON route unchanged", set(c.get("/planner").get_json()) == {"tasks"})
 view = c.get("/planner/view").get_json()
 check("view model has days with load + capacity", len(view["days"]) == 7 and view["days"][0]["date"] == TODAY.isoformat()
       and view["days"][0]["capacity_minutes"] == view["max_daily_minutes"] and view["ai_configured"] is False)
+check("view model carries the capacity-pulse budget", view["sustainable_source"] in ("learned", "default")
+      and 0 < view["sustainable_daily_minutes"] <= 24 * 60, view.get("sustainable_daily_minutes"))
 
 print("== quick-add")
 r, a = add(c, title="Data cleaning", subject="Stats", priority=1, due_date=d(1), due_time="17:00", estimated_minutes=90)
