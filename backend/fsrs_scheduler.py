@@ -114,6 +114,25 @@ def review(state: MemoryState, rating, now: datetime, desired_retention=DEFAULT_
     return new, round(r, 4), round(days, 4), now + timedelta(days=days)
 
 
+def interval_label(days):
+    """'10 min', '12 h', '4 days' for the rating bar and messages."""
+    if days < 1 / 24:
+        return f"{max(1, round(days * 1440))} min"
+    if days < 1:
+        return f"{round(days * 24)} h"
+    n = round(days)
+    return f"{n} day{'s' if n != 1 else ''}"
+
+
+def preview_intervals(state: MemoryState, now: datetime, desired_retention=DEFAULT_RETENTION):
+    """What each rating would schedule, without saving: {'again': {'days', 'label'}, ...}."""
+    out = {}
+    for name in ("again", "hard", "good", "easy"):
+        _new, _r, days, _at = review(state, name, now, desired_retention)
+        out[name] = {"days": days, "label": interval_label(days)}
+    return out
+
+
 def due_at(state: MemoryState, desired_retention=DEFAULT_RETENTION):
     if state.stability is None or state.last_review is None:
         return None

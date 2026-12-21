@@ -13,69 +13,195 @@
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.0">
-    <link rel="stylesheet" href="{{ url_for('static', filename='study.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='study.css') }}?v=2.0">
 </head>
 <body class="ws-body focus-body">
 {% set shell_title = 'Focus Mode' %}
 {% set shell_sub = 'One task, one timer, no noise' %}
+{% set shell_class = 'fx-ws' %}
 {% include 'partials/page_open.html' %}
 
     
-    <main class="study-container">
-        <!-- TIMER GLASS CARD -->
-        <section class="glass-card timer-card">
-            <span id="phaseLabel" class="phase-badge">Focus Time</span>
-            
-            <div class="timer-ring">
-                <div id="timerDisplay">25:00</div>
+    <!-- EXECUTION COCKPIT: one task, one ring, four controls. Everything else is one click away. -->
+    <main class="fx" id="focusCockpit" data-state="idle" data-kind="pomodoro"
+          data-task-id="{{ selected_task_id or '' }}" aria-label="Focus cockpit">
+        <section class="fx-stage timer-card">
+            <div class="fx-top">
+                <span id="phaseLabel" class="phase-badge">Focus Time</span>
+                <div class="fx-top-tools">
+                    <div class="fx-pop-wrap">
+                        <button type="button" class="icon-btn" id="fxSoundBtn" aria-haspopup="true" aria-expanded="false"
+                                aria-controls="fxSoundMenu" title="Ambient sound (M to mute)">
+                            <svg class="ic" aria-hidden="true"><use href="#i-volume-x"/></svg>
+                        </button>
+                        <div class="fx-pop" id="fxSoundMenu" role="menu" hidden>
+                            <p class="fx-pop-h">Ambient sound</p>
+                            <button type="button" class="fx-sound" role="menuitemradio" data-sound="" aria-checked="true">Silence</button>
+                            <button type="button" class="fx-sound" role="menuitemradio" data-sound="pink" aria-checked="false">Pink noise</button>
+                            <button type="button" class="fx-sound" role="menuitemradio" data-sound="brown" aria-checked="false">Brown noise</button>
+                            <button type="button" class="fx-sound" role="menuitemradio" data-sound="rain" aria-checked="false">Rainstorm</button>
+                            <button type="button" class="fx-sound" role="menuitemradio" data-sound="cafe" aria-checked="false">Café</button>
+                            <button type="button" class="fx-sound" role="menuitemradio" data-sound="fire" aria-checked="false">Fireplace</button>
+                            <button type="button" class="fx-sound" role="menuitemradio" data-sound="beta" aria-checked="false">Beta waves (14 Hz)</button>
+                        </div>
+                    </div>
+                    <button type="button" class="icon-btn" id="fxZenBtn" aria-pressed="false" title="Distraction-free view (Esc to exit)">
+                        <svg class="ic" aria-hidden="true"><use href="#i-maximize-2"/></svg><span class="sr-only">Distraction-free view</span>
+                    </button>
+                    <button type="button" class="icon-btn" id="fxCtxBtn" aria-expanded="false" aria-controls="fxCtx" title="Task context">
+                        <svg class="ic" aria-hidden="true"><use href="#i-panel-right-open"/></svg><span class="sr-only">Task context</span>
+                    </button>
+                </div>
             </div>
 
-            <!-- DYNAMIC CONTROL BUTTON GROUP -->
-            <div class="control-btn-group">
-                <button id="btnPrimary" class="glass-btn primary" onclick="handlePrimaryAction()">Start Focus</button>
-                <button id="btnPause" class="glass-btn" onclick="pauseTimer()" style="display: none;">Pause</button>
-                <button id="btnEnd" class="glass-btn danger" onclick="resetTimer()" style="display: none;">End Session</button>
+            <div class="fx-task">
+                <h2 class="fx-title" id="fxTitle">General focus</h2>
+                <div class="fx-meta">
+                    <span class="fx-course" id="fxCourse" hidden></span>
+                    <span class="fx-why" id="fxWhy" hidden></span>
+                </div>
             </div>
+
+            <!-- Next Up: shown when no task is picked yet -->
+            <div class="fx-queue" id="fxQueue" hidden>
+                <p class="fx-queue-h">Next up from your schedule</p>
+                <ol class="fx-queue-list" id="fxQueueList"></ol>
+                <div class="fx-queue-more">
+                    <label for="taskSelect" class="sr-only">Pick any open task</label>
+                    <select id="taskSelect" class="glass-input fx-select">
+                        <option value="">General focus (no task)</option>
+                        {% for task in planner_tasks %}
+                        <option value="{{ task.id }}" {% if selected_task_id == task.id %}selected{% endif %}>{{ task.title }}{% if task.subject %} · {{ task.subject }}{% endif %}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+            <button type="button" class="fx-change" id="fxChangeTask" hidden>Change task</button>
+
+            <div class="timer-ring fx-ring" id="fxRing">
+                <svg class="fx-ring-svg" viewBox="0 0 120 120" aria-hidden="true">
+                    <circle class="fx-ring-track" cx="60" cy="60" r="54"/>
+                    <circle class="fx-ring-bar" id="fxRingBar" cx="60" cy="60" r="54" pathLength="100"/>
+                </svg>
+                <div class="fx-ring-inner">
+                    <div id="timerDisplay" role="timer" aria-live="off">25:00</div>
+                    <div class="fx-ring-sub" id="fxRingSub">25 min</div>
+                </div>
+            </div>
+            <p class="fx-calib" id="fxCalib" hidden></p>
+
+            <div class="fx-setup" id="fxSetup">
+                <div class="fx-kinds" role="radiogroup" aria-label="Timer">
+                    <button type="button" class="fx-kind" role="radio" data-kind="pomodoro" aria-checked="true">Pomodoro</button>
+                    <button type="button" class="fx-kind" role="radio" data-kind="countdown" aria-checked="false">Countdown</button>
+                    <button type="button" class="fx-kind" role="radio" data-kind="flowtime" aria-checked="false">Flowtime</button>
+                </div>
+                <div class="fx-kind-opts" data-for="pomodoro">
+                    <label for="modeSelect" class="sr-only">Pomodoro preset</label>
+                    <select id="modeSelect" class="glass-input fx-select">
+                        <option value="pomodoro">Pomodoro (25m / 5m)</option>
+                        <option value="deepwork">Deep Work (90m / 15m)</option>
+                        <option value="quickburst">Quick Burst (15m / 3m)</option>
+                        <option value="examcrunch">Exam Crunch (50m / 10m)</option>
+                        <option value="custom">Custom</option>
+                    </select>
+                    <div id="customSettings" class="custom-group" style="display:none;">
+                        <label class="fx-num">Focus <input type="number" id="customFocus" value="30" min="1" max="240" class="glass-input"> min</label>
+                        <label class="fx-num">Break <input type="number" id="customBreak" value="5" min="1" max="60" class="glass-input"> min</label>
+                    </div>
+                </div>
+                <div class="fx-kind-opts" data-for="countdown" hidden>
+                    <label class="fx-num">Run for <input type="number" id="fxCountdownMins" value="45" min="1" max="600" class="glass-input"> min</label>
+                </div>
+                <div class="fx-kind-opts" data-for="flowtime" hidden>
+                    <p class="fx-hint">Counts up until you stop. Your break is sized to the session.</p>
+                </div>
+            </div>
+
+            <div class="control-btn-group fx-controls">
+                <button id="btnPrimary" class="btn btn-primary btn-lg" type="button" onclick="handlePrimaryAction()">
+                    <svg class="ic" aria-hidden="true"><use href="#i-play"/></svg><span>Start focus</span></button>
+                <button id="btnPause" class="btn btn-ghost btn-lg" type="button" onclick="pauseTimer()" style="display: none;">
+                    <svg class="ic" aria-hidden="true"><use href="#i-pause"/></svg><span>Pause</span></button>
+                <button id="fxPlus5" class="btn btn-ghost btn-lg" type="button" hidden title="Add 5 minutes">+5m</button>
+                <button id="fxComplete" class="btn btn-ghost btn-lg fx-complete" type="button" hidden>
+                    <svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Complete</span></button>
+                <button id="btnEnd" class="btn btn-ghost btn-lg fx-abandon" type="button" onclick="resetTimer()" style="display: none;">Abandon</button>
+            </div>
+
+            <div class="fx-drift" id="fxDrift" role="status" hidden>
+                <svg class="ic" aria-hidden="true"><use href="#i-calendar-clock"/></svg>
+                <span class="fx-drift-msg" id="fxDriftMsg"></span>
+                <span class="fx-drift-actions">
+                    <button type="button" class="fx-chip-btn is-primary" id="fxShiftBtn">Shift</button>
+                    <button type="button" class="fx-chip-btn" id="fxExtendBtn">Extend +15m</button>
+                    <button type="button" class="fx-chip-btn" id="fxUndoBtn" hidden><svg class="ic" aria-hidden="true"><use href="#i-undo-2"/></svg>Undo</button>
+                    <button type="button" class="fx-chip-x" id="fxDriftClose" aria-label="Dismiss"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button>
+                </span>
+            </div>
+            <p class="fx-status" id="fxStatus" role="status" aria-live="polite"></p>
+            <p class="fx-keys" aria-hidden="true"><kbd>Space</kbd> pause · <kbd>M</kbd> mute · <kbd>Esc</kbd> exit full focus</p>
         </section>
 
-        <!-- CONFIGURATION PANEL -->
-        <section class="glass-card config-card">
-            <h2>Session Setup</h2>
-            
-            <div class="input-group">
-                <label for="modeSelect">Timer Mode</label>
-                <select id="modeSelect" class="glass-input">
-                    <option value="pomodoro">Pomodoro (25m / 5m)</option>
-                    <option value="deepwork">Deep Work (90m / 15m)</option>
-                    <option value="quickburst">Quick Burst (15m / 3m)</option>
-                    <option value="examcrunch">Exam Crunch (50m / 10m)</option>
-                    <option value="custom">Custom Mode</option>
-                </select>
-            </div>
+        <aside class="fx-ctx" id="fxCtx" aria-label="Task context" hidden>
+            <header class="fx-ctx-head">
+                <h3>Context</h3>
+                <button type="button" class="icon-btn" id="fxCtxClose" aria-label="Close context"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button>
+            </header>
+            <section class="fx-ctx-sec" id="fxCtxWhy" hidden>
+                <h4>Why this, now</h4>
+                <ul class="fx-chips" id="fxWhyChips"></ul>
+                <ul class="fx-ctx-detail" id="fxWhyDetail"></ul>
+            </section>
+            <section class="fx-ctx-sec" id="fxCtxSubs" hidden>
+                <h4>Subtasks <span class="fx-count" id="fxSubCount"></span></h4>
+                <ul class="fx-subs" id="fxSubs"></ul>
+            </section>
+            <section class="fx-ctx-sec" id="fxCtxNotes" hidden>
+                <h4>Notes</h4>
+                <p class="fx-notes" id="fxNotes"></p>
+            </section>
+            <p class="fx-ctx-empty" id="fxCtxEmpty">Pick a task to see its subtasks, notes and why it's scheduled now.</p>
+        </aside>
+    </main>
 
-            <div id="customSettings" class="custom-group" style="display:none;">
-                <div class="input-group">
-                    <label for="customFocus">Focus (Mins)</label>
-                    <input type="number" id="customFocus" value="30" min="1" max="240" class="glass-input">
+    <!-- Post-session check-in -->
+    <div class="fx-modal" id="fxCheckin" role="dialog" aria-modal="true" aria-labelledby="fxCheckinTitle" hidden>
+        <form class="fx-modal-card" id="fxCheckinForm">
+            <p class="fx-modal-kicker" id="fxCheckinKicker">Session logged</p>
+            <h2 id="fxCheckinTitle">Did you finish the task?</h2>
+            <p class="fx-modal-task" id="fxCheckinTask"></p>
+            <div class="fx-outcomes" role="radiogroup" aria-label="Outcome">
+                <button type="button" class="fx-outcome" role="radio" data-outcome="done" aria-checked="false">
+                    <svg class="ic" aria-hidden="true"><use href="#i-circle-check"/></svg>Mark done</button>
+                <button type="button" class="fx-outcome" role="radio" data-outcome="progress" aria-checked="true">
+                    <svg class="ic" aria-hidden="true"><use href="#i-trending-up"/></svg>Log progress</button>
+                <button type="button" class="fx-outcome" role="radio" data-outcome="followup" aria-checked="false">
+                    <svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>Add follow-up</button>
+            </div>
+            <input type="text" class="glass-input fx-followup" id="fxFollowup" maxlength="200" placeholder="Follow-up task title" hidden>
+            <div class="fx-fsrs" id="fxFsrs" hidden>
+                <p class="fx-fsrs-h">How well did you recall it?</p>
+                <div class="fx-fsrs-row" role="radiogroup" aria-label="Recall rating">
+                    <button type="button" class="fx-rate is-again" role="radio" data-rating="again" aria-checked="false">Again<small></small></button>
+                    <button type="button" class="fx-rate is-hard" role="radio" data-rating="hard" aria-checked="false">Hard<small></small></button>
+                    <button type="button" class="fx-rate is-good" role="radio" data-rating="good" aria-checked="false">Good<small></small></button>
+                    <button type="button" class="fx-rate is-easy" role="radio" data-rating="easy" aria-checked="false">Easy<small></small></button>
                 </div>
-                <div class="input-group">
-                    <label for="customBreak">Break (Mins)</label>
-                    <input type="number" id="customBreak" value="5" min="1" max="60" class="glass-input">
-                </div>
             </div>
-
-            <div class="input-group">
-                <label for="taskSelect">Active Planner Task</label>
-                <select id="taskSelect" class="glass-input">
-                    <option value="">-- General Focus Session --</option>
-                    {% for task in planner_tasks %}
-                    <option value="{{ task.id }}" {% if selected_task_id == task.id %}selected{% endif %}>
-                        {{ task.title }} ({{ task.subject or 'General' }})
-                    </option>
-                    {% endfor %}
-                </select>
+            <label class="fx-reflect"><span>Quick reflection <em>(optional, saved to the task notes)</em></span>
+                <input type="text" class="glass-input" id="fxReflection" maxlength="280" placeholder="One line: what clicked, what's next"></label>
+            <p class="fx-modal-err" id="fxCheckinErr" role="alert"></p>
+            <div class="fx-modal-actions">
+                <button type="button" class="btn btn-ghost" id="fxCheckinSkip">Skip</button>
+                <button type="submit" class="btn btn-primary" id="fxCheckinSave">Save</button>
             </div>
+        </form>
+    </div>
 
+    <details class="fx-more" id="fxMore">
+        <summary>Today's progress, history &amp; notepad</summary>
+        <section class="glass-card config-card fx-progress">
             <div class="goal-wrapper">
                 <div class="goal-text">
                     <span>Daily Goal Progress</span>
@@ -102,8 +228,7 @@
                 </div>
             </div>
         </section>
-    </main>
-        
+
     <!-- STATS GRID -->
     <section class="stats-section">
         <div class="stats-grid">
@@ -191,14 +316,9 @@
         <audio id="audioFire" src="{{ url_for('static', filename='audio/fire.mp3') }}" loop preload="none"></audio>
         <audio id="audioBeta" src="{{ url_for('static', filename='audio/beta.mp3') }}" loop preload="none"></audio>
     </section>
+    </details>
 
 {% include 'partials/page_close.html' %}
-    <script src="{{ url_for('static', filename='study.js') }}"></script>
+    <script src="{{ url_for('static', filename='study.js') }}?v=2.0"></script>
 </body>
 </html>
-
-
-
-
-
-
