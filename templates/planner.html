@@ -14,203 +14,189 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.0">
     <link rel="stylesheet" href="{{ url_for('static', filename='planner.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='planner-workspace.css') }}?v=1.0">
 </head>
-<body class="ws-body planner-body">
-{% set shell_title = 'Planner' %}
-{% set shell_sub %}<svg class="ic ic-sm" aria-hidden="true"><use href="#i-calendar-days"/></svg> <span id="current-date"></span>{% endset %}
-{% set shell_actions %}<button type="button" class="btn btn-primary" onclick="openModal()"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg> New task</button>{% endset %}
-{% include 'partials/page_open.html' %}
+<body class="ws-body planner-body pl-body">
+{% include 'partials/icons.html' %}
+{% macro icon(name, cls='ic') -%}
+<svg class="{{ cls }}" aria-hidden="true" focusable="false"><use href="#i-{{ name }}"/></svg>
+{%- endmacro %}
 
-<div id="mainContent" class="main-container">
-    <header class="planner-header">
-        <div id="batchBar" class="batch-bar glass-card" style="display: none;">
-            <span id="selectedCount">0 tasks selected</span>
-            <button class="glass-btn" onclick="batchSetStatus('completed')">Mark Completed</button>
-            <button class="glass-btn" onclick="batchSetDate('today')">Shift to Today</button>
-            <button class="glass-btn danger" onclick="batchDelete()">Delete Selected</button>
-        </div>
+<div id="workspace" class="ws pl-ws" data-rail="expanded" data-inspector="closed">
 
-        <div class="toolbar-row">
-            <div class="search-bar">
-                <svg class="ic search-ic" aria-hidden="true"><use href="#i-search"/></svg>
-                <input id="search" type="search" placeholder="Search tasks, or quick-add: “Lab report p1 tomorrow”" aria-label="Search tasks">
-            </div>
-        </div>
-
-        <div class="filter-bar">
-            <button class="filter-btn active" data-filter="all">All</button>
-            <button class="filter-btn" data-filter="today">Today</button>
-            <button class="filter-btn" data-filter="upcoming">Upcoming</button>
-            <button class="filter-btn" data-filter="overdue">Overdue</button>
-            <button class="filter-btn" data-filter="completed">Completed</button>
-        </div>
-    </header>
-
-    <main class="task-grid-container">
-        {% macro render_task_node(task, category, overdue=false) %}
-<div class="task-card priority-{{ task.priority }}{% if overdue %} overdue-card{% endif %}{% if task.completed %} completed{% endif %}"
-     data-task-id="{{ task.id }}"
-     data-priority="{{ task.priority }}"
-     data-due="{{ task.due_date or '' }}"
-     data-completed="{{ 'true' if task.completed else 'false' }}"
-     data-category="{{ category }}">
-    
-    <div class="task-main">
-        <div class="task-left-content">
-            <input type="checkbox" class="task-select-cb" value="{{ task.id }}"
-                   onchange="toggleTaskSelection({{ task.id }}, this)"
-                   aria-label="Select {{ task.title }}">
-            
-            <button class="task-toggle-btn" onclick="toggleTask({{ task.id }})" aria-label="Toggle task status">
-                <svg class="ic" aria-hidden="true"><use href="#i-check"/></svg>
+    <!-- ============================================================ RAIL: smart views + filters -->
+    {% set rail_extra %}
+    <section class="pl-rail" aria-label="Planner views and filters">
+        <h2 class="pl-rail-h rail-label">Views</h2>
+        <div class="pl-views" role="tablist" aria-label="Planner views" aria-orientation="vertical">
+            {% for key, label, ic in [('today', 'Today', 'target'), ('next7', 'Next 7 days', 'calendar-range'),
+                                       ('blocked', 'Blocked / waiting', 'lock'), ('active', 'All active', 'list'),
+                                       ('completed', 'Completed', 'circle-check')] %}
+            <button type="button" role="tab" class="pl-view" data-view="{{ key }}" aria-selected="{{ 'true' if key == 'today' else 'false' }}" title="{{ label }}">
+                {{ icon(ic) }}<span class="rail-label pl-view-label">{{ label }}</span><span class="pl-count rail-label" data-count="{{ key }}"></span>
             </button>
+            {% endfor %}
+        </div>
 
-            <div class="task-info">
-                <div class="task-title">{{ task.title }}</div>
-                <div class="task-meta">
-                    {% if task.subject %}<span class="badge-pill task-subject-badge">{{ task.subject }}</span>{% endif %}
-                    <span class="badge-pill"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-clock"/></svg>{{ task.estimated_minutes }}m</span>
-                    <span class="badge-pill {% if overdue %}overdue-text{% endif %}">
-                        <svg class="ic ic-sm" aria-hidden="true"><use href="#i-calendar-days"/></svg>{% if task.completed %}Completed{% else %}{{ task.due_date or 'No date' }}{% if task.due_time %} {{ task.due_time | clock }}{% endif %}{% endif %}
-                    </span>
-                    {% if task.subtasks %}
-                    <span class="badge-pill"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-list-checks"/></svg>{{ task.subtasks|length }} subtask{% if task.subtasks|length > 1 %}s{% endif %}</span>
-                    {% endif %}
+        <div class="pl-filters rail-label" aria-label="Filters">
+            <div class="pl-filter-head">
+                <h2 class="pl-rail-h">Filters</h2>
+                <button type="button" class="pl-linkbtn" id="plClearFilters" hidden>Clear</button>
+            </div>
+            <p class="pl-filter-label">Priority</p>
+            <div class="pl-chips" id="plPriorityChips">
+                {% for p in [1, 2, 3] %}<button type="button" class="pl-fchip prio-{{ p }}" data-filter="priority" data-value="{{ p }}" aria-pressed="false"><span class="pl-dot"></span>P{{ p }}</button>{% endfor %}
+            </div>
+            <p class="pl-filter-label">Course</p>
+            <div class="pl-chips" id="plCourseChips">
+                {% for c in view.courses %}<button type="button" class="pl-fchip" data-filter="course" data-value="{{ c }}" aria-pressed="false">#{{ c }}</button>{% else %}<span class="pl-empty-note">No courses yet</span>{% endfor %}
+            </div>
+            <p class="pl-filter-label">Lisp rules</p>
+            <div class="pl-chips" id="plRuleChips"><span class="pl-empty-note">Checking rules…</span></div>
+        </div>
+    </section>
+    {% endset %}
+    {% include 'partials/app_rail.html' %}
+
+    <!-- =========================================================== MAIN -->
+    <div class="ws-main">
+        {% include 'partials/verify_banner.html' %}
+        <header class="ws-topbar">
+            <button type="button" class="icon-btn only-compact" id="railOpen" aria-label="Open navigation and views" aria-controls="rail">{{ icon('menu') }}</button>
+            <div class="topbar-title">
+                <h1>Planner</h1>
+                <p>{{ icon('calendar-days', 'ic ic-sm') }} <span id="current-date"></span></p>
+            </div>
+            <div class="topbar-actions">
+                <button type="button" class="btn btn-ghost hide-phone" onclick="openModal()">{{ icon('plus') }} <span class="hide-compact">New task</span></button>
+                {% include 'partials/theme_pill.html' %}
+                <button type="button" class="icon-btn" id="inspectorToggle" aria-label="Toggle task details" aria-expanded="false" aria-controls="inspector" title="Task details">{{ icon('panel-right-open') }}</button>
+            </div>
+        </header>
+
+        <main class="pl-canvas" id="main">
+            <!-- Unified search / quick-add / voice bar -->
+            <section class="pl-bar" id="plBar" aria-label="Search or add a task">
+                <div class="pl-bar-row">
+                    {{ icon('search', 'ic pl-bar-ic') }}
+                    <label class="sr-only" for="plInput">Search tasks or add a new one</label>
+                    <input id="plInput" type="text" autocomplete="off" spellcheck="false" maxlength="500"
+                           aria-describedby="plChips plStatus"
+                           placeholder="Search, or add: “Lab report fri 5pm p1 #bio 45m” · /rule …">
+                    <button type="button" class="pl-icon-toggle" id="plPrompt" aria-pressed="false"
+                            title="Voice prompt mode: speak a whole instruction and Syllabix AI fills every field" aria-label="Voice prompt mode">{{ icon('sparkles') }}</button>
+                    <button type="button" class="pl-icon-toggle pl-mic" id="plMic" aria-pressed="false"
+                            title="Voice dictation (hold for prompt mode)" aria-label="Start voice dictation">{{ icon('mic') }}</button>
+                    <button type="button" class="btn btn-primary pl-add" id="plAdd">{{ icon('plus', 'ic ic-sm') }}<span>Add</span></button>
                 </div>
+                <div class="pl-chiprow" id="plChips" aria-live="polite"></div>
+                <p class="pl-status" id="plStatus" role="status" aria-live="polite"></p>
+                <div class="pl-rulebox" id="plRuleBox" hidden></div>
+            </section>
+
+            <div id="batchBar" class="batch-bar glass-card pl-batch" style="display: none;">
+                <span id="selectedCount">0 tasks selected</span>
+                <button class="glass-btn" onclick="batchSetStatus('completed')">Mark Completed</button>
+                <button class="glass-btn" onclick="batchSetDate('today')">Shift to Today</button>
+                <button class="glass-btn danger" onclick="batchDelete()">Delete Selected</button>
             </div>
-        </div>
 
-        <div class="task-actions">
-            <button type="button" class="glass-btn" onclick="toggleInlineSubtaskForm({{ task.id }})">+ Subtask</button>
-            <button type="button" class="glass-btn" 
-                    onclick='editTask({{ task.id }}, {{ task.title | tojson }}, {{ (task.subject or "") | tojson }}, {{ task.estimated_minutes or 30 }}, {{ task.priority or 2 }}, {{ (task.due_date or "") | tojson }}, {{ (task.due_time or "") | tojson }}, {{ (task.notes or "") | tojson }})'>
-                Edit
-            </button>
-            <button type="button" class="glass-btn danger" onclick="deleteTask({{ task.id }})" aria-label="Delete task" title="Delete task"><svg class="ic" aria-hidden="true"><use href="#i-trash-2"/></svg></button>
-        </div>
-    </div> <!-- Close .task-main HERE -->
+            <div class="pl-viewhead">
+                <h2 id="plViewTitle">Today</h2>
+                <span class="pl-viewmeta" id="plViewMeta"></span>
+                <label class="sr-only" for="plViewSelect">View</label>
+                <select id="plViewSelect" class="pl-viewselect">
+                    <option value="today">Today</option><option value="next7">Next 7 days</option>
+                    <option value="blocked">Blocked / waiting</option><option value="active">All active</option>
+                    <option value="completed">Completed</option>
+                </select>
+            </div>
 
-    <!-- Inline Subtask Input Form -->
-    <div id="inlineSubtaskForm-{{ task.id }}" class="inline-subtask-form">
-        <input type="text" id="inlineSubtaskInput-{{ task.id }}" class="glass-input inline-subtask-input" placeholder="Enter subtask title..." onkeydown="handleInlineSubtaskKey(event, {{ task.id }})">
-        <button class="glass-btn primary" onclick="submitInlineSubtask({{ task.id }})">Add</button>
+            <div id="plList" class="pl-list" aria-label="Tasks"></div>
+
+            <noscript>
+                <ul class="pl-noscript">
+                    {% for t in view.tasks if not t.completed %}
+                    <li><form method="POST" action="{{ url_for('planner.toggle_task', task_id=t.id) }}">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit">Done</button> {{ t.title }}{% if t.due_date %} · {{ t.due_date }}{% endif %}
+                    </form></li>
+                    {% endfor %}
+                </ul>
+            </noscript>
+        </main>
     </div>
 
-    <!-- Subtask Tree Render -->
-    {% if task.subtasks %}
-    <div class="subtask-tree">
-        {% for subtask in task.subtasks %}
-            {{ render_task_node(subtask, category, overdue) }}
-        {% endfor %}
-    </div>
-    {% endif %}
+    <!-- ===================================================== INSPECTOR (slide-over drawer) -->
+    <aside class="ws-inspector pl-insp" id="inspector" aria-label="Task details" tabindex="-1" inert>
+        <div class="pl-insp-head">
+            <p class="pl-eyebrow">Task details</p>
+            <button type="button" class="icon-btn" id="inspectorClose" aria-label="Close task details">{{ icon('x') }}</button>
+        </div>
+        <div class="pl-insp-body" id="plInspBody">
+            <div class="pl-insp-empty">{{ icon('list-checks', 'ic ic-lg') }}<p>Select a task to see its schedule, prerequisites and the rules shaping it.</p></div>
+        </div>
+    </aside>
 </div>
-{% endmacro %}
 
-        <section class="task-section" data-section="today">
-            <h2>Today</h2>
-            <div id="today-tasks" class="task-list">
-                {% for task in tasks if not task.completed and (task.due_date == 'Today' or task.due_date == today_date) and not task.is_overdue %}
-                    {{ render_task_node(task, 'today') }}
-                {% else %}
-                    <p class="no-tasks glass-card">No tasks scheduled for today!</p>
-                {% endfor %}
+<!-- Classic task form (topbar “New task” and anything that calls openModal / editTask) -->
+<div id="taskModal" class="modal-overlay">
+    <div class="modal-content">
+        <button class="modal-close" onclick="closeModal()" aria-label="Close modal">&times;</button>
+        <h2 id="modalHeaderTitle">Task Details</h2>
+        <form id="addTaskForm">
+            <input type="hidden" id="modalTaskId" name="task_id" value="">
+            <div class="form-group">
+                <label for="modalTaskName">Task Title</label>
+                <input type="text" id="modalTaskName" class="glass-input" name="title" placeholder="e.g., Read Chapter 4 p1 tomorrow" required maxlength="255">
             </div>
-        </section>
-
-        <section class="task-section" data-section="overdue">
-            <h2 class="section-title overdue-title"><svg class="ic" aria-hidden="true"><use href="#i-triangle-alert"/></svg> Overdue</h2>
-            <div id="overdue-tasks" class="task-list">
-                {% for task in tasks if not task.completed and task.is_overdue %}
-                    {{ render_task_node(task, 'overdue', true) }}
-                {% else %}
-                    <p class="no-tasks glass-card">No overdue tasks!</p>
-                {% endfor %}
+            <div class="form-group">
+                <label for="modalSubject">Subject / Course</label>
+                <input type="text" id="modalSubject" class="glass-input" name="subject" placeholder="e.g., AP Computer Science">
             </div>
-        </section>
-
-        <section class="task-section" data-section="upcoming">
-            <h2>Upcoming</h2>
-            <div id="upcoming-tasks" class="task-list">
-                {% for task in tasks if not task.completed and task.due_date != 'Today' and task.due_date != today_date and not task.is_overdue %}
-                    {{ render_task_node(task, 'upcoming') }}
-                {% else %}
-                    <p class="no-tasks glass-card">No upcoming tasks!</p>
-                {% endfor %}
+            <div class="form-group">
+                <label for="modalNotes">Notes (optional)</label>
+                <textarea id="modalNotes" class="glass-input" name="notes" rows="4" maxlength="5000" placeholder="Add instructions, reminders, or details for this task..."></textarea>
             </div>
-        </section>
-
-        <section class="task-section" data-section="completed">
-            <h2>Completed</h2>
-            <div id="completed-tasks" class="task-list">
-                {% for task in tasks if task.completed %}
-                    {{ render_task_node(task, 'completed') }}
-                {% else %}
-                    <p class="no-tasks glass-card">No completed tasks yet!</p>
-                {% endfor %}
-            </div>
-        </section>
-    </main>
-
-    <!-- Refined Form Modal -->
-    <div id="taskModal" class="modal-overlay">
-        <div class="modal-content">
-            <button class="modal-close" onclick="closeModal()" aria-label="Close modal">&times;</button>
-            <h2 id="modalHeaderTitle">Task Details</h2>
-            <form id="addTaskForm">
-                <input type="hidden" id="modalTaskId" name="task_id" value="">
+            <div class="form-row">
                 <div class="form-group">
-                    <label for="modalTaskName">Task Title</label>
-                    <input type="text" id="modalTaskName" class="glass-input" name="title" placeholder="e.g., Read Chapter 4 p1 tomorrow" required maxlength="255">
+                    <label for="modalDueDate">Due Date</label>
+                    <input type="date" id="modalDueDate" class="glass-input" name="due_date">
                 </div>
                 <div class="form-group">
-                    <label for="modalSubject">Subject / Course</label>
-                    <input type="text" id="modalSubject" class="glass-input" name="subject" placeholder="e.g., AP Computer Science">
+                    <label for="modalDueTime">Due Time</label>
+                    <input type="time" id="modalDueTime" class="glass-input" name="due_time" value="23:59">
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label for="modalEstMinutes">Est. Duration (Mins)</label>
+                    <input type="number" id="modalEstMinutes" class="glass-input" name="estimated_minutes" min="1" max="1440" value="30" required>
                 </div>
                 <div class="form-group">
-                    <label for="modalNotes">Notes (optional)</label>
-                    <textarea id="modalNotes" class="glass-input" name="notes" rows="4" maxlength="5000" placeholder="Add instructions, reminders, or details for this task..."></textarea>
+                    <label for="modalPriority">Priority Level</label>
+                    <select id="modalPriority" class="glass-input" name="priority" required>
+                        <option value="1">High Priority (P1)</option>
+                        <option value="2" selected>Medium Priority (P2)</option>
+                        <option value="3">Low Priority (P3)</option>
+                    </select>
                 </div>
-                <div class="form-row">
-                    <div class="form-group">
-                        <label for="modalDueDate">Due Date</label>
-                        <input type="date" id="modalDueDate" class="glass-input" name="due_date">
-                    </div>
-                    <div class="form-group">
-                        <label for="modalDueTime">Due Time</label>
-                        <input type="time" id="modalDueTime" class="glass-input" name="due_time" value="23:59">
-                    </div>
-                </div>
-                <div class="form-row">
-                    <div class="form-group">
-                        <label for="modalEstMinutes">Est. Duration (Mins)</label>
-                        <input type="number" id="modalEstMinutes" class="glass-input" name="estimated_minutes" min="1" max="1440" value="30" required>
-                    </div>
-                    <div class="form-group">
-                        <label for="modalPriority">Priority Level</label>
-                        <select id="modalPriority" class="glass-input" name="priority" required>
-                            <option value="1">High Priority (P1)</option>
-                            <option value="2" selected>Medium Priority (P2)</option>
-                            <option value="3">Low Priority (P3)</option>
-                        </select>
-                    </div>
-                </div>
-                <div class="modal-actions">
-                    <button type="button" class="glass-btn" onclick="closeModal()">Cancel</button>
-                    <button type="submit" class="glass-btn primary">Save Task</button>
-                </div>
-            </form>
-        </div>
+            </div>
+            <div class="modal-actions">
+                <button type="button" class="glass-btn" onclick="closeModal()">Cancel</button>
+                <button type="submit" class="glass-btn primary">Save Task</button>
+            </div>
+        </form>
     </div>
 </div>
 
-{% include 'partials/page_close.html' %}
+<script type="application/json" id="planner-data">{{ view | tojson }}</script>
+<script type="application/json" id="app-prefs">{{ user_prefs | tojson }}</script>
+<script src="{{ url_for('static', filename='theme.js') }}"></script>
+<script src="{{ url_for('static', filename='prefs.js') }}"></script>
+<script src="{{ url_for('static', filename='shell.js') }}?v=1.0"></script>
 <script src="{{ url_for('static', filename='planner.js') }}"></script>
+<script src="{{ url_for('static', filename='planner_nlp.js') }}?v=1.0"></script>
+<script src="{{ url_for('static', filename='planner_app.js') }}?v=1.0"></script>
 </body>
 </html>
-
-
-
-
-
-
