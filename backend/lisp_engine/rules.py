@@ -7,7 +7,9 @@ Syntax::
 * ``NAME``  kebab-case symbol, e.g. ``no-late-math``.
 * ``KIND``  ``:hard`` (non-nil = allowed, nil = the (task, slot) candidate is pruned) or
   ``:soft`` (returns a score delta; nil counts as 0; clamped to +/-1000).
-* ``PARAMS`` any of ``task slot state prev-task prefs now``, bound by name, in any order.
+* ``PARAMS`` any of ``task slot state prev-task prefs now user-profile``, bound by name, in any order.
+  ``user-profile`` is the student's learned velocity / energy (``calibrated-duration``,
+  ``user-energy-at-hour``, ``user-velocity``).
   ``prev-task`` is the block scheduled immediately before this slot on the same day (within
   ``BACK_TO_BACK_MINUTES`` of it, i.e. back to back), or nil.
 
@@ -26,15 +28,15 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from .compiler import FORBIDDEN, SPECIAL_FORMS, Compiler, Scope, _check_name
-from .domain import Event, Now, Prefs, Slot, State, Task
+from .domain import Event, Now, Prefs, Slot, State, Task, UserProfile
 from .errors import (DepthLimitExceeded, LispCompileError, LispError, LispRuntimeError,
                      LispTypeError)
 from .reader import Symbol, intern, pretty, read_all, to_str
 from .runtime import BUILTINS, Ctx
 
-STANDARD_PARAMS = ("task", "slot", "state", "prev-task", "prefs", "now")
+STANDARD_PARAMS = ("task", "slot", "state", "prev-task", "prefs", "now", "user-profile")
 PARAM_TYPES = {"task": "task", "slot": "slot", "state": "state", "prev-task": "task?",
-               "prefs": "prefs", "now": "now"}
+               "prefs": "prefs", "now": "now", "user-profile": "profile"}
 KINDS = {":hard": "hard", ":soft": "soft"}
 RULE_NAME = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 SOFT_CAP = 1000.0
@@ -63,7 +65,7 @@ class CompiledRule:
         self.source = source
         self.code_hash = code_hash(source)
 
-    # ``values`` is always the 6-tuple (task, slot, state, prev_task, prefs, now).
+    # ``values`` is the tuple (task, slot, state, prev_task, prefs, now, user_profile).
     def run(self, values, trace=None, **budget):
         ctx = Ctx(self.fns, trace=trace, **budget)
         frame = [values[i] for i in self.param_idx]
@@ -209,8 +211,10 @@ def compile_program(source):
 def _samples():
     """Fixed sample inputs for the validation smoke run (covers nil prev-task, exams, all-day
     events, morning/evening slots, every weekday class of input)."""
-    math_task = Task(1, "Problem set 4", "Math", priority=1, difficulty=3, duration=120, deadline=2 * 1440 + 1380)
+    math_task = Task(1, "Problem set 4", "Math", priority=1, difficulty=3, duration=120, deadline=2 * 1440 + 1380,
+                     estimate=90)
     essay = Task(2, "Essay draft", "History", priority=3, difficulty=2, duration=90, deadline=None, deps=(1,))
+    profile = UserProfile(0.1, {"math": 0.35}, {"deep": 0.2}, [0.4 + 0.02 * h for h in range(24)])
     events = {
         0: (Event("Calculus exam", 600, 720), Event("Gym", 1080, 1140, busy=False)),
         1: (Event("Club meeting", 1440 + 1080, 1440 + 1140, visible=False),),
@@ -226,7 +230,7 @@ def _samples():
     for task, other in ((math_task, essay), (essay, math_task)):
         for slot in slots:
             for prev in (None, other):
-                out.append((task, slot, state, prev, prefs, now))
+                out.append((task, slot, state, prev, prefs, now, profile))
     return out
 
 

@@ -20,7 +20,7 @@ from .errors import (BudgetExceeded, DepthLimitExceeded, EvalTimeout, ForbiddenS
 from .reader import Symbol, intern, pretty, read_all, read_one, to_str
 from .runtime import BUILTINS, Ctx
 from .compiler import Compiler, Scope
-from .domain import Event, Now, Prefs, Slot, State, Task
+from .domain import Event, Now, Prefs, Slot, State, Task, UserProfile
 from .rules import (BACK_TO_BACK_MINUTES, STANDARD_PARAMS, CompiledRule, RuleBinding, clear_caches,
                     compile_cached, compile_program, rule_for, validate_program)
 
@@ -59,7 +59,7 @@ __all__ = [
     "BudgetExceeded", "DepthLimitExceeded", "EvalTimeout", "ForbiddenSymbolError", "LispCompileError",
     "LispError", "LispRuntimeError", "LispSyntaxError", "LispTypeError", "MemoryLimitExceeded",
     "StepLimitExceeded", "Symbol", "intern", "pretty", "read_all", "read_one", "to_str", "BUILTINS",
-    "Ctx", "Event", "Now", "Prefs", "Slot", "State", "Task", "BACK_TO_BACK_MINUTES", "STANDARD_PARAMS",
+    "Ctx", "Event", "Now", "Prefs", "Slot", "State", "Task", "UserProfile", "BACK_TO_BACK_MINUTES", "STANDARD_PARAMS",
     "CompiledRule", "RuleBinding", "clear_caches", "compile_cached", "compile_program", "rule_for",
     "validate_program", "evaluate",
 ]

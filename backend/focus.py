@@ -407,7 +407,7 @@ def complete_focus():
 
     conn = db.get_db()
     row = conn.execute(
-        """SELECT id, started_at, status, paused_at,
+        """SELECT id, task_id, started_at, status, paused_at,
                   total_paused_seconds, duration_minutes, planned_minutes
              FROM focus_sessions
             WHERE id = %s AND user_id = %s""",
@@ -511,7 +511,24 @@ def complete_focus():
         "session_id": session_id,
         "minutes": elapsed_minutes,
         "message": "Focus session completed successfully.",
+        "memory_review": _memory_review_prompt(conn, user_id, row["task_id"]),
     })
+
+
+def _memory_review_prompt(conn, user_id, task_id):
+    """Cognitive Engine v3: if the session's task is an FSRS memory unit, ask for a 1-tap rating."""
+    if not task_id:
+        return None
+    try:
+        import fsrs_scheduler
+        state = fsrs_scheduler.get_state(conn, user_id, task_id)
+    except Exception:  # noqa: BLE001 - the session is already saved; the prompt is optional
+        conn.rollback()
+        current_app.logger.exception("FSRS lookup failed after focus completion")
+        return None
+    if state is None:
+        return None
+    return {"task_id": task_id, "title": state["title"], "ratings": ["again", "hard", "good", "easy"]}
 
 
 @focus_bp.route("/focus/abandon", methods=["POST"])

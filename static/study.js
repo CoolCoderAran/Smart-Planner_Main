@@ -330,6 +330,7 @@ async function sessionFinished() {
 
         if (response.success) {
             console.log("Focus session successfully logged:", response);
+            if (response.memory_review) showReviewPrompt(response.memory_review);
             await loadStats();
             await loadHistory();
         }
@@ -347,6 +348,50 @@ async function sessionFinished() {
         updateButtonUI();
         if (PREFS.auto_start_breaks) startTimer();
     }
+}
+
+/* Cognitive Engine v3: 1-tap FSRS recall rating after a session on an exam / memorization unit. */
+function showReviewPrompt(info) {
+    document.getElementById("fsrsPrompt")?.remove();
+    const card = document.createElement("section");
+    card.id = "fsrsPrompt";
+    card.className = "fsrs-prompt";
+    card.setAttribute("role", "dialog");
+    card.setAttribute("aria-label", "Rate your recall");
+    const title = document.createElement("p");
+    title.className = "fsrs-title";
+    title.textContent = `How well did you remember “${info.title}”?`;
+    const row = document.createElement("div");
+    row.className = "fsrs-row";
+    const result = document.createElement("p");
+    result.className = "fsrs-result";
+    result.setAttribute("role", "status");
+    [["again", "Again"], ["hard", "Hard"], ["good", "Good"], ["easy", "Easy"]].forEach(([value, label]) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `fsrs-btn is-${value}`;
+        btn.textContent = label;
+        btn.addEventListener("click", async () => {
+            row.querySelectorAll("button").forEach(b => { b.disabled = true; });
+            try {
+                const res = await postJSON("/api/fsrs/review", { task_id: info.task_id, rating: value });
+                result.textContent = res.message || "Saved.";
+                setTimeout(() => card.remove(), 4500);
+            } catch (error) {
+                result.textContent = error.message || "Couldn't save the rating.";
+                row.querySelectorAll("button").forEach(b => { b.disabled = false; });
+            }
+        });
+        row.appendChild(btn);
+    });
+    const skip = document.createElement("button");
+    skip.type = "button";
+    skip.className = "fsrs-skip";
+    skip.textContent = "Skip";
+    skip.addEventListener("click", () => card.remove());
+    card.append(title, row, result, skip);
+    document.body.appendChild(card);
+    row.querySelector("button")?.focus();
 }
 
 function switchPhase() {
