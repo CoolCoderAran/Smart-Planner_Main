@@ -376,7 +376,7 @@ def load_inputs(conn, user_id, now=None, overrides=None):
             id=r["id"], title=r["title"], remaining_minutes=remaining,
             deadline=inherited_deadline(r["id"]),
             priority=int(r["priority"] or 2), difficulty=int(r.get("difficulty") or 2),
-            depends_on=tuple(sorted(deps)),
+            depends_on=tuple(sorted(deps)), course=r["subject"] or "",
         ))
 
     far = datetime.max.replace(tzinfo=timezone.utc)

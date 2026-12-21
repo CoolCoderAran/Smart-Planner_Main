@@ -45,6 +45,7 @@ import db
 import email_service
 import focus
 import intelligence
+import rules_api
 import onboarding
 import planner
 import sample_seeder
@@ -101,6 +102,7 @@ app.register_blueprint(focus.focus_bp)
 app.register_blueprint(settings_store.settings_bp)
 app.register_blueprint(onboarding.onboarding_bp)
 app.register_blueprint(intelligence.intelligence_bp)
+app.register_blueprint(rules_api.rules_bp)
 
 # 25 MB cap for syllabus PDF uploads (the ingest service enforces 10 MB per PDF).
 app.config.setdefault("MAX_CONTENT_LENGTH", 25 * 1024 * 1024)
@@ -179,6 +181,8 @@ def apply_onboarding_schema_once():
         db.ensure_calendar_schema()      # MegaCycle 1: needs is_sample from the line above
     if not db._intelligence_schema_ready:
         db.ensure_intelligence_schema()  # Syllabix Intelligence v2
+    if not db._sql_migrations_ready:
+        db.ensure_sql_migrations()       # versioned backend/migrations/*.sql (symbolic rules)
 
 
 @app.before_request

@@ -616,3 +616,7 @@
 .conflict-box p { margin: 0; }
 .conflict { display: flex; flex-direction: column; gap: 3px; }
 .conflict label { display: flex; gap: 6px; align-items: center; font-size: 0.78rem; }
+
+/* Symbolic rule explanations in the Rebalance panel */
+.rule-trace p { margin: 4px 0 0; }
+.plan-blocks .rule-why { display: block; font-size: 0.72rem; color: var(--text-muted); margin-left: 2px; }

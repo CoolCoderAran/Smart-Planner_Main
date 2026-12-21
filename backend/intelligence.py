@@ -8,7 +8,8 @@ app.protect_state_changes).
     GET  /api/intelligence/calendars            POST /calendars/<id>  {is_hidden}
     GET  /api/intelligence/tasks/<id>/dependencies
     POST /api/intelligence/tasks/<id>/dependencies   {depends_on: [ids]}  (DAG-checked)
-    POST /api/intelligence/rebalance            -> MCTS preview (stored proposal)
+    POST /api/intelligence/rebalance            -> MCTS preview (stored proposal; honours the
+                                                   student's active symbolic rules, rules_api.py)
     POST /api/intelligence/rebalance/apply      {proposal_id, option}
     POST /api/intelligence/ingest               multipart file=<pdf> and/or text=...
     POST /api/intelligence/ingest/apply         {proposal_id, refs?, subject?}
@@ -34,6 +35,7 @@ import mcts_scheduler
 import openai_client
 import rebalance
 import revisions
+import rules_api
 import scheduling_data
 import syllabus_ingest
 from task_dag import CycleError, validate_dag
@@ -295,19 +297,21 @@ def rebalance_preview(user_id):
     timer = Timer()
     now = _now()
     tasks, events, existing, cfg, meta = scheduling_data.load_inputs(conn, user_id, now=now, overrides=overrides)
+    rules, rule_warnings = rules_api.active_rules(conn, user_id)
     if not tasks:
         log_request(user_id, "rebalance", "empty", latency_ms=timer.ms, mcts_iterations=0)
         return jsonify({"success": True, "empty": True,
                         "message": "No open tasks need study time right now.",
                         "velocity": meta["velocity"], "preferences": meta["prefs"]})
     try:
-        result = mcts_scheduler.optimize(tasks, events, cfg, existing_blocks=existing)
+        result = mcts_scheduler.optimize(tasks, events, cfg, existing_blocks=existing, rules=rules)
     except Exception:  # noqa: BLE001
         current_app.logger.exception("MCTS rebalance failed")
         log_request(user_id, "rebalance", "error", error_code="SCHEDULER_ERROR", latency_ms=timer.ms)
         return api_error("The scheduler hit an unexpected problem.", "SCHEDULER_ERROR", 500)
 
     payload = result.to_dict()
+    payload["warnings"] = rule_warnings + payload["warnings"]
     payload.update({
         "velocity": meta["velocity"],
         "timezone": meta["timezone"],
