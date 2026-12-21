@@ -32,7 +32,7 @@ class AIError(Exception):
 class AIRefusal(Exception):
     def __init__(self, refusal, usage=None):
         super().__init__(refusal)
-        self.refusal = refusal or "Terra can't help with that request."
+        self.refusal = refusal or "Syllabix AI can't help with that request."
         self.usage = usage or {}
 
 
@@ -64,7 +64,7 @@ def get_client():
     if not is_configured():
         raise AIError(
             "AI_NOT_CONFIGURED",
-            "Terra isn't available right now because the AI service isn't set up on this server.",
+            "Syllabix AI isn't available right now because the AI service isn't set up on this server.",
             status=503,
         )
     from openai import OpenAI
@@ -94,10 +94,10 @@ def map_exception(exc):
     try:
         import openai
     except ImportError:  # pragma: no cover
-        return AIError("AI_ERROR", "Terra could not process that request.", 502, True)
+        return AIError("AI_ERROR", "Syllabix AI could not process that request.", 502, True)
 
     if isinstance(exc, openai.APITimeoutError):
-        return AIError("AI_TIMEOUT", "Terra took too long to respond. Please try again.", 504, True)
+        return AIError("AI_TIMEOUT", "Syllabix AI took too long to respond. Please try again.", 504, True)
     if isinstance(exc, openai.AuthenticationError):
         return AIError("AI_AUTH", "The server's OpenAI API key was rejected. Ask the admin to update it.", 503)
     if isinstance(exc, openai.PermissionDeniedError):
@@ -105,9 +105,9 @@ def map_exception(exc):
     if isinstance(exc, openai.NotFoundError):
         return AIError("AI_MODEL_NOT_FOUND", f"The configured model '{model_name()}' is unavailable.", 503)
     if isinstance(exc, openai.RateLimitError):
-        return AIError("AI_RATE_LIMITED", "Terra is busy right now. Please try again in a minute.", 429, True)
+        return AIError("AI_RATE_LIMITED", "Syllabix AI is busy right now. Please try again in a minute.", 429, True)
     if isinstance(exc, openai.LengthFinishReasonError):
-        return AIError("AI_TRUNCATED", "Terra's answer was too long. Try a shorter or more specific request.", 502, True)
+        return AIError("AI_TRUNCATED", "Syllabix AI's answer was too long. Try a shorter or more specific request.", 502, True)
     if isinstance(exc, openai.ContentFilterFinishReasonError):
         return AIError("AI_CONTENT_FILTERED", "That request was blocked by the content filter.", 400)
     if isinstance(exc, openai.APIConnectionError):
@@ -116,7 +116,7 @@ def map_exception(exc):
         return AIError("AI_BAD_REQUEST", "The AI service rejected the request.", 502)
     if isinstance(exc, openai.APIError):
         return AIError("AI_ERROR", "The AI service returned an error. Please try again.", 502, True)
-    return AIError("AI_ERROR", "Terra could not process that request. Please try again.", 502, True)
+    return AIError("AI_ERROR", "Syllabix AI could not process that request. Please try again.", 502, True)
 
 
 def parse_structured(messages, response_format, *, client=None, **kwargs):
@@ -138,12 +138,12 @@ def parse_structured(messages, response_format, *, client=None, **kwargs):
     usage = usage_dict(getattr(completion, "usage", None))
     choices = getattr(completion, "choices", None) or []
     if not choices:
-        raise AIError("AI_EMPTY", "Terra returned an empty response. Please try again.", 502, True)
+        raise AIError("AI_EMPTY", "Syllabix AI returned an empty response. Please try again.", 502, True)
     message = choices[0].message
     refusal = getattr(message, "refusal", None)
     if refusal:
         raise AIRefusal(refusal, usage)
     parsed = getattr(message, "parsed", None)
     if parsed is None:
-        raise AIError("AI_EMPTY", "Terra returned an empty response. Please try again.", 502, True)
+        raise AIError("AI_EMPTY", "Syllabix AI returned an empty response. Please try again.", 502, True)
     return ParsedResult(parsed=parsed, usage=usage, model=getattr(completion, "model", None) or model_name())

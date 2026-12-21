@@ -368,7 +368,7 @@ def ingest_preview(user_id):
 
     if not openai_client.is_configured():
         return api_error(
-            "Syllabus import needs Terra, and the AI service isn't set up on this server (OPENAI_API_KEY).",
+            "Syllabus import needs Syllabix AI, and the AI service isn't set up on this server (OPENAI_API_KEY).",
             "AI_NOT_CONFIGURED", 503, ai_configured=False,
         )
     conn = db.get_db()

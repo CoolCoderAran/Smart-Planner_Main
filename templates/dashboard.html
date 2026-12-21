@@ -83,7 +83,7 @@
                 </button>
                 <a href="/planner" class="btn btn-ghost hide-compact">{{ icon('plus') }} New task</a>
                 <a href="/focus" class="btn btn-primary">{{ icon('play') }} <span class="hide-compact">Start focus</span><span class="only-compact">Focus</span></a>
-                <button type="button" class="icon-btn" id="inspectorToggle" aria-label="Toggle Terra context panel" aria-expanded="false" aria-controls="inspector" title="Terra context">
+                <button type="button" class="icon-btn" id="inspectorToggle" aria-label="Toggle Syllabix Intelligence context panel" aria-expanded="false" aria-controls="inspector" title="Syllabix Intelligence context">
                     {{ icon('panel-right-open') }}
                 </button>
             </div>
@@ -249,10 +249,10 @@
     </div>
 
     <!-- ===================================================== INSPECTOR -->
-    <aside class="ws-inspector" id="inspector" aria-label="Terra context and focus" tabindex="-1">
+    <aside class="ws-inspector" id="inspector" aria-label="Syllabix Intelligence context and focus" tabindex="-1">
         <div class="insp-head">
             <div>
-                <p class="eyebrow">Terra</p>
+                <p class="eyebrow">Syllabix Intelligence</p>
                 <h2>Context &amp; focus</h2>
             </div>
             <button type="button" class="icon-btn" id="inspectorClose" aria-label="Close panel">{{ icon('x') }}</button>
@@ -292,7 +292,7 @@
             {% endif %}
         </section>
 
-        <!-- Pacing advice (rule-based from the same context Terra's AI sees) -->
+        <!-- Pacing advice (rule-based from the same context Syllabix AI sees) -->
         {% if terra %}
         <section class="insp-section" aria-labelledby="pacingTitle" data-slot="pacing">
             <div class="insp-title">
@@ -341,7 +341,7 @@
                 <h3 id="readinessTitle">{{ icon('heart-pulse', 'ic ic-sm') }} Readiness</h3>
                 <span class="chip chip-soon">Coming soon</span>
             </div>
-            <p class="insp-note">Connect a wearable and Terra can pace your plan to your sleep and recovery, scheduling deep work when you’re sharpest.</p>
+            <p class="insp-note">Connect a wearable and Syllabix Intelligence can pace your plan to your sleep and recovery, scheduling deep work when you’re sharpest.</p>
             <button type="button" class="btn btn-ghost btn-block" id="terraConnect" data-terra-connect>
                 {{ icon('watch') }} Connect a wearable
             </button>
@@ -365,8 +365,8 @@
         {% if user_prefs.dashboard_show_ai_tip %}
         <section class="insp-section" aria-labelledby="aiTitle">
             <div class="insp-title">
-                <h3 id="aiTitle">{{ icon('sparkles', 'ic ic-sm') }} AI suggestion</h3>
-                <a href="/ai" class="link">Ask AI</a>
+                <h3 id="aiTitle">{{ icon('sparkles', 'ic ic-sm') }} Syllabix AI suggestion</h3>
+                <a href="/ai" class="link">Ask Syllabix AI</a>
             </div>
             <p class="ai-text">{{ ai_suggestion_text }}</p>
         </section>
@@ -380,7 +380,7 @@
 <script type="application/json" id="app-prefs">{{ user_prefs | tojson }}</script>
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <script src="{{ url_for('static', filename='prefs.js') }}"></script>
-<script src="{{ url_for('static', filename='dashboard.js') }}?v=2.1"></script>
+<script src="{{ url_for('static', filename='dashboard.js') }}?v=2.2"></script>
 <script src="{{ url_for('static', filename='vendor/driver/driver.js.iife.js') }}"></script>
 <script src="{{ url_for('static', filename='onboarding.js') }}?v=1.0"></script>
 <script src="{{ url_for('static', filename='tour.js') }}?v=1.0"></script>

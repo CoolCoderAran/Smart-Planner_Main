@@ -229,6 +229,6 @@ q("INSERT INTO ai_revisions (user_id, kind, summary) SELECT %s, 'rebalance', 'ol
 ai_task(c, "Newest")
 check(f"revisions pruned to the latest {revisions.REVISIONS_KEEP} per user",
       one("SELECT COUNT(*) AS n FROM ai_revisions WHERE user_id = %s", c.user_id)["n"] == revisions.REVISIONS_KEEP
-      and c.get("/api/intelligence/revisions").get_json()["revisions"][0]["summary"].startswith("Terra added task"))
+      and c.get("/api/intelligence/revisions").get_json()["revisions"][0]["summary"].startswith("Syllabix AI added task"))
 
 summary()

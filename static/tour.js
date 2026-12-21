@@ -41,14 +41,14 @@
                 popover: {
                     title: "Your adaptive schedule",
                     description: "See overlapping blocks side by side, jump between the next 7 days with the tabs, " +
-                        "and use Rebalance Week when AI re-planning arrives to fix a crowded week in one click.",
+                        "and use Rebalance Week to let Syllabix Intelligence fix a crowded week in one click.",
                     side: "top", align: "start"
                 }
             },
             {
                 element: "#inspector",
                 popover: {
-                    title: "Terra context",
+                    title: "Syllabix Intelligence context",
                     description: "Live 72-hour deadline pressure, focus velocity and proactive pacing advice, " +
                         "all built from your real tasks, events and focus sessions.",
                     side: "left", align: "start",

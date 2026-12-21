@@ -11,7 +11,7 @@ from intel_common import (check, summary, client, Client, one, q, ai_configured,
 import ai
 
 def reply(message="Block 2 hours Thursday for the essay.", task_id=None):
-    return ai.TerraReply(message=message, suggested_actions=["Break the essay into steps"], proposed_task=None,
+    return ai.TerraReply(message=message, suggested_actions=["Break the essay into steps"], proposed_tasks=None,
                          proposed_schedule=[ai.ScheduleBlock(task_id=task_id, title="Essay", date="2030-01-03",
                                                              start_time="16:00", end_time="18:00")])
 
@@ -53,12 +53,13 @@ with ai_configured(fake):
     thread_id = body["thread_id"]
     call = fake.calls[0]
     check("Structured Outputs with TerraReply", call["response_format"] is ai.TerraReply)
-    check("system prompt has the date anchor; task context follows",
-          "CURRENT DATE & TIME ANCHOR" in call["messages"][0]["content"]
-          and call["messages"][1]["content"].startswith("USER_TASKS_CONTEXT:") and "Essay" in call["messages"][1]["content"])
+    check("one system message with the date anchor and the task context",
+          [m["role"] for m in call["messages"]].count("system") == 1
+          and "CURRENT DATE & TIME ANCHOR" in call["messages"][0]["content"]
+          and "USER_TASKS_CONTEXT" in call["messages"][0]["content"] and "Essay" in call["messages"][0]["content"])
     c.post("/api/ai/chat", json={"query": "And the reading?", "thread_id": thread_id})
     check("second turn sends prior history", [m["role"] for m in fake.calls[1]["messages"]]
-          == ["system", "system", "user", "assistant", "user"])
+          == ["system", "user", "assistant", "user"])
 check("no pooled DB connection held while the model was working", held_during_call == [False, False], held_during_call)
 other = Client(c.user_id)
 threads = other.get("/api/ai/threads").get_json()["threads"]

@@ -329,7 +329,7 @@
             const { revisions } = await getJson("/api/intelligence/revisions");
             box.replaceChildren();
             if (!revisions.length) {
-                notice(box, "No AI changes yet.");
+                notice(box, "No Syllabix AI changes yet.");
                 return;
             }
             revisions.forEach(rev => {
@@ -346,7 +346,7 @@
                         onclick: () => revert(rev.id, "undo", row) }));
                 }
                 if (rev.status !== "applied") {
-                    actions.appendChild(el("button", { type: "button", class: "glass-btn", text: "Restore AI version",
+                    actions.appendChild(el("button", { type: "button", class: "glass-btn", text: "Restore Syllabix AI version",
                         onclick: () => revert(rev.id, "restore", row) }));
                 }
                 row.appendChild(actions);
@@ -382,7 +382,7 @@
     function showConflicts(revisionId, direction, row, conflicts) {
         row.querySelector(".conflict-box")?.remove();
         const box = el("div", { class: "conflict-box", role: "group", "aria-label": "Resolve conflicts" },
-            el("p", { text: `${conflicts.length} item(s) were edited after this AI change. Choose what to keep:` }));
+            el("p", { text: `${conflicts.length} item(s) were edited after this Syllabix AI change. Choose what to keep:` }));
         const choices = {};
         conflicts.forEach(c => {
             choices[c.item_id] = "keep_manual";
@@ -395,7 +395,7 @@
                 el("strong", { text: `${c.entity_type === "task" ? "Task" : "Event"}: ${c.title || "#" + c.entity_id}` }),
                 fields ? el("p", { class: "intel-note", text: fields }) : null,
                 el("label", {}, keep, " Keep my manual edit"),
-                el("label", {}, over, direction === "undo" ? " Restore the pre-AI version" : " Restore the AI version")));
+                el("label", {}, over, direction === "undo" ? " Restore the version from before Syllabix AI" : " Restore the Syllabix AI version")));
         });
         box.appendChild(el("button", { type: "button", class: "glass-btn primary", text: "Apply choices",
             onclick: () => revert(revisionId, direction, row, choices) }));

@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <meta name="color-scheme" content="dark light">
-    <title>AI Assistant — Syllabix</title>
+    <title>Syllabix AI — Syllabix</title>
     <script src="{{ url_for('static', filename='theme-boot.js') }}"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -17,7 +17,7 @@
     <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
 </head>
 <body class="ws-body ai-body" data-ai-configured="{{ 'true' if ai_configured else 'false' }}" data-timezone="{{ user_timezone }}">
-{% set shell_title = 'AI Assistant' %}
+{% set shell_title = 'Syllabix AI' %}
 {% set shell_sub = 'Plan, break down and reschedule work by just asking' %}
 {% set shell_class = 'ws-ai' %}
 {% include 'partials/page_open.html' %}
@@ -34,7 +34,7 @@
                         <i data-lucide="sparkles"></i>
                     </div>
                     <div>
-                        <h2>Syllabix AI Engine</h2>
+                        <h2>Syllabix Intelligence</h2>
                         <span class="terra-status" id="terraStatus">
                             <span class="status-dot"></span> <span id="terraStatusText">Ready to assist</span>
                         </span>
@@ -70,7 +70,7 @@
                         <i data-lucide="sparkles"></i>
                     </div>
                     <div class="msg-bubble">
-                        <p>Hello, <strong>{{ (user_prefs.display_name.split(' ')[0] if user_prefs.display_name else session.get('username', 'Student')) }}</strong>! I'm <strong>Syllabix Intelligence</strong>, your AI scheduling assistant.</p>
+                        <p>Hello, <strong>{{ (user_prefs.display_name.split(' ')[0] if user_prefs.display_name else session.get('username', 'Student')) }}</strong>! I'm <strong>Syllabix AI</strong>, your scheduling assistant powered by Syllabix Intelligence.</p>
                         <p>I can help you build study schedules, break complex assignments into manageable subtasks, organize your calendar, or optimize your daily workload. What are we planning today?</p>
                         
                         <!-- SUGGESTION CHIPS -->
@@ -167,7 +167,7 @@
                         <fieldset class="span-2 weekday-picker" id="workDays">
                             <legend>Working days</legend>
                         </fieldset>
-                        <p class="intel-note span-2">Working hours are shared with Settings &rarr; AI.</p>
+                        <p class="intel-note span-2">Working hours are shared with Settings &rarr; Syllabix AI.</p>
                         <button type="submit" class="glass-btn span-2">Save preferences</button>
                     </form>
                     <div id="calendarList" class="calendar-list"></div>
@@ -201,7 +201,7 @@
             <!-- HISTORY / UNDO -->
             <section class="intel-panel" data-panel="history" role="tabpanel" hidden>
                 <p class="proposal-intro">
-                    Every AI change is recorded. Undo checks for edits you made afterwards and asks before overwriting them.
+                    Every Syllabix AI change is recorded. Undo checks for edits you made afterwards and asks before overwriting them.
                 </p>
                 <div id="revisionList" class="intel-result" aria-live="polite"></div>
             </section>

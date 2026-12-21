@@ -108,7 +108,7 @@
                 <a href="#appearance" data-nav="appearance"><i data-lucide="palette" aria-hidden="true"></i><span>Appearance</span><b class="dirty-dot" hidden></b></a>
                 <a href="#focus" data-nav="focus"><i data-lucide="timer" aria-hidden="true"></i><span>Focus timer</span><b class="dirty-dot" hidden></b></a>
                 <a href="#planner" data-nav="planner"><i data-lucide="list-checks" aria-hidden="true"></i><span>Planner defaults</span><b class="dirty-dot" hidden></b></a>
-                <a href="#ai" data-nav="ai"><i data-lucide="sparkles" aria-hidden="true"></i><span>AI assistant</span><b class="dirty-dot" hidden></b></a>
+                <a href="#ai" data-nav="ai"><i data-lucide="sparkles" aria-hidden="true"></i><span>Syllabix AI</span><b class="dirty-dot" hidden></b></a>
                 <a href="#integrations" data-nav="integrations"><i data-lucide="plug-zap" aria-hidden="true"></i><span>Integrations</span></a>
                 <a href="#security" data-nav="security"><i data-lucide="shield-check" aria-hidden="true"></i><span>Security</span></a>
                 <a href="#data" data-nav="data"><i data-lucide="database" aria-hidden="true"></i><span>Your data</span></a>
@@ -193,7 +193,7 @@
                         {{ segmented('week_start', [('sunday', 'Sunday'), ('monday', 'Monday')]) }}
                     {% endcall %}
 
-                    {% call row('dashboard_show_ai_tip', 'Dashboard: AI suggestion', 'Show the daily suggestion card on your dashboard.', 'home tip card') %}
+                    {% call row('dashboard_show_ai_tip', 'Dashboard: Syllabix AI suggestion', 'Show the daily suggestion card on your dashboard.', 'home tip card') %}
                         {{ switch('dashboard_show_ai_tip') }}
                     {% endcall %}
 
@@ -267,7 +267,7 @@
 
             <!-- ---------- PLANNER DEFAULTS ---------- -->
             <section class="s-section" id="planner" data-section="planner" aria-labelledby="h-planner">
-                {{ sectionHead('planner', 'Planner defaults', 'What a new task looks like before you change anything. Quick-add and AI-proposed tasks use these too.', true) }}
+                {{ sectionHead('planner', 'Planner defaults', 'What a new task looks like before you change anything. Quick-add and Syllabix AI-proposed tasks use these too.', true) }}
                 <div class="s-rows">
                     {% call row('default_priority', 'Priority', 'Used when you don’t pick one or type p1, p2 or p3.', 'urgent important high medium low') %}
                         {{ segmented('default_priority', [('1', 'High'), ('2', 'Medium'), ('3', 'Low')], cast='int') }}
@@ -290,7 +290,7 @@
 
             <!-- ---------- AI ASSISTANT ---------- -->
             <section class="s-section" id="ai" data-section="ai" aria-labelledby="h-ai">
-                {{ sectionHead('ai', 'AI assistant', 'Shape how Syllabix Intelligence talks to you and when it schedules your work.', true) }}
+                {{ sectionHead('ai', 'Syllabix AI', 'Shape how Syllabix AI talks to you and when it schedules your work.', true) }}
                 <div class="s-rows">
                     {% call row('ai_tone', 'Coaching style', 'How firm the assistant is about deadlines and accountability.', 'persona tone strict supportive gentle coach') %}
                         {{ segmented('ai_tone', [('supportive', 'Supportive'), ('balanced', 'Balanced'), ('strict', 'Strict')]) }}
