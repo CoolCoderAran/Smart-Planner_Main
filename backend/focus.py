@@ -27,6 +27,8 @@ ALLOWED_FOCUS_MODES = {
     "quickburst",
     "examcrunch",
     "custom",
+    "countdown",     # Execution Cockpit: one block of the task's calibrated length
+    "flowtime",      # Execution Cockpit: open-ended stopwatch (no planned length)
 }
 
 # Hard ceiling for a single session when no planned length was recorded.
@@ -188,7 +190,8 @@ def get_active_focus_session():
     conn = db.get_db()
     row = conn.execute(
         """SELECT id, started_at, paused_at, total_paused_seconds,
-                  mode, task_id, planned_minutes
+                  mode, task_id, planned_minutes, pause_count, extended_minutes,
+                  est_minutes, calibrated_minutes
              FROM focus_sessions
             WHERE user_id = %s AND status = 'active'
             ORDER BY id DESC
@@ -208,6 +211,10 @@ def get_active_focus_session():
             "mode": row["mode"] or "pomodoro",
             "task_id": row["task_id"],
             "planned_minutes": row["planned_minutes"],
+            "pause_count": row["pause_count"] or 0,
+            "extended_minutes": row["extended_minutes"] or 0,
+            "est_minutes": row["est_minutes"],
+            "calibrated_minutes": row["calibrated_minutes"],
         }
     })
 
@@ -238,6 +245,8 @@ def start_focus():
         planned_minutes = None
     if planned_minutes is not None and not 1 <= planned_minutes <= 600:
         planned_minutes = None
+    if mode == "flowtime":
+        planned_minutes = None
 
     task_id = data.get("task_id")
     if task_id in (None, "", "0", 0):
@@ -267,6 +276,7 @@ def start_focus():
 
     conn = db.get_db()
     now = _utc_now()
+    snapshot = _session_snapshot(conn, user_id, task_id, now)
 
     # Sessions forgotten in a closed tab must not block new ones forever.
     conn.execute(
@@ -305,10 +315,13 @@ def start_focus():
         cursor = conn.execute(
             """INSERT INTO focus_sessions
                    (user_id, task_id, started_at, completed_at,
-                    duration_minutes, status, mode, planned_minutes)
-               VALUES (%s, %s, %s, NULL, 0, 'active', %s, %s)
+                    duration_minutes, status, mode, planned_minutes,
+                    est_minutes, calibrated_minutes, time_bucket, last_heartbeat_at)
+               VALUES (%s, %s, %s, NULL, 0, 'active', %s, %s, %s, %s, %s, %s)
                RETURNING id""",
-            (user_id, task_id, now_iso, mode, planned_minutes),
+            (user_id, task_id, now_iso, mode, planned_minutes,
+             snapshot["est_minutes"], snapshot["calibrated_minutes"], snapshot["time_bucket"],
+             now.strftime("%Y-%m-%d %H:%M:%S")),
         )
         conn.commit()
     except UniqueViolation:
@@ -324,7 +337,52 @@ def start_focus():
         "success": True,
         "session_id": cursor.fetchone()["id"],
         "started_at": now_iso,
+        "planned_minutes": planned_minutes,
+        "mode": mode,
+        **snapshot,
     })
+
+
+def _session_snapshot(conn, user_id, task_id, now):
+    """Telemetry recorded at start: the task's estimate, its velocity-calibrated length, and the
+    student's local time-of-day bucket (morning / afternoon / evening / night)."""
+    import telemetry_engine
+    out = {"est_minutes": None, "calibrated_minutes": None, "time_bucket": None}
+    try:
+        import scheduling_data
+        tz = scheduling_data.user_tz(conn, user_id)
+        out["time_bucket"] = telemetry_engine.time_of_day_bucket(now.astimezone(tz).hour)
+        if task_id:
+            task = conn.execute(
+                "SELECT estimated_minutes, subject, calibration_opt_out FROM planner_tasks WHERE id = %s AND user_id = %s",
+                (task_id, user_id),
+            ).fetchone()
+            if task and task["estimated_minutes"]:
+                out["est_minutes"] = int(task["estimated_minutes"])
+                if task["calibration_opt_out"]:
+                    out["calibrated_minutes"] = out["est_minutes"]
+                else:
+                    profile = telemetry_engine.get_profile(conn, user_id, tz=tz)
+                    out["calibrated_minutes"] = telemetry_engine.calibrate(
+                        profile, task["estimated_minutes"], task["subject"])["minutes"]
+        conn.commit()
+    except Exception:  # noqa: BLE001 - the snapshot is optional; never block a session on it
+        conn.rollback()
+        current_app.logger.exception("Focus telemetry snapshot failed; user_id=%s", user_id)
+    return out
+
+
+def _refresh_profile(conn, user_id):
+    """Recompute the velocity / energy profile after a session ends (the focus data's
+    fingerprint changed, so get_profile rebuilds and persists it)."""
+    try:
+        import scheduling_data
+        import telemetry_engine
+        telemetry_engine.get_profile(conn, user_id, tz=scheduling_data.user_tz(conn, user_id))
+        conn.commit()
+    except Exception:  # noqa: BLE001
+        conn.rollback()
+        current_app.logger.exception("Velocity profile refresh failed; user_id=%s", user_id)
 
 
 @focus_bp.route("/focus/pause", methods=["POST"])
@@ -353,7 +411,8 @@ def pause_focus():
 
     changed = conn.execute(
         """UPDATE focus_sessions
-              SET paused_at = %s
+              SET paused_at = %s,
+                  pause_count = pause_count + 1
             WHERE id = %s
               AND user_id = %s
               AND status = 'active'
@@ -407,8 +466,8 @@ def complete_focus():
 
     conn = db.get_db()
     row = conn.execute(
-        """SELECT id, task_id, started_at, status, paused_at,
-                  total_paused_seconds, duration_minutes, planned_minutes
+        """SELECT id, task_id, started_at, status, paused_at, mode,
+                  total_paused_seconds, duration_minutes, planned_minutes, calibrated_minutes
              FROM focus_sessions
             WHERE id = %s AND user_id = %s""",
         (session_id, user_id),
@@ -470,10 +529,24 @@ def complete_focus():
         0,
         (now - started).total_seconds() - total_paused_seconds,
     )
+    # A completion replayed after a network outage carries the tab's own active time; it can
+    # only lower the credit (the server clock stays the ceiling).
+    client_seconds = data.get("client_active_seconds")
+    try:
+        client_seconds = int(client_seconds) if client_seconds not in (None, "") else None
+    except (TypeError, ValueError):
+        client_seconds = None
+    if client_seconds is not None and 0 <= client_seconds < elapsed_seconds:
+        elapsed_seconds = client_seconds
     # Never credit more than the planned length (or the hard ceiling), so a
     # session left open overnight cannot log hours of fake focus time.
-    max_minutes = row["planned_minutes"] or MAX_SESSION_MINUTES
-    elapsed_minutes = min(max(1, round(elapsed_seconds / 60)), max_minutes)
+    if row["mode"] == "flowtime" and not row["planned_minutes"]:
+        import telemetry_engine
+        elapsed_minutes = telemetry_engine.credited_minutes(
+            elapsed_seconds / 60, None, row["calibrated_minutes"])
+    else:
+        max_minutes = row["planned_minutes"] or MAX_SESSION_MINUTES
+        elapsed_minutes = min(max(1, round(elapsed_seconds / 60)), max_minutes)
     now_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     updated = conn.execute(
@@ -505,6 +578,7 @@ def complete_focus():
             "Achievement evaluation failed after focus completion; user_id=%s",
             user_id,
         )
+    _refresh_profile(conn, user_id)
 
     return jsonify({
         "success": True,
@@ -557,17 +631,23 @@ def abandon_focus():
         """UPDATE focus_sessions
               SET status = 'abandoned',
                   completed_at = %s,
-                  paused_at = NULL
+                  paused_at = NULL,
+                  total_paused_seconds = total_paused_seconds + CASE WHEN paused_at IS NULL THEN 0
+                      ELSE GREATEST(0, EXTRACT(EPOCH FROM (%s::timestamp - paused_at))::int) END,
+                  outcome = 'abandoned'
             WHERE id = %s
               AND user_id = %s
               AND status = 'active'""",
         (
+            _utc_now().strftime("%Y-%m-%d %H:%M:%S"),
             _utc_now().strftime("%Y-%m-%d %H:%M:%S"),
             session_id,
             user_id,
         ),
     ).rowcount
     conn.commit()
+    if changed:
+        _refresh_profile(conn, user_id)   # abandoned sessions feed the energy curve
 
     if not changed:
         existing = conn.execute(
@@ -884,9 +964,3 @@ def get_recent_sessions():
         })
 
     return jsonify(result)
-
-
-
-
-
-

@@ -222,6 +222,31 @@ def calibrate(profile: Profile, estimate, subject=""):
             "samples": samples, "text": text}
 
 
+TIME_BUCKETS = (("night", 5), ("morning", 12), ("afternoon", 17), ("evening", 22), ("night", 24))
+FLOW_CAP_FACTOR = 3.0            # an open-ended (Flowtime) session credits at most 3x the calibrated time
+FLOW_CAP_FLOOR = 180
+SESSION_CAP_MINUTES = 720
+
+
+def time_of_day_bucket(hour):
+    """night (22-5), morning (5-12), afternoon (12-17), evening (17-22): stored per focus session."""
+    hour = int(hour) % 24
+    return next(name for name, end in TIME_BUCKETS if hour < end)
+
+
+def credited_minutes(elapsed_minutes, planned_minutes=None, calibrated_minutes=None):
+    """Session-level outlier clamp, applied before a session is stored: a timed session never
+    credits more than its (possibly extended) plan; an open-ended one at most
+    max(FLOW_CAP_FLOOR, 3x the calibrated time). So a timer left running overnight can't
+    flood the profile (the profile's own ratio clamp + winsorizing then handles the rest)."""
+    elapsed = max(1, int(round(elapsed_minutes)))
+    if planned_minutes:
+        cap = int(planned_minutes)
+    else:
+        cap = max(FLOW_CAP_FLOOR, int(round(FLOW_CAP_FACTOR * (calibrated_minutes or 0))))
+    return min(elapsed, cap, SESSION_CAP_MINUTES)
+
+
 def to_rule_profile(profile: Profile):
     """The profile as the Lisp engine's ``user-profile`` value (plain numbers, no callables)."""
     from lisp_engine import UserProfile
