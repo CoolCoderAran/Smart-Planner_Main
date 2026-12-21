@@ -48,6 +48,7 @@ import intelligence
 import rules_api
 import onboarding
 import planner
+import planner_view
 import sample_seeder
 import terra_context
 import settings_store
@@ -103,6 +104,7 @@ app.register_blueprint(settings_store.settings_bp)
 app.register_blueprint(onboarding.onboarding_bp)
 app.register_blueprint(intelligence.intelligence_bp)
 app.register_blueprint(rules_api.rules_bp)
+app.register_blueprint(planner_view.planner_view_bp)
 
 # 25 MB cap for syllabus PDF uploads (the ingest service enforces 10 MB per PDF).
 app.config.setdefault("MAX_CONTENT_LENGTH", 25 * 1024 * 1024)

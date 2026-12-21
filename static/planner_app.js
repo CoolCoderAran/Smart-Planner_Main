@@ -1,0 +1,964 @@
+/* Syllabix Planner workspace (3-pane): smart views + filters (rail), one-line task rows with
+ * micro-badges and drag-and-drop (center), slide-over inspector (right), and the unified
+ * search / quick-add / voice bar.
+ *
+ * Builds on, never replaces, planner.js: openModal / editTask / toggleTaskSelection / batch* /
+ * apiRequest keep working, and every write goes through the existing /planner routes or the small
+ * additions in backend/planner_view.py. All user text is rendered with textContent.
+ */
+(function () {
+    "use strict";
+
+    var dataEl = document.getElementById("planner-data");
+    var ws = document.getElementById("workspace");
+    if (!dataEl || !ws) return;
+    var data = JSON.parse(dataEl.textContent);
+    var loadedAt = Date.now();
+    var prefs = window.APP_PREFS || {};
+
+    var $ = function (s, r) { return (r || document).querySelector(s); };
+    var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+    var list = $("#plList"), input = $("#plInput"), chipsEl = $("#plChips"), statusEl = $("#plStatus");
+    var inspBody = $("#plInspBody"), ruleBox = $("#plRuleBox");
+
+    var CAN_DRAG = window.matchMedia("(hover: hover) and (pointer: fine)").matches;   // HTML5 drag-and-drop needs a mouse
+    var VIEWS = { today: "Today", next7: "Next 7 days", blocked: "Blocked / waiting", active: "All active", completed: "Completed" };
+    var state = {
+        view: store("sp_planner_view") in VIEWS ? store("sp_planner_view") : "today",
+        filters: { priority: new Set(), course: new Set(), rule: new Set() },
+        query: "", parsed: null, aiParsed: null, aiText: "",
+        selectedId: null, details: null,
+        rules: [], rulesByTask: {}, rulesLoaded: false,
+        dragId: null
+    };
+
+    function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { /* private mode */ } return null; }
+
+    /* ------------------------------------------------------------------ DOM + HTTP helpers */
+    function el(tag, attrs) {
+        var node = document.createElement(tag);
+        Object.keys(attrs || {}).forEach(function (k) {
+            var v = attrs[k];
+            if (v === undefined || v === null || v === false) return;
+            if (k === "class") node.className = v;
+            else if (k === "text") node.textContent = v;
+            else if (k.slice(0, 2) === "on") node.addEventListener(k.slice(2), v);
+            else if (k === "dataset") Object.keys(v).forEach(function (d) { node.dataset[d] = v[d]; });
+            else node.setAttribute(k, v === true ? "" : v);
+        });
+        for (var i = 2; i < arguments.length; i++) {
+            [].concat(arguments[i]).forEach(function (c) {
+                if (c === null || c === undefined || c === false) return;
+                node.appendChild(typeof c === "string" || typeof c === "number" ? document.createTextNode(String(c)) : c);
+            });
+        }
+        return node;
+    }
+    function icon(name, cls) {
+        var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("class", cls || "ic ic-sm"); svg.setAttribute("aria-hidden", "true"); svg.setAttribute("focusable", "false");
+        var use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+        use.setAttribute("href", "#i-" + name); svg.appendChild(use);
+        return svg;
+    }
+    /** fetch JSON; resolves {ok, status, data} and never throws for HTTP errors. */
+    function request(url, method, body) {
+        var opts = { method: method || "GET", credentials: "same-origin",
+            headers: { "Accept": "application/json", "X-Requested-With": "XMLHttpRequest" } };
+        if (body !== undefined) {
+            opts.headers["Content-Type"] = "application/json";
+            opts.headers["X-CSRF-Token"] = (document.querySelector('meta[name="csrf-token"]') || {}).content || "";
+            opts.body = JSON.stringify(body);
+        }
+        return fetch(url, opts).then(function (res) {
+            return res.json().catch(function () { return {}; }).then(function (d) { return { ok: res.ok, status: res.status, data: d }; });
+        }, function () {
+            return { ok: false, status: 0, data: { error: "Couldn’t reach Syllabix. Check your connection and try again." } };
+        });
+    }
+    var statusTimer = null;
+    function status(text, kind) {
+        clearTimeout(statusTimer);
+        statusEl.textContent = text || "";
+        statusEl.className = "pl-status" + (kind ? " is-" + kind : "");
+        if (text && kind === "success") statusTimer = setTimeout(function () { status(""); }, 6000);
+    }
+
+    /* ------------------------------------------------------------------ formatting */
+    function isoToDate(iso) { var p = iso.split("-").map(Number); return new Date(Date.UTC(p[0], p[1] - 1, p[2], 12)); }
+    function dayDiff(iso) { return Math.round((isoToDate(iso) - isoToDate(data.today)) / 86400000); }
+    function fmtDay(iso, long) {
+        var diff = dayDiff(iso), d = isoToDate(iso);
+        if (diff === 0) return "Today";
+        if (diff === 1) return "Tomorrow";
+        if (diff === -1) return "Yesterday";
+        if (diff > 1 && diff < 7) return d.toLocaleDateString(undefined, { weekday: long ? "long" : "short", timeZone: "UTC" });
+        return d.toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC",
+            year: d.getUTCFullYear() !== isoToDate(data.today).getUTCFullYear() ? "numeric" : undefined });
+    }
+    function fmtTime(hhmm) {
+        if (!hhmm) return "";
+        var p = hhmm.split(":").map(Number);
+        if (prefs.time_format === "24h") return hhmm.slice(0, 5);
+        var h = p[0] % 12 || 12;
+        return h + (p[1] ? ":" + String(p[1]).padStart(2, "0") : "") + (p[0] < 12 ? " AM" : " PM");
+    }
+    function fmtMinutes(m) {
+        m = Math.round(m || 0);
+        if (m < 60) return m + " min";
+        var h = Math.floor(m / 60), r = m % 60;
+        return h + " h" + (r ? " " + r + " m" : "");
+    }
+    function fmtHours(m) { var h = m / 60; return (Math.round(h * 10) / 10).toString(); }
+    function fmtRecurrence(rec) {
+        if (!rec) return "";
+        if (rec === "daily") return "Every day";
+        var days = rec.replace("weekly:", "").split(",");
+        if (days.join(",") === "mon,tue,wed,thu,fri") return "Every weekday";
+        return "Every " + days.map(function (d) { return d.charAt(0).toUpperCase() + d.slice(1); }).join(", ");
+    }
+    function nowMinutes() { return data.now_minutes + Math.floor((Date.now() - loadedAt) / 60000); }
+
+    /* ------------------------------------------------------------------ data access */
+    function byId(id) { id = Number(id); return data.tasks.filter(function (t) { return t.id === id; })[0] || null; }
+    function openTasks() { return data.tasks.filter(function (t) { return !t.completed; }); }
+    function cmp(a, b) {
+        var sa = a.sort_order == null ? 1e9 : a.sort_order, sb = b.sort_order == null ? 1e9 : b.sort_order;
+        if (sa !== sb) return sa - sb;
+        if (a.priority !== b.priority) return a.priority - b.priority;
+        var da = a.due_date || "9999", db = b.due_date || "9999";
+        if (da !== db) return da < db ? -1 : 1;
+        var ta = a.due_time || "99", tb = b.due_time || "99";
+        if (ta !== tb) return ta < tb ? -1 : 1;
+        return a.id - b.id;
+    }
+
+    function groupsFor(view) {
+        var open = openTasks(), today = data.today;
+        if (view === "today") {
+            var mine = open.filter(function (t) {
+                return (t.due_date && t.due_date <= today) || (t.next_block && t.next_block.date === today);
+            });
+            return [
+                { key: "scheduled", label: "Scheduled", hint: "Study blocks placed for today",
+                  tasks: mine.filter(function (t) { return t.next_block && t.next_block.date === today; }) },
+                { key: "unscheduled", label: "Unscheduled", hint: "Due today or overdue, no study block today",
+                  tasks: mine.filter(function (t) { return !(t.next_block && t.next_block.date === today); }) }
+            ];
+        }
+        if (view === "next7") {
+            return data.days.map(function (d) {
+                return { key: d.date, label: d.label, dropDue: d.date, keepEmpty: true,
+                         load: { minutes: d.scheduled_minutes, capacity: d.capacity_minutes },
+                         tasks: open.filter(function (t) { return t.due_date === d.date; }) };
+            });
+        }
+        if (view === "blocked") {
+            return [{ key: "blocked", label: "Waiting on prerequisites", hint: "Unlocks when the tasks it depends on are done",
+                      tasks: open.filter(function (t) { return t.blocked_by.length; }) }];
+        }
+        if (view === "active") {
+            return [1, 2, 3].map(function (p) {
+                return { key: "p" + p, label: ["High", "Medium", "Low"][p - 1] + " priority · P" + p, dropPriority: p, keepEmpty: true,
+                         tasks: open.filter(function (t) { return t.priority === p; }) };
+            });
+        }
+        return [{ key: "done", label: "Completed", tasks: data.tasks.filter(function (t) { return t.completed; }) }];
+    }
+
+    function matches(t) {
+        var f = state.filters;
+        if (f.priority.size && !f.priority.has(String(t.priority))) return false;
+        if (f.course.size && !f.course.has(t.subject)) return false;
+        if (f.rule.size) {
+            var names = (state.rulesByTask[t.id] || []).map(function (r) { return r.rule; });
+            if (!names.some(function (n) { return f.rule.has(n); })) return false;
+        }
+        if (state.query) {
+            var hay = (t.title + " " + t.subject + " " + t.notes).toLowerCase();
+            return state.query.toLowerCase().split(/\s+/).filter(Boolean).every(function (w) { return hay.indexOf(w) >= 0; });
+        }
+        return true;
+    }
+
+    /* ------------------------------------------------------------------ rows */
+    function ring(done, total) {
+        var pct = total ? Math.round(done / total * 100) : 0;
+        return el("span", { class: "pl-ring" + (done === total ? " is-done" : ""), style: "--p:" + pct,
+                            title: done + " of " + total + " subtasks done" }, el("span", { class: "pl-ring-dot" }), done + "/" + total);
+    }
+    function ruleBadge(t) {
+        var findings = state.rulesByTask[t.id] || [];
+        if (!findings.length) return null;
+        var hard = findings.filter(function (f) { return f.kind === "hard"; }).length;
+        var names = findings.map(function (f) { return f.rule; }).filter(function (n, i, a) { return a.indexOf(n) === i; });
+        return el("button", { type: "button", class: "pl-chip pl-rulechip" + (hard ? " is-hard" : " is-soft"), "data-action": "rules",
+                              title: findings.map(function (f) { return f.message || f.error || f.rule; }).join("\n"),
+                              "aria-label": "Rules shaping this task: " + names.join(", ") },
+                  icon("brain"), names.length === 1 ? names[0] : names.length + " rules");
+    }
+    function dueChip(t) {
+        if (t.completed || !t.due_date) return null;
+        var diff = dayDiff(t.due_date), overdue = diff < 0;
+        var text = (overdue ? "Overdue · " : "") + fmtDay(t.due_date) + (t.due_time && t.due_time !== "23:59" ? " " + fmtTime(t.due_time) : "");
+        return el("span", { class: "pl-due" + (overdue ? " is-overdue" : diff === 0 ? " is-today" : ""),
+                            title: "Due " + t.due_date + (t.due_time ? " " + t.due_time : "") }, text);
+    }
+    function renderRow(t) {
+        var badges = el("span", { class: "pl-badges" },
+            t.subtask_total ? ring(t.subtask_done, t.subtask_total) : null,
+            t.next_block && !t.completed ? el("span", { class: "pl-chip pl-slot", title: "Next study block (Rebalance / MCTS): " + t.next_block.title +
+                (t.next_block.count > 1 ? " · " + t.next_block.count + " blocks planned" : "") }, icon("clock"), t.next_block.label) : null,
+            t.blocked_by.length && !t.completed ? el("span", { class: "pl-chip pl-lock", title: "Blocked by: " + t.blocked_by.map(function (d) { return d.title; }).join(", ") },
+                icon("lock"), "Blocked by: " + t.blocked_by[0].title + (t.blocked_by.length > 1 ? " +" + (t.blocked_by.length - 1) : "")) :
+            (t.depends_on.length && !t.completed ? el("span", { class: "pl-chip pl-unlock", title: "Prerequisites done: " + t.depends_on.map(function (d) { return d.title; }).join(", ") },
+                icon("check"), "Unlocked") : null),
+            ruleBadge(t),
+            t.recurrence ? el("span", { class: "pl-chip pl-rec", title: fmtRecurrence(t.recurrence) }, icon("refresh-cw"), el("span", { class: "sr-only", text: fmtRecurrence(t.recurrence) })) : null,
+            dueChip(t),
+            t.subject && t.subject !== "General" ? el("span", { class: "pl-course" }, "#" + t.subject) : null
+        );
+        var row = el("li", { class: "pl-row prio-" + t.priority + (t.completed ? " is-done" : "") + (t.is_overdue && !t.completed ? " is-overdue" : "") +
+                             (state.selectedId === t.id ? " is-selected" : ""),
+                             draggable: t.completed ? false : "true", tabindex: "0", "data-id": t.id,
+                             "aria-label": t.title + (t.completed ? ", completed" : "") },
+            el("span", { class: "pl-grip", "aria-hidden": "true" }, "⋮⋮"),
+            el("input", { type: "checkbox", class: "task-select-cb pl-select", value: t.id, "aria-label": "Select " + t.title,
+                          onchange: function (e) { window.toggleTaskSelection && window.toggleTaskSelection(t.id, e.target); list.classList.toggle("has-selection", $$(".pl-select:checked", list).length > 0); } }),
+            el("button", { type: "button", class: "pl-check", "data-action": "toggle", "aria-pressed": String(t.completed),
+                           "aria-label": (t.completed ? "Mark not done: " : "Mark done: ") + t.title }, icon("check")),
+            el("span", { class: "pl-title", title: t.title }, t.title),
+            badges,
+            el("span", { class: "pl-actions" },
+                t.completed ? null : el("a", { class: "pl-focus", href: "/focus?task_id=" + t.id, title: "Start a focus session for this task (tracks estimated vs actual time)" },
+                    icon("play"), el("span", { text: "Start Focus" })),
+                el("button", { type: "button", class: "pl-act", "data-action": "open", "aria-label": "Details for " + t.title, title: "Details" }, icon("pencil")),
+                el("button", { type: "button", class: "pl-act is-danger", "data-action": "delete", "aria-label": "Delete " + t.title, title: "Delete" }, icon("trash-2")))
+        );
+        return row;
+    }
+
+    /* ------------------------------------------------------------------ list render */
+    function render() {
+        var groups = groupsFor(state.view), shown = 0, frag = document.createDocumentFragment();
+        var cross = state.view === "next7" || state.view === "active";
+        groups.forEach(function (g) {
+            var rows = g.tasks.filter(matches).sort(cmp);
+            if (!rows.length && !g.keepEmpty) return;
+            shown += rows.length;
+            var head = el("div", { class: "pl-group-head" },
+                el("h3", { text: g.label }),
+                el("span", { class: "pl-group-count", text: String(rows.length) }),
+                g.hint ? el("span", { class: "pl-group-hint", text: g.hint }) : null);
+            if (g.load) {
+                var pct = g.load.capacity ? Math.min(100, Math.round(g.load.minutes / g.load.capacity * 100)) : 0;
+                head.appendChild(el("span", { class: "pl-load" + (g.load.minutes > g.load.capacity ? " is-over" : pct >= 85 ? " is-high" : ""),
+                                              title: fmtMinutes(g.load.minutes) + " of study blocks scheduled of your " + fmtMinutes(g.load.capacity) + " daily cap" },
+                    el("span", { class: "pl-load-bar" }, el("span", { style: "width:" + pct + "%" })),
+                    fmtHours(g.load.minutes) + " / " + fmtHours(g.load.capacity) + "h"));
+            }
+            var ul = el("ul", { class: "pl-rows", "data-group": g.key, "data-cross": cross ? "1" : "0" });
+            if (g.dropDue) ul.dataset.due = g.dropDue;
+            if (g.dropPriority) ul.dataset.priority = String(g.dropPriority);
+            rows.forEach(function (t) { ul.appendChild(renderRow(t)); });
+            if (!rows.length) ul.appendChild(el("li", { class: "pl-empty-row", text: state.view === "next7" ? "Nothing due — drop a task here to move its due date." : "Drop a task here." }));
+            frag.appendChild(el("section", { class: "pl-group", "data-group": g.key }, head, ul));
+        });
+        list.replaceChildren(frag);
+        if (!shown && !groups.some(function (g) { return g.keepEmpty; })) {
+            list.appendChild(emptyState());
+        } else if (!shown && (state.query || anyFilter())) {
+            list.insertBefore(emptyState(), list.firstChild);
+        }
+        updateChrome();
+    }
+    function anyFilter() { var f = state.filters; return f.priority.size || f.course.size || f.rule.size; }
+    function emptyState() {
+        var msg = state.query ? "No tasks match “" + state.query + "”. Press Enter to add it." :
+            anyFilter() ? "No tasks match these filters." :
+            { today: "Nothing due or scheduled today. Add a task above, or get ahead from Next 7 days.",
+              blocked: "No task is waiting on a prerequisite.", completed: "Completed tasks show up here." }[state.view] || "No tasks.";
+        return el("div", { class: "pl-empty" }, icon(state.query ? "search" : "circle-check", "ic ic-lg"), el("p", { text: msg }));
+    }
+    function updateChrome() {
+        $("#plViewTitle").textContent = VIEWS[state.view];
+        $("#plViewSelect").value = state.view;
+        $$(".pl-view").forEach(function (b) { b.setAttribute("aria-selected", String(b.dataset.view === state.view)); });
+        var counts = {};
+        Object.keys(VIEWS).forEach(function (v) {
+            var seen = {};
+            groupsFor(v).forEach(function (g) { g.tasks.forEach(function (t) { seen[t.id] = 1; }); });
+            counts[v] = Object.keys(seen).length;
+        });
+        $$("[data-count]").forEach(function (c) { var n = counts[c.dataset.count]; c.textContent = n ? String(n) : ""; });
+        var meta = "";
+        if (state.view === "today") {
+            var mins = openTasks().filter(function (t) { return t.due_date && t.due_date <= data.today; })
+                .reduce(function (s, t) { return s + (t.estimated_minutes || 0); }, 0);
+            var load = data.days[0] ? data.days[0].scheduled_minutes : 0;
+            meta = fmtMinutes(mins) + " of work due · " + fmtHours(load) + " / " + fmtHours(data.max_daily_minutes) + "h scheduled";
+        } else if (state.view === "next7" && CAN_DRAG) {
+            meta = "Drag a task onto another day to change its due date";
+        } else if (state.view === "active" && CAN_DRAG) {
+            meta = "Drag between groups to change priority";
+        }
+        $("#plViewMeta").textContent = meta;
+        $("#plClearFilters").hidden = !anyFilter();
+    }
+
+    /* ------------------------------------------------------------------ rail: views + filters */
+    function setView(v) {
+        if (!(v in VIEWS)) return;
+        state.view = v;
+        store("sp_planner_view", v);
+        render();
+        if (ws.getAttribute("data-rail-open") === "true") { ws.removeAttribute("data-rail-open"); var s = $("#scrim"); if (s) s.hidden = true; }
+    }
+    $$(".pl-view").forEach(function (b) { b.addEventListener("click", function () { setView(b.dataset.view); }); });
+    $("#plViewSelect").addEventListener("change", function (e) { setView(e.target.value); });
+    document.addEventListener("click", function (e) {
+        var chip = e.target.closest(".pl-fchip");
+        if (!chip) return;
+        var set = state.filters[chip.dataset.filter], v = chip.dataset.value;
+        if (set.has(v)) set.delete(v); else set.add(v);
+        chip.setAttribute("aria-pressed", String(set.has(v)));
+        render();
+    });
+    $("#plClearFilters").addEventListener("click", function () {
+        Object.keys(state.filters).forEach(function (k) { state.filters[k].clear(); });
+        $$(".pl-fchip").forEach(function (c) { c.setAttribute("aria-pressed", "false"); });
+        render();
+    });
+    function renderCourseChips() {
+        var box = $("#plCourseChips");
+        box.replaceChildren();
+        if (!data.courses.length) { box.appendChild(el("span", { class: "pl-empty-note", text: "No courses yet" })); return; }
+        data.courses.forEach(function (c) {
+            box.appendChild(el("button", { type: "button", class: "pl-fchip", "data-filter": "course", "data-value": c,
+                                           "aria-pressed": String(state.filters.course.has(c)) }, "#" + c));
+        });
+    }
+    function renderRuleChips() {
+        var box = $("#plRuleChips");
+        box.replaceChildren();
+        if (!state.rules.length) {
+            box.appendChild(el("span", { class: "pl-empty-note", text: state.rulesLoaded ? "No active rules. Type /rule … in the bar." : "Checking rules…" }));
+            return;
+        }
+        state.rules.forEach(function (r) {
+            box.appendChild(el("button", { type: "button", class: "pl-fchip pl-fchip-rule is-" + r.kind, "data-filter": "rule", "data-value": r.name,
+                                           "aria-pressed": String(state.filters.rule.has(r.name)), title: (r.kind === "hard" ? "Hard rule" : "Soft rule") + (r.doc ? ": " + r.doc : "") },
+                icon("brain"), r.name));
+        });
+    }
+
+    /* ------------------------------------------------------------------ row actions */
+    list.addEventListener("click", function (e) {
+        var row = e.target.closest(".pl-row");
+        if (!row) return;
+        var id = Number(row.dataset.id), action = (e.target.closest("[data-action]") || {}).dataset;
+        action = action ? action.action : null;
+        if (e.target.closest(".pl-select, .pl-focus")) return;
+        if (action === "toggle") { e.preventDefault(); toggleDone(id); return; }
+        if (action === "delete") { e.preventDefault(); removeTask(id); return; }
+        if (action === "rules") { e.preventDefault(); openInspector(id, "rules"); return; }
+        openInspector(id);
+    });
+    list.addEventListener("keydown", function (e) {
+        var row = e.target.closest(".pl-row");
+        if (!row || e.target !== row) return;
+        if (e.key === "Enter") { e.preventDefault(); openInspector(Number(row.dataset.id)); }
+        if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+            e.preventDefault();
+            var sib = e.key === "ArrowUp" ? row.previousElementSibling : row.nextElementSibling;
+            if (!sib || !sib.classList.contains("pl-row")) return;
+            if (e.key === "ArrowUp") row.parentNode.insertBefore(row, sib); else row.parentNode.insertBefore(sib, row);
+            row.focus();
+            persistOrder(row.parentNode, Number(row.dataset.id), false);
+        }
+    });
+
+    async function refresh() {
+        var res = await request("/planner/view");
+        if (!res.ok) { status(res.data.error || "Couldn’t refresh the planner.", "error"); return; }
+        data = res.data;
+        loadedAt = Date.now();
+        renderCourseChips();
+        render();
+        if (state.selectedId) {
+            if (byId(state.selectedId)) openInspector(state.selectedId, null, true);
+            else closeInspector();
+        }
+    }
+    async function toggleDone(id) {
+        var t = byId(id);
+        if (t) { t.completed = !t.completed; render(); }          // optimistic
+        var res = await request("/planner/toggle/" + id, "POST", {});
+        if (!res.ok) { status(res.data.error || "Couldn’t update the task.", "error"); }
+        else if (t) {
+            status(t.completed ? "Done: “" + t.title + "”" + (t.recurrence ? " · next one added (" + fmtRecurrence(t.recurrence) + ")" : "") : "Reopened “" + t.title + "”", "success");
+        }
+        await refresh();
+        loadRuleInsights();
+    }
+    async function removeTask(id) {
+        var t = byId(id);
+        if (!confirm("Delete “" + (t ? t.title : "this task") + "” and its subtasks?")) return;
+        var res = await request("/planner/delete/" + id, "POST", {});
+        if (!res.ok) { status(res.data.error || "Couldn’t delete the task.", "error"); return; }
+        if (state.selectedId === id) closeInspector();
+        status("Deleted “" + (t ? t.title : "task") + "”.", "success");
+        await refresh();
+    }
+
+    /* ------------------------------------------------------------------ drag and drop */
+    var indicator = el("li", { class: "pl-drop-indicator", "aria-hidden": "true" });
+    list.addEventListener("dragstart", function (e) {
+        var row = e.target.closest && e.target.closest(".pl-row");
+        if (!row) return;
+        state.dragId = Number(row.dataset.id);
+        state.dragFrom = row.parentNode.dataset.group;
+        row.classList.add("is-dragging");
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", row.dataset.id);
+    });
+    list.addEventListener("dragover", function (e) {
+        if (state.dragId == null) return;
+        var ul = e.target.closest(".pl-rows");
+        if (!ul || (ul.dataset.cross !== "1" && ul.dataset.group !== state.dragFrom)) { indicator.remove(); return; }
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        var rows = $$(".pl-row:not(.is-dragging)", ul), before = null;
+        for (var i = 0; i < rows.length; i++) {
+            var box = rows[i].getBoundingClientRect();
+            if (e.clientY < box.top + box.height / 2) { before = rows[i]; break; }
+        }
+        ul.insertBefore(indicator, before);
+        $$(".pl-rows.is-target", list).forEach(function (u) { if (u !== ul) u.classList.remove("is-target"); });
+        ul.classList.add("is-target");
+    });
+    list.addEventListener("drop", function (e) {
+        if (state.dragId == null || !indicator.parentNode) return;
+        e.preventDefault();
+        var ul = indicator.parentNode, row = $('.pl-row[data-id="' + state.dragId + '"]', list);
+        ul.insertBefore(row, indicator);
+        indicator.remove();
+        var empty = $(".pl-empty-row", ul);
+        if (empty) empty.remove();
+        persistOrder(ul, state.dragId, ul.dataset.group !== state.dragFrom);
+    });
+    list.addEventListener("dragend", function () {
+        indicator.remove();
+        $$(".is-dragging, .is-target", list).forEach(function (n) { n.classList.remove("is-dragging", "is-target"); });
+        state.dragId = null;
+    });
+
+    async function persistOrder(ul, movedId, crossed) {
+        var ids = $$(".pl-row", ul).map(function (r) { return Number(r.dataset.id); });
+        var body = { ordered_ids: ids, moved_id: movedId }, t = byId(movedId), what = "Order saved.";
+        if (crossed && ul.dataset.priority) { body.priority = Number(ul.dataset.priority); what = "Moved to P" + body.priority + "."; }
+        if (crossed && ul.dataset.due) { body.due_date = ul.dataset.due; what = "Now due " + fmtDay(ul.dataset.due, true) + "."; }
+        ids.forEach(function (id, i) { var x = byId(id); if (x) x.sort_order = (i + 1) * 10; });
+        if (t && body.priority) t.priority = body.priority;
+        if (t && body.due_date) t.due_date = body.due_date;
+        render();
+        var res = await request("/planner/reorder", "POST", body);
+        if (!res.ok) { status(res.data.error || "Couldn’t save the new order.", "error"); await refresh(); return; }
+        status(what, "success");
+        if (crossed) refresh();
+    }
+
+    /* ------------------------------------------------------------------ inspector */
+    function closeInspector() {
+        state.selectedId = null;
+        if (window.SPShell) window.SPShell.closeInspector();
+        $$(".pl-row.is-selected", list).forEach(function (r) { r.classList.remove("is-selected"); });
+    }
+    async function openInspector(id, section, quiet) {
+        var t = byId(id);
+        if (!t) return;
+        state.selectedId = id;
+        $$(".pl-row", list).forEach(function (r) { r.classList.toggle("is-selected", Number(r.dataset.id) === id); });
+        if (window.SPShell && !window.SPShell.isInspectorOpen()) window.SPShell.openInspector();
+        if (!quiet || !state.details || state.details.task.id !== id) renderInspector(t, null);
+        var res = await request("/planner/task/" + id + "/details");
+        if (state.selectedId !== id) return;
+        if (!res.ok) { renderInspector(t, { error: res.data.error || "Couldn’t load the details." }); return; }
+        state.details = res.data;
+        renderInspector(t, res.data);
+        if (section === "rules") { var r = $("#plInspRules"); if (r) r.scrollIntoView({ block: "start", behavior: "smooth" }); }
+        else if (!quiet) $("#inspector").focus({ preventScroll: true });
+    }
+
+    function field(label, control, wide) {
+        return el("label", { class: "pl-field" + (wide ? " is-wide" : "") }, el("span", { class: "pl-field-label", text: label }), control);
+    }
+    function section(title, id) {
+        var s = el("section", { class: "pl-insp-sec", id: id || null }, el("h3", { class: "pl-insp-h", text: title }));
+        return s;
+    }
+
+    function renderInspector(t, d) {
+        var title = el("input", { class: "pl-insp-title", value: t.title, maxlength: "255", "aria-label": "Title" });
+        var prio = el("select", { class: "glass-input" },
+            [1, 2, 3].map(function (p) { return el("option", { value: p, selected: t.priority === p, text: "P" + p + " · " + ["High", "Medium", "Low"][p - 1] }); }));
+        var due = el("input", { type: "date", class: "glass-input", value: t.due_date || "" });
+        var time = el("input", { type: "time", class: "glass-input", value: t.due_time || "" });
+        var est = el("input", { type: "number", class: "glass-input", min: "1", max: "1440", value: t.estimated_minutes || 30 });
+        var course = el("input", { class: "glass-input", value: t.subject || "", maxlength: "100", list: "plCourseList" });
+        var notes = el("textarea", { class: "glass-input", rows: "4", maxlength: "5000", placeholder: "Notes, links, instructions…" });
+        notes.value = t.notes || "";
+        var saveState = el("span", { class: "pl-save-state", role: "status" });
+        var save = el("button", { type: "button", class: "btn btn-primary", onclick: function () {
+            saveTask(t, { title: title.value, priority: Number(prio.value), due_date: due.value, due_time: time.value,
+                          estimated_minutes: Number(est.value), subject: course.value, notes: notes.value }, saveState, save);
+        } }, "Save changes");
+
+        var actual = d && d.row ? d.row.actual_minutes : t.actual_minutes, plan = t.estimated_minutes || 0;
+        var ratio = plan ? Math.min(100, Math.round(actual / plan * 100)) : 0;
+
+        var body = [
+            el("div", { class: "pl-insp-top" },
+                el("button", { type: "button", class: "pl-check pl-check-lg", "aria-pressed": String(t.completed),
+                               "aria-label": t.completed ? "Mark not done" : "Mark done", onclick: function () { toggleDone(t.id); } }, icon("check")),
+                title),
+            el("div", { class: "pl-insp-actions" },
+                t.completed ? null : el("a", { class: "btn btn-primary btn-sm", href: "/focus?task_id=" + t.id }, icon("play"), "Start Focus"),
+                t.recurrence ? el("span", { class: "pl-chip pl-rec" }, icon("refresh-cw"), fmtRecurrence(t.recurrence)) : null,
+                t.recurrence ? el("button", { type: "button", class: "pl-linkbtn", onclick: function () { stopRepeating(t); } }, "Stop repeating") : null),
+            el("div", { class: "pl-fields" }, field("Priority", prio), field("Course", course), field("Due date", due), field("Due time", time),
+               field("Estimate (min)", est)),
+            el("div", { class: "pl-estimate", title: "Actual time comes from completed focus sessions on this task and its subtasks." },
+                el("div", { class: "pl-estimate-row" }, el("span", { text: "Estimated " + fmtMinutes(plan) }), el("span", { text: "Actual " + fmtMinutes(actual) +
+                    (d && d.focus_sessions ? " · " + d.focus_sessions + " session" + (d.focus_sessions === 1 ? "" : "s") : "") })),
+                el("div", { class: "pl-load-bar is-wide" + (actual > plan ? " is-over" : "") }, el("span", { style: "width:" + ratio + "%" }))),
+            field("Notes", notes, true),
+            el("div", { class: "pl-insp-save" }, save, saveState)
+        ];
+
+        if (d && d.error) body.push(el("p", { class: "pl-status is-error", text: d.error }));
+        if (!d) body.push(el("p", { class: "pl-insp-loading", text: "Loading schedule, prerequisites and rules…" }));
+        if (d && !d.error) {
+            body.push(subtaskSection(t, d.task.subtasks || []));
+            body.push(edgeSection(t, d.row));
+            body.push(scheduleSection(d.blocks));
+            body.push(rulesSection(d.rules, d.rule_warnings));
+        }
+        body.push(el("datalist", { id: "plCourseList" }, data.courses.map(function (c) { return el("option", { value: c }); })));
+        inspBody.replaceChildren.apply(inspBody, body);
+    }
+
+    async function saveTask(t, fields, stateEl, btn) {
+        btn.disabled = true;
+        stateEl.textContent = "Saving…";
+        var payload = { title: fields.title.trim(), subject: fields.subject.trim(), priority: fields.priority,
+                        due_date: fields.due_date || "", due_time: fields.due_time || "", estimated_minutes: fields.estimated_minutes || 30,
+                        notes: fields.notes };
+        var res = await request("/planner/update/" + t.id, "POST", payload);
+        btn.disabled = false;
+        if (!res.ok) { stateEl.textContent = res.data.error || "Couldn’t save."; stateEl.className = "pl-save-state is-error"; return; }
+        stateEl.textContent = "Saved";
+        stateEl.className = "pl-save-state is-ok";
+        await refresh();
+        loadRuleInsights();
+    }
+    async function stopRepeating(t) {
+        var res = await request("/planner/recurrence/" + t.id, "POST", { recurrence: null });
+        if (!res.ok) { status(res.data.error || "Couldn’t update the task.", "error"); return; }
+        status("“" + t.title + "” no longer repeats.", "success");
+        await refresh();
+    }
+
+    function subtaskSection(t, subs) {
+        var s = section("Subtasks" + (subs.length ? " · " + subs.filter(function (x) { return x.completed; }).length + "/" + subs.length : ""));
+        var ul = el("ul", { class: "pl-subs" });
+        subs.forEach(function (st) {
+            ul.appendChild(el("li", { class: st.completed ? "is-done" : "" },
+                el("button", { type: "button", class: "pl-check", "aria-pressed": String(!!st.completed), "aria-label": (st.completed ? "Reopen " : "Complete ") + st.title,
+                               onclick: async function () { await request("/planner/toggle/" + st.id, "POST", {}); await refresh(); } }, icon("check")),
+                el("span", { text: st.title })));
+        });
+        var add = el("input", { class: "glass-input", placeholder: "Add a subtask and press Enter", maxlength: "255" });
+        add.addEventListener("keydown", async function (e) {
+            if (e.key !== "Enter" || !add.value.trim()) return;
+            e.preventDefault();
+            var res = await request("/planner/subtask/add", "POST", { parent_id: t.id, title: add.value.trim() });
+            if (!res.ok) { status(res.data.error || "Couldn’t add the subtask.", "error"); return; }
+            await refresh();
+        });
+        s.appendChild(ul);
+        s.appendChild(add);
+        return s;
+    }
+
+    function edgeSection(t, row) {
+        var s = section("Prerequisites");
+        var deps = row ? row.depends_on : t.depends_on, unlocks = row ? row.unlocks : t.unlocks;
+        var ul = el("ul", { class: "pl-edges" });
+        deps.forEach(function (d) {
+            ul.appendChild(el("li", { class: d.completed ? "is-done" : "is-open" },
+                icon(d.completed ? "check" : "lock"), el("span", { text: "Depends on " + d.title }),
+                el("button", { type: "button", class: "pl-x", "aria-label": "Remove prerequisite " + d.title,
+                               onclick: function () { setDeps(t, deps.filter(function (x) { return x.id !== d.id; }).map(function (x) { return x.id; })); } }, "×")));
+        });
+        unlocks.forEach(function (u) { ul.appendChild(el("li", { class: "is-unlocks" }, icon("arrow-right"), el("span", { text: "Unlocks " + u.title }))); });
+        if (!deps.length && !unlocks.length) ul.appendChild(el("li", { class: "pl-muted", text: "No prerequisites. Add one so the scheduler orders them for you." }));
+        var options = data.all_tasks.filter(function (x) {
+            return !x.completed && x.id !== t.id && !deps.some(function (d) { return d.id === x.id; });
+        });
+        var pick = el("select", { class: "glass-input", "aria-label": "Add a prerequisite" },
+            el("option", { value: "", text: "Add a prerequisite…" }), options.map(function (x) { return el("option", { value: x.id, text: x.title }); }));
+        pick.addEventListener("change", function () {
+            if (pick.value) setDeps(t, deps.map(function (x) { return x.id; }).concat([Number(pick.value)]));
+        });
+        s.appendChild(ul);
+        s.appendChild(pick);
+        return s;
+    }
+    async function setDeps(t, ids) {
+        var res = await request("/api/intelligence/tasks/" + t.id + "/dependencies", "POST", { depends_on: ids });
+        if (!res.ok) { status(res.data.error || "Couldn’t update prerequisites.", "error"); return; }
+        status("Prerequisites updated.", "success");
+        await refresh();
+    }
+
+    function scheduleSection(blocks) {
+        var s = section("Schedule · MCTS placement");
+        if (!blocks.length) {
+            s.appendChild(el("p", { class: "pl-muted" }, "No study blocks planned yet. Use ",
+                el("a", { href: "/dashboard", class: "pl-link", text: "Rebalance Week" }), " to let the optimizer place them."));
+            return s;
+        }
+        var ul = el("ul", { class: "pl-blocks" });
+        blocks.forEach(function (b) {
+            ul.appendChild(el("li", {},
+                el("div", { class: "pl-block-head" }, icon("clock"), el("strong", { text: b.label }),
+                   b.title !== byId(state.selectedId).title ? el("span", { class: "pl-muted", text: " · " + b.title }) : null),
+                b.reasons.length ? el("ul", { class: "pl-reasons" }, b.reasons.map(function (r) { return el("li", { text: r }); })) : null));
+        });
+        s.appendChild(ul);
+        return s;
+    }
+
+    function rulesSection(rules, warnings) {
+        var s = section("Lisp rules firing on this task", "plInspRules");
+        (warnings || []).forEach(function (w) { s.appendChild(el("p", { class: "pl-status is-warn", text: w })); });
+        if (!rules.length) {
+            s.appendChild(el("p", { class: "pl-muted", text: state.rules.length
+                ? "None of your " + state.rules.length + " active rule" + (state.rules.length === 1 ? "" : "s") + " constrain this task in the next 7 days."
+                : "No active rules. Type /rule followed by a preference (e.g. /rule no math after 7pm) to add one." }));
+            return s;
+        }
+        // One entry per rule; subtasks it also applies to are listed instead of repeated.
+        var grouped = [], byKey = {};
+        rules.forEach(function (r) {
+            var key = r.rule + "|" + (r.message || r.error || "");
+            if (byKey[key]) { byKey[key].others.push(r.task_title); return; }
+            byKey[key] = Object.assign({ others: [] }, r);
+            grouped.push(byKey[key]);
+        });
+        var ul = el("ul", { class: "pl-rule-list" });
+        grouped.forEach(function (r) {
+            var detail = r.error ? "Skipped: " + r.error
+                : r.kind === "hard" ? "Rules out " + r.blocked + " of " + r.checked + " candidate slots"
+                : "Score " + (r.delta_min === r.delta_max ? fmtDelta(r.delta_max) : fmtDelta(r.delta_min) + " to " + fmtDelta(r.delta_max)) + " across " + r.checked + " slots";
+            ul.appendChild(el("li", { class: "is-" + r.kind },
+                el("div", { class: "pl-rule-head" }, el("span", { class: "pl-kind", text: r.kind === "hard" ? "Hard" : "Soft" }), el("code", { text: r.rule })),
+                r.task_id !== state.selectedId || r.others.length
+                    ? el("p", { class: "pl-muted", text: "Applies to: " + [r.task_title].concat(r.others).join(", ") }) : null,
+                r.message ? el("p", { class: "pl-rule-msg", text: r.message }) : null,
+                el("p", { class: "pl-muted", text: detail })));
+        });
+        s.appendChild(ul);
+        return s;
+    }
+    function fmtDelta(n) { return (n > 0 ? "+" : "") + (Math.round(n * 10) / 10); }
+
+    document.addEventListener("shell:inspector", function (e) {
+        if (!e.detail.open) { state.selectedId = null; $$(".pl-row.is-selected", list).forEach(function (r) { r.classList.remove("is-selected"); }); }
+    });
+
+    /* ------------------------------------------------------------------ rule insights (badges) */
+    async function loadRuleInsights() {
+        var res = await request("/planner/insights/rules");
+        state.rulesLoaded = true;
+        if (res.ok) {
+            state.rules = res.data.rules || [];
+            state.rulesByTask = res.data.tasks || {};
+            Array.from(state.filters.rule).forEach(function (n) { if (!state.rules.some(function (r) { return r.name === n; })) state.filters.rule.delete(n); });
+        }
+        renderRuleChips();
+        render();
+    }
+
+    /* ------------------------------------------------------------------ unified bar */
+    function parseLocal(text) {
+        return window.PlannerNLP.parse(text, { today: data.today, nowMinutes: nowMinutes(), semesterStart: data.semester_start,
+            courses: data.courses, tasks: data.all_tasks.filter(function (t) { return !t.completed; }) });
+    }
+    var KIND_ICON = { date: "calendar-days", time: "clock", priority: "zap", duration: "timer", tag: "graduation-cap",
+                      recurrence: "refresh-cw", depends: "lock" };
+    function chipLabel(span, p) {
+        switch (span.kind) {
+            case "date":
+                var diff = dayDiff(span.value);
+                return fmtDay(span.value, true) + (diff > 1 && diff < 7 ? " · " + isoToDate(span.value).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" }) : "");
+            case "time": return fmtTime(span.value);
+            case "priority": return "P" + span.value;
+            case "duration": return fmtMinutes(span.value);
+            case "tag": return span.value === p.tags[0] && p.subject ? span.value + " → " + p.subject : span.value;
+            case "recurrence": return fmtRecurrence(span.value);
+            case "depends":
+                var dep = p.depends_on.filter(function (d) { return d.title === span.value; })[0];
+                return "After: " + span.value + (dep && dep.id ? "" : " (not found)");
+        }
+        return span.text;
+    }
+    function renderChips(p, fromAI) {
+        chipsEl.replaceChildren();
+        if (!input.value.trim()) return;
+        if (p.mode === "rule") {
+            chipsEl.appendChild(el("span", { class: "pl-pchip is-rule" }, icon("brain"), "Lisp rule compiler"));
+            chipsEl.appendChild(el("span", { class: "pl-hint", text: p.rule_text ? "Enter to compile “" + p.rule_text + "” into a rule" : "Describe a preference, e.g. /rule no math after 7pm" }));
+            return;
+        }
+        if (fromAI) chipsEl.appendChild(el("span", { class: "pl-pchip is-ai" }, icon("sparkles"), "Syllabix AI"));
+        chipsEl.appendChild(el("span", { class: "pl-pchip is-title" + (p.title ? "" : " is-warn"), title: "Task title" }, p.title ? p.title : "Add a title"));
+        var spans = fromAI ? aiSpans(p) : p.spans;
+        spans.forEach(function (s, i) {
+            var unresolved = s.kind === "depends" && !(p.depends_on.filter(function (d) { return d.title === s.value; })[0] || {}).id;
+            var chip = el("span", { class: "pl-pchip k-" + s.kind + (unresolved ? " is-warn" : "") }, icon(KIND_ICON[s.kind] || "check"), chipLabel(s, p));
+            if (!fromAI) {
+                chip.appendChild(el("button", { type: "button", class: "pl-pchip-x", "aria-label": "Remove " + chipLabel(s, p),
+                                                onclick: function () { removeSpan(p.spans[i]); } }, "×"));
+            }
+            chipsEl.appendChild(chip);
+        });
+        (p.warnings || []).forEach(function (w) { chipsEl.appendChild(el("span", { class: "pl-pchip is-warn", text: w })); });
+        var words = input.value.trim().split(/\s+/).length;
+        if (!fromAI && data.ai_configured && words >= 5) {
+            chipsEl.appendChild(el("button", { type: "button", class: "pl-pchip is-action", onclick: function () { refineWithAI(input.value.trim()); } },
+                icon("sparkles"), "Refine with Syllabix AI"));
+        }
+    }
+    function aiSpans(p) {   // chips for an AI parse (no text positions)
+        var out = [];
+        if (p.due_date) out.push({ kind: "date", value: p.due_date });
+        if (p.due_time) out.push({ kind: "time", value: p.due_time });
+        if (p.priority) out.push({ kind: "priority", value: p.priority });
+        if (p.estimated_minutes) out.push({ kind: "duration", value: p.estimated_minutes });
+        if (p.subject) out.push({ kind: "tag", value: "#" + p.subject });
+        if (p.recurrence) out.push({ kind: "recurrence", value: p.recurrence });
+        p.depends_on.forEach(function (d) { out.push({ kind: "depends", value: d.title }); });
+        return out;
+    }
+    function removeSpan(span) {
+        var v = input.value;
+        input.value = (v.slice(0, span.start) + v.slice(span.end)).replace(/\s{2,}/g, " ").trim() + " ";
+        onBarInput();
+        input.focus();
+    }
+    function onBarInput() {
+        if (state.aiParsed && input.value.trim() !== state.aiText) state.aiParsed = null;
+        ruleBox.hidden = true;
+        var text = input.value;
+        var p = parseLocal(text);
+        state.parsed = p;
+        renderChips(state.aiParsed || p, !!state.aiParsed);
+        state.query = p.mode === "rule" ? "" : p.title;
+        render();
+    }
+    input.addEventListener("input", onBarInput);
+    input.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") { e.preventDefault(); submitBar(); }
+        if (e.key === "Escape") { input.value = ""; state.aiParsed = null; onBarInput(); status(""); }
+    });
+    $("#plAdd").addEventListener("click", submitBar);
+    document.addEventListener("keydown", function (e) {
+        if (e.key === "/" && !e.target.closest("input:not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable]") && !document.querySelector(".modal-overlay.active")) {
+            e.preventDefault();
+            input.focus();
+        }
+    });
+
+    async function submitBar() {
+        var text = input.value.trim();
+        if (!text) { input.focus(); status("Type a task, e.g. “Lab report fri 5pm p1 #bio 45m”.", "info"); return; }
+        var local = parseLocal(text);
+        if (local.mode === "rule") { compileRule(local.rule_text); return; }
+        var p = state.aiParsed && state.aiText === text ? state.aiParsed : local;
+        if (!p.title) { status("Add a title — the rest of the text became dates, tags or a priority.", "error"); return; }
+        var deps = p.depends_on.filter(function (d) { return d.id; }).map(function (d) { return d.id; });
+        var missing = p.depends_on.filter(function (d) { return !d.id; }).map(function (d) { return d.title; });
+        var payload = { title: p.title };
+        ["subject", "priority", "due_date", "due_time", "estimated_minutes", "recurrence"].forEach(function (k) { if (p[k]) payload[k] = p[k]; });
+        if (deps.length) payload.depends_on = deps;
+        var notes = [];
+        if (p.notes) notes.push(p.notes);
+        if (p.tags && p.tags.length > 1) notes.push("Tags: " + p.tags.join(" "));
+        if (notes.length) payload.notes = notes.join("\n");
+        $("#plAdd").disabled = true;
+        var res = await request("/planner/quick-add", "POST", payload);
+        $("#plAdd").disabled = false;
+        if (!res.ok) { status(res.data.error || "Couldn’t add the task.", "error"); return; }
+        var bits = [p.due_date ? fmtDay(p.due_date) + (p.due_time ? " " + fmtTime(p.due_time) : "") : null,
+                    p.priority ? "P" + p.priority : null, p.estimated_minutes ? fmtMinutes(p.estimated_minutes) : null,
+                    p.recurrence ? fmtRecurrence(p.recurrence) : null].filter(Boolean);
+        status("Added “" + p.title + "”" + (bits.length ? " · " + bits.join(" · ") : "") +
+               (missing.length ? ". Couldn’t find “" + missing.join("”, “") + "”, so it was added without that prerequisite." : "."),
+               missing.length ? "warn" : "success");
+        input.value = "";
+        state.aiParsed = null;
+        onBarInput();
+        await refresh();
+        var row = $('.pl-row[data-id="' + res.data.task.id + '"]', list);
+        if (!row && state.view !== "active") { /* make sure the new task is visible */ }
+        if (row) { row.classList.add("is-new"); row.scrollIntoView({ block: "nearest" }); }
+        loadRuleInsights();
+    }
+
+    async function refineWithAI(text) {
+        if (!data.ai_configured) {      // no key on the server: don't even ask; the local parse stands
+            status("Syllabix AI isn’t set up on this server, so the quick parser read that. Check the fields, then press Add.", "warn");
+            onBarInput();
+            return false;
+        }
+        status("Asking Syllabix AI to read that…", "info");
+        var res = await request("/planner/parse/ai", "POST", { text: text });
+        if (res.ok && res.data.parsed) {
+            state.aiParsed = res.data.parsed;
+            state.aiText = text;
+            renderChips(state.aiParsed, true);
+            status("Syllabix AI filled in the fields. Check them, then press Add.", "success");
+            return true;
+        }
+        if (res.data && res.data.code === "AI_NOT_CONFIGURED") data.ai_configured = false;
+        status((res.data && res.data.error) || "Syllabix AI couldn’t read that; the quick parser’s fields are shown.", "warn");
+        onBarInput();
+        return false;
+    }
+
+    async function compileRule(text) {
+        if (!text) { status("Describe the rule after /rule, e.g. “/rule no math after 7pm”.", "info"); return; }
+        if (!data.ai_configured) { status("Compiling a rule needs Syllabix AI, and it isn’t set up on this server (OPENAI_API_KEY).", "warn"); return; }
+        ruleBox.hidden = false;
+        ruleBox.replaceChildren(el("p", { class: "pl-muted", text: "Compiling “" + text + "” into Common Lisp…" }));
+        var res = await request("/api/rules/compile", "POST", { text: text, save: false });
+        if (!res.ok) { ruleBox.replaceChildren(el("p", { class: "pl-status is-error", text: res.data.error || "Couldn’t compile that rule." })); return; }
+        var cards = res.data.rules.map(function (r) {
+            var saveBtn = r.valid ? el("button", { type: "button", class: "btn btn-primary btn-sm" }, "Save rule") : null;
+            var card = el("div", { class: "pl-rulecard" + (r.valid ? "" : " is-invalid") },
+                el("div", { class: "pl-rule-head" }, el("span", { class: "pl-kind", text: r.kind === "hard" ? "Hard" : "Soft" }), el("code", { text: r.name })),
+                el("p", { text: r.summary }),
+                el("pre", { class: "pl-lisp", text: r.valid ? r.compiled.canonical : r.lisp_code }),
+                r.valid ? null : el("p", { class: "pl-status is-error", text: "Not saved: " + r.error }),
+                saveBtn);
+            if (saveBtn) saveBtn.addEventListener("click", async function () {
+                saveBtn.disabled = true;
+                var s = await request("/api/rules", "POST", { lisp_code: r.lisp_code, source_nl: text });
+                if (!s.ok) { saveBtn.disabled = false; status(s.data.error || "Couldn’t save the rule.", "error"); return; }
+                saveBtn.textContent = "Saved";
+                status("Rule “" + r.name + "” is active. Rebalance Week will respect it.", "success");
+                loadRuleInsights();
+            });
+            return card;
+        });
+        var unsupported = (res.data.unsupported || []).length ? el("p", { class: "pl-muted", text: "Couldn’t express: " + res.data.unsupported.join("; ") }) : null;
+        ruleBox.replaceChildren.apply(ruleBox, cards.concat([unsupported,
+            el("button", { type: "button", class: "pl-linkbtn", onclick: function () { ruleBox.hidden = true; } }, "Close")]));
+    }
+
+    /* ------------------------------------------------------------------ voice */
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    var mic = $("#plMic"), promptBtn = $("#plPrompt"), bar = $("#plBar");
+    var rec = null, holdTimer = null, held = false;
+    var SUBMIT_PHRASE = /\b(add (?:the |this )?task|add it|submit)[.!]?\s*$/i;
+    if (!SR) { mic.classList.add("is-unsupported"); promptBtn.classList.add("is-unsupported"); }
+
+    function setListening(on, kind) {
+        bar.classList.toggle("is-listening", on);
+        bar.dataset.voice = on ? kind : "";
+        mic.setAttribute("aria-pressed", String(on));
+        mic.setAttribute("aria-label", on ? "Stop listening" : "Start voice dictation");
+    }
+    function unsupported() {
+        status("Voice input isn’t supported in this browser. Try Chrome, Edge or Safari, or type instead.", "warn");
+    }
+    function startListening(kind) {
+        if (!SR) { unsupported(); return; }
+        if (rec) { rec.stop(); return; }
+        var base = input.value.trim() ? input.value.trim() + " " : "", finalText = "";
+        rec = new SR();
+        rec.lang = prefs.language || navigator.language || "en-US";
+        rec.interimResults = true;
+        rec.continuous = kind === "dictate";
+        rec.maxAlternatives = 1;
+        rec.onresult = function (e) {
+            var interim = "";
+            finalText = "";
+            for (var i = 0; i < e.results.length; i++) {
+                if (e.results[i].isFinal) finalText += e.results[i][0].transcript;
+                else interim += e.results[i][0].transcript;
+            }
+            if (kind === "dictate" && SUBMIT_PHRASE.test(finalText.trim())) {
+                input.value = (base + finalText.trim().replace(SUBMIT_PHRASE, "")).trim();
+                onBarInput();
+                rec.stop();
+                submitBar();
+                return;
+            }
+            input.value = (base + finalText + interim).replace(/\s{2,}/g, " ");
+            onBarInput();
+        };
+        rec.onerror = function (e) {
+            var msg = { "not-allowed": "Microphone access is blocked. Allow it in your browser’s site settings.",
+                        "service-not-allowed": "Microphone access is blocked. Allow it in your browser’s site settings.",
+                        "no-speech": "Didn’t catch anything. Try again a little closer to the mic.",
+                        "audio-capture": "No microphone was found.", "network": "Voice recognition needs a network connection.",
+                        "aborted": "" }[e.error];
+            if (msg !== "") status(msg || "Voice input stopped (" + e.error + ").", "warn");
+        };
+        rec.onend = function () {
+            rec = null;
+            setListening(false);
+            if (kind === "prompt" && input.value.trim()) refineWithAI(input.value.trim());
+        };
+        try {
+            rec.start();
+            setListening(true, kind);
+            status(kind === "prompt" ? "Listening… say the whole task; Syllabix AI fills in the fields when you stop."
+                                     : "Listening… speak your task. Say “add task” or press Enter to save it.", "info");
+            input.focus();
+        } catch (err) {
+            rec = null;
+            status("Couldn’t start voice input: " + err.message, "warn");
+        }
+    }
+    mic.addEventListener("pointerdown", function () {
+        held = false;
+        clearTimeout(holdTimer);
+        holdTimer = setTimeout(function () { held = true; startListening("prompt"); }, 450);
+    });
+    ["pointerup", "pointerleave", "pointercancel"].forEach(function (ev) {
+        mic.addEventListener(ev, function () { clearTimeout(holdTimer); if (held && rec && ev === "pointerup") rec.stop(); });
+    });
+    mic.addEventListener("click", function () {
+        if (held) { held = false; return; }       // the hold already started prompt mode
+        startListening(promptBtn.getAttribute("aria-pressed") === "true" ? "prompt" : "dictate");
+    });
+    promptBtn.addEventListener("click", function () {
+        var on = promptBtn.getAttribute("aria-pressed") !== "true";
+        promptBtn.setAttribute("aria-pressed", String(on));
+        if (!SR) { unsupported(); return; }
+        status(on ? "Voice prompt mode on: tap the mic and speak the whole task." : "Voice prompt mode off.", "info");
+    });
+
+    /* ------------------------------------------------------------------ boot */
+    renderCourseChips();
+    render();
+    var requested = Number(new URLSearchParams(location.search).get("task"));
+    if (requested && byId(requested)) openInspector(requested);
+    else if (window.SPShell) window.SPShell.closeInspector();
+    loadRuleInsights();
+    window.SyllabixPlanner = { refresh: refresh, setView: setView, parse: parseLocal, state: state };
+})();

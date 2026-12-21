@@ -180,10 +180,8 @@ def _task_response(conn, task_id, user_id):
     return result
 
 
-@planner_bp.route("", methods=["GET"], strict_slashes=False)
-@require_auth
-def planner_index(user_id):
-    conn = get_db()
+def load_index_tasks(conn, user_id):
+    """Top-level tasks with nested subtasks and an is_overdue flag (the Planner's task list)."""
     raw_tasks = conn.execute(
         """SELECT * FROM planner_tasks
            WHERE user_id = %s AND is_deleted = 0 AND parent_id IS NULL
@@ -206,17 +204,27 @@ def planner_index(user_id):
         )
         item["subtasks"] = _get_subtasks_recursive(conn, task["id"], user_id)
         tasks.append(item)
+    return tasks
 
+
+@planner_bp.route("", methods=["GET"], strict_slashes=False)
+@require_auth
+def planner_index(user_id):
+    conn = get_db()
+    tasks = load_index_tasks(conn, user_id)
+    today = _utc_today(user_id)
     if request.headers.get("X-Requested-With") == "XMLHttpRequest" or request.args.get("json") == "1":
         return jsonify({"tasks": tasks})
 
     username_row = conn.execute("SELECT username FROM users WHERE id = %s", (user_id,)).fetchone()
     username = username_row["username"] if username_row else ""
+    import planner_view  # local import: planner_view builds on this module
     return render_template(
         "planner.html",
         tasks=tasks,
         username=username,
         today_date=today,
+        view=planner_view.build_view(conn, user_id, tasks),
     )
 
 
@@ -313,6 +321,8 @@ def toggle_task(user_id, task_id):
            WHERE parent_id = %s AND user_id = %s AND is_deleted = 0""",
         (new_status, completed_at, task_id, user_id),
     )
+    if new_status:
+        _spawn_next_occurrence(conn, user_id, row)
 
     conn.commit()
     _check_achievements_safely(user_id)
@@ -321,6 +331,34 @@ def toggle_task(user_id, task_id):
         return jsonify({"success": True, "task": _task_response(conn, task_id, user_id)})
 
     return redirect(request.referrer or "/dashboard")
+
+
+def _spawn_next_occurrence(conn, user_id, row):
+    """Completing a recurring top-level task ("every mon/wed") creates its next occurrence once."""
+    recurrence = row.get("recurrence") if hasattr(row, "get") else None
+    if not recurrence or row["parent_id"] is not None:
+        return None
+    import planner_nlp
+    today = _user_today_date(user_id)
+    try:
+        base = datetime.strptime(str(row["due_date"])[:10], "%Y-%m-%d").date() if row["due_date"] else today
+    except ValueError:
+        base = today
+    next_date = planner_nlp.next_occurrence(recurrence, max(base, today) + timedelta(days=1)).isoformat()
+    exists = conn.execute(
+        """SELECT 1 FROM planner_tasks WHERE user_id = %s AND title = %s AND recurrence = %s AND due_date = %s
+              AND is_deleted = 0 AND completed = 0 AND parent_id IS NULL""",
+        (user_id, row["title"], recurrence, next_date),
+    ).fetchone()
+    if exists:
+        return None
+    return conn.execute(
+        """INSERT INTO planner_tasks (user_id, title, subject, due_date, due_time, estimated_minutes, priority,
+                                      notes, recurrence, sort_order, completed, is_deleted)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 0) RETURNING id""",
+        (user_id, row["title"], row["subject"], next_date, row["due_time"] or "23:59", row["estimated_minutes"],
+         row["priority"], row["notes"] or "", recurrence, row.get("sort_order")),
+    ).fetchone()["id"]
 
 
 @planner_bp.route("/delete/<int:task_id>", methods=["POST", "DELETE"])
