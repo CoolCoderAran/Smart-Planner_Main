@@ -46,7 +46,8 @@ def _busy_now(conn, user_id, lo, hi, tz):
     return out
 
 
-def apply_option(conn, user_id, option, *, fingerprint=None, fingerprint_since=None, now=None):
+def apply_option(conn, user_id, option, *, fingerprint=None, fingerprint_since=None, now=None,
+                 kind="rebalance", verb="Rebalanced"):
     """Write ``option['blocks']`` as study blocks. Returns a summary dict.
 
     Raises StalePlanError if, since the preview: the study blocks changed (``fingerprint``
@@ -97,7 +98,7 @@ def apply_option(conn, user_id, option, *, fingerprint=None, fingerprint_since=N
     existing = study_blocks_since(conn, user_id, now_utc)
 
     label = option.get("label", "plan")
-    recorder = RevisionRecorder(conn, user_id, "rebalance", f"Rebalanced schedule ({label})")
+    recorder = RevisionRecorder(conn, user_id, kind, f"{verb} schedule ({label})")
     user = conn.execute("SELECT username FROM users WHERE id = %s", (user_id,)).fetchone()
     username = user["username"] if user else None
 
@@ -159,7 +160,7 @@ def apply_option(conn, user_id, option, *, fingerprint=None, fingerprint_since=N
             recorder.created("event", event_id)
             created += 1
 
-    summary = f"Rebalanced ({label}): {created} new, {moved} moved, {removed} removed, {kept} kept"
+    summary = f"{verb} ({label}): {created} new, {moved} moved, {removed} removed, {kept} kept"
     if created or moved or removed:
         recorder.finish(summary)
     else:
@@ -169,5 +170,7 @@ def apply_option(conn, user_id, option, *, fingerprint=None, fingerprint_since=N
 
 
 def _title(block):
+    if block.get("kind") == "review":
+        return str(block["title"])[:255]
     suffix = f" ({block['chunk_index']}/{block['chunk_count']})" if block.get("chunk_count", 1) > 1 else ""
     return f"Study: {block['title']}{suffix}"[:255]

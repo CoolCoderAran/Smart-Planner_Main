@@ -311,9 +311,12 @@ def rebalance_preview(user_id):
         return api_error("The scheduler hit an unexpected problem.", "SCHEDULER_ERROR", 500)
 
     payload = result.to_dict()
+    import fsrs_scheduler
+    fsrs_scheduler.remap_review_ids(payload, meta.get("review_map"))
     payload["warnings"] = rule_warnings + payload["warnings"]
     payload.update({
         "velocity": meta["velocity"],
+        "reviews": len(meta.get("review_map") or {}),
         "timezone": meta["timezone"],
         "generated_at": now.isoformat(timespec="seconds"),
         "task_count": len(tasks),

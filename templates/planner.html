@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.0">
     <link rel="stylesheet" href="{{ url_for('static', filename='planner.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='planner-workspace.css') }}?v=1.0">
+    <link rel="stylesheet" href="{{ url_for('static', filename='planner-workspace.css') }}?v=1.1">
 </head>
 <body class="ws-body planner-body pl-body">
 {% include 'partials/icons.html' %}
@@ -100,6 +100,9 @@
                 <button class="glass-btn" onclick="batchSetDate('today')">Shift to Today</button>
                 <button class="glass-btn danger" onclick="batchDelete()">Delete Selected</button>
             </div>
+
+            <section class="pl-risk" id="plRisk" aria-live="polite" hidden></section>
+            <section class="pl-rescue" id="plRescue" aria-label="Rescue plans" hidden></section>
 
             <div class="pl-viewhead">
                 <h2 id="plViewTitle">Today</h2>
@@ -197,6 +200,6 @@
 <script src="{{ url_for('static', filename='shell.js') }}?v=1.0"></script>
 <script src="{{ url_for('static', filename='planner.js') }}"></script>
 <script src="{{ url_for('static', filename='planner_nlp.js') }}?v=1.0"></script>
-<script src="{{ url_for('static', filename='planner_app.js') }}?v=1.0"></script>
+<script src="{{ url_for('static', filename='planner_app.js') }}?v=1.1"></script>
 </body>
 </html>

@@ -182,7 +182,7 @@ def test_policy_primitives_match_scheduler_state():
 
     m.optimize(TASKS[:1], [], cfg(horizon_days=1),
                rules=[RuleBinding(1, "probe", "hard", 0, Spy(probe))])
-    task, slot, state, prev, prefs, now = seen[0]
+    task, slot, state, prev, prefs, now, _profile = seen[0]
     assert isinstance(task, Task) and task.course == "Math" and task.duration == 100
     assert isinstance(slot, Slot) and slot.weekday == 0 and slot.date == "2027-01-04"
     assert isinstance(state, State) and isinstance(prefs, Prefs) and isinstance(now, Now)

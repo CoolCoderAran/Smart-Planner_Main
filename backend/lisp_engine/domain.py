@@ -20,9 +20,10 @@ P4 = intern(":p4")
 
 
 class Task:
-    __slots__ = ("id", "title", "course", "priority", "difficulty", "duration", "deadline", "deps")
+    __slots__ = ("id", "title", "course", "priority", "difficulty", "duration", "deadline", "deps", "estimate")
 
-    def __init__(self, id, title="", course="", priority=2, difficulty=2, duration=0, deadline=None, deps=()):
+    def __init__(self, id, title="", course="", priority=2, difficulty=2, duration=0, deadline=None, deps=(),
+                 estimate=None):
         self.id = id
         self.title = title
         self.course = course or "General"
@@ -31,6 +32,7 @@ class Task:
         self.duration = duration          # calibrated remaining minutes (focus velocity applied)
         self.deadline = deadline          # abs minutes or None
         self.deps = tuple(deps)
+        self.estimate = estimate          # the student's own estimate (before calibration)
 
     def lisp_repr(self):
         return f"#<task {self.id} {to_str(self.title)}>"
@@ -98,6 +100,29 @@ class Now:
 
     def lisp_repr(self):
         return "#<now>"
+
+
+class UserProfile:
+    """The student's learned velocity + energy (Cognitive Engine v3, telemetry_engine.py), as plain
+    numbers: log-multipliers per scope and a 24-hour efficiency curve in [0, 1]."""
+    __slots__ = ("global_log", "course_log", "size_log", "energy")
+
+    def __init__(self, global_log=0.0, course_log=None, size_log=None, energy=None):
+        self.global_log = float(global_log)
+        self.course_log = dict(course_log or {})
+        self.size_log = dict(size_log or {})
+        self.energy = tuple(energy) if energy else (0.75,) * 24
+
+    def multiplier(self, course, estimate):
+        import math
+        key = " ".join(str(course or "").lower().split()) or "general"
+        size = "short" if estimate <= 30 else "medium" if estimate <= 60 else "deep"
+        mu = self.global_log + (self.course_log.get(key, self.global_log) - self.global_log) \
+            + (self.size_log.get(size, self.global_log) - self.global_log)
+        return min(2.5, max(0.5, math.exp(mu)))
+
+    def lisp_repr(self):
+        return "#<user-profile>"
 
 
 def _want(obj, cls, who, what):
@@ -273,6 +298,30 @@ def _calendar_visible(e):
     return lisp_bool(_want(e, Event, "calendar-visible?", "event").visible)
 
 
+@builtin("calibrated-duration", 2, argtypes=("task", "profile"))
+def _calibrated_duration(t, p):
+    """The task's estimate scaled by the student's learned velocity for its course and size."""
+    t = _want(t, Task, "calibrated-duration", "task")
+    p = _want(p, UserProfile, "calibrated-duration", "user profile")
+    est = t.estimate if t.estimate else t.duration
+    return int(round(est * p.multiplier(t.course, est))) if est else 0
+
+
+@builtin("user-energy-at-hour", 2, argtypes=("slot", "profile"))
+def _user_energy_at_hour(s, p):
+    """The student's measured focus efficiency (0..1) at the slot's start hour."""
+    s = _want(s, Slot, "user-energy-at-hour", "slot")
+    p = _want(p, UserProfile, "user-energy-at-hour", "user profile")
+    return float(p.energy[((s.start - s.day * DAY) // 60) % 24])
+
+
+@builtin("user-velocity", 1, argtypes=("profile",))
+def _user_velocity(p):
+    """Overall actual/estimated ratio (1.2 = tasks take 20% longer than planned)."""
+    import math
+    return round(math.exp(_want(p, UserProfile, "user-velocity", "user profile").global_log), 3)
+
+
 # ---------------------------------------------------------------------------
 # Preferences
 # ---------------------------------------------------------------------------
@@ -292,4 +341,5 @@ _pref("prefs-work-end", "work_end", True)
 _pref("prefs-max-daily-minutes", "max_daily", False)
 _pref("prefs-block-minutes", "block_minutes", False)
 
-TYPE_CLASSES = {"task": Task, "slot": Slot, "state": State, "prefs": Prefs, "now": Now, "event": Event}
+TYPE_CLASSES = {"task": Task, "slot": Slot, "state": State, "prefs": Prefs, "now": Now, "event": Event,
+                "profile": UserProfile}

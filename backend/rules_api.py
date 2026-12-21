@@ -257,7 +257,7 @@ PROGRAM (one per rule):
   - NAME: unique kebab-case symbol, e.g. no-late-math (also put it in "name").
   - KIND :hard -> return non-nil to ALLOW the block, nil to FORBID it.
     KIND :soft -> return a number: a score delta, usually -100..+100 (nil = 0).
-  - PARAMS: any of task slot state prev-task prefs now, bound by name. Declare only what you use.
+  - PARAMS: any of task slot state prev-task prefs now user-profile, bound by name. Declare only what you use.
   - Optional (defun helper (args) ...) forms may come before the defrule.
 
 LANGUAGE: defun lambda let let* if cond case when unless and or not progn quote #'
@@ -278,6 +278,9 @@ PRIMITIVES
   (day-events state slot) -> that day's calendar events; (event-title e) (event-start-hour e) (event-end-hour e)
   (minutes-since-event-end e slot) -> minutes from the event's end to the slot's start (negative = before it ends)
   (all-day-busy? e)  (calendar-visible? e)
+  (calibrated-duration task user-profile) -> minutes this student really needs (learned from focus sessions)
+  (user-energy-at-hour slot user-profile) -> the student's measured focus efficiency 0..1 at that hour
+  (user-velocity user-profile) -> overall actual/estimated ratio
 
 GUIDANCE
 - "never / always / don't / no" -> :hard. "prefer / try to / front-load / avoid if possible" -> :soft.

@@ -504,6 +504,8 @@ class _RuleContext:
         self.prefs = Prefs(cfg.work_start, cfg.work_end, cfg.peak_start, cfg.peak_end, cfg.max_daily_minutes,
                            cfg.block_minutes)
         self.now = Now(self.now_abs)
+        from lisp_engine import UserProfile
+        self.profile = cfg.user_profile if isinstance(cfg.user_profile, UserProfile) else UserProfile()
         self.load = {}
         for _tid, s, e in existing:
             d = self.to_abs(s) // 1440
@@ -511,7 +513,7 @@ class _RuleContext:
         for t in tasks:
             deadline = self.to_abs(t.deadline) if t.deadline else None
             self.tasks[t.id] = RuleTask(t.id, t.title, t.course, t.priority, t.difficulty, t.remaining_minutes,
-                                        deadline, t.depends_on)
+                                        deadline, t.depends_on, estimate=t.estimate)
 
     def values(self, task, start, end, own_block=False):
         """Rule inputs for ``task`` in [start, end). ``own_block``: the block is already scheduled,
@@ -521,7 +523,7 @@ class _RuleContext:
         load = self.load.get(day, 0) - ((end - start) if own_block else 0)
         slot = Slot(start, end, (self.day0.weekday() + day) % 7, max(0, load),
                     (self.day0 + timedelta(days=day)).isoformat())
-        return (task, slot, self.state, None, self.prefs, self.now)
+        return (task, slot, self.state, None, self.prefs, self.now, self.profile)
 
     def grid(self):
         cfg, out = self.cfg, []
@@ -699,15 +701,40 @@ def task_details(user_id, task_id):
         """SELECT COUNT(*) AS n FROM focus_sessions WHERE user_id = %s AND status = 'completed' AND task_id = ANY(%s)""",
         (user_id, list(family)),
     ).fetchone()["n"]
+    cognitive = _cognitive_details(conn, user_id, task, tz)
     return jsonify({
         "task": planner_jsonable(task),
         "row": row,
+        "calibration": cognitive["calibration"],
+        "memory": cognitive["memory"],
         "blocks": blocks[:12],
         "rules": rules,
         "rule_warnings": rc.warnings if rc is not None else [],
         "focus_sessions": sessions,
         "focus_url": f"/focus?task_id={task_id}",
     })
+
+
+def _cognitive_details(conn, user_id, task, tz):
+    """Calibrated-duration pill and FSRS memory state for the inspector (Cognitive Engine v3)."""
+    out = {"calibration": None, "memory": None}
+    try:
+        import cognitive_api
+        import fsrs_scheduler
+        import telemetry_engine
+        profile = telemetry_engine.get_profile(conn, user_id, tz=tz)
+        out["calibration"] = cognitive_api.calibration_for(profile, task)
+        state = fsrs_scheduler.get_state(conn, user_id, task["id"])
+        out["memory"] = {
+            "enabled": state is not None,
+            "suggested": fsrs_scheduler.looks_like_memory_unit(task["title"], task.get("subject") or ""),
+            "state": fsrs_scheduler.state_to_dict(state) if state else None,
+        }
+        conn.commit()
+    except Exception:  # noqa: BLE001 - optional inspector context
+        conn.rollback()
+        current_app.logger.exception("Cognitive details failed for task %s", task.get("id"))
+    return out
 
 
 def planner_jsonable(task):

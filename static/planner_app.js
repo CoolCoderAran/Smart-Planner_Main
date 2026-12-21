@@ -389,6 +389,7 @@
             if (byId(state.selectedId)) openInspector(state.selectedId, null, true);
             else closeInspector();
         }
+        loadRisk();
     }
     async function toggleDone(id) {
         var t = byId(id);
@@ -531,7 +532,8 @@
             el("div", { class: "pl-estimate", title: "Actual time comes from completed focus sessions on this task and its subtasks." },
                 el("div", { class: "pl-estimate-row" }, el("span", { text: "Estimated " + fmtMinutes(plan) }), el("span", { text: "Actual " + fmtMinutes(actual) +
                     (d && d.focus_sessions ? " · " + d.focus_sessions + " session" + (d.focus_sessions === 1 ? "" : "s") : "") })),
-                el("div", { class: "pl-load-bar is-wide" + (actual > plan ? " is-over" : "") }, el("span", { style: "width:" + ratio + "%" }))),
+                el("div", { class: "pl-load-bar is-wide" + (actual > plan ? " is-over" : "") }, el("span", { style: "width:" + ratio + "%" })),
+                d && d.calibration ? calibrationPill(t, d.calibration) : null),
             field("Notes", notes, true),
             el("div", { class: "pl-insp-save" }, save, saveState)
         ];
@@ -543,6 +545,7 @@
             body.push(edgeSection(t, d.row));
             body.push(scheduleSection(d.blocks));
             body.push(rulesSection(d.rules, d.rule_warnings));
+            if (d.memory) body.push(memorySection(t, d.memory));
         }
         body.push(el("datalist", { id: "plCourseList" }, data.courses.map(function (c) { return el("option", { value: c }); })));
         inspBody.replaceChildren.apply(inspBody, body);
@@ -953,6 +956,125 @@
         status(on ? "Voice prompt mode on: tap the mic and speak the whole task." : "Voice prompt mode off.", "info");
     });
 
+    /* ------------------------------------------------------------------ Cognitive Engine v3 */
+    function calibrationPill(t, c) {
+        if (c.basis === "none") return el("p", { class: "pl-calib is-none", text: c.text });
+        var adjusted = !c.opt_out && c.minutes !== c.estimate;
+        var pill = el("div", { class: "pl-calib" + (c.opt_out ? " is-off" : ""), title: "Learned from your completed focus sessions (telemetry). " +
+                               (c.opt_out ? "You chose to use your own estimate." : "Rebalance plans this task with the adjusted time.") },
+            el("span", { class: "pl-calib-pill" }, icon("gauge"), c.opt_out ? "Your estimate" : "Calibrated"),
+            el("span", { class: "pl-calib-text", text: c.opt_out ? "Using your " + c.estimate + "m (calibration would say " + c.minutes + "m)" : c.text }),
+            el("button", { type: "button", class: "pl-linkbtn", onclick: function () { setOverride(t, !c.opt_out); } },
+               c.opt_out ? "Use calibrated" : (adjusted ? "Use my estimate" : "Ignore")));
+        return pill;
+    }
+    async function setOverride(t, useMine) {
+        var res = await request("/api/telemetry/override", "POST", { task_id: t.id, use_my_estimate: useMine });
+        if (!res.ok) { status(res.data.error || "Couldn’t update the estimate.", "error"); return; }
+        status(useMine ? "Rebalance will use your own estimate for “" + t.title + "”." : "Rebalance will use the calibrated time.", "success");
+        openInspector(t.id, null, true);
+        loadRisk(true);
+    }
+
+    function memorySection(t, m) {
+        var s = section("Memory · FSRS spaced repetition", "plInspMemory");
+        var toggle = el("button", { type: "button", class: "pl-switch", role: "switch", "aria-checked": String(m.enabled),
+                                    "aria-label": "Track as an exam / memorization unit",
+                                    onclick: function () { setMemoryUnit(t, !m.enabled); } });
+        s.appendChild(el("div", { class: "pl-mem-head" }, toggle,
+            el("span", { text: m.enabled ? "Tracked as an exam / memorization unit" : "Track as an exam / memorization unit" })));
+        if (!m.enabled) {
+            if (m.suggested) s.appendChild(el("p", { class: "pl-muted", text: "Looks like exam material: tracking it adds short review blocks right before you’d start forgetting." }));
+            return s;
+        }
+        var st = m.state || {};
+        var r = st.retrievability;
+        s.appendChild(el("div", { class: "pl-mem-stats" },
+            el("div", {}, el("strong", { text: r == null ? "New" : Math.round(r * 100) + "%" }), el("span", { text: "recall now" })),
+            el("div", {}, el("strong", { text: st.stability_days == null ? "–" : (st.stability_days < 1 ? "<1" : Math.round(st.stability_days)) + " d" }), el("span", { text: "stability" })),
+            el("div", {}, el("strong", { text: st.next_review_at ? (st.due ? "Due now" : fmtDay(st.next_review_at.slice(0, 10))) : "–" }), el("span", { text: "next review" }))));
+        s.appendChild(el("p", { class: "pl-muted", text: "Target retention " + Math.round((st.desired_retention || 0.9) * 100) +
+            "%. Rebalance Week places each review just before recall would drop below it." }));
+        var row = el("div", { class: "pl-rate", role: "group", "aria-label": "How well did you remember it?" });
+        [["again", "Again"], ["hard", "Hard"], ["good", "Good"], ["easy", "Easy"]].forEach(function (x) {
+            row.appendChild(el("button", { type: "button", class: "pl-rate-btn is-" + x[0], onclick: function () { rateReview(t, x[0]); } }, x[1]));
+        });
+        s.appendChild(el("p", { class: "pl-field-label", text: "Just reviewed it? Rate your recall:" }));
+        s.appendChild(row);
+        return s;
+    }
+    async function setMemoryUnit(t, enabled) {
+        var res = await request("/api/fsrs/units", "POST", { task_id: t.id, enabled: enabled });
+        if (!res.ok) { status(res.data.error || "Couldn’t update the memory unit.", "error"); return; }
+        status(enabled ? "“" + t.title + "” is now a memory unit: reviews will be scheduled automatically." : "Stopped tracking “" + t.title + "”.", "success");
+        openInspector(t.id, null, true);
+    }
+    async function rateReview(t, rating) {
+        var res = await request("/api/fsrs/review", "POST", { task_id: t.id, rating: rating });
+        if (!res.ok) { status(res.data.error || "Couldn’t save the rating.", "error"); return; }
+        status(res.data.message, "success");
+        openInspector(t.id, null, true);
+    }
+
+    var riskEl = $("#plRisk"), rescueEl = $("#plRescue"), riskTimer = null;
+    function loadRisk(now) {
+        clearTimeout(riskTimer);
+        riskTimer = setTimeout(async function () {
+            var res = await request("/api/risk/summary?compact=1");
+            if (res.ok) renderRisk(res.data);
+        }, now ? 0 : 400);
+    }
+    function renderRisk(r) {
+        var s = r.summary;
+        riskEl.replaceChildren();
+        if (!s.rescue_recommended && !s.bottlenecks) { riskEl.hidden = true; return; }
+        var lines = [];
+        (r.top_risks || []).filter(function (x) { return x.level !== "low"; }).slice(0, 2).forEach(function (x) {
+            lines.push(x.title + ": " + Math.round(x.probability * 100) + "% risk of missing " + fmtDay(x.due.slice(0, 10)));
+        });
+        if (r.next_spike) lines.push(fmtDay(r.next_spike.date) + " is " + Math.round(r.next_spike.ratio * 100) + "% of your sustainable load (" + fmtMinutes(r.next_spike.sustainable_minutes) + ")");
+        if (r.top_bottleneck && r.top_bottleneck.severity === "alert") lines.push(r.top_bottleneck.message);
+        riskEl.appendChild(el("div", { class: "pl-risk-main" }, icon(s.high ? "triangle-alert" : "activity"),
+            el("div", {}, el("strong", { text: s.headline }), lines.length ? el("ul", {}, lines.map(function (l) { return el("li", { text: l }); })) : null)));
+        if (s.rescue_recommended) riskEl.appendChild(el("button", { type: "button", class: "btn btn-primary btn-sm", onclick: proposeRescue }, icon("wand-sparkles"), "Rescue my week"));
+        riskEl.className = "pl-risk" + (s.high ? " is-high" : "");
+        riskEl.hidden = false;
+    }
+    async function proposeRescue() {
+        rescueEl.hidden = false;
+        rescueEl.replaceChildren(el("p", { class: "pl-muted", text: "Simulating three recovery plans…" }));
+        var res = await request("/api/rescue/propose", "POST", {});
+        if (!res.ok) { rescueEl.replaceChildren(el("p", { class: "pl-status is-error", text: res.data.error || "Couldn’t build rescue plans." })); return; }
+        if (res.data.empty) { rescueEl.replaceChildren(el("p", { class: "pl-muted", text: res.data.message })); return; }
+        var cards = res.data.plans.map(function (p) {
+            var m = p.metrics;
+            return el("div", { class: "pl-plan" + (p.pareto_optimal ? " is-pareto" : "") },
+                el("div", { class: "pl-plan-head" }, el("strong", { text: p.label }), p.pareto_optimal ? el("span", { class: "pl-kind", text: "Pareto-optimal" }) : null),
+                el("p", { class: "pl-muted", text: p.note }),
+                el("dl", { class: "pl-plan-metrics" },
+                    el("dt", { text: "Deadline work missed" }), el("dd", { text: m.missed_minutes ? fmtMinutes(m.missed_minutes) + " (" + m.deadlines_missed + ")" : "None" }),
+                    el("dt", { text: "Blocks moved" }), el("dd", { text: String(m.moved_blocks) }),
+                    el("dt", { text: "Busiest day" }), el("dd", { text: fmtMinutes(m.peak_daily_minutes) })),
+                p.overridden_rules.length ? el("p", { class: "pl-plan-note" }, "Relaxes soft rules: ", p.overridden_rules.map(function (n) { return el("code", { text: n }); })) : null,
+                p.deferred.length ? el("p", { class: "pl-plan-note", text: "Defer: " + p.deferred.map(function (x) { return x.title; }).join(", ") }) : null,
+                el("button", { type: "button", class: "btn btn-primary btn-sm", onclick: function (e) { applyRescue(res.data.proposal_id, p, e.target); } }, "Apply " + p.label));
+        });
+        rescueEl.replaceChildren(
+            el("div", { class: "pl-rescue-head" }, el("h3", { text: "Rescue my week" }),
+               el("button", { type: "button", class: "icon-btn", "aria-label": "Close", onclick: function () { rescueEl.hidden = true; } }, icon("x"))),
+            el("div", { class: "pl-plans" }, cards),
+            el("p", { class: "pl-muted", text: "Only Syllabix study blocks move; your calendar events stay put. Every plan can be undone from Syllabix AI → History." }));
+    }
+    async function applyRescue(proposalId, plan, btn) {
+        btn.disabled = true;
+        var res = await request("/api/rescue/apply", "POST", { proposal_id: proposalId, plan: plan.key });
+        if (!res.ok) { btn.disabled = false; status(res.data.error || "Couldn’t apply the plan.", res.data.code === "PLAN_STALE" ? "warn" : "error"); return; }
+        rescueEl.hidden = true;
+        status(res.data.summary + ". Undo anytime from Syllabix AI → History.", "success");
+        await refresh();
+        loadRisk(true);
+    }
+
     /* ------------------------------------------------------------------ boot */
     renderCourseChips();
     render();
@@ -960,5 +1082,6 @@
     if (requested && byId(requested)) openInspector(requested);
     else if (window.SPShell) window.SPShell.closeInspector();
     loadRuleInsights();
+    loadRisk(true);
     window.SyllabixPlanner = { refresh: refresh, setView: setView, parse: parseLocal, state: state };
 })();

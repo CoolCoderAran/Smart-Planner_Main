@@ -288,11 +288,13 @@ def load_inputs(conn, user_id, now=None, overrides=None):
     now = (now or datetime.now(timezone.utc)).astimezone(tz)
     prefs = get_prefs(conn, user_id)
     velocity = focus_velocity(conn, user_id)
+    import telemetry_engine
+    profile = telemetry_engine.get_profile(conn, user_id, tz=tz)
     horizon_days = int(overrides.get("horizon_days") or prefs["horizon_days"])
 
     rows = [dict(r) for r in conn.execute(
         """SELECT id, parent_id, title, subject, due_date, due_time, estimated_minutes,
-                  priority, difficulty, origin, completed
+                  priority, difficulty, origin, completed, calibration_opt_out
              FROM planner_tasks
             WHERE user_id = %s AND is_deleted = 0""",
         (user_id,),
@@ -370,13 +372,16 @@ def load_inputs(conn, user_id, now=None, overrides=None):
             deps.update(leaf_deps.get(anc, set()))
         deps.discard(r["id"])
         est = max(5, int(r["estimated_minutes"] or 30))
-        calibrated = est * velocity["ratio"]
+        # Cognitive Engine v3: per-course / per-size multipliers learned from this student's focus
+        # sessions (telemetry_engine), unless they chose "use my estimate" for this task.
+        multiplier = 1.0 if r.get("calibration_opt_out") else telemetry_engine.calibrate(profile, est, r["subject"])["multiplier"]
+        calibrated = est * multiplier
         remaining = max(15, int(round(calibrated - logged.get(r["id"], 0))))
         candidates.append(TaskSpec(
             id=r["id"], title=r["title"], remaining_minutes=remaining,
             deadline=inherited_deadline(r["id"]),
             priority=int(r["priority"] or 2), difficulty=int(r.get("difficulty") or 2),
-            depends_on=tuple(sorted(deps)), course=r["subject"] or "",
+            depends_on=tuple(sorted(deps)), course=r["subject"] or "", estimate=est,
         ))
 
     far = datetime.max.replace(tzinfo=timezone.utc)
@@ -432,6 +437,17 @@ def load_inputs(conn, user_id, now=None, overrides=None):
         time_budget_ms=_clamp(overrides.get("time_budget_ms"), MIN_BUDGET_MS, MAX_BUDGET_MS, DEFAULT_BUDGET_MS),
         seed=int(seed) if seed is not None else (user_id * 1_000_003 + day0.toordinal()) % (2 ** 31),
         velocity_cv=velocity["cv"],
+        energy_curve=profile.relative_energy(),
+        user_profile=telemetry_engine.to_rule_profile(profile),
     )
-    meta = {"velocity": velocity, "prefs": prefs, "timezone": str(tz)}
-    return tasks, events, existing, cfg, meta
+    # FSRS: memory-unit reviews that come due in the horizon become short tasks with a release
+    # window, so MCTS places each one just before retention would drop below its target.
+    import fsrs_scheduler
+    try:
+        review_tasks, review_map = fsrs_scheduler.review_specs(conn, user_id, cfg, task_deadline)
+    except Exception:  # noqa: BLE001 - reviews are additive; never block a rebalance on them
+        conn.rollback()
+        review_tasks, review_map = [], {}
+    meta = {"velocity": velocity, "prefs": prefs, "timezone": str(tz), "review_map": review_map,
+            "profile": profile, "sustainable_daily_minutes": profile.sustainable_daily_minutes}
+    return tasks + review_tasks, events, existing, cfg, meta

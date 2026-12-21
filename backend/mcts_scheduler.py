@@ -47,6 +47,35 @@ RULES_STRATEGY = "rules"
 RULES_WEIGHT = 0.30          # weight of the soft-rule component (other weights sum to 1.0)
 RULES_STRATEGY_SHARE = 0.30  # share of rollout placements that use the ``rules`` strategy
 
+RESCUE_PROFILES = {
+    "rescue_minimal_churn": {
+        "label": "Minimal Churn",
+        "description": "Keeps your existing blocks and shifts only what breaks.",
+        "weights": {"deadline": 0.36, "prereq": 0.15, "peak": 0.03, "balance": 0.04,
+                    "churn": 0.37, "earliness": 0.02, "calibration": 0.03},
+        "strategy_bias": {"earliest": 0.6, "peak": 0.1, "balanced": 0.3},
+    },
+    "rescue_protected": {
+        "label": "Protected Sleep & Buffer",
+        "description": "Caps each day at a sustainable load with wider breaks; optional work is deferred.",
+        "weights": {"deadline": 0.32, "prereq": 0.15, "peak": 0.06, "balance": 0.33,
+                    "churn": 0.06, "earliness": 0.02, "calibration": 0.06},
+        "strategy_bias": {"earliest": 0.2, "peak": 0.1, "balanced": 0.7},
+    },
+    "rescue_sprint": {
+        "label": "Sprint Mode",
+        "description": "Clears the highest-value P1 deadlines first; soft rules are relaxed.",
+        "weights": {"deadline": 0.55, "prereq": 0.15, "peak": 0.05, "balance": 0.02,
+                    "churn": 0.03, "earliness": 0.15, "calibration": 0.05},
+        "strategy_bias": {"earliest": 0.8, "peak": 0.1, "balanced": 0.1},
+    },
+}
+
+
+def profile_meta(name):
+    return PROFILES.get(name) or RESCUE_PROFILES[name]
+
+
 PROFILES = {
     "recommended": {
         "label": "Recommended",
@@ -86,6 +115,8 @@ class TaskSpec:
     difficulty: int = 2                      # 1 easy .. 3 hard
     depends_on: Tuple[int, ...] = ()
     course: str = ""                         # the task's subject, for symbolic rules
+    release: Optional[datetime] = None       # not before this (e.g. an FSRS review window)
+    estimate: Optional[int] = None           # the student's own estimate (before calibration)
 
 
 @dataclass(frozen=True)
@@ -124,6 +155,9 @@ class SchedulerConfig:
     max_branching_tasks: int = 4
     profiles: Tuple[str, ...] = ("recommended", "balanced_pacing", "front_loaded")
     velocity_cv: float = 0.25                # uncertainty of duration estimates
+    energy_curve: Optional[Tuple[float, ...]] = None   # 24 values in [0, 1] (telemetry_engine)
+    priority_first: bool = False             # urgency = priority before deadline (Rescue: Sprint)
+    user_profile: object = None              # lisp_engine.UserProfile for (calibrated-duration ...)
 
 
 # ---------------------------------------------------------------------------
@@ -225,6 +259,8 @@ class _Task:
     deps: Tuple[int, ...]
     hardness: float
     course: str = ""
+    release: Optional[int] = None            # abs minutes
+    estimate: Optional[int] = None
 
 
 class _State:
@@ -253,6 +289,7 @@ class _Problem:
         self.total_minutes = sum(sum(t.chunks) for t in tasks.values())
         self.policy = None            # SymbolicPolicy when the user has active rules
         self.strategies = STRATEGIES
+        self.peak_start, self.peak_end = _peak_window(cfg)
         self.dependents = {tid: [] for tid in tasks}
         for t in tasks.values():
             for dep in t.deps:
@@ -277,6 +314,8 @@ class _Problem:
 
     def urgency_key(self, tid):
         t = self.tasks[tid]
+        if self.cfg.priority_first:
+            return (t.priority, t.deadline if t.deadline is not None else 10 ** 9, -t.hardness, tid)
         return (t.deadline if t.deadline is not None else 10 ** 9, t.priority, -t.hardness, tid)
 
     def actions(self, state):
@@ -285,7 +324,7 @@ class _Problem:
 
     def ready_time(self, state, tid):
         t = self.tasks[tid]
-        ready = self.now_abs
+        ready = self.now_abs if t.release is None else max(self.now_abs, t.release)
         for dep in t.deps:
             if dep in state.last_end:
                 ready = max(ready, state.last_end[dep])
@@ -301,15 +340,15 @@ class _Problem:
         for idx, (a, b) in enumerate(state.free[day]):
             s = _ceil_to(max(a, ready), cfg.slot_minutes)
             if peak:
-                s = max(s, _ceil_to(day * DAY + cfg.peak_start, cfg.slot_minutes))
-                if s >= day * DAY + cfg.peak_end:
+                s = max(s, _ceil_to(day * DAY + self.peak_start, cfg.slot_minutes))
+                if s >= day * DAY + self.peak_end:
                     continue
             if policy is None:
                 if s + length <= b:
                     return idx, s
                 continue
             # Hard-rule pruning: walk the interval's start times until one passes every rule.
-            last_start = day * DAY + cfg.peak_end - 1 if peak else b
+            last_start = day * DAY + self.peak_end - 1 if peak else b
             while s + length <= b and s <= last_start:
                 if policy.allows(state, tid, s, s + length):
                     return idx, s
@@ -388,6 +427,29 @@ class _Problem:
 # Reward
 # ---------------------------------------------------------------------------
 
+def _peak_window(cfg):
+    """The ``peak`` strategy's window: the configured peak hours, or (once telemetry has learned a
+    24-hour energy curve) the student's best contiguous run of high-energy working hours."""
+    curve = cfg.energy_curve
+    if not curve:
+        return cfg.peak_start, cfg.peak_end
+    first, last = cfg.work_start // 60, (cfg.work_end - 1) // 60
+    best, run = None, None
+    for h in range(first, last + 1):
+        if curve[h % 24] >= 0.7:
+            run = (run[0], h) if run else (h, h)
+            mean = sum(curve[x % 24] for x in range(run[0], run[1] + 1)) / (run[1] - run[0] + 1)
+            key = (run[1] - run[0] + 1, mean)
+            if best is None or key > best[0]:
+                best = (key, run)
+        else:
+            run = None
+    if best is None:
+        return cfg.peak_start, cfg.peak_end
+    lo, hi = best[1]
+    return max(cfg.work_start, lo * 60), min(cfg.work_end, (hi + 1) * 60)
+
+
 def _overlap(a, b, x, y):
     return max(0, min(b, y) - max(a, x))
 
@@ -428,12 +490,18 @@ def evaluate(problem: _Problem, state: _State, weights, existing_blocks=()):
                 violations += 1
     prereq_score = 1.0 - (violations / edges if edges else 0.0)
 
-    # Energy: hard / high-priority chunks inside peak hours.
+    # Energy: hard / high-priority chunks inside peak hours, or, once telemetry has learned the
+    # student's own 24-hour energy curve, at their measured high-efficiency hours.
     num = den = 0.0
+    energy = cfg.energy_curve
     for tid, _idx, s, e in state.placements:
         day = s // DAY
         w = tasks[tid].hardness ** 2
-        frac = _overlap(s, e, day * DAY + cfg.peak_start, day * DAY + cfg.peak_end) / max(1, e - s)
+        if energy:
+            mid = ((s + e) // 2) % DAY
+            frac = (energy[(s % DAY) // 60 % 24] + energy[mid // 60 % 24]) / 2.0
+        else:
+            frac = _overlap(s, e, day * DAY + cfg.peak_start, day * DAY + cfg.peak_end) / max(1, e - s)
         num += w * frac
         den += w
     peak_score = num / den if den else 1.0
@@ -554,10 +622,10 @@ def _greedy(problem, strategy):
 
 
 def _search(problem, profile, existing_blocks, iterations, deadline_at, rng):
-    weights = dict(PROFILES[profile]["weights"])
+    weights = dict(profile_meta(profile)["weights"])
     if problem.policy is not None and problem.policy.soft:
         weights["rules"] = RULES_WEIGHT
-    bias = PROFILES[profile]["strategy_bias"]
+    bias = profile_meta(profile)["strategy_bias"]
 
     best_state, best_reward, best_components = None, -1.0, None
 
@@ -718,15 +786,10 @@ class ScheduleResult:
         return out
 
 
-def optimize(tasks: Sequence[TaskSpec], events: Sequence[CalendarEvent], cfg: SchedulerConfig,
-             existing_blocks: Sequence[Tuple[int, datetime, datetime]] = (), rules=()):
-    """Run MCTS for every configured profile and return a :class:`ScheduleResult`.
-
-    ``existing_blocks`` are the user's current future study blocks as
-    ``(task_id, start, end)``; they drive the churn penalty. ``rules`` are active
-    ``lisp_engine.RuleBinding`` objects (hard + soft symbolic rules).
-    """
-    started = _time.perf_counter()
+def build_problem(tasks: Sequence[TaskSpec], events: Sequence[CalendarEvent], cfg: SchedulerConfig, rules=()):
+    """The optimizer's model of the next ``horizon_days`` (free time, chunks, prerequisites, rules).
+    Shared by :func:`optimize` and the risk forecaster (crisis_recovery.py).
+    Returns ``(problem, day0, now_abs, warnings)``."""
     if cfg.buffer_minutes < 10:
         raise ValueError("buffer_minutes must be at least 10")
     day0 = cfg.now.astimezone(cfg.tz).date()
@@ -746,7 +809,8 @@ def optimize(tasks: Sequence[TaskSpec], events: Sequence[CalendarEvent], cfg: Sc
             chunks=split_chunks(t.remaining_minutes, cfg.block_minutes, cfg.max_daily_minutes),
             deadline=deadline, priority=t.priority, difficulty=t.difficulty,
             deps=tuple(d for d in t.depends_on if d in known), hardness=hardness,
-            course=t.course or "",
+            course=t.course or "", release=_to_abs(t.release, cfg, day0) if t.release else None,
+            estimate=t.estimate,
         )
         if deadline is not None and deadline <= now_abs:
             warnings.append(f"'{t.title}' is already past its deadline.")
@@ -761,12 +825,26 @@ def optimize(tasks: Sequence[TaskSpec], events: Sequence[CalendarEvent], cfg: Sc
                                         events_by_day=index_events(events, cfg, day0, _to_abs))
         if problem.policy.soft:
             problem.strategies = STRATEGIES + (RULES_STRATEGY,)
+    return problem, day0, now_abs, warnings
+
+
+def optimize(tasks: Sequence[TaskSpec], events: Sequence[CalendarEvent], cfg: SchedulerConfig,
+             existing_blocks: Sequence[Tuple[int, datetime, datetime]] = (), rules=()):
+    """Run MCTS for every configured profile and return a :class:`ScheduleResult`.
+
+    ``existing_blocks`` are the user's current future study blocks as
+    ``(task_id, start, end)``; they drive the churn penalty. ``rules`` are active
+    ``lisp_engine.RuleBinding`` objects (hard + soft symbolic rules).
+    """
+    started = _time.perf_counter()
+    problem, day0, now_abs, warnings = build_problem(tasks, events, cfg, rules)
+    internal = problem.tasks
     existing_abs = [
         (tid, _to_abs(s, cfg, day0), _to_abs(e, cfg, day0))
         for tid, s, e in existing_blocks if tid in internal
     ]
 
-    profiles = [p for p in cfg.profiles if p in PROFILES] or ["recommended"]
+    profiles = [p for p in cfg.profiles if p in PROFILES or p in RESCUE_PROFILES] or ["recommended"]
     rng = random.Random(cfg.seed)
     total_iterations = 0
     options = []
@@ -900,7 +978,7 @@ def _describe(problem, state, reward, comps, profile, day0, existing_abs):
     horizon = problem.now_abs + cfg.churn_horizon_hours * 60
     moved_near = sum(1 for tid, s, e in existing_abs
                      if problem.now_abs <= s < horizon and (tid, s, e) not in kept_set)
-    meta = PROFILES[profile]
+    meta = profile_meta(profile)
     extra = {}
     if problem.policy is not None and problem.policy.soft:
         extra["rule_score"] = round(problem.policy.soft_total(state), 2)

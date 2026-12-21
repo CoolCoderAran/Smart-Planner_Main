@@ -263,3 +263,44 @@
     .pl-actions .pl-act { display: none; }
     .pl-grip { opacity: 0.6; }
 }
+
+/* ------------------------------------------------------------------ Cognitive Engine v3 */
+.pl-calib { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding-top: 6px; border-top: 1px dashed var(--border-hairline); font-size: 12.5px; color: var(--text-secondary); }
+.pl-calib.is-none { border: 0; padding: 0; color: var(--text-muted); }
+.pl-calib-pill { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 99px; background: var(--accent-soft); color: var(--accent-text); font-size: 11px; font-weight: 700; }
+.pl-calib-pill .ic { width: 11px; height: 11px; }
+.pl-calib.is-off .pl-calib-pill { background: var(--bg-elevated); color: var(--text-secondary); }
+.pl-calib-text { flex: 1; min-width: 140px; }
+.pl-switch { position: relative; width: 34px; height: 20px; flex: none; padding: 0; border-radius: 99px; border: 1px solid var(--border-strong); background: var(--bg-elevated); }
+.pl-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--text-muted); transition: transform 0.15s; }
+.pl-switch[aria-checked="true"] { background: var(--accent-primary); border-color: transparent; }
+.pl-switch[aria-checked="true"]::after { transform: translateX(14px); background: var(--on-accent); }
+.pl-mem-head { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-primary); }
+.pl-mem-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.pl-mem-stats > div { display: flex; flex-direction: column; padding: 8px 10px; border-radius: 10px; background: var(--bg-surface); border: 1px solid var(--border-hairline); }
+.pl-mem-stats strong { font-size: 16px; color: var(--text-primary); }
+.pl-mem-stats span { font-size: 11.5px; color: var(--text-muted); }
+.pl-rate { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.pl-rate-btn { height: 34px; border-radius: 9px; border: 1px solid var(--border-hairline); background: var(--bg-elevated); color: var(--text-primary); font-weight: 700; font-size: 12.5px; }
+.pl-rate-btn:hover { border-color: var(--border-strong); }
+.pl-rate-btn.is-again { color: var(--danger); } .pl-rate-btn.is-hard { color: var(--warning); }
+.pl-rate-btn.is-good { color: var(--accent-text); } .pl-rate-btn.is-easy { color: var(--success); }
+.pl-risk { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 12px 14px; border-radius: 14px;
+           background: var(--warning-soft); border: 1px solid transparent; color: var(--text-primary); }
+.pl-risk.is-high { background: var(--danger-soft); }
+.pl-risk-main { display: flex; gap: 10px; min-width: 0; }
+.pl-risk-main > .ic { color: var(--warning); margin-top: 2px; }
+.pl-risk.is-high .pl-risk-main > .ic { color: var(--danger); }
+.pl-risk ul { margin-top: 4px; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; color: var(--text-secondary); }
+.pl-rescue { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 16px; background: var(--bg-surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow-card); }
+.pl-rescue-head { display: flex; align-items: center; justify-content: space-between; }
+.pl-rescue-head h3 { font-size: 15px; color: var(--text-primary); }
+.pl-plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.pl-plan { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; background: var(--bg-elevated); border: 1px solid var(--border-hairline); }
+.pl-plan.is-pareto { border-color: var(--accent-primary); }
+.pl-plan-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; color: var(--text-primary); }
+.pl-plan-metrics { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; margin: 0; font-size: 12.5px; }
+.pl-plan-metrics dt { color: var(--text-muted); } .pl-plan-metrics dd { margin: 0; color: var(--text-primary); font-weight: 600; text-align: right; }
+.pl-plan-note { font-size: 12px; color: var(--text-secondary); }
+.pl-plan-note code { margin-left: 4px; font-size: 11.5px; color: var(--accent-text); }
+.pl-plan .btn { margin-top: auto; align-self: flex-start; }

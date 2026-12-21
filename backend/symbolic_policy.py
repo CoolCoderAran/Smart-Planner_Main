@@ -20,7 +20,7 @@ import math
 from datetime import timedelta
 from operator import itemgetter
 
-from lisp_engine import BACK_TO_BACK_MINUTES, LispError, Now, Prefs, Slot, State
+from lisp_engine import BACK_TO_BACK_MINUTES, LispError, Now, Prefs, Slot, State, UserProfile
 from lisp_engine import Event as RuleEvent
 from lisp_engine import Task as RuleTask
 
@@ -43,13 +43,15 @@ class SymbolicPolicy:
         self.weekday0 = day0.weekday()
         self.dates = [(day0 + timedelta(days=d)).isoformat() for d in range(cfg.horizon_days + 2)]
         self.tasks = {
-            tid: RuleTask(tid, t.title, t.course, t.priority, t.difficulty, sum(t.chunks), t.deadline, t.deps)
+            tid: RuleTask(tid, t.title, t.course, t.priority, t.difficulty, sum(t.chunks), t.deadline, t.deps,
+                          estimate=t.estimate)
             for tid, t in tasks.items()
         }
         self.state = State(events_by_day)
         self.prefs = Prefs(cfg.work_start, cfg.work_end, cfg.peak_start, cfg.peak_end,
                            cfg.max_daily_minutes, cfg.block_minutes)
         self.now = Now(now_abs)
+        self.profile = cfg.user_profile if isinstance(cfg.user_profile, UserProfile) else UserProfile()
         self.window = cfg.buffer_minutes + BACK_TO_BACK_MINUTES
         self.hard_cache = {}
         self.soft_cache = {}
@@ -63,7 +65,7 @@ class SymbolicPolicy:
         slot = Slot(start, end, (self.weekday0 + day) % 7, load,
                     self.dates[day] if 0 <= day < len(self.dates) else "")
         prev = self.tasks.get(prev_tid) if prev_tid is not None else None
-        return (self.tasks[tid], slot, self.state, prev, self.prefs, self.now)
+        return (self.tasks[tid], slot, self.state, prev, self.prefs, self.now, self.profile)
 
     def _prev_in(self, placements, start):
         """Task of the block that ends within the back-to-back window before ``start``."""
