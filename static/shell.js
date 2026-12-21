@@ -34,18 +34,21 @@
 
     /* inspector */
     var inspector = $("#inspector"), toggle = $("#inspectorToggle"), closeBtn = $("#inspectorClose");
+    // Pages whose inspector is a per-item slide-over (Planner) start closed and don't share the
+    // dashboard's remembered open/closed state.
+    var startsClosed = ws.getAttribute("data-inspector-default") === "closed";
     function setInspector(open, remember) {
         ws.setAttribute("data-inspector", open ? "open" : "closed");
         if (toggle) toggle.setAttribute("aria-expanded", String(open));
         if (inspector) { if (open) inspector.removeAttribute("inert"); else inspector.setAttribute("inert", ""); }
-        if (remember) store("sp_ws_inspector", open ? "open" : "closed");
+        if (remember && !startsClosed) store("sp_ws_inspector", open ? "open" : "closed");
         syncScrim();
         document.dispatchEvent(new CustomEvent("shell:inspector", { detail: { open: open } }));
     }
-    setInspector(WIDE.matches ? store("sp_ws_inspector") !== "closed" : false, false);
+    setInspector(!startsClosed && WIDE.matches ? store("sp_ws_inspector") !== "closed" : false, false);
     if (toggle) toggle.addEventListener("click", function () { setInspector(ws.getAttribute("data-inspector") !== "open", true); });
     if (closeBtn) closeBtn.addEventListener("click", function () { setInspector(false, true); if (toggle) toggle.focus(); });
-    WIDE.addEventListener("change", function (e) { setInspector(e.matches ? store("sp_ws_inspector") !== "closed" : false, false); });
+    WIDE.addEventListener("change", function (e) { if (!startsClosed) setInspector(e.matches ? store("sp_ws_inspector") !== "closed" : false, false); });
     function syncScrim() {
         var drawer = ws.getAttribute("data-rail-open") === "true" || (ws.getAttribute("data-inspector") === "open" && !WIDE.matches);
         if (scrim) scrim.hidden = !drawer;

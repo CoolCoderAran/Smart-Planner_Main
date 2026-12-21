@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.0">
     <link rel="stylesheet" href="{{ url_for('static', filename='planner.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='planner-workspace.css') }}?v=1.1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='planner-workspace.css') }}?v=1.2">
 </head>
 <body class="ws-body planner-body pl-body">
 {% include 'partials/icons.html' %}
@@ -22,38 +22,25 @@
 <svg class="{{ cls }}" aria-hidden="true" focusable="false"><use href="#i-{{ name }}"/></svg>
 {%- endmacro %}
 
-<div id="workspace" class="ws pl-ws" data-rail="expanded" data-inspector="closed">
+<div id="workspace" class="ws pl-ws" data-rail="expanded" data-inspector="closed" data-inspector-default="closed">
 
-    <!-- ============================================================ RAIL: smart views + filters -->
+    <!-- ============================================================ RAIL: Planner context modules -->
     {% set rail_extra %}
-    <section class="pl-rail" aria-label="Planner views and filters">
-        <h2 class="pl-rail-h rail-label">Views</h2>
-        <div class="pl-views" role="tablist" aria-label="Planner views" aria-orientation="vertical">
-            {% for key, label, ic in [('today', 'Today', 'target'), ('next7', 'Next 7 days', 'calendar-range'),
-                                       ('blocked', 'Blocked / waiting', 'lock'), ('active', 'All active', 'list'),
-                                       ('completed', 'Completed', 'circle-check')] %}
-            <button type="button" role="tab" class="pl-view" data-view="{{ key }}" aria-selected="{{ 'true' if key == 'today' else 'false' }}" title="{{ label }}">
-                {{ icon(ic) }}<span class="rail-label pl-view-label">{{ label }}</span><span class="pl-count rail-label" data-count="{{ key }}"></span>
-            </button>
-            {% endfor %}
-        </div>
-
-        <div class="pl-filters rail-label" aria-label="Filters">
-            <div class="pl-filter-head">
-                <h2 class="pl-rail-h">Filters</h2>
-                <button type="button" class="pl-linkbtn" id="plClearFilters" hidden>Clear</button>
-            </div>
-            <p class="pl-filter-label">Priority</p>
-            <div class="pl-chips" id="plPriorityChips">
-                {% for p in [1, 2, 3] %}<button type="button" class="pl-fchip prio-{{ p }}" data-filter="priority" data-value="{{ p }}" aria-pressed="false"><span class="pl-dot"></span>P{{ p }}</button>{% endfor %}
-            </div>
-            <p class="pl-filter-label">Course</p>
-            <div class="pl-chips" id="plCourseChips">
+    <section class="pl-rail rail-label" aria-label="Planner context">
+        <details class="pl-mod" data-mod="pulse" open>
+            <summary class="pl-mod-head"><span class="pl-rail-h">Today's capacity</span><span class="pl-mod-dot" id="plPulseDot" aria-hidden="true"></span></summary>
+            <div class="pl-pulse" id="plPulse" aria-live="polite"></div>
+        </details>
+        <details class="pl-mod" data-mod="courses" open>
+            <summary class="pl-mod-head"><span class="pl-rail-h">Courses</span></summary>
+            <div class="pl-courses" id="plCourseChips">
                 {% for c in view.courses %}<button type="button" class="pl-fchip" data-filter="course" data-value="{{ c }}" aria-pressed="false">#{{ c }}</button>{% else %}<span class="pl-empty-note">No courses yet</span>{% endfor %}
             </div>
-            <p class="pl-filter-label">Lisp rules</p>
-            <div class="pl-chips" id="plRuleChips"><span class="pl-empty-note">Checking rules…</span></div>
-        </div>
+        </details>
+        <details class="pl-mod" data-mod="rules" open>
+            <summary class="pl-mod-head"><span class="pl-rail-h">Active Lisp rules</span></summary>
+            <div class="pl-rulelist" id="plRuleChips"><span class="pl-empty-note">Checking rules…</span></div>
+        </details>
     </section>
     {% endset %}
     {% include 'partials/app_rail.html' %}
@@ -62,13 +49,12 @@
     <div class="ws-main">
         {% include 'partials/verify_banner.html' %}
         <header class="ws-topbar">
-            <button type="button" class="icon-btn only-compact" id="railOpen" aria-label="Open navigation and views" aria-controls="rail">{{ icon('menu') }}</button>
+            <button type="button" class="icon-btn only-compact" id="railOpen" aria-label="Open navigation" aria-controls="rail">{{ icon('menu') }}</button>
             <div class="topbar-title">
                 <h1>Planner</h1>
                 <p>{{ icon('calendar-days', 'ic ic-sm') }} <span id="current-date"></span></p>
             </div>
             <div class="topbar-actions">
-                <button type="button" class="btn btn-ghost hide-phone" onclick="openModal()">{{ icon('plus') }} <span class="hide-compact">New task</span></button>
                 {% include 'partials/theme_pill.html' %}
                 <button type="button" class="icon-btn" id="inspectorToggle" aria-label="Toggle task details" aria-expanded="false" aria-controls="inspector" title="Task details">{{ icon('panel-right-open') }}</button>
             </div>
@@ -94,6 +80,41 @@
                 <div class="pl-rulebox" id="plRuleBox" hidden></div>
             </section>
 
+            <!-- Horizontal view tabs + sort + filter -->
+            <div class="pl-tabbar">
+                <div class="pl-tabs" role="tablist" aria-label="Planner views">
+                    {% for key, label in [('today', 'Today'), ('next7', 'Next 7 days'), ('blocked', 'Blocked'),
+                                           ('active', 'All active'), ('completed', 'Completed')] %}
+                    <button type="button" role="tab" class="pl-view" data-view="{{ key }}" aria-selected="{{ 'true' if key == 'today' else 'false' }}">
+                        <span class="pl-view-label">{{ label }}</span><span class="pl-count" data-count="{{ key }}"></span>
+                    </button>
+                    {% endfor %}
+                </div>
+                <div class="pl-tools">
+                    <label class="pl-sort">
+                        <span class="sr-only">Sort tasks</span>
+                        {{ icon('list', 'ic ic-sm') }}
+                        <select id="plSort">
+                            <option value="mcts">MCTS order</option>
+                            <option value="due">Due date</option>
+                            <option value="priority">Priority</option>
+                        </select>
+                    </label>
+                    <div class="pl-filter-pop">
+                        <button type="button" class="pl-toolbtn" id="plFilterBtn" aria-expanded="false" aria-controls="plFilterMenu">
+                            {{ icon('target', 'ic ic-sm') }}<span>Filter</span><span class="pl-count" id="plFilterCount"></span>
+                        </button>
+                        <div class="pl-popover" id="plFilterMenu" role="dialog" aria-label="Filter tasks" hidden>
+                            <p class="pl-filter-label">Priority</p>
+                            <div class="pl-chips" id="plPriorityChips">
+                                {% for p in [1, 2, 3] %}<button type="button" class="pl-fchip prio-{{ p }}" data-filter="priority" data-value="{{ p }}" aria-pressed="false"><span class="pl-dot"></span>P{{ p }}</button>{% endfor %}
+                            </div>
+                            <button type="button" class="pl-linkbtn" id="plClearFilters" hidden>Clear all filters</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
             <div id="batchBar" class="batch-bar glass-card pl-batch" style="display: none;">
                 <span id="selectedCount">0 tasks selected</span>
                 <button class="glass-btn" onclick="batchSetStatus('completed')">Mark Completed</button>
@@ -105,14 +126,8 @@
             <section class="pl-rescue" id="plRescue" aria-label="Rescue plans" hidden></section>
 
             <div class="pl-viewhead">
-                <h2 id="plViewTitle">Today</h2>
+                <h2 id="plViewTitle" class="sr-only">Today</h2>
                 <span class="pl-viewmeta" id="plViewMeta"></span>
-                <label class="sr-only" for="plViewSelect">View</label>
-                <select id="plViewSelect" class="pl-viewselect">
-                    <option value="today">Today</option><option value="next7">Next 7 days</option>
-                    <option value="blocked">Blocked / waiting</option><option value="active">All active</option>
-                    <option value="completed">Completed</option>
-                </select>
             </div>
 
             <div id="plList" class="pl-list" aria-label="Tasks"></div>
@@ -142,7 +157,7 @@
     </aside>
 </div>
 
-<!-- Classic task form (topbar “New task” and anything that calls openModal / editTask) -->
+<!-- Classic task form (anything that calls openModal / editTask) -->
 <div id="taskModal" class="modal-overlay">
     <div class="modal-content">
         <button class="modal-close" onclick="closeModal()" aria-label="Close modal">&times;</button>
@@ -200,6 +215,6 @@
 <script src="{{ url_for('static', filename='shell.js') }}?v=1.0"></script>
 <script src="{{ url_for('static', filename='planner.js') }}"></script>
 <script src="{{ url_for('static', filename='planner_nlp.js') }}?v=1.0"></script>
-<script src="{{ url_for('static', filename='planner_app.js') }}?v=1.1"></script>
+<script src="{{ url_for('static', filename='planner_app.js') }}?v=1.2"></script>
 </body>
 </html>

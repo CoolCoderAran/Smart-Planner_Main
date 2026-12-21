@@ -176,6 +176,14 @@ def build_view(conn, user_id, tasks):
     for _tid, s, e in blocks:
         day_minutes[s.date()] = day_minutes.get(s.date(), 0) + int((e - s).total_seconds() // 60)
     cap = int(prefs.get("max_daily_minutes") or 240)
+    sustainable, sustainable_source = None, "default"
+    try:   # Cognitive Engine v3: learned sustainable daily focus (75th pct of recent focus days)
+        import telemetry_engine
+        sustainable = telemetry_engine.get_profile(conn, user_id, tz=tz).sustainable_daily_minutes
+        sustainable_source = "learned" if sustainable else "default"
+    except Exception:  # noqa: BLE001 - optional sidebar context
+        conn.rollback()
+    sustainable = int(sustainable or round(0.75 * cap))
     days = []
     for i in range(7):
         d = today + timedelta(days=i)
@@ -192,6 +200,8 @@ def build_view(conn, user_id, tasks):
         "tz": str(tz),
         "semester_start": prefs.get("semester_start_date"),
         "max_daily_minutes": cap,
+        "sustainable_daily_minutes": sustainable,
+        "sustainable_source": sustainable_source,
         "ai_configured": openai_client.is_configured(),
     }
 
