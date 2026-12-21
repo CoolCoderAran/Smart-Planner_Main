@@ -166,6 +166,7 @@
         out.appendChild(el("p", { class: "intel-note",
             text: `${plan.iterations.toLocaleString()} MCTS iterations in ${plan.elapsed_ms} ms · ${plan.task_count} task(s)` }));
         (plan.warnings || []).forEach(w => out.appendChild(el("div", { class: "intel-notice warn", text: w })));
+        renderRuleTrace(out, plan.symbolic);
 
         plan.options.forEach((opt, idx) => {
             const card = el("div", { class: `plan-option${idx === 0 ? " best" : ""}` });
@@ -196,7 +197,8 @@
             const list = el("ol", { class: "plan-blocks" });
             opt.blocks.slice(0, 12).forEach(b => list.appendChild(el("li", { class: b.late ? "late" : "" },
                 el("span", { text: fmtTime(b.start) }),
-                ` ${b.title}${b.chunk_count > 1 ? ` (${b.chunk_index}/${b.chunk_count})` : ""}`)));
+                ` ${b.title}${b.chunk_count > 1 ? ` (${b.chunk_index}/${b.chunk_count})` : ""}`,
+                ...(b.rules || []).slice(0, 2).map(r => el("small", { class: "rule-why", text: r.message })))));
             if (opt.blocks.length > 12) list.appendChild(el("li", { class: "more", text: `+${opt.blocks.length - 12} more` }));
             card.appendChild(list);
 
@@ -206,6 +208,17 @@
             }));
             out.appendChild(card);
         });
+    }
+
+    /** Glass-box view of the student's symbolic rules: which fired and exactly why. */
+    function renderRuleTrace(out, symbolic) {
+        if (!symbolic || !(symbolic.rules || []).length) return;
+        const active = symbolic.rules.filter(r => !r.disabled).length;
+        const box = el("div", { class: "intel-notice rule-trace" },
+            el("strong", { text: `Your rules: ${active} active · ${symbolic.pruned_candidates} slot(s) ruled out` }));
+        (symbolic.trace || []).slice(0, 5).forEach(t => box.appendChild(
+            el("p", { class: "intel-note", text: `${t.task}: ${t.message}` })));
+        out.appendChild(box);
     }
 
     function renderDayMetrics(days) {

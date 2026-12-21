@@ -26,6 +26,11 @@ Model
   last rewards slack before each deadline proportional to how unreliable the
   user's historical estimates are, ``velocity_cv``). Different weight profiles yield the
   alternative trade-offs returned next to the recommended plan.
+* **Symbolic rules** (optional, ``optimize(..., rules=...)``; see symbolic_policy.py): every
+  candidate placement must pass the user's ``:hard`` Lisp rules (pruned before it can enter
+  the tree), ``:soft`` rules add a ``rules`` reward component, and a fourth ``rules``
+  placement strategy picks the slot with the best soft score. With no rules the search is
+  exactly the same as before.
 """
 
 import math
@@ -38,6 +43,9 @@ from typing import Dict, List, Optional, Sequence, Tuple
 DAY = 1440
 MIN_CHUNK = 15
 STRATEGIES = ("earliest", "peak", "balanced")
+RULES_STRATEGY = "rules"
+RULES_WEIGHT = 0.30          # weight of the soft-rule component (other weights sum to 1.0)
+RULES_STRATEGY_SHARE = 0.30  # share of rollout placements that use the ``rules`` strategy
 
 PROFILES = {
     "recommended": {
@@ -77,6 +85,7 @@ class TaskSpec:
     priority: int = 2                        # 1 high .. 3 low
     difficulty: int = 2                      # 1 easy .. 3 hard
     depends_on: Tuple[int, ...] = ()
+    course: str = ""                         # the task's subject, for symbolic rules
 
 
 @dataclass(frozen=True)
@@ -215,6 +224,7 @@ class _Task:
     difficulty: int
     deps: Tuple[int, ...]
     hardness: float
+    course: str = ""
 
 
 class _State:
@@ -241,6 +251,8 @@ class _Problem:
         self.now_abs = now_abs
         self.horizon_end = cfg.horizon_days * DAY
         self.total_minutes = sum(sum(t.chunks) for t in tasks.values())
+        self.policy = None            # SymbolicPolicy when the user has active rules
+        self.strategies = STRATEGIES
         self.dependents = {tid: [] for tid in tasks}
         for t in tasks.values():
             for dep in t.deps:
@@ -269,7 +281,7 @@ class _Problem:
 
     def actions(self, state):
         avail = sorted(self.available(state), key=self.urgency_key)[: self.cfg.max_branching_tasks]
-        return [(tid, s) for tid in avail for s in STRATEGIES]
+        return [(tid, s) for tid in avail for s in self.strategies]
 
     def ready_time(self, state, tid):
         t = self.tasks[tid]
@@ -281,18 +293,27 @@ class _Problem:
             ready = max(ready, state.last_end[tid])
         return ready
 
-    def _fit_in_day(self, state, day, length, ready, peak=False):
+    def _fit_in_day(self, state, day, length, ready, peak=False, tid=None):
         cfg = self.cfg
         if state.load[day] + length > cfg.max_daily_minutes:
             return None
+        policy = self.policy if (self.policy is not None and self.policy.hard) else None
         for idx, (a, b) in enumerate(state.free[day]):
             s = _ceil_to(max(a, ready), cfg.slot_minutes)
             if peak:
                 s = max(s, _ceil_to(day * DAY + cfg.peak_start, cfg.slot_minutes))
                 if s >= day * DAY + cfg.peak_end:
                     continue
-            if s + length <= b:
-                return idx, s
+            if policy is None:
+                if s + length <= b:
+                    return idx, s
+                continue
+            # Hard-rule pruning: walk the interval's start times until one passes every rule.
+            last_start = day * DAY + cfg.peak_end - 1 if peak else b
+            while s + length <= b and s <= last_start:
+                if policy.allows(state, tid, s, s + length):
+                    return idx, s
+                s += cfg.slot_minutes
         return None
 
     def place(self, state, tid, strategy):
@@ -310,16 +331,19 @@ class _Problem:
             deadline_day = min(n_days - 1, (t.deadline - 1) // DAY)
 
         choice = None
-        if strategy == "peak" and deadline_day >= first_day:
+        if strategy == RULES_STRATEGY and self.policy is not None:
+            last_day = deadline_day if deadline_day >= first_day else n_days - 1
+            choice = self.policy.best_slot(self, state, tid, length, ready, first_day, last_day, t.deadline)
+        elif strategy == "peak" and deadline_day >= first_day:
             for day in range(first_day, deadline_day + 1):
-                fit = self._fit_in_day(state, day, length, ready, peak=True)
+                fit = self._fit_in_day(state, day, length, ready, peak=True, tid=tid)
                 if fit and (t.deadline is None or fit[1] + length <= t.deadline):
                     choice = (day, fit)
                     break
         elif strategy == "balanced" and deadline_day >= first_day:
             best = None
             for day in range(first_day, deadline_day + 1):
-                fit = self._fit_in_day(state, day, length, ready)
+                fit = self._fit_in_day(state, day, length, ready, tid=tid)
                 if fit and (t.deadline is None or fit[1] + length <= t.deadline):
                     key = (state.load[day], day)
                     if best is None or key < best[0]:
@@ -328,7 +352,7 @@ class _Problem:
                 choice = (best[1], best[2])
         if choice is None:  # 'earliest' or fallback (may land after the deadline)
             for day in range(first_day, n_days):
-                fit = self._fit_in_day(state, day, length, ready)
+                fit = self._fit_in_day(state, day, length, ready, tid=tid)
                 if fit:
                     choice = (day, fit)
                     break
@@ -475,6 +499,8 @@ def evaluate(problem: _Problem, state: _State, weights, existing_blocks=()):
         "churn": churn_score,
         "earliness": earliness_score,
     }
+    if "rules" in weights:
+        components["rules"] = problem.policy.rules_component(state) if problem.policy is not None else 0.5
     wsum = sum(weights.values())
     reward = sum(weights[k] * components[k] for k in weights) / wsum
     return reward, components
@@ -506,6 +532,8 @@ def _rollout_policy(problem, state, rng, bias):
         tid = min(avail, key=problem.urgency_key)
     else:
         tid = rng.choice(avail)
+    if RULES_STRATEGY in problem.strategies and rng.random() < RULES_STRATEGY_SHARE:
+        return tid, RULES_STRATEGY
     r, acc = rng.random(), 0.0
     strategy = STRATEGIES[0]
     for s in STRATEGIES:
@@ -526,7 +554,9 @@ def _greedy(problem, strategy):
 
 
 def _search(problem, profile, existing_blocks, iterations, deadline_at, rng):
-    weights = PROFILES[profile]["weights"]
+    weights = dict(PROFILES[profile]["weights"])
+    if problem.policy is not None and problem.policy.soft:
+        weights["rules"] = RULES_WEIGHT
     bias = PROFILES[profile]["strategy_bias"]
 
     best_state, best_reward, best_components = None, -1.0, None
@@ -539,7 +569,7 @@ def _search(problem, profile, existing_blocks, iterations, deadline_at, rng):
         return reward
 
     # Deterministic greedy seeds guarantee a sane floor.
-    for strategy in STRATEGIES:
+    for strategy in problem.strategies:
         consider(_greedy(problem, strategy))
     seeded = _keep_existing(problem, existing_blocks)
     if seeded is not None:
@@ -609,6 +639,8 @@ def _keep_existing(problem, existing_blocks):
                 break
             if state.load[day] + (e - s) > problem.cfg.max_daily_minutes:
                 break
+            if problem.policy is not None and not problem.policy.allows(state, tid, s, e):
+                break           # a hard rule now forbids this block: let the search re-place it
             a, b = state.free[day][slot]
             buf = problem.cfg.buffer_minutes
             rep = []
@@ -670,9 +702,10 @@ class ScheduleResult:
     elapsed_ms: int
     reward: float
     warnings: List[str] = field(default_factory=list)
+    symbolic: Optional[dict] = None
 
     def to_dict(self):
-        return {
+        out = {
             "options": self.options,
             "best": self.best,
             "iterations": self.iterations,
@@ -680,14 +713,18 @@ class ScheduleResult:
             "reward": round(self.reward, 4),
             "warnings": self.warnings,
         }
+        if self.symbolic is not None:
+            out["symbolic"] = self.symbolic
+        return out
 
 
 def optimize(tasks: Sequence[TaskSpec], events: Sequence[CalendarEvent], cfg: SchedulerConfig,
-             existing_blocks: Sequence[Tuple[int, datetime, datetime]] = ()):
+             existing_blocks: Sequence[Tuple[int, datetime, datetime]] = (), rules=()):
     """Run MCTS for every configured profile and return a :class:`ScheduleResult`.
 
     ``existing_blocks`` are the user's current future study blocks as
-    ``(task_id, start, end)``; they drive the churn penalty.
+    ``(task_id, start, end)``; they drive the churn penalty. ``rules`` are active
+    ``lisp_engine.RuleBinding`` objects (hard + soft symbolic rules).
     """
     started = _time.perf_counter()
     if cfg.buffer_minutes < 10:
@@ -709,6 +746,7 @@ def optimize(tasks: Sequence[TaskSpec], events: Sequence[CalendarEvent], cfg: Sc
             chunks=split_chunks(t.remaining_minutes, cfg.block_minutes, cfg.max_daily_minutes),
             deadline=deadline, priority=t.priority, difficulty=t.difficulty,
             deps=tuple(d for d in t.depends_on if d in known), hardness=hardness,
+            course=t.course or "",
         )
         if deadline is not None and deadline <= now_abs:
             warnings.append(f"'{t.title}' is already past its deadline.")
@@ -717,6 +755,12 @@ def optimize(tasks: Sequence[TaskSpec], events: Sequence[CalendarEvent], cfg: Sc
         t.deps = tuple(d for d in t.deps if d in internal)
 
     problem = _Problem(internal, cfg, free, now_abs)
+    if rules:
+        from symbolic_policy import SymbolicPolicy, index_events
+        problem.policy = SymbolicPolicy(rules, cfg=cfg, day0=day0, now_abs=now_abs, tasks=internal,
+                                        events_by_day=index_events(events, cfg, day0, _to_abs))
+        if problem.policy.soft:
+            problem.strategies = STRATEGIES + (RULES_STRATEGY,)
     existing_abs = [
         (tid, _to_abs(s, cfg, day0), _to_abs(e, cfg, day0))
         for tid, s, e in existing_blocks if tid in internal
@@ -738,15 +782,23 @@ def optimize(tasks: Sequence[TaskSpec], events: Sequence[CalendarEvent], cfg: Sc
 
     options = _dedupe(options)
     best = options[0]["key"]
-    elapsed_ms = int((_time.perf_counter() - started) * 1000)
     unscheduled = options[0]["unscheduled"]
     if unscheduled:
         warnings.append(
             f"{len(unscheduled)} task(s) could not be fully scheduled in the "
             f"{cfg.horizon_days}-day window."
         )
+    symbolic = None
+    if problem.policy is not None:
+        def describe_slot(abs_min):
+            return _abs_to_dt(abs_min, cfg, day0).isoformat()
+        symbolic = problem.policy.summary(describe_slot)
+        for err in symbolic["errors"]:
+            warnings.append(f"Rule '{err['rule']}' was skipped because it failed: {err['error']}")
+    elapsed_ms = int((_time.perf_counter() - started) * 1000)
     return ScheduleResult(options=options, best=best, iterations=total_iterations,
-                          elapsed_ms=elapsed_ms, reward=options[0]["reward"], warnings=warnings)
+                          elapsed_ms=elapsed_ms, reward=options[0]["reward"], warnings=warnings,
+                          symbolic=symbolic)
 
 
 def _dedupe(options):
@@ -776,6 +828,7 @@ def _describe(problem, state, reward, comps, profile, day0, existing_abs):
     tasks = problem.tasks
     blocks = []
     counts = {tid: len(t.chunks) for tid, t in tasks.items()}
+    notes = problem.policy.block_notes(state) if problem.policy is not None and problem.policy.soft else {}
     for tid, idx, s, e in sorted(state.placements, key=lambda p: p[2]):
         start_dt, end_dt = _abs_to_dt(s, cfg, day0), _abs_to_dt(e, cfg, day0)
         dl = tasks[tid].deadline
@@ -796,6 +849,8 @@ def _describe(problem, state, reward, comps, profile, day0, existing_abs):
             "in_peak": _overlap(s, e, (s // DAY) * DAY + cfg.peak_start,
                                 (s // DAY) * DAY + cfg.peak_end) > 0,
         })
+        if problem.policy is not None:
+            blocks[-1]["rules"] = notes.get((tid, s, e), [])
 
     placed = {tid: 0 for tid in tasks}
     finish = {}
@@ -846,7 +901,11 @@ def _describe(problem, state, reward, comps, profile, day0, existing_abs):
     moved_near = sum(1 for tid, s, e in existing_abs
                      if problem.now_abs <= s < horizon and (tid, s, e) not in kept_set)
     meta = PROFILES[profile]
+    extra = {}
+    if problem.policy is not None and problem.policy.soft:
+        extra["rule_score"] = round(problem.policy.soft_total(state), 2)
     return {
+        **extra,
         "key": profile,
         "label": meta["label"],
         "description": meta["description"],

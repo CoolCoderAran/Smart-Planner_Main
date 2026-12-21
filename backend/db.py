@@ -655,6 +655,74 @@ def ensure_intelligence_schema() -> None:
         )
 
 
+# ---------------------------------------------------------------------------
+# Versioned SQL migrations (backend/migrations/NNNN_name.sql), applied in order and recorded in
+# schema_migrations. Same pattern as the migrations above: lock-free fast path, then
+# lock_timeout + advisory lock, all in one transaction. Applied by `flask init-db` and lazily
+# from the before_request hook.
+# ---------------------------------------------------------------------------
+_MIGRATIONS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "migrations")
+_sql_migrations_ready = False
+_sql_migration_lock_id = 741852966
+
+
+def _migration_files():
+    import re
+    if not os.path.isdir(_MIGRATIONS_DIR):
+        return []
+    names = sorted(n for n in os.listdir(_MIGRATIONS_DIR) if re.fullmatch(r"\d{4}_[a-z0-9_]+\.sql", n))
+    return [(n[:-4], os.path.join(_MIGRATIONS_DIR, n)) for n in names]
+
+
+def _applied_migrations(connection):
+    exists = connection.execute("SELECT to_regclass('public.schema_migrations') AS t").fetchone()["t"]
+    if not exists:
+        return set()
+    return {r["version"] for r in connection.execute("SELECT version FROM schema_migrations").fetchall()}
+
+
+def apply_sql_migrations(connection) -> list:
+    """Apply pending migrations on ``connection`` (caller holds the advisory lock). Returns the
+    versions applied."""
+    connection.execute(
+        """CREATE TABLE IF NOT EXISTS schema_migrations (
+               version TEXT PRIMARY KEY,
+               applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+           )"""
+    )
+    done = _applied_migrations(connection)
+    applied = []
+    for version, path in _migration_files():
+        if version in done:
+            continue
+        with open(path, encoding="utf-8") as fh:
+            connection.execute(fh.read())     # no parameters: psycopg 3 runs the whole script
+        connection.execute("INSERT INTO schema_migrations (version) VALUES (%s)", (version,))
+        applied.append(version)
+    return applied
+
+
+def ensure_sql_migrations() -> None:
+    global _sql_migrations_ready
+    if _sql_migrations_ready:
+        return
+    try:
+        with get_pool().connection() as connection:
+            files = _migration_files()
+            if {v for v, _ in files} <= _applied_migrations(connection):
+                _sql_migrations_ready = True
+                return
+            connection.execute("SET LOCAL lock_timeout = '5s'")
+            connection.execute(f"SELECT pg_advisory_xact_lock({_sql_migration_lock_id})")
+            apply_sql_migrations(connection)
+        _sql_migrations_ready = True
+    except Exception:  # noqa: BLE001
+        import logging
+        logging.getLogger("syllabix.db").warning(
+            "Could not apply SQL migrations (will retry); run `flask init-db`.", exc_info=True
+        )
+
+
 def _create_schema(connection) -> None:
     """Create every table and index required by the current backend."""
     statements = (
@@ -832,6 +900,7 @@ def init_db() -> None:
         connection.execute("SELECT pg_advisory_xact_lock(741852963)")
         _create_schema(connection)
         insert_achievements(connection)
+    ensure_sql_migrations()
 
 
 def insert_achievements(conn) -> None:
