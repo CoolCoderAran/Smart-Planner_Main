@@ -189,3 +189,29 @@ def test_a_draft_that_stays_invalid_is_returned_with_its_error_and_never_saved(c
 def test_compile_rejects_empty_and_too_long_text(client, use_ai, text):
     use_ai(reply(LATE_MATH))
     assert client.post("/api/rules/compile", json={"text": text}).status_code == 400
+
+
+# --------------------------------------------------------------------------- rules that stop working after they were saved
+def test_a_stored_rule_the_engine_no_longer_accepts_is_skipped_and_reported_never_a_crash(student, sql):
+    """For example saved before the sandbox forbade something."""
+    sql("""UPDATE symbolic_rules SET lisp_code = '(defrule no-morning-math :hard (task) (eval task))', version = version + 1
+            WHERE id = %s""", student.rule_id)
+    plan = student.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
+    assert plan["options"][0]["blocks"] and any("no-morning-math" in w and "skipped" in w for w in plan["warnings"])
+    r = student.post("/api/rules/dry-run", json={"rule_id": student.rule_id})
+    assert r.status_code == 400 and r.get_json()["code"] == "RULE_INVALID" and r.get_json()["lisp_error"] == "FORBIDDEN_SYMBOL"
+    detail = student.get(f"/api/rules/{student.rule_id}").get_json()["rule"]
+    assert detail["compiled"] is None and "not allowed" in detail["compile_error"]
+
+
+@pytest.mark.parametrize("body, code", [({"rule_id": "first"}, "VALIDATION_ERROR"), ({"rule_id": 2_000_000_000}, "RULE_NOT_FOUND"),
+                                        ({"lisp_code": NO_MORNING_MATH, "priority": "high"}, "VALIDATION_ERROR"),
+                                        ({"lisp_code": NO_MORNING_MATH, "priority": 101}, "VALIDATION_ERROR")])
+def test_a_preview_of_nothing_usable_says_why(student, body, code):
+    r = student.post("/api/rules/dry-run", json=body)
+    assert r.status_code in (400, 404) and r.get_json()["code"] == code
+
+
+def test_a_preview_without_open_tasks_is_empty_not_an_error(client):
+    body = client.post("/api/rules/dry-run", json={"lisp_code": NO_MORNING_MATH}).get_json()
+    assert body["success"] and body["empty"] and body["rule"]["name"] == "no-morning-math"

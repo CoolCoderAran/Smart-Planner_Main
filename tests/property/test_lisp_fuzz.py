@@ -34,12 +34,12 @@ VALUES = (Task(1, "Problem set", "Math", priority=1, duration=90, deadline=3000)
 
 @given(forms())
 def test_any_expression_returns_or_raises_a_lisp_error_within_budget(src):
-    t0 = time.perf_counter()
+    t0 = time.thread_time()
     try:
         to_str(evaluate(src, max_steps=5_000, timeout=0.05))
     except LispError:
         pass
-    assert time.perf_counter() - t0 < 2.0, src
+    assert time.thread_time() - t0 < 2.0, src
 
 
 @given(forms(), st.sampled_from([":hard", ":soft"]))

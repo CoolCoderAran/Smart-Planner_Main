@@ -167,3 +167,108 @@ def test_undo_never_clobbers_a_manual_edit_made_while_the_ai_was_rebalancing(mak
     assert done.status_code == 200
     after = sql.one("SELECT title, start_time, is_deleted FROM events WHERE id = %s", block)
     assert (after["title"], after["start_time"], after["is_deleted"]) == (manual["title"], manual["start_time"], 0)
+
+
+# --------------------------------------------------------------------------- repeated, late and partial undos
+def undo(c, rev_id, **body):
+    return c.post(f"/api/intelligence/revisions/{rev_id}/undo", json=body)
+
+
+def restore(c, rev_id, **body):
+    return c.post(f"/api/intelligence/revisions/{rev_id}/restore", json=body)
+
+
+def status(sql, rev_id):
+    return sql.scalar("SELECT status FROM ai_revisions WHERE id = %s", rev_id)
+
+
+def edit(c, task_id, title):
+    assert c.post(f"/planner/update/{task_id}", json={"title": title, "estimated_minutes": 45}).status_code == 200
+
+
+def test_undoing_or_restoring_twice_changes_nothing_the_second_time(client, sql):
+    task_id, rev_id = ai_task(client)
+    assert [undo(client, rev_id).get_json()["changed"] for _ in range(2)] == [1, 0]
+    assert deleted(sql, "planner_tasks", task_id) == 1 and status(sql, rev_id) == "undone"
+    assert [restore(client, rev_id).get_json()["changed"] for _ in range(2)] == [1, 0]
+    assert deleted(sql, "planner_tasks", task_id) == 0 and status(sql, rev_id) == "applied"
+
+
+def test_two_undos_at_the_same_moment_remove_everything_exactly_once(client, sql, meet, at_once):
+    task_id, rev_id = ai_task(client, "Biology essay", soon(5))
+    plan = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
+    client.post("/api/intelligence/rebalance/apply", json={"proposal_id": plan["proposal_id"]})
+    blocks = sql.scalar("SELECT COUNT(*) FROM events WHERE user_id = %s AND is_deleted = 0", client.user_id)
+    meet(revisions, "plan_revert", patience=0.4)           # the schedule lock must keep the second one out of here
+    answers = at_once(*[lambda: undo(client.other_device(), rev_id) for _ in range(2)])
+    assert [r.status_code for r in answers] == [200, 200]
+    assert sorted(r.get_json()["changed"] for r in answers) == [0, 1]
+    assert sorted(r.get_json()["linked_blocks_removed"] for r in answers) == [0, blocks]
+    assert sql.scalar("SELECT COUNT(*) FROM ai_revision_items WHERE revision_id = %s AND is_cascade", rev_id) == blocks
+    assert restore(client, rev_id).status_code == 200 and deleted(sql, "planner_tasks", task_id) == 0
+
+
+def test_undo_after_the_student_deleted_the_task_themselves(client, sql):
+    task_id, rev_id = ai_task(client)
+    client.post(f"/planner/delete/{task_id}")
+    r = undo(client, rev_id)
+    assert r.status_code == 200 and r.get_json()["changed"] == 0 and status(sql, rev_id) == "undone"
+    assert restore(client, rev_id).status_code == 200 and deleted(sql, "planner_tasks", task_id) == 0
+
+
+def test_a_task_that_was_deleted_for_good_never_blocks_undo_or_restore(client, sql):
+    task_id, rev_id = ai_task(client)
+    client.post(f"/planner/delete/{task_id}")
+    assert client.post("/api/settings/data/completed-tasks", json={"confirm": True}).status_code == 200
+    assert sql("SELECT id FROM planner_tasks WHERE id = %s", task_id) == []
+    assert undo(client, rev_id).status_code == 200 and restore(client, rev_id).status_code == 200
+    assert sql("SELECT id FROM planner_tasks WHERE id = %s", task_id) == []
+
+
+def test_each_conflict_is_resolved_on_its_own(client, sql):
+    r = client.post("/planner/accept-proposal", json={"proposed_tasks": [{"title": "Mine"}, {"title": "Yours"}, {"title": "Untouched"}]})
+    mine, yours, untouched = r.get_json()["task_ids"]
+    rev_id = r.get_json()["revision_id"]
+    edit(client, mine, "Mine, edited")
+    edit(client, yours, "Yours, edited")
+    by_task = {c["entity_id"]: str(c["item_id"]) for c in undo(client, rev_id).get_json()["conflicts"]}
+    assert set(by_task) == {mine, yours}
+    half = undo(client, rev_id, resolutions={by_task[mine]: "keep_manual"})
+    assert half.status_code == 409 and [c["entity_id"] for c in half.get_json()["conflicts"]] == [yours]
+    assert deleted(sql, "planner_tasks", untouched) == 0                                # still nothing written
+    r = undo(client, rev_id, resolutions={by_task[mine]: "keep_manual", by_task[yours]: "overwrite"}).get_json()
+    assert (r["changed"], r["kept_manual"]) == (2, 1) and status(sql, rev_id) == "partially_undone"
+    assert [deleted(sql, "planner_tasks", t) for t in (mine, yours, untouched)] == [0, 1, 1]
+    assert sql.scalar("SELECT title FROM planner_tasks WHERE id = %s", mine) == "Mine, edited"
+
+
+def test_restore_also_stops_at_a_manual_edit(client, sql, app):
+    task_id = client.post("/planner/add", json={"title": "Lab report", "due_date": "2030-02-01"}).get_json()["task"]["id"]
+    with app.app_context():
+        conn = db.get_db()
+        rec = revisions.RevisionRecorder(conn, client.user_id, "rebalance", "AI moved the deadline")
+        before = rec.capture("task", task_id)
+        conn.execute("UPDATE planner_tasks SET due_date = '2030-01-25' WHERE id = %s", (task_id,))
+        rec.updated("task", task_id, before)
+        rev_id = rec.finish()
+        conn.commit()
+    assert undo(client, rev_id).status_code == 200
+    client.post(f"/planner/update/{task_id}", json={"title": "Lab report", "due_date": "2030-03-01"})
+    check = client.get(f"/api/intelligence/revisions/{rev_id}/check?direction=restore").get_json()
+    assert check["changes"] == 0 and check["conflicts"][0]["changed_fields"] == ["due_date"]
+    r = restore(client, rev_id)
+    assert r.status_code == 409 and sql.scalar("SELECT due_date FROM planner_tasks WHERE id = %s", task_id) == "2030-03-01"
+    r = restore(client, rev_id, resolutions={r.get_json()["conflicts"][0]["item_id"]: "overwrite"})
+    assert r.status_code == 200 and sql.scalar("SELECT due_date FROM planner_tasks WHERE id = %s", task_id) == "2030-01-25"
+
+
+def test_malformed_resolutions_never_count_as_consent(client, sql):
+    task_id, rev_id = ai_task(client)
+    edit(client, task_id, "Edited by hand")
+    for junk in ({"first": "overwrite"}, {"-1": "overwrite"}, {"": None}):
+        assert undo(client, rev_id, resolutions=junk).status_code == 409, junk
+    for junk in (["overwrite"], "overwrite", 7):
+        r = undo(client, rev_id, resolutions=junk)
+        assert r.status_code == 400 and r.get_json()["code"] == "VALIDATION_ERROR", junk
+    assert client.get(f"/api/intelligence/revisions/{rev_id}/check?direction=sideways").status_code == 400
+    assert deleted(sql, "planner_tasks", task_id) == 0 and status(sql, rev_id) == "applied"

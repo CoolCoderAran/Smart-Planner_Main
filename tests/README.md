@@ -28,7 +28,8 @@ pytest -m "unit or property"                 # + property tests
 pytest -m integration                        # needs PostgreSQL
 pytest -m e2e                                # needs node + Playwright Chromium
 pytest --cov --cov-report=term-missing       # coverage of backend/ (see .coveragerc)
-HYPOTHESIS_PROFILE=ci pytest -m property     # 200 derandomised examples per property
+HYPOTHESIS_PROFILE=ci pytest -m property     # 200 examples per property instead of 60 (same ones every run)
+HYPOTHESIS_PROFILE=explore pytest -m property  # 500 fresh random examples: hunt for new failures
 ```
 
 **PostgreSQL.** The session creates a brand-new database `syllabix_test_<pid>` on the server named by

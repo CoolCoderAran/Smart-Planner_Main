@@ -1,5 +1,8 @@
 """Integration layer: every test runs against the real Flask app on the session's fresh,
 fully-migrated PostgreSQL database (see tests/conftest.py)."""
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 from support.dbtools import pool_in_use, wait_for_idle_pool
@@ -26,3 +29,36 @@ def _no_hidden_500s(request, caplog):
     crashes = [r for r in caplog.get_records("call") if r.name == "app" and r.getMessage() == "Unexpected error"]
     assert not crashes, "the app answered 500 UNEXPECTED_ERROR:\n" + "\n\n".join(
         (r.exc_text or "") for r in crashes)
+
+
+@pytest.fixture
+def at_once():
+    """``at_once(f, g, ...)`` runs the calls in parallel threads and returns their results in order."""
+    def run(*calls):
+        with ThreadPoolExecutor(len(calls)) as pool:
+            return [future.result(60) for future in [pool.submit(call) for call in calls]]
+    return run
+
+
+@pytest.fixture
+def meet(monkeypatch):
+    """``meet(module, "name")`` makes a race certain instead of likely: two threads that call the
+    function leave it together, so both have finished that step before either goes on.
+
+    Where the fix for the race is a lock, the second thread can't get there. ``patience`` then says
+    how long the first one waits before it goes on alone (its only effect on correct code)."""
+    def install(module, name, patience=None):
+        real, barrier, seen = getattr(module, name), threading.Barrier(2), threading.local()
+
+        def together(*args, **kw):
+            result = real(*args, **kw)
+            if not getattr(seen, "done", False):
+                seen.done = True
+                try:
+                    barrier.wait(patience or 20)
+                except threading.BrokenBarrierError:
+                    if patience is None:
+                        raise
+            return result
+        monkeypatch.setattr(module, name, together)
+    return install

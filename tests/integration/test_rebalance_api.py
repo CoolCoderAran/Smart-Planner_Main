@@ -241,3 +241,23 @@ def test_a_drag_that_lands_mid_apply_is_never_overwritten(client, sql, monkeypat
     assert r.status_code == 409 and r.get_json()["code"] == "PLAN_STALE"
     assert sql.one("SELECT title, start_time, is_deleted FROM events WHERE id = %s", dragged[0]) == {
         "title": "Moved by me", "start_time": "2031-06-01 20:00:00", "is_deleted": 0}
+
+
+# --------------------------------------------------------------------------- preferences the optimizer can always work with
+@pytest.mark.parametrize("bad, message", [
+    ({"work_start": "8am"}, "work_start must be HH:MM"), ({"work_end": "24:00"}, "work_end must be HH:MM"),
+    ({"work_start": "09:00", "work_end": "09:20"}, "at least 30 minutes"), ({"work_start": "22:00", "work_end": "06:00"}, "at least 30 minutes"),
+    ({"peak_start": "15:00", "peak_end": "14:00"}, "Peak end must be after"), ({"work_days": []}, "at least one working day"),
+    ({"work_days": [0, 7]}, "at least one working day"), ({"work_days": "mon,tue"}, "weekday numbers"),
+    ({"horizon_days": 0}, "between 1 and 60"), ({"horizon_days": 9999}, "between 1 and 60"), ({"max_daily_minutes": 5}, "between 30 and 960"),
+    ({"block_minutes": "long"}, "whole number"), ({"semester_start_date": "2026-02-30"}, "YYYY-MM-DD"),
+])
+def test_preferences_that_would_break_the_optimizer_are_refused_and_nothing_changes(client, bad, message):
+    good = {"work_start": "08:00", "work_end": "20:00", "work_days": "0,2,4", "horizon_days": 10, "semester_start_date": "2026-01-12"}
+    before = client.post("/api/intelligence/preferences", json=good).get_json()["preferences"]
+    assert good.items() <= before.items()
+    r = client.post("/api/intelligence/preferences", json={"max_daily_minutes": 300, **bad})
+    assert r.status_code == 400 and message in r.get_json()["error"]
+    assert client.get("/api/intelligence/preferences").get_json()["preferences"] == before
+    cleared = client.post("/api/intelligence/preferences", json={"semester_start_date": "", "work_days": [6, 5]}).get_json()["preferences"]
+    assert cleared["semester_start_date"] is None and cleared["work_days"] == "5,6"

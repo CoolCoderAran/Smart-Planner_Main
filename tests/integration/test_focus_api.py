@@ -10,7 +10,9 @@ from types import SimpleNamespace
 
 import pytest
 
-NOW = datetime.now(timezone.utc)
+from support.clock import noon_zone
+
+NOW, HERE = datetime.now(timezone.utc), noon_zone()
 
 
 def utc(dt):
@@ -27,7 +29,7 @@ def test_the_page_renders_the_cockpit_and_keeps_the_legacy_hooks(client):
 
 @pytest.fixture(scope="module")
 def life(make_client, seed, sql):
-    c = make_client()
+    c = make_client(HERE)                              # blocks "in 10 minutes" must still be today for this student
     uid = c.user_id
     calc = seed.task(uid, "Calc PS 7", estimated_minutes=45, priority=1, subject="Calc",
                      due_date=(NOW + timedelta(days=2)).date().isoformat())

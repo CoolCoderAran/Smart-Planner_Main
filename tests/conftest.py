@@ -44,7 +44,11 @@ LAYERS = ("unit", "property", "integration", "e2e")
 try:  # Hypothesis is a test-only dependency (requirements-dev.txt)
     from hypothesis import HealthCheck, settings
 
-    settings.register_profile("default", max_examples=60, deadline=None, print_blob=True,
+    # "default" and "ci" try the same examples on every run, so a red run is always reproducible.
+    # HYPOTHESIS_PROFILE=explore looks for new failures with fresh random examples.
+    settings.register_profile("default", max_examples=60, deadline=None, derandomize=True, print_blob=True,
+                              suppress_health_check=[HealthCheck.too_slow])
+    settings.register_profile("explore", max_examples=500, deadline=None, print_blob=True,
                               suppress_health_check=[HealthCheck.too_slow])
     settings.register_profile("ci", max_examples=200, deadline=None, derandomize=True, print_blob=True,
                               suppress_health_check=[HealthCheck.too_slow])

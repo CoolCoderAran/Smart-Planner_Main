@@ -141,6 +141,32 @@ def test_duplicate_emails_are_rejected_case_insensitively(app):
         assert r.status_code == 409 and "already exists" in r.get_json()["error"]
 
 
+def test_two_sign_ups_with_one_email_at_the_same_moment_make_one_account(app, sql, meet, at_once):
+    email = unique("twins")
+    meet(appmod, "generate_password_hash")            # both have checked that the email is free before either saves
+    one, two = fresh(app), fresh(app)
+    first, second = at_once(*[lambda c=c: post(c, "/signup", {"email": email, "password": PW}, ip="10.8.0.1") for c in (one, two)])
+    assert sorted((first.status_code, second.status_code)) == [200, 409]
+    loser = next(r for r in (first, second) if r.status_code == 409)
+    assert loser.get_json()["code"] == "USER_EXISTS" and sql.scalar("SELECT COUNT(*) FROM users WHERE email = %s", email) == 1
+    assert sorted(c.get("/dashboard").status_code for c in (one, two)) == [200, 302]       # only the winner is signed in
+
+
+def test_a_database_failure_during_sign_up_leaves_no_account_and_no_session(app, sql):
+    email = unique("refused")
+    sql("""CREATE FUNCTION test_reject_user() RETURNS trigger LANGUAGE plpgsql AS
+           $$ BEGIN RAISE EXCEPTION 'disk full'; END $$""")
+    sql("CREATE TRIGGER test_reject_user BEFORE INSERT ON users FOR EACH ROW EXECUTE FUNCTION test_reject_user()")
+    c = fresh(app)
+    try:
+        r = post(c, "/signup", {"email": email, "password": PW}, ip="10.8.0.2")
+    finally:
+        sql("DROP FUNCTION test_reject_user() CASCADE")
+    assert r.status_code == 500 and r.get_json()["code"] == "SIGNUP_FAILED" and "disk full" not in r.get_data(as_text=True)
+    assert sql("SELECT id FROM users WHERE email = %s", email) == [] and c.get("/dashboard").status_code == 302
+    assert post(c, "/signup", {"email": email, "password": PW}, ip="10.8.0.2").status_code == 200
+
+
 def test_a_non_js_signup_error_rerenders_with_the_email_preserved(app):
     email = unique("keep")
     r = post(fresh(app), "/signup", {"email": email, "password": "weak"}, ajax=False)
@@ -459,6 +485,19 @@ def test_the_pre_hijack_guard_never_merges_an_unverified_password_account(app, g
     assert r2.headers["Location"].endswith("/dashboard") and sql.scalar("SELECT google_sub FROM users WHERE email = %s", email) == "sub-victim"
     _, _, _, r2 = google(email, "sub-someone-else")
     assert r2.headers["Location"].endswith("/login")                                    # can't take over a linked email
+
+
+def test_a_google_account_that_another_tab_created_meanwhile_is_signed_into_not_duplicated(app, google, sql, monkeypatch):
+    email, sub, real = unique("hopper"), f"sub-{uuid.uuid4().hex}", appmod.generate_password_hash
+
+    def other_tab_wins(value):                        # runs between "no such account yet" and our own INSERT
+        monkeypatch.setattr(appmod, "generate_password_hash", real)
+        sql.insert("users", username=f"tab{uuid.uuid4().hex[:8]}", email=email, password_hash="x", email_verified=True, google_sub=sub)
+        return real(value)
+    monkeypatch.setattr(appmod, "generate_password_hash", other_tab_wins)
+    cc, _, _, r2 = google(email, sub)
+    assert r2.headers["Location"].endswith("/dashboard") and cc.get("/dashboard").status_code == 200
+    assert sql.scalar("SELECT COUNT(*) FROM users WHERE email = %s", email) == 1
 
 
 @pytest.mark.parametrize("kw", [{"state_ok": False}, {"verified": False}, {"override": {"nonce": "forged"}},

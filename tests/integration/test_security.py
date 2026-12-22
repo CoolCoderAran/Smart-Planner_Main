@@ -5,12 +5,16 @@ covered the day it is added:
 * every state-changing route rejects a request without the CSRF token, signed in or not;
 * SQL-injection payloads in every query parameter and in stored text change nothing and leak
   nothing;
+* a dead session (revoked, deleted account, expired, forged) opens nothing anywhere;
 * User B can never read or modify any of User A's tasks, rules, sessions, memory units, chat
-  threads, revisions, calendar events or proposals (checked against a database snapshot);
+  threads, revisions, calendar events or proposals (checked against a database snapshot), can't
+  tell whether an id of A's exists, and never has A's data in their own schedule;
 * security headers on every response.
 """
 import json
 import re
+import time
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -108,6 +112,50 @@ def test_revoking_other_sessions_bumps_the_session_version(client, sql):
     assert other.get("/api/settings").status_code == 401                      # the old cookie says sv=0
 
 
+def signed_cookie(app, data, age_days=0, secret=None):
+    """A session cookie exactly as Flask would have issued it ``age_days`` ago."""
+    from itsdangerous import TimestampSigner, URLSafeTimedSerializer
+    ours = app.session_interface.get_signing_serializer(app)
+
+    class Signer(TimestampSigner):
+        def get_timestamp(self):
+            return int(time.time()) - age_days * 86400
+    keys = [secret] if secret else ours.secret_keys
+    return URLSafeTimedSerializer(keys, salt=ours.salt, serializer=ours.serializer, signer=Signer,
+                                  signer_kwargs=ours.signer_kwargs).dumps(data)
+
+
+def with_cookie(app, value):
+    c = app.test_client()
+    c.set_cookie(app.config["SESSION_COOKIE_NAME"], value)
+    return c
+
+
+@pytest.mark.parametrize("dead", ["revoked", "account deleted", "expired", "forged signature"])
+def test_a_dead_session_opens_nothing_anywhere(app, make_user, sql, dead):
+    """Every protected route in the app, reads and writes, with a cookie that used to be good."""
+    uid = make_user()
+    data = {"user_id": uid, "username": "u", "sv": 0, "csrf_token": "T"}
+    headers = {"X-CSRF-Token": "T", "X-Requested-With": "XMLHttpRequest"}
+    assert with_cookie(app, signed_cookie(app, data)).get("/api/settings").status_code == 200       # the live control
+    if dead == "revoked":
+        sql("UPDATE users SET session_version = 1 WHERE id = %s", uid)
+    elif dead == "account deleted":
+        sql("DELETE FROM users WHERE id = %s", uid)
+    cookie = signed_cookie(app, data, age_days=31 if dead == "expired" else 0,
+                           secret="not-the-secret-key" if dead == "forged signature" else None)
+    opened = []
+    for method, url, endpoint in routes(app, {"GET", "POST", "PUT", "PATCH", "DELETE"}):
+        if endpoint in PUBLIC or endpoint in CSRF_EXEMPT:
+            continue
+        r = with_cookie(app, cookie).open(url, method=method, headers=headers, json=None if method == "GET" else {})
+        to_login = r.status_code == 302 and r.headers["Location"].endswith("/login")
+        # An expired or forged cookie carries no CSRF token either, so writes stop there (403).
+        if not (to_login or r.status_code == 401 or (method != "GET" and r.status_code == 403)):
+            opened.append((method, url, r.status_code))
+    assert opened == []
+
+
 # --------------------------------------------------------------------------- SQL injection
 PAYLOADS = ["' OR '1'='1", "1; DROP TABLE users; --", "1' UNION SELECT password_hash, email FROM users --",
             "%' OR 1=1 --", "\\'; SELECT pg_sleep(5); --", "../../etc/passwd", "1e309", "-1", "😀", "x" * 3000]
@@ -191,11 +239,17 @@ ATTACKS = [
     ("POST", "/planner/batch", {"action": "delete", "task_ids": ["{task}"]}),
     ("POST", "/planner/quick-add", {"title": "pwned", "depends_on": ["{task}"]}),
     ("GET", "/api/intelligence/tasks/{task}/dependencies", None),
+    ("GET", "/api/telemetry/profile?task_id={task}", None),
+    ("POST", "/api/ai/apply_schedule", {"proposed_schedule": [{"task_id": "{task}", "title": "pwned", "date": "2030-01-05",
+                                                               "start_time": "09:00", "end_time": "10:00"}]}),
     ("POST", "/api/intelligence/tasks/{task}/dependencies", {"depends_on": []}),
     ("POST", "/api/telemetry/override", {"task_id": "{task}", "use_my_estimate": True}),
     ("POST", "/api/fsrs/review", {"task_id": "{task}", "rating": "good"}), ("POST", "/api/fsrs/units", {"task_id": "{task}", "enabled": False}),
     ("GET", "/api/rules/{rule}", None), ("POST", "/api/rules/{rule}", {"is_active": False}), ("DELETE", "/api/rules/{rule}", None),
+    ("PATCH", "/api/rules/{rule}", {"priority": 9}), ("POST", "/api/rules/{rule}/delete", None),
     ("POST", "/api/rules/dry-run", {"rule_id": "{rule}"}),
+    ("POST", "/focus/start", {"task_id": "{task}", "planned_minutes": 25}), ("POST", "/focus/resume", {"session_id": "{session}"}),
+    ("POST", "/focus/checkin", {"session_id": "{session}", "outcome": "done", "rating": "easy"}),
     ("POST", "/focus/pause", {"session_id": "{session}"}), ("POST", "/focus/complete", {"session_id": "{session}"}),
     ("POST", "/focus/abandon", {"session_id": "{session}"}), ("POST", "/focus/heartbeat", {"session_id": "{session}"}),
     ("POST", "/focus/extend", {"session_id": "{session}", "minutes": 15}), ("GET", "/focus/drift?session_id={session}", None),
@@ -206,7 +260,9 @@ ATTACKS = [
     ("GET", "/api/intelligence/revisions/{revision}/check", None), ("POST", "/api/intelligence/revisions/{revision}/undo", {}),
     ("POST", "/api/intelligence/revisions/{revision}/restore", {}),
     ("POST", "/api/calendar/events/update/{event}", {"title": "pwned", "start_time": "2030-01-05T10:00", "end_time": "2030-01-05T11:00"}),
-    ("POST", "/api/calendar/events/delete/{event}", None), ("POST", "/api/calendar/events/{event}/dismiss-conflict", None),
+    ("POST", "/api/calendar/events/delete/{event}", None), ("DELETE", "/api/calendar/events/delete/{event}", None),
+    ("POST", "/api/calendar/events/{event}/dismiss-conflict", None),
+    ("PATCH", "/api/calendar/connections/{connection}", {"visible": False}),
     ("POST", "/api/calendar/connections/{connection}", {"visible": False}), ("DELETE", "/api/calendar/connections/{connection}", None),
     ("POST", "/api/calendar/connections/{connection}/sync", None), ("POST", "/api/calendar/default-target", {"connection_id": "{connection}"}),
     ("POST", "/api/intelligence/calendars/{connection}", {"is_visible": False}),
@@ -249,6 +305,55 @@ def test_listings_only_ever_show_my_own_rows(owned, make_client):
                 "/api/achievements", "/focus/active", "/get_recent_sessions", "/settings/export"):
         text = b.get(url).get_data(as_text=True)
         assert "A's essay" not in text and "A's event" not in text and "a-rule" not in text and "A's feed event" not in text, url
+
+
+def test_the_answer_never_tells_whether_another_students_id_exists(owned, make_client):
+    """Same status and same body for A's real ids as for ids that don't exist at all."""
+    _a, ids, _snapshot = owned
+    nobody = dict.fromkeys(ids, 2_000_000_000)
+    b = make_client()
+    headers = {"X-CSRF-Token": b.csrf, "X-Requested-With": "XMLHttpRequest"}
+    tells = []
+    for method, path, body in ATTACKS:
+        real, none = [b.raw.open(path.format(**who), method=method, json=fill(body, who) if body is not None else {},
+                                 headers=headers) for who in (ids, nobody)]
+        if (real.status_code, real.get_json(silent=True)) != (none.status_code, none.get_json(silent=True)):
+            tells.append((method, path, real.status_code, none.status_code))
+    assert tells == []
+
+
+def test_my_schedule_is_planned_from_my_data_only(make_client, seed):
+    """Alice's week is packed, has her own tasks and a rule that forbids everything. None of it
+    reaches Bob's rebalance, rescue plans, risk forecast or rule preview."""
+    alice, bob = make_client(), make_client()
+    day = datetime.now(timezone.utc).date()
+    for offset in range(8):
+        date = (day + timedelta(days=offset)).isoformat()
+        seed.event(alice.user_id, "ALICE all day", f"{date} 00:00:00", f"{date} 23:59:00")
+    seed.task(alice.user_id, "ALICE thesis", due_date=(day + timedelta(days=3)).isoformat(), estimated_minutes=600, priority=1)
+    alice.post("/api/rules", json={"lisp_code": "(defrule alice-says-no :hard (task) nil)"})
+    mine = seed.task(bob.user_id, "Bob essay", due_date=(day + timedelta(days=4)).isoformat(), estimated_minutes=90)
+
+    plan = bob.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
+    rescue = bob.post("/api/rescue/propose", json={}).get_json()
+    preview = bob.post("/api/rules/dry-run", json={"lisp_code": "(defrule ok :hard (task) t)"}).get_json()
+    risk = bob.get("/api/risk/summary").get_json()
+    assert plan["task_count"] == 1 and plan["options"][0]["blocks"] and preview["baseline"]["blocks"]
+    for option in plan["options"] + [p["option"] for p in rescue["plans"]]:
+        assert {b["task_id"] for b in option["blocks"]} == {mine} and option["unscheduled"] == []
+    assert {d["task_id"] for d in risk["deadlines"]} == {mine}
+    for answer in (plan, rescue, preview, risk):
+        assert "ALICE" not in json.dumps(answer) and "alice-says-no" not in json.dumps(answer)
+
+
+def test_a_calendar_schedule_never_links_to_another_students_task(client, owned, sql):
+    _a, ids, snapshot = owned
+    before = snapshot()
+    r = client.post("/api/calendar/apply-schedule", json={"blocks": [
+        {"task_id": ids["task"], "title": "Mine", "date": "2030-01-05", "start_time": "09:00", "end_time": "10:00"}]})
+    assert r.status_code < 300 and snapshot() == before
+    assert sql("SELECT planner_task_id, title FROM events WHERE user_id = %s", client.user_id) == [
+        {"planner_task_id": None, "title": "Mine"}]
 
 
 # --------------------------------------------------------------------------- headers + escaping

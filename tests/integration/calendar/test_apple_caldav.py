@@ -18,6 +18,7 @@ import secret_box
 from calendar_providers import apple as ap
 from calendar_providers import base
 from support.calendar_fakes import FakeICloud
+from support.clock import days_ahead
 
 APPLE_ID, APP_PW = "student@icloud.com", "abcd-efgh-ijkl-mnop"
 
@@ -103,7 +104,7 @@ class TestICloud:
         assert r["deleted"] == 1 and sql.scalar("SELECT is_deleted FROM events WHERE id = %s", single["id"]) == 1
 
     def test_push_uses_conditional_put_and_delete_and_preserves_foreign_properties(self, i, add_event, sql):
-        e1 = add_event(i.uid, "Study session", "2027-01-05 15:00:00", "2027-01-05 16:00:00", desc="Calc", loc="Lib")
+        e1 = add_event(i.uid, "Study session", days_ahead(14, "15:00"), days_ahead(14, "16:00"), desc="Calc", loc="Lib")
         i.change(e1, "create")
         i.push()
         r = i.ev(e1)
@@ -113,7 +114,7 @@ class TestICloud:
         vev = icalendar.Calendar.from_ical(i.fake.res[path][0]).walk("VEVENT")[0]
         assert str(vev["SUMMARY"]) == "Study session" and str(vev["LOCATION"]) == "Lib" and str(vev["DESCRIPTION"]) == "Calc"
         i.fake.res[path][0] = i.fake.res[path][0].replace("END:VEVENT", "X-CUSTOM-PROP:keep-me\r\nEND:VEVENT")
-        sql("UPDATE events SET title = 'Study session (long)', end_time = '2027-01-05 17:00:00' WHERE id = %s", e1)
+        sql("UPDATE events SET title = 'Study session (long)', end_time = %s WHERE id = %s", days_ahead(14, "17:00"), e1)
         i.change(e1, "update")
         i.push()
         v2 = icalendar.Calendar.from_ical(i.fake.res[path][0]).walk("VEVENT")[0]

@@ -12,6 +12,7 @@ import db
 import rebalance
 from calendar_providers import google
 from support.calendar_fakes import RUN, RecordingProvider, unique_id
+from support.clock import days_ahead
 
 
 @pytest.fixture
@@ -99,9 +100,9 @@ def test_rebalance_moves_and_removes_synced_blocks_remotely(client, connected, s
 
 def test_undoing_a_task_also_deletes_its_synced_study_blocks_remotely(client, connected, sql):
     fake, _cid = connected(client, "google")
-    r = client.post("/planner/accept-proposal", json={"title": "Chem lab", "estimated_minutes": 60, "due_date": "2030-05-10"})
+    r = client.post("/planner/accept-proposal", json={"title": "Chem lab", "estimated_minutes": 60, "due_date": days_ahead(30)[:10]})
     task_id, task_rev = r.get_json()["task_id"], r.get_json()["revision_id"]
-    (block,), _rev = apply_blocks(client, {"task_id": task_id, "title": "Chem lab", "date": "2030-05-08", "start_time": "09:00",
+    (block,), _rev = apply_blocks(client, {"task_id": task_id, "title": "Chem lab", "date": days_ahead(28)[:10], "start_time": "09:00",
                                            "end_time": "10:00"})
     remote = ev(sql, block)["external_id"]
     r = client.post(f"/api/intelligence/revisions/{task_rev}/undo", json={})

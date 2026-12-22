@@ -16,6 +16,7 @@ import secret_box
 from calendar_providers import base
 from calendar_providers import ics as icsmod
 from support.calendar_fakes import vcal, vevent
+from support.clock import days_ahead
 from support.fakes import FakeResp
 
 SOON = (datetime.now(timezone.utc) + timedelta(days=5)).strftime("%Y%m%d")
@@ -133,13 +134,13 @@ def test_a_live_subscription_is_fetched_refreshed_and_kept_safe(s, app, sql, mon
 
 
 def test_the_private_feed_holds_local_events_only_behind_a_hashed_token(s, app, sql, add_event):
-    add_event(s.uid, "My own study block", "2027-01-10 15:00:00", "2027-01-10 16:00:00", desc="x, y; z", loc="Library")
-    add_event(s.uid, "AI planned session", "2027-01-11 15:00:00", "2027-01-11 16:00:00", source="ai")
-    add_event(s.uid, "SAMPLE class", "2027-01-12 09:00:00", "2027-01-12 09:50:00", is_sample=True)
-    gone = add_event(s.uid, "Deleted one", "2027-01-13 09:00:00", "2027-01-13 09:50:00")
+    add_event(s.uid, "My own study block", days_ahead(19, "15:00"), days_ahead(19, "16:00"), desc="x, y; z", loc="Library")
+    add_event(s.uid, "AI planned session", days_ahead(20, "15:00"), days_ahead(20, "16:00"), source="ai")
+    add_event(s.uid, "SAMPLE class", days_ahead(21, "09:00"), days_ahead(21, "09:50"), is_sample=True)
+    gone = add_event(s.uid, "Deleted one", days_ahead(22, "09:00"), days_ahead(22, "09:50"))
     sql("UPDATE events SET is_deleted = 1 WHERE id = %s", gone)
-    add_event(s.uid, "Imported from Google", "2027-01-14 09:00:00", "2027-01-14 09:50:00", source="google")
-    add_event(s.uid, "Reading week", "2027-01-18", "2027-01-19", all_day=1)
+    add_event(s.uid, "Imported from Google", days_ahead(23, "09:00"), days_ahead(23, "09:50"), source="google")
+    add_event(s.uid, "Reading week", days_ahead(27)[:10], days_ahead(28)[:10], all_day=1)
     with app.app_context():
         c = db.get_db()
         tok1, tok1b = eng.ensure_feed_token(c, s.uid), eng.ensure_feed_token(c, s.uid)

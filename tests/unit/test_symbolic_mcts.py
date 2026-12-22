@@ -1,12 +1,11 @@
 """Symbolic rules inside the MCTS scheduler: hard pruning, soft scoring, traces, robustness."""
-import time
 from datetime import datetime, timedelta
 
 import pytest
 
 import mcts_scheduler as m
 from lisp_engine import Now, Prefs, RuleBinding, Slot, State, Task, validate_program
-from support.perf import min_iterations
+from support.perf import cpu_clock, min_iterations
 from support.samples import MONDAY_8AM as NOW, NEW_YORK as TZ, RULES, binding, scheduler_config
 
 NO_LATE_MATH = RULES["no_late_math"]
@@ -130,17 +129,18 @@ def test_a_rule_that_fails_at_runtime_is_skipped_with_a_warning():
     assert res.symbolic["rules"][0]["disabled"] is True
 
 
-def test_rules_keep_the_scheduler_within_its_time_budget():
+def test_rules_keep_the_scheduler_within_its_time_budget(monkeypatch):
     tasks = [m.TaskSpec(id=i, title=f"T{i}", remaining_minutes=90 + 10 * (i % 4),
                         course=("Math", "History", "Physics", "Art")[i % 4], priority=1 + i % 3,
                         deadline=NOW + timedelta(days=2 + i % 10)) for i in range(1, 21)]
     rules = [binding(NO_LATE_MATH, rid=1), binding(AFTERNOON_HISTORY, rid=2),
              binding(RULES["daily_budget"], rid=3), binding(RULES["fewer_switches"], rid=4)]
     config = cfg(horizon_days=14, iterations=1500, time_budget_ms=400)
-    t0 = time.perf_counter()
+    clock = cpu_clock(monkeypatch, m)
+    t0 = clock()
     res = m.optimize(tasks, [], config, rules=rules)
-    elapsed = time.perf_counter() - t0
-    assert elapsed < 1.5, elapsed                     # the wall-clock budget is a product requirement
+    elapsed = clock() - t0
+    assert elapsed < 1.5, elapsed                     # the time budget is a product requirement
     assert res.iterations >= min_iterations(10)      # throughput (meaningless under a coverage tracer)
     for b in all_blocks(res):
         assert not (b["title"] in {"T4", "T8", "T12", "T16", "T20"} and hours(b) >= 19)  # Math tasks

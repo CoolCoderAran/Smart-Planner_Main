@@ -199,6 +199,7 @@ def openai_error(kind):
         "bad_request": lambda: openai.BadRequestError("bad", response=response(400), body=None),
         "server": lambda: openai.InternalServerError("boom", response=response(500), body=None),
         "content_filter": lambda: openai.ContentFilterFinishReasonError(),
+        "truncated": lambda: openai.LengthFinishReasonError(completion=completion()),
         "invalid_json": lambda: __import__("json").JSONDecodeError("Expecting value", "{not json", 1),
     }
     return makers[kind]()

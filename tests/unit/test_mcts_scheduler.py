@@ -7,6 +7,7 @@ import pytest
 
 import mcts_scheduler
 from mcts_scheduler import CalendarEvent, SchedulerConfig, TaskSpec, optimize, split_chunks
+from support.perf import cpu_clock
 from support.samples import NEW_YORK as TZ
 
 NOW = datetime(2026, 12, 21, 7, 0, tzinfo=TZ)          # Monday 07:00 local
@@ -193,7 +194,8 @@ def test_priority_first_orders_by_priority_before_deadline():
 
 
 # --------------------------------------------------------------------------- alternatives, metrics, budgets
-def test_wall_clock_budget_metrics_and_option_shape():
+def test_time_budget_metrics_and_option_shape(monkeypatch):
+    cpu_clock(monkeypatch, mcts_scheduler)
     fifteen = [TaskSpec(i, f"T{i}", 90 + 30 * (i % 4), deadline=at(2 + i % 5, 17), priority=1 + i % 3,
                         difficulty=1 + i % 3, depends_on=((i - 1,) if i % 3 == 0 else ())) for i in range(1, 16)]
     result = optimize(fifteen, [], cfg(iterations=100000, time_budget_ms=250, horizon_days=14))

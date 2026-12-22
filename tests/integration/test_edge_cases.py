@@ -12,6 +12,7 @@ import crisis_recovery as cr
 import db
 import mcts_scheduler as m
 import scheduling_data
+from support.clock import days_ahead
 from support.fakes import completion
 
 NY = ZoneInfo("America/New_York")
@@ -48,8 +49,9 @@ def test_unicode_courses_drive_the_analytics_filter(client, seed):
 
 
 def test_unicode_calendar_events_survive_the_ics_export(client):
-    r = client.post("/api/calendar/events/add", json={"title": "Révision 🧪 — 日本語", "start_time": "2030-02-01T10:00",
-                                                      "end_time": "2030-02-01T11:00", "location": "Salle Ω"})
+    start, end = (days_ahead(40, hhmm).replace(" ", "T")[:16] for hhmm in ("10:00", "11:00"))
+    r = client.post("/api/calendar/events/add", json={"title": "Révision 🧪 — 日本語", "start_time": start, "end_time": end,
+                                                      "location": "Salle Ω"})
     assert r.status_code == 201
     cal = icalendar.Calendar.from_ical(client.raw.get("/calendar/export.ics").data)
     assert any(str(v["SUMMARY"]) == "Révision 🧪 — 日本語" and str(v["LOCATION"]) == "Salle Ω" for v in cal.walk("VEVENT"))

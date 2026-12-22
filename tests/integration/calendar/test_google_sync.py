@@ -16,6 +16,11 @@ import secret_box
 from calendar_providers import base
 from calendar_providers import google as gp
 from support.calendar_fakes import GOOGLE_ACCESS, GOOGLE_REFRESH, FakeGoogle
+from support.clock import days_ahead
+
+
+def iso(days, hhmm):
+    return days_ahead(days, hhmm).replace(" ", "T") + "Z"
 
 
 @pytest.fixture(scope="module")
@@ -100,8 +105,8 @@ class TestGoogleSync:
         assert g.ev(e1)["is_deleted"] == 1                                               # never resurrected
 
     def test_inbound_sync_token_increments_and_410_full_resync(self, g, sql):
-        g.fake.seed("rem1", "Remote class", "2026-12-22T14:00:00Z", "2026-12-22T14:50:00Z", description="from google")
-        g.fake.seed("rem2", "Remote lab", "2026-12-23T14:00:00Z", "2026-12-23T15:00:00Z")
+        g.fake.seed("rem1", "Remote class", iso(1, "14:00"), iso(1, "14:50"), description="from google")
+        g.fake.seed("rem2", "Remote lab", iso(2, "14:00"), iso(2, "15:00"))
         r1 = g.sync()
         assert r1["pulled"] == 2
         assert sql.scalar("SELECT COUNT(*) FROM events WHERE user_id = %s AND provider = 'google' AND is_deleted = 0 "
@@ -164,7 +169,7 @@ class TestGoogleSync:
     def test_conflicts_resolve_last_write_wins_with_a_visible_badge(self, g, sql):
         sql("UPDATE calendar_connections SET status = 'connected', can_write = TRUE WHERE id = %s", g.cid)
         g.fake.valid_access = GOOGLE_ACCESS
-        g.fake.seed("cf1", "Original", "2026-12-28T10:00:00Z", "2026-12-28T11:00:00Z")
+        g.fake.seed("cf1", "Original", iso(6, "10:00"), iso(6, "11:00"))
         g.sync()
         cf1 = sql.scalar("SELECT id FROM events WHERE user_id = %s AND external_id = 'cf1'", g.uid)
         # (a) both sides edit; LOCAL is newer -> local wins, is pushed, and the conflict is noted
@@ -216,7 +221,7 @@ class TestGoogleSync:
         with app.app_context():
             eng._queue_backfill(db.get_db(), g.uid, g.conn_row())
         sql("UPDATE events SET sync_status = 'local' WHERE id = %s", s1)
-        real_old = add_event(g.uid, "Real existing event", "2026-12-30 10:00:00", "2026-12-30 11:00:00")
+        real_old = add_event(g.uid, "Real existing event", days_ahead(8, "10:00"), days_ahead(8, "11:00"))
         g.sync("manual")
         assert g.ev(real_old)["external_id"] is not None and g.ev(s1)["external_id"] is None
         assert len(g.fake.writes) == n_writes + 1                                       # Sync Now backfill: the real one only

@@ -24,6 +24,7 @@ from calendar_providers import base
 from calendar_providers import google as gp
 from calendar_providers import ics as icsmod
 from support.calendar_fakes import CooperativeGoogle, FakeICloud
+from support.clock import days_ahead
 from support.fakes import FakeResp
 
 ACCESS, REFRESH = CooperativeGoogle.ACCESS, CooperativeGoogle.REFRESH
@@ -218,9 +219,9 @@ class TestCalendarRoutes:
         token = url.rsplit("/", 1)[1][:-4]
         assert url.startswith("https://sp.example.com/calendar/feed/") and url.endswith(".ics")
         assert info["webcal_url"].startswith("webcal://") and len(token) >= 40
-        add_event(w.uid, "Feed local event", "2027-03-01 10:00:00", "2027-03-01 11:00:00")
-        add_event(w.uid, "Feed sample", "2027-03-02 10:00:00", "2027-03-02 11:00:00", is_sample=True)
-        add_event(w.uid, "Feed imported", "2027-03-03 10:00:00", "2027-03-03 11:00:00", source="google")
+        add_event(w.uid, "Feed local event", days_ahead(60, "10:00"), days_ahead(60, "11:00"))
+        add_event(w.uid, "Feed sample", days_ahead(61, "10:00"), days_ahead(61, "11:00"), is_sample=True)
+        add_event(w.uid, "Feed imported", days_ahead(62, "10:00"), days_ahead(62, "11:00"), source="google")
         r = w.anon.get(f"/calendar/feed/{token}.ics")
         body = r.get_data(as_text=True)
         assert r.status_code == 200 and r.headers["Content-Type"].startswith("text/calendar") and body.startswith("BEGIN:VCALENDAR")

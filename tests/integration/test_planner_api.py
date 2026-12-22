@@ -3,14 +3,17 @@ validation, batch actions, quick-add (fields, recurrence, prerequisites), determ
 parsing (graceful without a key), drag-and-drop reorder, recurrence on completion, the inspector
 (edges, est vs actual, placement reasons, rule traces) and rule insights."""
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 
 import planner_view
+from support.clock import noon_zone
 from support.fakes import completion
 from support.samples import RULES
 
-TODAY = datetime.now(timezone.utc).date()      # test users live in UTC
+HERE = noon_zone()                             # where these students live: midnight is 12 hours away
+TODAY = datetime.now(ZoneInfo(HERE)).date()
 
 
 def d(n):
@@ -20,6 +23,11 @@ def d(n):
 def add(c, **kw):
     r = c.post("/planner/quick-add", json=kw)
     return r, (r.get_json() or {}).get("task", {})
+
+
+@pytest.fixture
+def client(make_client):
+    return make_client(HERE)
 
 
 @pytest.fixture
@@ -254,12 +262,12 @@ def test_recurrence_can_be_set_and_cleared_only_by_the_owner(client, sql, make_c
 # --------------------------------------------------------------------------- inspector + rule insights
 @pytest.fixture
 def inspected(make_client, sql):
-    c = make_client()
+    c = make_client(HERE)
     _, pre = add(c, title="Clean the dataset", subject="Stats", priority=1, due_date=d(1), estimated_minutes=60)
     _, main = add(c, title="Calc problem set", subject="Math", priority=2, due_date=d(2), estimated_minutes=100,
                   depends_on=[pre["id"]])
     sub = c.post("/planner/subtask/add", json={"parent_id": main["id"], "title": "Problems 1-5"}).get_json()["task"]
-    start = (datetime.now(timezone.utc) + timedelta(days=1)).replace(hour=14, minute=0, second=0, microsecond=0)
+    start = datetime.combine(TODAY + timedelta(days=1), datetime.min.time().replace(hour=14), ZoneInfo(HERE)).astimezone(timezone.utc)
     sql.insert("events", user_id=c.user_id, title="Study", start_time=start.strftime("%Y-%m-%d %H:%M:%S"),
                end_time=(start + timedelta(minutes=50)).strftime("%Y-%m-%d %H:%M:%S"), source="ai", planner_task_id=sub["id"])
     sql("INSERT INTO focus_sessions (user_id, task_id, duration_minutes, status, started_at) VALUES (%s, %s, 35, 'completed', now())",
