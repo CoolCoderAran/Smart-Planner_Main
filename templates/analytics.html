@@ -13,69 +13,174 @@
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.0">
-    <link rel="stylesheet" href="{{ url_for('static', filename='analytics.css') }}">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='analytics.css') }}?v=2.0">
 </head>
 <body class="ws-body analytics-body">
 {% set shell_title = 'Analytics' %}
-{% set shell_sub = 'Patterns from your planner and focus sessions' %}
+{% set shell_sub = 'Progress, velocity & mastery' %}
+{% set shell_class = 'an-ws' %}
+{% set rail_extra %}
+<section class="an-rail rail-label" aria-label="Analytics filters">
+    <div class="an-rail-block">
+        <p class="an-rail-h" id="anRangeLabel">Time range</p>
+        <div class="an-range" role="radiogroup" aria-labelledby="anRangeLabel" data-range-group>
+            <button type="button" class="an-range-btn" role="radio" data-range="7d" aria-checked="true">7D</button>
+            <button type="button" class="an-range-btn" role="radio" data-range="30d" aria-checked="false">30D</button>
+            <button type="button" class="an-range-btn" role="radio" data-range="term" aria-checked="false">Term</button>
+            <button type="button" class="an-range-btn" role="radio" data-range="all" aria-checked="false">All</button>
+        </div>
+    </div>
+    <div class="an-rail-block an-rail-courses">
+        <p class="an-rail-h">Courses</p>
+        <ul class="an-courses" id="anCourses" aria-label="Filter by course">
+            <li><button type="button" class="an-course is-active" data-course="" aria-pressed="true"><span class="an-course-dot is-all" aria-hidden="true"></span><span class="an-course-name">All courses</span></button></li>
+        </ul>
+    </div>
+    <div class="an-rail-block an-export">
+        <button type="button" class="an-export-btn" id="anExportBtn" aria-haspopup="true" aria-expanded="false" aria-controls="anExportMenu">
+            <svg class="ic" aria-hidden="true"><use href="#i-download"/></svg><span>Export summary</span>
+        </button>
+        <div class="an-export-menu" id="anExportMenu" role="menu" hidden>
+            <a role="menuitem" class="an-export-item" id="anExportCsv" href="/api/analytics/export?format=csv&amp;range=7d" download>Download CSV</a>
+            <a role="menuitem" class="an-export-item" id="anExportJson" href="/api/analytics/export?format=json&amp;range=7d" download>Download JSON</a>
+            <button type="button" role="menuitem" class="an-export-item" id="anCopyWeek">Copy weekly stats</button>
+        </div>
+    </div>
+</section>
+{% endset %}
 {% include 'partials/page_open.html' %}
 
+<div class="an-hub" id="anHub" data-range="7d" data-course="">
+    <div class="an-center">
+        <!-- Narrow screens / collapsed rail: the same filters inline -->
+        <div class="an-filterbar" aria-label="Filters">
+            <div class="an-range" role="radiogroup" aria-label="Time range" data-range-group>
+                <button type="button" class="an-range-btn" role="radio" data-range="7d" aria-checked="true">7D</button>
+                <button type="button" class="an-range-btn" role="radio" data-range="30d" aria-checked="false">30D</button>
+                <button type="button" class="an-range-btn" role="radio" data-range="term" aria-checked="false">Term</button>
+                <button type="button" class="an-range-btn" role="radio" data-range="all" aria-checked="false">All</button>
+            </div>
+            <label class="sr-only" for="anCourseSelect">Course</label>
+            <select id="anCourseSelect" class="an-select"><option value="">All courses</option></select>
+        </div>
 
-    <!-- Core Metrics Cards -->
-    <section class="metrics-grid">
-      <div class="glass-card">
-        <h3>Total Tasks</h3>
-        <span id="metric-total-tasks" class="stat-value">0</span>
-      </div>
-      <div class="glass-card">
-        <h3>Completion Rate</h3>
-        <span id="metric-completion-rate" class="stat-value">0%</span>
-      </div>
-      <div class="glass-card">
-        <h3>Overdue Tasks</h3>
-        <span id="metric-overdue" class="stat-value text-alert">0</span>
-      </div>
-      <div class="glass-card">
-        <h3>Active Streak</h3>
-        <span id="metric-streak" class="stat-value">0 Days</span>
-      </div>
-      <div class="glass-card">
-        <h3>Planned vs Actual Focus</h3>
-        <span id="metric-time-comparison" class="stat-value">0m / 0m</span>
-      </div>
-    </section>
+        <p class="an-context" id="anContext" aria-live="polite">Loading your progress…</p>
 
-    <!-- Visualizations Grid -->
-    <section class="charts-grid">
-      <div class="glass-card chart-card">
-        <h3>Task & Focus Trends (7 Days)</h3>
-        <canvas id="trendChart"></canvas>
-      </div>
-      <div class="glass-card chart-card">
-        <h3>Workload by Subject</h3>
-        <canvas id="subjectChart"></canvas>
-      </div>
-      <div class="glass-card chart-card">
-        <h3>Priority Distribution</h3>
-        <canvas id="priorityChart"></canvas>
-      </div>
-    </section>
+        <div class="an-starter" id="anStarter" hidden>
+            <svg class="ic" aria-hidden="true"><use href="#i-sprout"/></svg>
+            <div>
+                <h2>Your hub fills in as you go</h2>
+                <p>Finish a focus session or complete a task, and this page starts showing your streak, your best hours and how your estimates compare with reality.</p>
+                <div class="an-starter-actions">
+                    <a class="btn btn-primary" href="/focus"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg>Start a focus session</a>
+                    <a class="btn btn-ghost" href="/planner">Plan a task</a>
+                </div>
+            </div>
+        </div>
 
-    <!-- Achievements Section -->
-    <section class="glass-card achievements-section">
-      <h3 class="section-h"><svg class="ic" aria-hidden="true"><use href="#i-trophy"/></svg> Achievements</h3>
-      <div id="achievements-container" class="achievements-grid"></div>
-    </section>
+        <section class="an-kpis" aria-label="Key numbers">
+            <article class="an-kpi" data-kpi="focus">
+                <p class="an-kpi-label"><svg class="ic" aria-hidden="true"><use href="#i-timer"/></svg>Focus hours</p>
+                <p class="an-kpi-value" id="kpiFocus">—</p>
+                <p class="an-kpi-sub" id="kpiFocusSub">&nbsp;</p>
+            </article>
+            <article class="an-kpi" data-kpi="streak">
+                <p class="an-kpi-label"><svg class="ic" aria-hidden="true"><use href="#i-flame"/></svg>Active streak</p>
+                <p class="an-kpi-value" id="kpiStreak">—</p>
+                <p class="an-kpi-sub" id="kpiStreakSub">&nbsp;</p>
+                <span class="an-grace" id="kpiGrace" hidden><svg class="ic" aria-hidden="true"><use href="#i-shield-check"/></svg><span></span></span>
+            </article>
+            <article class="an-kpi" data-kpi="ontime">
+                <p class="an-kpi-label"><svg class="ic" aria-hidden="true"><use href="#i-calendar-check"/></svg>On-time completion</p>
+                <p class="an-kpi-value" id="kpiOnTime">—</p>
+                <p class="an-kpi-sub" id="kpiOnTimeSub">&nbsp;</p>
+            </article>
+            <article class="an-kpi" data-kpi="accuracy">
+                <p class="an-kpi-label"><svg class="ic" aria-hidden="true"><use href="#i-gauge"/></svg>Estimate accuracy</p>
+                <p class="an-kpi-value" id="kpiAccuracy">—</p>
+                <p class="an-kpi-sub" id="kpiAccuracySub">&nbsp;</p>
+            </article>
+        </section>
+
+        <section class="an-card an-heat-card" aria-labelledby="anHeatTitle">
+            <header class="an-card-head">
+                <h2 id="anHeatTitle">Consistency</h2>
+                <p class="an-card-meta" id="anHeatMeta">Last 12 weeks</p>
+            </header>
+            <div class="an-heat-body">
+                <div class="an-heat-wrap"><div class="an-heat" id="anHeat"></div></div>
+                <dl class="an-heat-stats" id="anHeatStats"></dl>
+            </div>
+            <div class="an-heat-legend" aria-hidden="true">
+                <span>Less</span><i class="lv0"></i><i class="lv1"></i><i class="lv2"></i><i class="lv3"></i><i class="lv4"></i><span>More</span>
+            </div>
+        </section>
+
+        <div class="an-grid2">
+            <section class="an-card" aria-labelledby="anEnergyTitle">
+                <header class="an-card-head">
+                    <h2 id="anEnergyTitle">Energy &amp; peak focus</h2>
+                    <p class="an-card-meta" id="anPeak">&nbsp;</p>
+                </header>
+                <div class="an-energy" id="anEnergy"></div>
+            </section>
+            <section class="an-card" aria-labelledby="anCalTitle">
+                <header class="an-card-head">
+                    <h2 id="anCalTitle">Courses &amp; calibration</h2>
+                    <p class="an-card-meta" id="anCalMeta">Estimate vs actual focus</p>
+                </header>
+                <div class="an-cal" id="anCal"></div>
+                <ul class="an-insights" id="anInsights"></ul>
+            </section>
+        </div>
+
+        <section class="an-card" id="anRetention" aria-labelledby="anRetTitle" hidden>
+            <header class="an-card-head">
+                <h2 id="anRetTitle">Memory retention</h2>
+                <p class="an-card-meta" id="anRetMeta"></p>
+            </header>
+            <ul class="an-ret" id="anRetList"></ul>
+        </section>
+    </div>
+
+    <aside class="an-side" id="anSide" aria-label="Momentum and achievements">
+        <button type="button" class="an-side-toggle" id="anSideToggle" aria-expanded="true" aria-controls="anSideBody">
+            <span>Goal, badges &amp; weekly wins</span><svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg>
+        </button>
+        <div class="an-side-body" id="anSideBody">
+            <section class="an-card an-goal" aria-labelledby="anGoalTitle">
+                <h2 id="anGoalTitle" class="an-side-h">Weekly goal</h2>
+                <div class="an-goal-row">
+                    <svg class="an-ring" viewBox="0 0 120 120" aria-hidden="true">
+                        <circle class="an-ring-track" cx="60" cy="60" r="50"/>
+                        <circle class="an-ring-bar" id="anGoalBar" cx="60" cy="60" r="50" pathLength="100"/>
+                    </svg>
+                    <div class="an-goal-center"><strong id="anGoalPct">0%</strong><span id="anGoalOf">of goal</span></div>
+                </div>
+                <p class="an-goal-text" id="anGoalText">&nbsp;</p>
+            </section>
+
+            <section class="an-card an-badges" aria-labelledby="anBadgesTitle">
+                <header class="an-side-head">
+                    <h2 id="anBadgesTitle" class="an-side-h">Mastery badges</h2>
+                    <span class="an-badge-count" id="anBadgeCount"></span>
+                </header>
+                <div class="an-next" id="anNext" hidden></div>
+                <div class="an-badge-groups" id="anBadgeGroups"></div>
+                <p class="an-classic" id="anClassic" hidden></p>
+            </section>
+
+            <section class="an-card an-wins" aria-labelledby="anWinsTitle">
+                <h2 id="anWinsTitle" class="an-side-h">Weekly wins</h2>
+                <ul class="an-wins-list" id="anWins"></ul>
+            </section>
+        </div>
+    </aside>
+</div>
+
+<div class="an-tip" id="anTip" role="tooltip" hidden></div>
+<div class="an-toast" id="anToast" role="status" aria-live="polite" hidden></div>
 {% include 'partials/page_close.html' %}
-  <script src="{{ url_for('static', filename='analytics.js') }}"></script>
+  <script src="{{ url_for('static', filename='analytics.js') }}?v=2.0"></script>
 </body>
 </html>
-
-
-
-
-
-
-
-
