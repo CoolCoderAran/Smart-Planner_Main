@@ -29,6 +29,16 @@ def _database_url() -> str:
     return url
 
 
+def _check_connection(connection) -> None:
+    """Never hand out a connection that the server has closed. After a restart of the database all idle ones are dead;
+    they are replaced together here, because the pool waits 1, 2, 4, 8... seconds between one it finds and the next."""
+    try:
+        ConnectionPool.check_connection(connection)
+    except psycopg.Error:
+        _pool.check()
+        raise
+
+
 def init_pool(*, min_size: int = 1, max_size: int = 10) -> ConnectionPool:
     """Create the process-wide Psycopg pool exactly once per process."""
     global _pool
@@ -42,7 +52,7 @@ def init_pool(*, min_size: int = 1, max_size: int = 10) -> ConnectionPool:
                 min_size=min_size,
                 max_size=max_size,
                 kwargs={"row_factory": dict_row},
-                check=ConnectionPool.check_connection,      # never hand out one that the server has closed
+                check=_check_connection,
                 open=False,
                 name="syllabix-postgres",
             )

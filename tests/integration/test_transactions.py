@@ -154,7 +154,7 @@ def test_a_database_that_is_down_at_start_up_leaves_no_half_open_pool(monkeypatc
     closed = []
 
     class Pool:
-        down, check_connection = True, None
+        down = True
 
         def __init__(self, **options):
             self.options = options
@@ -271,9 +271,11 @@ def hang_up_on(sql, connections):
 
 
 def test_nobody_gets_an_error_after_the_database_restarted(client, sql):
-    client.get("/api/settings")
-    idle = list(db.get_pool()._pool)
-    assert idle
+    pool = db.get_pool()
+    for connection in [pool.getconn() for _ in range(8)]:
+        pool.putconn(connection)
+    idle = list(pool._pool)
+    assert len(idle) >= 8                       # looked at one by one, with the pool's pauses, that would take over a minute
     hang_up_on(sql, idle)
     assert [client.get("/api/settings").status_code for _ in range(3)] == [200, 200, 200]
 
