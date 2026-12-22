@@ -45,6 +45,7 @@ import db
 import email_service
 import focus
 import focus_cockpit
+import analytics_api
 import intelligence
 import rules_api
 import onboarding
@@ -103,6 +104,7 @@ app.register_blueprint(calendar_hub.calendar_feed_bp)
 app.register_blueprint(ai.ai_bp)
 app.register_blueprint(focus.focus_bp)
 app.register_blueprint(focus_cockpit.focus_cockpit_bp)
+app.register_blueprint(analytics_api.analytics_bp)
 app.register_blueprint(settings_store.settings_bp)
 app.register_blueprint(onboarding.onboarding_bp)
 app.register_blueprint(intelligence.intelligence_bp)
