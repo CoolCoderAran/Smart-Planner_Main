@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from auth import require_auth
 from validator import validate_schedule
 import calendar_engine
+import planner
 from revisions import RevisionRecorder
 import db
 from timezones import plausible
@@ -356,34 +357,12 @@ def add_calendar_event(user_id):
                 400,
             )
 
-        owned = conn.execute(
-            """
-            SELECT id
-            FROM planner_tasks
-            WHERE id = %s
-              AND user_id = %s
-              AND is_deleted = 0
-            """,
-            (planner_task_id, user_id),
-        ).fetchone()
-
-        if not owned:
+        if not planner.owned_ids(conn, user_id, [planner_task_id]):
             return api_error(
                 "Task not found or permission denied.",
                 "TASK_NOT_FOUND",
                 404,
             )
-
-    username_row = conn.execute(
-        "SELECT username FROM users WHERE id = %s",
-        (user_id,),
-    ).fetchone()
-
-    username = (
-        username_row["username"]
-        if username_row
-        else None
-    )
 
     cursor = conn.cursor()
 
@@ -391,7 +370,6 @@ def add_calendar_event(user_id):
         """
         INSERT INTO events (
             user_id,
-            username,
             planner_task_id,
             title,
             description,
@@ -402,11 +380,10 @@ def add_calendar_event(user_id):
             is_all_day,
             source
         )
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'calendar')
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'calendar')
 RETURNING id""",
         (
             user_id,
-            username,
             planner_task_id,
             data["title"],
             data["description"],
@@ -587,93 +564,29 @@ def apply_schedule(user_id):
 
     user_tz = _user_timezone(conn, user_id)
 
-    username_row = conn.execute(
-        "SELECT username FROM users WHERE id = %s",
-        (user_id,),
-    ).fetchone()
-
-    username = (
-        username_row["username"]
-        if username_row
-        else None
-    )
-
-    created_ids = []
-    db.lock_user_schedule(conn, user_id)
-    recorder = RevisionRecorder(conn, user_id, "chat_apply", f"Syllabix AI added {len(sanitized)} study block(s)")
+    def moment(block, key):
+        return _format_utc(datetime.strptime(f"{block['date']} {block[key]}", "%Y-%m-%d %H:%M").replace(tzinfo=user_tz))
 
     for block in sanitized:
-        task_id = block.get("task_id")
-
-        if task_id is not None:
-            try:
-                task_id = int(task_id)
-            except (TypeError, ValueError):
-                task_id = None
-            else:
-                owned = conn.execute(
-                    """
-                    SELECT id
-                    FROM planner_tasks
-                    WHERE id = %s
-                      AND user_id = %s
-                      AND is_deleted = 0
-                    """,
-                    (task_id, user_id),
-                ).fetchone()
-
-                if not owned:
-                    task_id = None
-
-        start_dt = datetime.strptime(
-            f"{block['date']} {block['start_time']}",
-            "%Y-%m-%d %H:%M",
-        ).replace(tzinfo=user_tz)
-
-        end_dt = datetime.strptime(
-            f"{block['date']} {block['end_time']}",
-            "%Y-%m-%d %H:%M",
-        ).replace(tzinfo=user_tz)
-
-        start_time = _format_utc(start_dt)
-        end_time = _format_utc(end_dt)
-
-        cursor = conn.execute(
-            """
-            INSERT INTO events (
-                user_id,
-                username,
-                planner_task_id,
-                title,
-                description,
-                location,
-                category,
-                start_time,
-                end_time,
-                is_all_day,
-                source
-            )
-            VALUES (%s, %s, %s, %s, '', '', 'AI Schedule', %s, %s, 0, 'ai')
-RETURNING id""",
-            (
-                user_id,
-                username,
-                task_id,
-                block["title"],
-                start_time,
-                end_time,
-            ),
-        )
-
-        created_ids.append(cursor.fetchone()["id"])
-
-    queued_any = False
+        try:
+            block["task_id"] = int(block["task_id"])
+        except (TypeError, ValueError):
+            block["task_id"] = None
+    db.lock_user_schedule(conn, user_id)
+    recorder = RevisionRecorder(conn, user_id, "chat_apply", f"Syllabix AI added {len(sanitized)} study block(s)")
+    owned = planner.owned_ids(conn, user_id, {block["task_id"] for block in sanitized} - {None})
+    created_ids = [row["id"] for row in db.each(
+        conn,
+        """INSERT INTO events (user_id, planner_task_id, title, category, start_time, end_time, source)
+           VALUES (%s, %s, %s, 'AI Schedule', %s, %s, 'ai') RETURNING id""",
+        [(user_id, block["task_id"] if block["task_id"] in owned else None, block["title"],
+          moment(block, "start_time"), moment(block, "end_time")) for block in sanitized])]
     for new_id in created_ids:
         recorder.created("event", new_id)
-        queued_any = calendar_engine.after_local_change(conn, user_id, new_id, "create") or queued_any
+    queued = calendar_engine.after_local_change(conn, user_id, created_ids, "create")
     revision_id = recorder.finish()
     conn.commit()
-    if queued_any:
+    if queued:
         calendar_engine.schedule_push(user_id)
 
     return jsonify({

@@ -3,6 +3,7 @@ a unique index, recurrence expansion, cancellations, hostile files, live subscri
 SSRF guard (stored encrypted, refreshed, failures reported without wiping events), and the
 private feed (local events only, hashed token, rotation)."""
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -94,6 +95,34 @@ class TestImport:
 def public_dns(monkeypatch):
     monkeypatch.setattr(icsmod.socket, "getaddrinfo", lambda host, port, **kw: [(2, 1, 6, "", ("93.184.216.34", port))])
     monkeypatch.delenv("ICS_ALLOW_PRIVATE_HOSTS", raising=False)
+
+
+def test_refreshing_takes_the_same_few_queries_for_any_size(app, make_user, statements):
+    """Regression: a followed calendar with 5,000 events took 5,003 queries every few minutes, although nothing had changed."""
+    queries = []
+    for size in (2, 50):
+        uid = make_user()
+        feed = vcal(*(vevent(f"c{n}@x", f"Class {n}", f"{SOON}T10{n:02d}00Z", f"{SOON}T110000Z") for n in range(size)))
+        with app.app_context():
+            conn = db.get_db()
+            assert eng.import_ics_text(conn, uid, feed)["created"] == size
+            statements.clear()
+            assert eng.import_ics_text(conn, uid, feed)["unchanged"] == size
+            queries.append(len(statements))
+    assert queries[0] == queries[1]
+
+
+def test_an_event_that_is_listed_twice_ends_up_the_way_the_last_entry_says(app, make_user):
+    start, end = days_ahead(5), days_ahead(6)
+    draft = base.RemoteEvent("x1", "Draft", start_time=start, end_time=end, etag="1")
+    listed = [draft, replace(draft, title="Final", etag="2"), replace(draft, title="Final", etag="2"), replace(draft, deleted=True), draft]
+    with app.app_context():
+        conn, uid = db.get_db(), make_user()
+        connection = conn.execute("SELECT * FROM calendar_connections WHERE id = %s", (eng.create_connection(conn, uid, "ics", "k"),)).fetchone()
+        outcomes = list(eng._apply_all(conn, uid, connection, listed, eng._now(), timezone.utc))
+        assert outcomes == ["created", "updated", "unchanged", "deleted", "unchanged"]
+        row = conn.execute("SELECT title, is_deleted FROM events WHERE user_id = %s", (uid,)).fetchone()
+        assert (row["title"], row["is_deleted"]) == ("Final", 1)
 
 
 def test_a_live_subscription_is_fetched_refreshed_and_kept_safe(s, app, sql, monkeypatch, public_dns):

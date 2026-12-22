@@ -14,9 +14,11 @@ being silently overwritten or duplicated.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from itertools import zip_longest
 
 import db
-from revisions import RevisionRecorder, reconcile_event
+from calendar_engine import after_local_change
+from revisions import RevisionRecorder
 from scheduling_data import (STUDY_BLOCK_SOURCES, VISIBLE_EVENT_SQL, blocks_fingerprint, parse_event_time,
                              study_blocks_since, user_tz, utc_text)
 
@@ -103,17 +105,13 @@ def apply_option(conn, user_id, option, *, fingerprint=None, fingerprint_since=N
 
     label = option.get("label", "plan")
     recorder = RevisionRecorder(conn, user_id, kind, f"{verb} schedule ({label})")
-    user = conn.execute("SELECT username FROM users WHERE id = %s", (user_id,)).fetchone()
-    username = user["username"] if user else None
-
     by_task_new, by_task_old = {}, {}
     for b in blocks:
         by_task_new.setdefault(int(b["task_id"]), []).append(b)
     for ev in existing:
         by_task_old.setdefault(ev["planner_task_id"], []).append(ev)
 
-    kept = moved = created = removed = 0
-    needs_push = False
+    kept, changes = 0, []            # changes: (old row or None, new block or None), task by task
     for tid in sorted(set(by_task_new) | set(by_task_old)):
         new = list(by_task_new.get(tid, []))
         old = list(by_task_old.get(tid, []))
@@ -125,62 +123,63 @@ def apply_option(conn, user_id, option, *, fingerprint=None, fingerprint_since=N
                 old.remove(match)
                 new.remove(b)
                 kept += 1
-        # 2) reuse remaining old rows by moving them (remote copy gets PATCHed)
-        for b, o in zip(list(new), list(old)):
-            before = recorder.capture("event", o["id"])
-            _guarded(conn, """UPDATE events SET start_time = %s, end_time = %s, title = %s,
-                                     updated_at = CURRENT_TIMESTAMP
-                               WHERE id = %s AND user_id = %s""",
-                     (b["start_utc"], b["end_utc"], _title(b), o["id"], user_id), o)
-            needs_push = reconcile_event(conn, user_id, o["id"], "update") or needs_push
-            recorder.updated("event", o["id"], before)
-            new.remove(b)
-            old.remove(o)
-            moved += 1
-        # 3) leftovers: soft-delete surplus blocks (remote copy gets DELETEd), create missing ones
-        for o in old:
-            before = recorder.capture("event", o["id"])
-            _guarded(conn, "UPDATE events SET is_deleted = 1, updated_at = CURRENT_TIMESTAMP "
-                           "WHERE id = %s AND user_id = %s", (o["id"], user_id), o)
-            needs_push = reconcile_event(conn, user_id, o["id"], "delete") or needs_push
-            recorder.deleted("event", o["id"], before)
-            removed += 1
-        for b in new:
-            event_id = conn.execute(
-                """INSERT INTO events
-                       (user_id, username, planner_task_id, title, description, location, category,
-                        start_time, end_time, is_all_day, source, transparency)
-                   VALUES (%s, %s, %s, %s, %s, '', 'AI Schedule', %s, %s, 0, %s, 'opaque')
-                   RETURNING id""",
-                (user_id, username, tid, _title(b), "Scheduled by Syllabix Intelligence",
-                 b["start_utc"], b["end_utc"], NEW_BLOCK_SOURCE),
-            ).fetchone()["id"]
-            needs_push = reconcile_event(conn, user_id, event_id, "create") or needs_push
-            recorder.created("event", event_id)
-            created += 1
+        # 2) reuse the remaining old rows; 3) what is left over is surplus or missing
+        changes += zip_longest(old, new)
+    moves = [(o, b) for o, b in changes if o and b]          # (remote copies get PATCHed)
+    surplus = [o for o, b in changes if b is None]           # (remote copies get DELETEd)
+    missing = [b for o, b in changes if o is None]
 
+    before = recorder.capture("event", [ev["id"] for ev in existing])
+    _guarded(conn, """UPDATE events SET start_time = %s, end_time = %s, title = %s,
+                             updated_at = CURRENT_TIMESTAMP
+                       WHERE id = %s AND user_id = %s""",
+             [((b["start_utc"], b["end_utc"], _title(b), o["id"], user_id), o) for o, b in moves])
+    _guarded(conn, "UPDATE events SET is_deleted = 1, updated_at = CURRENT_TIMESTAMP "
+                   "WHERE id = %s AND user_id = %s", [((o["id"], user_id), o) for o in surplus])
+    new_ids = [row["id"] for row in db.each(
+        conn,
+        """INSERT INTO events
+               (user_id, planner_task_id, title, description, location, category,
+                start_time, end_time, is_all_day, source, transparency)
+           VALUES (%s, %s, %s, %s, '', 'AI Schedule', %s, %s, 0, %s, 'opaque')
+           RETURNING id""",
+        [(user_id, int(b["task_id"]), _title(b), "Scheduled by Syllabix Intelligence",
+          b["start_utc"], b["end_utc"], NEW_BLOCK_SOURCE) for b in missing])]
+    queued = [after_local_change(conn, user_id, [o["id"] for o, _b in moves] + new_ids, "update"),
+              after_local_change(conn, user_id, [o["id"] for o in surplus], "delete")]
+
+    unrecorded = iter(new_ids)
+    for o, b in changes:
+        if o is None:
+            recorder.created("event", next(unrecorded))
+        elif b is None:
+            recorder.deleted("event", o["id"], before[o["id"]])
+        else:
+            recorder.updated("event", o["id"], before[o["id"]])
+
+    created, moved, removed = len(missing), len(moves), len(surplus)
     summary = f"{verb} ({label}): {created} new, {moved} moved, {removed} removed, {kept} kept"
-    if created or moved or removed:
+    if changes:
         recorder.finish(summary)
     else:
         recorder.discard()      # plan identical to the calendar: nothing to undo
     return {"revision_id": recorder.revision_id, "created": created, "moved": moved,
-            "removed": removed, "kept": kept, "summary": summary, "needs_push": needs_push}
+            "removed": removed, "kept": kept, "summary": summary, "needs_push": any(queued)}
 
 
-def _guarded(conn, sql, params, seen):
-    """Run an UPDATE of one existing study block only if the row is still exactly what the plan
-    was checked against. The fingerprint check above runs before any write, and manual calendar
+def _guarded(conn, sql, changes):
+    """Run an UPDATE for each of ``changes`` (its parameters, the existing study block), only if the row is still
+    exactly what the plan was checked against. The fingerprint check above runs before any write, and manual calendar
     edits don't take the schedule lock, so a student's drag can commit in between; this compare-
     and-set (re-evaluated by PostgreSQL after it waits on the row lock) turns that race into a
     StalePlanError instead of silently overwriting the student's change."""
-    cur = conn.execute(
-        sql + """ AND is_deleted = 0 AND title = %s AND start_time = %s AND end_time = %s
-                  AND updated_at IS NOT DISTINCT FROM %s""",
-        (*params, seen["title"], seen["start_time"], seen["end_time"], seen["updated_at"]),
-    )
-    if cur.rowcount != 1:
-        raise StalePlanError("A study block changed while this plan was being applied.", [seen["title"]])
+    done = db.each(
+        conn, sql + """ AND is_deleted = 0 AND title = %s AND start_time = %s AND end_time = %s
+                        AND updated_at IS NOT DISTINCT FROM %s RETURNING id""",
+        [(*params, seen["title"], seen["start_time"], seen["end_time"], seen["updated_at"]) for params, seen in changes])
+    stale = [seen["title"] for (_params, seen), row in zip(changes, done) if row is None]
+    if stale:
+        raise StalePlanError("A study block changed while this plan was being applied.", stale)
 
 
 def _title(block):

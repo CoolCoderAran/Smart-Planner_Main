@@ -214,34 +214,68 @@ def test_a_drag_that_lands_mid_apply_is_never_overwritten(client, sql, monkeypat
     second = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
     blocks = [b["id"] for b in sql("SELECT id FROM events WHERE user_id = %s AND source = 'ai' AND is_deleted = 0 "
                                    "ORDER BY start_time", client.user_id)]
-    dragged = []
+    surplus, dragged = blocks[-1], []                                                # a block the new plan drops
 
-    def drag(event_id):
-        dragged.append(event_id)
+    def drag():
+        dragged.append(surplus)
         sql("UPDATE events SET title = 'Moved by me', start_time = '2031-06-01 20:00:00', end_time = '2031-06-01 21:00:00', "
-            "updated_at = CURRENT_TIMESTAMP WHERE id = %s", event_id)                 # commits on its own connection
+            "updated_at = CURRENT_TIMESTAMP WHERE id = %s", surplus)                  # commits on its own connection
 
     if moment == "before_the_write":
         original = revisions.RevisionRecorder.capture
 
-        def capture(self, entity_type, entity_id):
-            if entity_type == "event" and not dragged and entity_id in blocks:
-                drag(entity_id)
-            return original(self, entity_type, entity_id)
+        def capture(self, entity_type, entity_ids):
+            found = original(self, entity_type, entity_ids)
+            if entity_type == "event" and not dragged:
+                drag()
+            return found
         monkeypatch.setattr(revisions.RevisionRecorder, "capture", capture)
     else:
         original = rebalance._busy_now
 
         def busy_now(*args, **kwargs):
             if not dragged:
-                drag(blocks[-1])                                                     # a surplus block the plan drops
+                drag()
             return original(*args, **kwargs)
         monkeypatch.setattr(rebalance, "_busy_now", busy_now)
     r = client.post("/api/intelligence/rebalance/apply", json={"proposal_id": second["proposal_id"]})
     assert dragged, "the apply reached the injection point"
     assert r.status_code == 409 and r.get_json()["code"] == "PLAN_STALE"
-    assert sql.one("SELECT title, start_time, is_deleted FROM events WHERE id = %s", dragged[0]) == {
+    assert sql.one("SELECT title, start_time, is_deleted FROM events WHERE id = %s", surplus) == {
         "title": "Moved by me", "start_time": "2031-06-01 20:00:00", "is_deleted": 0}
+
+
+def test_applying_undoing_and_restoring_take_the_same_few_queries_for_any_size(client, app, sql, seed, statements):
+    """Regression: a plan of 88 blocks took 903 queries, its undo 1,076 and restoring it 1,132."""
+    def at(hours):
+        return utc(datetime(2031, 3, 3, tzinfo=timezone.utc) + timedelta(hours=hours))
+
+    def calendar():
+        return sql("SELECT planner_task_id, start_time FROM events WHERE user_id = %s AND is_deleted = 0 ORDER BY 1, 2", client.user_id)
+
+    queries = []
+    for third in (1, 12):                                       # a third is moved, a third removed, a third is new
+        sql("UPDATE events SET is_deleted = 1 WHERE user_id = %s", client.user_id)
+        tasks = [seed.task(client.user_id, f"Task {n}") for n in range(3 * third)]
+        for n, task in enumerate(tasks[:2 * third]):
+            seed.event(client.user_id, "Study", at(n), at(n + 1), source="ai", planner_task_id=task)
+        before = calendar()
+        plan = [{"task_id": task, "title": "Study", "start_utc": at(100 + n), "end_utc": at(101 + n),
+                 "start": at(100 + n) + "+00:00", "end": at(101 + n) + "+00:00"}
+                for n, task in enumerate(tasks[:third] + tasks[2 * third:])]
+        statements.clear()
+        with app.app_context():
+            done = rebalance.apply_option(db.get_db(), client.user_id, {"blocks": plan})
+            db.get_db().commit()
+        used, after = [len(statements)], calendar()
+        assert (done["moved"], done["removed"], done["created"], len(after)) == (third, third, third, 2 * third)
+        for step, expected in (("undo", before), ("restore", after)):
+            statements.clear()
+            r = client.post(f"/api/intelligence/revisions/{done['revision_id']}/{step}", json={})
+            used.append(len(statements))
+            assert r.get_json()["changed"] == 3 * third and calendar() == expected
+        queries.append(used)
+    assert queries[0] == queries[1]
 
 
 # --------------------------------------------------------------------------- preferences the optimizer can always work with

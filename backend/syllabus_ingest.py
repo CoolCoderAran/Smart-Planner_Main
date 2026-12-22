@@ -23,6 +23,7 @@ from typing import List, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 import cpu_limit
+import planner
 import relative_dates
 from task_dag import break_cycles, validate_dag
 from timezones import parse_day, plausible
@@ -329,50 +330,27 @@ def apply_ingest(conn, user_id, preview, selected_refs=None, subject=None):
 
     course = (subject or preview.get("course_name") or "General").strip()[:100] or "General"
     recorder = RevisionRecorder(conn, user_id, "ingest", f"Imported syllabus: {course}")
-    user = conn.execute("SELECT username FROM users WHERE id = %s", (user_id,)).fetchone()
-    username = user["username"] if user else None
     ref_to_id = {}
     created_tasks = 0
     for it in items:
-        task_id = conn.execute(
-            """INSERT INTO planner_tasks
-                   (user_id, username, title, subject, notes, due_date, due_time, estimated_minutes,
-                    priority, difficulty, origin, completed, is_deleted)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'syllabus', 0, 0)
-               RETURNING id""",
-            (
-                user_id, username, it["title"], course,
-                f"Imported from syllabus ({it.get('kind', 'item')})"
-                + (f" — due \"{it['due_expression']}\"" if it.get("due_expression") else ""),
-                it.get("due_date"), it.get("due_time") or ("23:59" if it.get("due_date") else None),
-                it["estimated_minutes"], it["priority"], it["difficulty"],
-            ),
-        ).fetchone()["id"]
+        common = {"subject": course, "priority": it["priority"], "difficulty": it["difficulty"], "origin": "syllabus"}
+        task_id = planner.insert_task(
+            conn, user_id, title=it["title"], due_date=it.get("due_date"),
+            due_time=it.get("due_time") or ("23:59" if it.get("due_date") else None),
+            estimated_minutes=it["estimated_minutes"],
+            notes=f"Imported from syllabus ({it.get('kind', 'item')})"
+                  + (f" — due \"{it['due_expression']}\"" if it.get("due_expression") else ""), **common)
         ref_to_id[it["ref"]] = task_id
         recorder.created("task", task_id)
         created_tasks += 1
         for st in it.get("subtasks", []):
-            sub_id = conn.execute(
-                """INSERT INTO planner_tasks
-                       (user_id, username, parent_id, title, subject, due_date, due_time,
-                        estimated_minutes, priority, difficulty, origin, completed, is_deleted)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'syllabus', 0, 0)
-                   RETURNING id""",
-                (
-                    user_id, username, task_id, st["title"], course, st.get("due_date"),
-                    "23:59" if st.get("due_date") else None, st["estimated_minutes"],
-                    it["priority"], it["difficulty"],
-                ),
-            ).fetchone()["id"]
+            sub_id = planner.insert_task(
+                conn, user_id, parent_id=task_id, title=st["title"], due_date=st.get("due_date"),
+                due_time="23:59" if st.get("due_date") else None, estimated_minutes=st["estimated_minutes"], **common)
             recorder.created("task", sub_id)
             created_tasks += 1
 
-    for task_ref, dep_ref in edges:
-        conn.execute(
-            """INSERT INTO task_dependencies (user_id, task_id, depends_on_task_id)
-               VALUES (%s, %s, %s) ON CONFLICT (task_id, depends_on_task_id) DO NOTHING""",
-            (user_id, ref_to_id[task_ref], ref_to_id[dep_ref]),
-        )
+    planner.add_prerequisites(conn, user_id, [(ref_to_id[ref], ref_to_id[needed]) for ref, needed in edges])
     summary = f"Imported {len(items)} item(s) ({created_tasks} tasks incl. subtasks) from syllabus: {course}"
     revision_id = recorder.finish(summary)
     return {"revision_id": revision_id, "created_tasks": created_tasks,

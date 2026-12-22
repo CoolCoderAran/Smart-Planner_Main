@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from flask import Blueprint, current_app, jsonify, render_template, request, redirect
+from psycopg import sql
 
 import achievements
 import settings_store
@@ -151,6 +152,34 @@ def validate_task_input(data, user_id=None):
     }, None
 
 
+def insert_task(conn, user_id, **columns):
+    """Add a task and return its id. Columns that are left out keep the table's default."""
+    columns["user_id"] = user_id
+    return conn.execute(
+        sql.SQL("INSERT INTO planner_tasks ({}) VALUES ({}) RETURNING id").format(
+            sql.SQL(", ").join(map(sql.Identifier, columns)), sql.SQL(", ").join(map(sql.Placeholder, columns))),
+        columns,
+    ).fetchone()["id"]
+
+
+def add_prerequisites(conn, user_id, edges):
+    """``edges``: pairs of a task and the task that has to be done before it."""
+    conn.cursor().executemany(
+        """INSERT INTO task_dependencies (user_id, task_id, depends_on_task_id)
+           VALUES (%s, %s, %s) ON CONFLICT (task_id, depends_on_task_id) DO NOTHING""",
+        [(user_id, task_id, needed_id) for task_id, needed_id in edges])
+
+
+def owned_ids(conn, user_id, task_ids):
+    """Which of these tasks exist and belong to this student."""
+    if not task_ids:
+        return set()
+    return {r["id"] for r in conn.execute(
+        "SELECT id FROM planner_tasks WHERE user_id = %s AND is_deleted = 0 AND id = ANY(%s)",
+        (user_id, list(task_ids)),
+    ).fetchall()}
+
+
 def _family(conn, user_id, task_ids):
     """The ids of these tasks and of every live task below them, however deep."""
     return [r["id"] for r in conn.execute(
@@ -187,6 +216,14 @@ def set_completed(conn, user_id, task_ids, done=True):
            SET completed = %s, completed_at = %s, updated_at = CURRENT_TIMESTAMP
            WHERE user_id = %s AND id = ANY(%s) AND completed IS DISTINCT FROM %s""",
         (int(done), completed_at, user_id, _family(conn, user_id, task_ids), int(done)),
+    )
+
+
+def _delete(conn, user_id, task_ids):
+    """Delete tasks and everything below them."""
+    conn.execute(
+        "UPDATE planner_tasks SET is_deleted = 1, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s AND id = ANY(%s)",
+        (user_id, _family(conn, user_id, task_ids)),
     )
 
 
@@ -252,24 +289,7 @@ def add_task(user_id):
         return api_error(error, "VALIDATION_ERROR", 400)
 
     conn = get_db()
-    cursor = conn.cursor()
-    cursor.execute(
-        """INSERT INTO planner_tasks
-           (user_id, title, subject, due_date, due_time, estimated_minutes, priority, notes, completed, is_deleted)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 0, 0)
-           RETURNING id""",
-        (
-            user_id,
-            validated["title"],
-            validated["subject"],
-            validated["due_date"],
-            validated["due_time"],
-            validated["estimated_minutes"],
-            validated["priority"],
-            validated["notes"] or "",
-        ),
-    )
-    task_id = cursor.fetchone()["id"]
+    task_id = insert_task(conn, user_id, **{**validated, "notes": validated["notes"] or ""})
     conn.commit()
 
     _check_achievements_safely(user_id)
@@ -355,13 +375,10 @@ def _spawn_next_occurrence(conn, user_id, row):
     ).fetchone()
     if exists:
         return None
-    return conn.execute(
-        """INSERT INTO planner_tasks (user_id, title, subject, due_date, due_time, estimated_minutes, priority,
-                                      notes, recurrence, sort_order, completed, is_deleted)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 0) RETURNING id""",
-        (user_id, row["title"], row["subject"], next_date, row["due_time"] or "23:59", row["estimated_minutes"],
-         row["priority"], row["notes"] or "", recurrence, row.get("sort_order")),
-    ).fetchone()["id"]
+    return insert_task(
+        conn, user_id, title=row["title"], subject=row["subject"], due_date=next_date,
+        due_time=row["due_time"] or "23:59", estimated_minutes=row["estimated_minutes"], priority=row["priority"],
+        notes=row["notes"] or "", recurrence=recurrence, sort_order=row.get("sort_order"))
 
 
 @planner_bp.route("/delete/<int:task_id>", methods=["POST", "DELETE"])
@@ -372,12 +389,7 @@ def delete_task(user_id, task_id):
     if not row or row["is_deleted"]:
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
 
-    conn.execute(
-        """UPDATE planner_tasks
-           SET is_deleted = 1, updated_at = CURRENT_TIMESTAMP
-           WHERE user_id = %s AND id = ANY(%s)""",
-        (user_id, _family(conn, user_id, [task_id])),
-    )
+    _delete(conn, user_id, [task_id])
     conn.commit()
     return jsonify({"success": True, "message": "Task deleted successfully."})
 
@@ -433,24 +445,12 @@ def add_subtask(user_id):
             400,
         )
 
-    cursor = conn.execute(
-        """INSERT INTO planner_tasks (
-            user_id, parent_id, title, subject, due_date, due_time,
-            estimated_minutes, priority, completed, is_deleted
-        ) VALUES (%s, %s, %s, %s, %s, %s, 15, %s, 0, 0)
-        RETURNING id""",
-        (
-            user_id,
-            parent_id,
-            clean_title,
-            parent["subject"],
-            due_date or parent["due_date"],
-            due_time or parent["due_time"],
-            priority,
-        ),
-    )
+    task_id = insert_task(
+        conn, user_id, parent_id=parent_id, title=clean_title, subject=parent["subject"],
+        due_date=due_date or parent["due_date"], due_time=due_time or parent["due_time"],
+        estimated_minutes=15, priority=priority)
     conn.commit()
-    return jsonify({"success": True, "task": _task_response(conn, cursor.fetchone()["id"], user_id)}), 201
+    return jsonify({"success": True, "task": _task_response(conn, task_id, user_id)}), 201
 
 
 @planner_bp.route("/batch", methods=["POST"])
@@ -475,11 +475,9 @@ def batch_tasks(user_id):
         return api_error("Task IDs must be integers.", "INVALID_TASK_IDS", 400)
 
     conn = get_db()
-    placeholders = ",".join("%s" for _ in task_ids)
-
     owned_rows = conn.execute(
-        f"SELECT * FROM planner_tasks WHERE user_id = %s AND is_deleted = 0 AND id IN ({placeholders})",
-        [user_id, *task_ids],
+        "SELECT * FROM planner_tasks WHERE user_id = %s AND is_deleted = 0 AND id = ANY(%s)",
+        (user_id, task_ids),
     ).fetchall()
 
     if len(owned_rows) != len(task_ids):
@@ -491,14 +489,11 @@ def batch_tasks(user_id):
             if not row["completed"]:
                 _spawn_next_occurrence(conn, user_id, row)
     elif action == "delete":
-        conn.execute(
-            "UPDATE planner_tasks SET is_deleted = 1, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s AND id = ANY(%s)",
-            (user_id, _family(conn, user_id, task_ids)),
-        )
+        _delete(conn, user_id, task_ids)
     elif action == "shift_today":
         conn.execute(
-            f"UPDATE planner_tasks SET due_date = %s, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s AND id IN ({placeholders})",
-            [_utc_today(user_id), user_id, *task_ids],
+            "UPDATE planner_tasks SET due_date = %s, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s AND id = ANY(%s)",
+            (_utc_today(user_id), user_id, task_ids),
         )
 
     conn.commit()

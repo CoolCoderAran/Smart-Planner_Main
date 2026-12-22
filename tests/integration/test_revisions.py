@@ -44,7 +44,7 @@ def test_a_manual_edit_after_the_ai_change_is_a_conflict_never_silently_overwrit
     with app.app_context():
         conn = db.get_db()
         rec = revisions.RevisionRecorder(conn, client.user_id, "rebalance", "AI moved deadline")
-        before = rec.capture("task", task_id)
+        before = rec.capture("task", [task_id])[task_id]
         conn.execute("UPDATE planner_tasks SET due_date = %s, estimated_minutes = %s WHERE id = %s", ("2030-01-25", 120, task_id))
         rec.updated("task", task_id, before)
         rev_id = rec.finish()
@@ -250,7 +250,7 @@ def test_restore_also_stops_at_a_manual_edit(client, sql, app):
     with app.app_context():
         conn = db.get_db()
         rec = revisions.RevisionRecorder(conn, client.user_id, "rebalance", "AI moved the deadline")
-        before = rec.capture("task", task_id)
+        before = rec.capture("task", [task_id])[task_id]
         conn.execute("UPDATE planner_tasks SET due_date = '2030-01-25' WHERE id = %s", (task_id,))
         rec.updated("task", task_id, before)
         rev_id = rec.finish()
@@ -282,7 +282,7 @@ def ai_rename(app, user_id, task_id, title):
     with app.app_context():
         conn = db.get_db()
         rec = revisions.RevisionRecorder(conn, user_id, "rebalance", "Renamed")
-        before = rec.capture("task", task_id)
+        before = rec.capture("task", [task_id])[task_id]
         conn.execute("UPDATE planner_tasks SET title = %s WHERE id = %s", (title, task_id))
         rec.updated("task", task_id, before)
         rev_id = rec.finish()
@@ -347,7 +347,7 @@ def test_a_block_whose_task_is_gone_for_good_can_still_be_undone(client, app, sq
     with app.app_context():
         conn = db.get_db()
         rec = revisions.RevisionRecorder(conn, client.user_id, "rebalance", "Moved")
-        before = rec.capture("event", event)
+        before = rec.capture("event", [event])[event]
         conn.execute("UPDATE events SET start_time = '2030-01-11 10:00:00', end_time = '2030-01-11 11:00:00' WHERE id = %s", (event,))
         rec.updated("event", event, before)
         rev_id = rec.finish()

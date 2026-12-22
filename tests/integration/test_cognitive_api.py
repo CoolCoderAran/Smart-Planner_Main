@@ -152,6 +152,17 @@ def test_an_overloaded_week_is_at_risk_cached_and_recomputed_on_change(client, s
     assert len(compact["top_risks"]) <= 3
 
 
+def test_the_forecast_counts_the_study_blocks_already_planned_on_the_students_own_days(make_client, seed):
+    c = make_client("America/New_York")
+    task = c.post("/planner/add", json={"title": "Lab report", "estimated_minutes": 600, "due_date": soon(6)}).get_json()["task"]["id"]
+    day = (NOW + timedelta(days=3)).replace(hour=0, minute=0, second=0, microsecond=0)
+    for hours, minutes in ((2, 60), (18, 90), (21, 30)):          # 02:00 UTC is still the evening before in New York
+        start = day + timedelta(hours=hours)
+        seed.event(c.user_id, "Study: Lab report", utc(start), utc(start + timedelta(minutes=minutes)), source="ai", planner_task_id=task)
+    planned = {d["date"]: d["planned_minutes"] for d in c.get("/api/risk/summary").get_json()["load"] if d["planned_minutes"]}
+    assert planned == {(day - timedelta(days=1)).date().isoformat(): 60, day.date().isoformat(): 120}
+
+
 def test_an_empty_account_is_on_track(client):
     assert client.get("/api/risk/summary").get_json()["summary"]["rescue_recommended"] is False
 

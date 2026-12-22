@@ -91,6 +91,19 @@ def lock_user_schedule(connection, user_id) -> None:
     lock(connection, "syllabix-schedule", user_id)
 
 
+def each(connection, sql, rows) -> list:
+    """Run one statement (with a RETURNING clause) for many rows of parameters in a single round trip.
+    Returns what each of them gave back: its first row, or None."""
+    results = []
+    if rows:
+        with connection.cursor() as cursor:
+            cursor.executemany(sql, rows, returning=True)
+            results.append(cursor.fetchone())
+            while cursor.nextset():
+                results.append(cursor.fetchone())
+    return results
+
+
 def release_db() -> None:
     """Hand the request connection back to the pool before a long wait (an OpenAI call), so a
     slow upstream can't pin pool connections. Commit first: unfinished work is rolled back,

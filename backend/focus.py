@@ -18,6 +18,7 @@ import achievements
 import db
 import streaks
 from auth import get_authenticated_user_id
+from timezones import day_bounds
 
 focus_bp = Blueprint("focus", __name__)
 
@@ -108,36 +109,6 @@ def _get_user_timezone(user_id=None):
             pass
 
     return timezone.utc
-
-
-def _user_day_utc_bounds(user_id=None, target_date=None):
-    """Return UTC boundaries for a user's local calendar day."""
-    tz = _get_user_timezone(user_id)
-
-    if target_date is None:
-        local_date = datetime.now(tz).date()
-    elif isinstance(target_date, str):
-        local_date = datetime.strptime(
-            target_date, "%Y-%m-%d"
-        ).date()
-    else:
-        local_date = target_date
-
-    start_local = datetime.combine(
-        local_date,
-        datetime.min.time(),
-        tzinfo=tz,
-    )
-    end_local = start_local + timedelta(days=1)
-
-    start_utc = start_local.astimezone(timezone.utc).strftime(
-        "%Y-%m-%d %H:%M:%S"
-    )
-    end_utc = end_local.astimezone(timezone.utc).strftime(
-        "%Y-%m-%d %H:%M:%S"
-    )
-
-    return start_utc, end_utc
 
 
 @focus_bp.route("/study")
@@ -867,14 +838,8 @@ def get_study_stats():
 
     user_tz = _get_user_timezone(user_id)
     today_user = datetime.now(user_tz).date()
-    today_start_utc, today_end_utc = _user_day_utc_bounds(
-        user_id, today_user
-    )
-
-    seven_days_ago_user = today_user - timedelta(days=6)
-    week_start_utc, _ = _user_day_utc_bounds(
-        user_id, seven_days_ago_user
-    )
+    today_start_utc, today_end_utc = day_bounds(today_user, user_tz)
+    week_start_utc, _ = day_bounds(today_user - timedelta(days=6), user_tz)
 
     conn = db.get_db()
     stats = conn.execute(

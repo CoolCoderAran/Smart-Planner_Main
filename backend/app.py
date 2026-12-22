@@ -59,7 +59,7 @@ import terra_context
 import settings_store
 import streaks
 import throttle
-from timezones import zone
+from timezones import day_bounds, zone
 
 from auth import get_authenticated_user_id, require_auth, same_secret
 
@@ -340,29 +340,6 @@ def _get_user_timezone(user_id=None):
 
     # Client-supplied timezone header support (e.g. 'America/New_York')
     return zone(request.headers.get("X-Timezone"), timezone.utc)
-
-
-def _user_now(user_id=None):
-    """Return the current localized datetime for the specified user."""
-    return datetime.now(_get_user_timezone(user_id))
-
-
-def _user_day_utc_bounds(user_id=None, target_date=None):
-    """Return UTC start and end ISO strings representing a user's local day."""
-    tz = _get_user_timezone(user_id)
-    if target_date is None:
-        local_date = datetime.now(tz).date()
-    elif isinstance(target_date, str):
-        local_date = datetime.strptime(target_date, "%Y-%m-%d").date()
-    else:
-        local_date = target_date
-
-    start_local = datetime.combine(local_date, datetime.min.time(), tzinfo=tz)
-    end_local = start_local + timedelta(days=1)
-
-    start_utc = start_local.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-    end_utc = end_local.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-    return start_utc, end_utc
 
 
 def _user_row(user_id):
@@ -1194,7 +1171,7 @@ def dashboard():
     current_date_str = now.strftime("%A, %b %d")
     today_str = now.strftime("%Y-%m-%d")
 
-    start_utc, end_utc = _user_day_utc_bounds(user_id, today_str)
+    start_utc, end_utc = day_bounds(now.date(), user_tz)
     conn = db.get_db()
 
     tasks = conn.execute(
@@ -1440,7 +1417,7 @@ def get_analytics_data(user_id):
     
     for offset in range(6, -1, -1):
         day = today_user - timedelta(days=offset)
-        start_utc, end_utc = _user_day_utc_bounds(user_id, day)
+        start_utc, end_utc = day_bounds(day, user_tz)
         
         trend_dates.append(day.strftime("%a"))
         

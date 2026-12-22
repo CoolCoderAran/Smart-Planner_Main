@@ -34,6 +34,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from psycopg import errors as pg_errors
 
 import db
+import planner
 import secret_box
 from calendar_providers import PROVIDER_LABELS, get_provider
 from calendar_providers import ics as ics_module
@@ -315,11 +316,30 @@ def _create_google_task(conn, user_id, remote, tz):
         local = start.astimezone(tz)
         due_date, due_time = local.strftime("%Y-%m-%d"), local.strftime("%H:%M")
         minutes = min(max(int((end - start).total_seconds() // 60), 1), 1440)
-    return conn.execute(
-        """INSERT INTO planner_tasks (user_id, parent_id, title, notes, due_date, due_time, estimated_minutes,
-                                      subject, priority, completed, is_deleted)
-           VALUES (%s, NULL, %s, %s, %s, %s, %s, 'Google Calendar', 2, 0, 0) RETURNING id""",
-        (user_id, remote.title, remote.description[:5000], due_date, due_time, minutes)).fetchone()["id"]
+    return planner.insert_task(conn, user_id, title=remote.title, notes=remote.description[:5000], due_date=due_date,
+                               due_time=due_time, estimated_minutes=minutes, subject="Google Calendar")
+
+
+def _linked_events(conn, connection_id, external_ids):
+    """The events this connection has under these remote ids, as ``{remote id: event}``."""
+    return {row["external_id"]: row for row in conn.execute(
+        "SELECT * FROM events WHERE connection_id = %s AND external_id = ANY(%s)", (connection_id, external_ids)).fetchall()}
+
+
+def _take_remote(conn, event_id, remote, now, note=None):
+    """The event becomes what it is in the other calendar. ``note``: what the student lost by that."""
+    conn.execute(
+        """UPDATE events SET title = %s, description = %s, location = %s, start_time = %s, end_time = %s,
+                  is_all_day = %s, transparency = %s, etag = %s, remote_modified_at = %s, last_synced_at = %s,
+                  sync_status = %s, sync_error = NULL, conflict_note = %s, updated_at = %s WHERE id = %s""",
+        (remote.title or "(No title)", remote.description, remote.location, remote.start_time, remote.end_time,
+         remote.is_all_day, remote.transparency, remote.etag, remote.modified_at, now,
+         "conflict" if note else "synced", note, now, event_id))
+
+
+def _gone_remotely(conn, event_id, now, note):
+    conn.execute("UPDATE events SET is_deleted = 1, deleted_at = %s, sync_status = 'synced', conflict_note = %s "
+                 "WHERE id = %s", (now, note, event_id))
 
 
 def _soft_delete_remote(conn, ex, remote, now, provider_label):
@@ -332,14 +352,15 @@ def _soft_delete_remote(conn, ex, remote, now, provider_label):
     return conflict
 
 
-def apply_remote(conn, user_id, c_row, remote: RemoteEvent, now, tz):
+def apply_remote(conn, user_id, c_row, remote: RemoteEvent, now, tz, known=None):
     """Apply ONE remote event. Returns 'created' | 'updated' | 'unchanged' | 'deleted' | 'conflict'.
 
-    Never sets sync_status='pending' (invariant 1)."""
+    Never sets sync_status='pending' (invariant 1). ``known``: the connection's events by remote id, if already loaded."""
     provider = c_row["provider"]
     label = PROVIDER_LABELS.get(provider, provider)
-    ex = conn.execute("SELECT * FROM events WHERE connection_id = %s AND external_id = %s",
-                      (c_row["id"], remote.external_id)).fetchone()
+    if known is None:
+        known = _linked_events(conn, c_row["id"], [remote.external_id])
+    ex = known.get(remote.external_id)
 
     if remote.deleted:
         if ex is None or ex["is_deleted"]:
@@ -363,8 +384,7 @@ def apply_remote(conn, user_id, c_row, remote: RemoteEvent, now, tz):
              remote.etag, now, remote.modified_at, remote.transparency)).fetchone()
         if row is not None:
             return "created"
-        ex = conn.execute("SELECT * FROM events WHERE connection_id = %s AND external_id = %s",
-                          (c_row["id"], remote.external_id)).fetchone()    # lost a race: fall through
+        ex = _linked_events(conn, c_row["id"], [remote.external_id])[remote.external_id]    # lost a race: fall through
 
     if ex["is_deleted"]:
         return "unchanged"                      # tombstone: never resurrect (invariant 5)
@@ -388,29 +408,24 @@ def apply_remote(conn, user_id, c_row, remote: RemoteEvent, now, tz):
                           conflict_note = %s WHERE id = %s""",
                 (remote.etag, remote.modified_at, now, f"Changed on {label} too; your newer edit was kept.", ex["id"]))
             return "conflict"
-        conn.execute(
-            """UPDATE events SET title = %s, description = %s, location = %s, start_time = %s, end_time = %s,
-                      is_all_day = %s, transparency = %s, etag = %s, remote_modified_at = %s, last_synced_at = %s,
-                      sync_status = 'conflict', sync_error = NULL, conflict_note = %s, updated_at = %s
-                WHERE id = %s""",
-            (remote.title, remote.description, remote.location, remote.start_time, remote.end_time,
-             remote.is_all_day, remote.transparency, remote.etag, remote.modified_at, now,
-             f"A newer change on {label} replaced your unsynced edit.", now, ex["id"]))
+        _take_remote(conn, ex["id"], remote, now, f"A newer change on {label} replaced your unsynced edit.")
         return "conflict"
 
-    conn.execute(
-        """UPDATE events SET title = %s, description = %s, location = %s, start_time = %s, end_time = %s,
-                  is_all_day = %s, transparency = %s, etag = %s, remote_modified_at = %s, last_synced_at = %s,
-                  sync_status = 'synced', sync_error = NULL, conflict_note = NULL, updated_at = %s WHERE id = %s""",
-        (remote.title or "(No title)", remote.description, remote.location, remote.start_time, remote.end_time,
-         remote.is_all_day, remote.transparency, remote.etag, remote.modified_at, now, now, ex["id"]))
+    _take_remote(conn, ex["id"], remote, now)
     return "updated"
+
+
+def _apply_all(conn, user_id, c_row, remotes, now, tz):
+    """Apply remote events in turn; yields what became of each."""
+    known, done = _linked_events(conn, c_row["id"], [remote.external_id for remote in remotes]), set()
+    for remote in remotes:      # (if one is listed twice, the second has to look at what the first left)
+        yield apply_remote(conn, user_id, c_row, remote, now, tz, None if remote.external_id in done else known)
+        done.add(remote.external_id)
 
 
 def _apply_pull(conn, user_id, c_row, c, result, window, stats):
     now, tz = _now(), c.user_tz
-    for remote in result.events:
-        outcome = apply_remote(conn, user_id, c_row, remote, now, tz)
+    for outcome in _apply_all(conn, user_id, c_row, result.events, now, tz):
         if outcome in ("created", "updated"):
             stats["pulled"] += 1
         elif outcome == "deleted":
@@ -442,38 +457,29 @@ def _is_read_only(ev, c_row) -> bool:
         c_row["provider"] == "apple" and "#" in (ev.get("external_id") or ""))
 
 
-def after_local_change(conn, user_id, event_id, op):
-    """Call INSIDE the request's transaction, right after a local create/update/delete, then
-    commit and call schedule_push(). Marks the event for outbound sync. Returns True if work
-    was queued. Sample events are never queued (invariant 4)."""
-    ev = conn.execute("SELECT id, is_sample, provider, connection_id, external_id FROM events "
-                      "WHERE id = %s AND user_id = %s", (event_id, user_id)).fetchone()
-    if ev is None:
-        return False
-    now = _now()
-    if ev["is_sample"]:
-        conn.execute("UPDATE events SET local_modified_at = %s WHERE id = %s", (now, event_id))
-        return False
-    target = None
-    if ev["connection_id"]:
-        target = conn.execute("SELECT id FROM calendar_connections WHERE id = %s AND user_id = %s AND can_write "
-                              "AND provider <> 'ics'", (ev["connection_id"], user_id)).fetchone()
-    elif ev["provider"] == "local":
-        target = conn.execute("SELECT id FROM calendar_connections WHERE user_id = %s AND is_default_target "
-                              "AND can_write", (user_id,)).fetchone()
-    if op == "delete":
-        if ev["external_id"] and target:
-            conn.execute("UPDATE events SET sync_status = 'pending', local_modified_at = %s, deleted_at = %s, "
-                         "sync_error = NULL WHERE id = %s", (now, now, event_id))
-            return True
-        conn.execute("UPDATE events SET deleted_at = %s, local_modified_at = %s WHERE id = %s", (now, now, event_id))
-        return False
-    if target:
-        conn.execute("UPDATE events SET sync_status = 'pending', local_modified_at = %s, sync_error = NULL, "
-                     "conflict_note = NULL WHERE id = %s", (now, event_id))
-        return True
-    conn.execute("UPDATE events SET local_modified_at = %s WHERE id = %s", (now, event_id))
-    return False
+def after_local_change(conn, user_id, event_ids, op):
+    """Call INSIDE the request's transaction, right after a local create/update/delete of one event or of a list of
+    them, then commit and call schedule_push(). Marks the events for outbound sync, on their own connection or, if they
+    only exist here, on the default one. Returns True if work was queued. Sample events are never queued (invariant 4)."""
+    rows = conn.execute(
+        """WITH changed AS (
+               SELECT e.id, NOT e.is_sample AS mine,
+                      NOT e.is_sample AND (%(op)s <> 'delete' OR e.external_id <> '') AND EXISTS (
+                          SELECT 1 FROM calendar_connections c WHERE c.user_id = e.user_id AND c.can_write
+                             AND CASE WHEN e.connection_id IS NULL THEN e.provider = 'local' AND c.is_default_target
+                                      ELSE c.id = e.connection_id AND c.provider <> 'ics' END) AS push
+                 FROM events e WHERE e.user_id = %(user)s AND e.id = ANY(%(ids)s))
+           UPDATE events SET
+                  local_modified_at = %(now)s,
+                  deleted_at = CASE WHEN mine AND %(op)s = 'delete' THEN %(now)s ELSE deleted_at END,
+                  sync_status = CASE WHEN push THEN 'pending' ELSE sync_status END,
+                  sync_error = CASE WHEN push THEN NULL ELSE sync_error END,
+                  conflict_note = CASE WHEN push AND %(op)s <> 'delete' THEN NULL ELSE conflict_note END
+             FROM changed WHERE events.id = changed.id
+           RETURNING push""",
+        {"user": user_id, "op": op, "now": _now(),
+         "ids": [event_ids] if isinstance(event_ids, int) else list(event_ids)}).fetchall()
+    return any(row["push"] for row in rows)
 
 
 def _synced(conn, ev_id, res, provider, c_id, now, note=None):
@@ -505,9 +511,7 @@ def _resolve_push_conflict(conn, provider, c_row, c, ev, now, stats):
     remote = provider.fetch(c, ev["external_id"])
     stats["conflicts"] += 1
     if remote is None or remote.deleted:
-        conn.execute("UPDATE events SET is_deleted = 1, deleted_at = %s, sync_status = 'synced', "
-                     "conflict_note = %s WHERE id = %s",
-                     (now, f"Deleted on {label}; your edit was discarded.", ev["id"]))
+        _gone_remotely(conn, ev["id"], now, f"Deleted on {label}; your edit was discarded.")
         return
     local_ts = ev["local_modified_at"] or ev["updated_at"]
     if remote.modified_at is None or (local_ts and local_ts >= remote.modified_at):
@@ -516,13 +520,7 @@ def _resolve_push_conflict(conn, provider, c_row, c, ev, now, stats):
                 f"Changed on {label} too; your newer edit was kept.")
         stats["pushed"] += 1
     else:
-        conn.execute(
-            """UPDATE events SET title = %s, description = %s, location = %s, start_time = %s, end_time = %s,
-                      is_all_day = %s, transparency = %s, etag = %s, remote_modified_at = %s, last_synced_at = %s,
-                      sync_status = 'conflict', sync_error = NULL, conflict_note = %s, updated_at = %s WHERE id = %s""",
-            (remote.title, remote.description, remote.location, remote.start_time, remote.end_time,
-             remote.is_all_day, remote.transparency, remote.etag, remote.modified_at, now,
-             f"A newer change on {label} replaced your unsynced edit.", now, ev["id"]))
+        _take_remote(conn, ev["id"], remote, now, f"A newer change on {label} replaced your unsynced edit.")
 
 
 def push_pending(conn, user_id, only_connection_id=None, trigger="push"):
@@ -582,8 +580,7 @@ def push_pending(conn, user_id, only_connection_id=None, trigger="push"):
             except RemoteGone:
                 conn.rollback()
                 stats["conflicts"] += 1
-                conn.execute("UPDATE events SET is_deleted = 1, deleted_at = %s, sync_status = 'synced', conflict_note = %s "
-                             "WHERE id = %s", (now, "Deleted on the provider; your edit was discarded.", ev["id"]))
+                _gone_remotely(conn, ev["id"], now, "Deleted on the provider; your edit was discarded.")
                 conn.commit()
             except ProviderError as exc:
                 conn.rollback()
@@ -807,8 +804,7 @@ def import_ics_text(conn, user_id, text, name="Imported .ics"):
     c_row = conn.execute("SELECT * FROM calendar_connections WHERE id = %s", (c_id,)).fetchone()
     counts = {"created": 0, "updated": 0, "unchanged": 0, "removed": 0}
     stamp = _now()
-    for remote in events:
-        outcome = apply_remote(conn, user_id, c_row, remote, stamp, tz)
+    for outcome in _apply_all(conn, user_id, c_row, events, stamp, tz):
         counts[{"created": "created", "updated": "updated", "deleted": "removed"}.get(outcome, "unchanged")] += 1
     conn.commit()
     return {"connection_id": c_id, "total": len(events), "skipped": skipped, **counts}

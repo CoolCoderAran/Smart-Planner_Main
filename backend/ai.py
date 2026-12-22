@@ -444,22 +444,17 @@ def import_local_history():
 # ---------------------------------------------------------------------------
 
 def _owned_schedule(conn, user_id, schedule):
+    """The blocks without those for a task that is not this student's."""
     safe = []
     for block in schedule or []:
-        task_id = block.get("task_id")
-        if task_id is not None:
+        if block.get("task_id") is not None:
             try:
-                task_id = int(task_id)
+                block["task_id"] = int(block["task_id"])
             except (TypeError, ValueError):
                 continue
-            if not conn.execute(
-                "SELECT 1 FROM planner_tasks WHERE id = %s AND user_id = %s AND is_deleted = 0",
-                (task_id, user_id),
-            ).fetchone():
-                continue
-            block["task_id"] = task_id
         safe.append(block)
-    return safe
+    owned = {None} | planner.owned_ids(conn, user_id, {b["task_id"] for b in safe if b.get("task_id") is not None})
+    return [b for b in safe if b.get("task_id") in owned]
 
 
 def _prepare_chat(user_id):
@@ -695,23 +690,7 @@ def accept_proposed_task():
     recorder = RevisionRecorder(conn, user_id, "chat_apply", label)
     task_ids = []
     for validated in validated_tasks:
-        new_task_id = conn.execute(
-            """INSERT INTO planner_tasks (
-                   user_id, title, subject, due_date, due_time,
-                   estimated_minutes, priority, origin, completed, is_deleted
-               )
-               VALUES (%s, %s, %s, %s, %s, %s, %s, 'ai', 0, 0)
-               RETURNING id""",
-            (
-                user_id,
-                validated["title"],
-                validated["subject"],
-                validated["due_date"],
-                validated["due_time"],
-                validated["estimated_minutes"],
-                validated["priority"],
-            ),
-        ).fetchone()["id"]
+        new_task_id = planner.insert_task(conn, user_id, **{**validated, "notes": None, "origin": "ai"})
         recorder.created("task", new_task_id)
         task_ids.append(new_task_id)
     revision_id = recorder.finish()

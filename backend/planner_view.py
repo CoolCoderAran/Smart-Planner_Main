@@ -115,12 +115,8 @@ def _study_blocks(conn, user_id, tz, now, days):
     return out
 
 
-def build_view(conn, user_id, tasks):
-    """Everything the Planner page needs beyond the task rows planner.py already loads."""
-    tz = scheduling_data.user_tz(conn, user_id)
-    now = datetime.now(tz)
-    today = now.date()
-    prefs = scheduling_data.get_prefs(conn, user_id)
+def _task_rows(conn, user_id, tasks, blocks, today):
+    """The Planner's rows for these top-level tasks, and ``{id: task}`` of all live tasks."""
     meta = {r["id"]: dict(r) for r in conn.execute(
         "SELECT id, title, completed, parent_id FROM planner_tasks WHERE user_id = %s AND is_deleted = 0",
         (user_id,),
@@ -130,17 +126,11 @@ def build_view(conn, user_id, tasks):
         if r["parent_id"] is not None:
             children.setdefault(r["parent_id"], []).append(r["id"])
     deps, unlocks = {}, {}
-    for r in conn.execute("SELECT task_id, depends_on_task_id FROM task_dependencies WHERE user_id = %s",
-                          (user_id,)).fetchall():
-        if r["task_id"] in meta and r["depends_on_task_id"] in meta:
-            deps.setdefault(r["task_id"], []).append(r["depends_on_task_id"])
-            unlocks.setdefault(r["depends_on_task_id"], []).append(r["task_id"])
-    actual = {r["task_id"]: int(r["minutes"] or 0) for r in conn.execute(
-        """SELECT task_id, SUM(duration_minutes) AS minutes FROM focus_sessions
-            WHERE user_id = %s AND status = 'completed' AND task_id IS NOT NULL GROUP BY task_id""",
-        (user_id,),
-    ).fetchall()}
-    blocks = _study_blocks(conn, user_id, tz, now, BLOCK_WINDOW_DAYS)
+    for tid, needed in scheduling_data.dependency_edges(conn, user_id):
+        if tid in meta and needed in meta:
+            deps.setdefault(tid, []).append(needed)
+            unlocks.setdefault(needed, []).append(tid)
+    actual = scheduling_data.logged_minutes(conn, user_id)
     blocks_by_task = {}
     for tid, s, e in blocks:
         blocks_by_task.setdefault(tid, []).append((s, e))
@@ -174,6 +164,17 @@ def build_view(conn, user_id, tasks):
             "unlocks": [ref(u) for u in unlock_ids],
             "actual_minutes": sum(actual.get(f, 0) for f in family),
         })
+    return rows, meta
+
+
+def build_view(conn, user_id, tasks):
+    """Everything the Planner page needs beyond the task rows planner.py already loads."""
+    tz = scheduling_data.user_tz(conn, user_id)
+    now = datetime.now(tz)
+    today = now.date()
+    prefs = scheduling_data.get_prefs(conn, user_id)
+    blocks = _study_blocks(conn, user_id, tz, now, BLOCK_WINDOW_DAYS)
+    rows, meta = _task_rows(conn, user_id, tasks, blocks, today)
 
     day_minutes = {}
     for _tid, s, e in blocks:
@@ -221,14 +222,6 @@ def view_model(user_id):
 # Quick-add, parse, reorder, recurrence
 # ---------------------------------------------------------------------------
 
-def _owned_ids(conn, user_id, ids):
-    if not ids:
-        return set()
-    return {r["id"] for r in conn.execute(
-        "SELECT id FROM planner_tasks WHERE user_id = %s AND is_deleted = 0 AND id = ANY(%s)", (user_id, list(ids))
-    ).fetchall()}
-
-
 def _int_list(value, limit, what):
     if value in (None, ""):
         return [], None
@@ -264,22 +257,14 @@ def quick_add(user_id):
     if err:
         return api_error(err, "VALIDATION_ERROR", 400)
     conn = db.get_db()
-    if len(_owned_ids(conn, user_id, dep_ids)) != len(dep_ids):
+    if len(planner.owned_ids(conn, user_id, dep_ids)) != len(dep_ids):
         return api_error("A prerequisite task was not found.", "TASK_NOT_FOUND", 404)
     if recurrence and not validated["due_date"]:
         validated["due_date"] = planner_nlp.next_occurrence(recurrence, planner._user_today_date(user_id)).isoformat()
         validated["due_time"] = validated["due_time"] or "23:59"
-    task_id = conn.execute(
-        """INSERT INTO planner_tasks
-               (user_id, title, subject, due_date, due_time, estimated_minutes, priority, notes, recurrence,
-                completed, is_deleted)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 0) RETURNING id""",
-        (user_id, title, validated["subject"], validated["due_date"], validated["due_time"],
-         validated["estimated_minutes"], validated["priority"], validated["notes"] or "", recurrence),
-    ).fetchone()["id"]
-    for dep in dep_ids:   # a brand-new task has no dependents, so these edges can't form a cycle
-        conn.execute("INSERT INTO task_dependencies (user_id, task_id, depends_on_task_id) VALUES (%s, %s, %s)",
-                     (user_id, task_id, dep))
+    task_id = planner.insert_task(conn, user_id, **{**validated, "title": title, "notes": validated["notes"] or "",
+                                                    "recurrence": recurrence})
+    planner.add_prerequisites(conn, user_id, [(task_id, dep) for dep in dep_ids])     # (a new task can't close a cycle)
     conn.commit()
     planner._check_achievements_safely(user_id)
     return jsonify({"success": True, "task": planner._task_response(conn, task_id, user_id),
@@ -437,7 +422,7 @@ def reorder(user_id):
         if int(v) not in ordered:
             ordered.append(int(v))
     conn = db.get_db()
-    if len(_owned_ids(conn, user_id, ordered)) != len(ordered):
+    if len(planner.owned_ids(conn, user_id, ordered)) != len(ordered):
         return api_error("One or more tasks were not found.", "TASK_NOT_FOUND", 404)
     conn.execute(
         """UPDATE planner_tasks t SET sort_order = o.place * 10
@@ -450,7 +435,7 @@ def reorder(user_id):
             moved = int(moved)
         except (TypeError, ValueError):
             return api_error("moved_id must be a task id.", "VALIDATION_ERROR", 400)
-        if not _owned_ids(conn, user_id, [moved]):
+        if not planner.owned_ids(conn, user_id, [moved]):
             return api_error("Task not found.", "TASK_NOT_FOUND", 404)
         if "priority" in data:
             if data["priority"] not in (1, 2, 3, "1", "2", "3"):
@@ -700,14 +685,14 @@ def task_details(user_id, task_id):
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
     tz = scheduling_data.user_tz(conn, user_id)
     now = datetime.now(tz)
-    view = build_view(conn, user_id, [dict(task, is_overdue=False)])
-    row = view["tasks"][0]
-    family = {task_id}
-    stack = list(task["subtasks"])
+    planned = _study_blocks(conn, user_id, tz, now, BLOCK_WINDOW_DAYS)
+    rows, _all = _task_rows(conn, user_id, [task], planned, now.date())
+    by_id = {}
+    stack = [task]
     while stack:
-        st = stack.pop()
-        family.add(st["id"])
-        stack.extend(st.get("subtasks", []))
+        t = stack.pop()
+        by_id[t["id"]] = t
+        stack.extend(t["subtasks"])
     rc = None
     try:
         rc = _RuleContext(conn, user_id)
@@ -715,30 +700,24 @@ def task_details(user_id, task_id):
         current_app.logger.exception("Rule context failed for planner details")
     rules = []
     if rc is not None and rc.bindings:
-        findings, _slots, _partial = _rule_findings(rc, [rc.tasks[tid] for tid in sorted(family) if tid in rc.tasks])
+        findings, _slots, _partial = _rule_findings(rc, [rc.tasks[tid] for tid in sorted(by_id) if tid in rc.tasks])
         rules = [dict(f, task_id=tid, task_title=rc.tasks[tid].title) for tid, found in findings.items() for f in found]
     prefs = scheduling_data.get_prefs(conn, user_id)
     blocks = []
-    by_id = {task_id: task}
-    stack = list(task["subtasks"])
-    while stack:
-        st = stack.pop()
-        by_id[st["id"]] = st
-        stack.extend(st.get("subtasks", []))
-    for tid, s, e in _study_blocks(conn, user_id, tz, now, BLOCK_WINDOW_DAYS):
-        if tid in family:
+    for tid, s, e in planned:
+        if tid in by_id:
             _short, full = _slot_label(s, e, now.date())
             constraining = {f["rule"]: f for f in rules if f.get("blocked")}
             blocks.append({"task_id": tid, "title": by_id[tid]["title"], "start": s.isoformat(), "end": e.isoformat(),
                            "label": full, "reasons": _placement_reasons(rc, prefs, by_id[tid], s, e, tz, constraining)})
     sessions = conn.execute(
         """SELECT COUNT(*) AS n FROM focus_sessions WHERE user_id = %s AND status = 'completed' AND task_id = ANY(%s)""",
-        (user_id, list(family)),
+        (user_id, list(by_id)),
     ).fetchone()["n"]
     cognitive = _cognitive_details(conn, user_id, task, tz)
     return jsonify({
         "task": revisions.to_jsonable(task),
-        "row": row,
+        "row": rows[0],
         "calibration": cognitive["calibration"],
         "memory": cognitive["memory"],
         "blocks": blocks[:12],

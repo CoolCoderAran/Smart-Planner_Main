@@ -115,13 +115,12 @@ def _due_label(task, tz, today):
     return f"Due {head} {_clock(local)}" if task.get("due_time") else f"Due {head}"
 
 
-def next_up(conn, user_id, tz, now, open_tasks=None):
+def next_up(open_tasks, blocks, tz, now):
     """The MCTS "Next Up" queue: tasks with a study block now or later today/tomorrow, in block
     order, then the Planner's order (due date, priority) for the rest."""
-    open_tasks = open_tasks if open_tasks is not None else _open_tasks(conn, user_id)
     today = now.astimezone(tz).date()
     queue, seen = [], set()
-    for tid, s, e in planner_view._study_blocks(conn, user_id, tz, now, 2):
+    for tid, s, e in blocks:
         task = open_tasks.get(tid)
         if task is None or tid in seen:
             continue
@@ -235,7 +234,8 @@ def cockpit(user_id):
     tz = scheduling_data.user_tz(conn, user_id)
     now = datetime.now(timezone.utc)
     open_tasks = _open_tasks(conn, user_id)
-    out = {"queue": next_up(conn, user_id, tz, now, open_tasks), "task": None, "timezone": str(tz)}
+    blocks = planner_view._study_blocks(conn, user_id, tz, now, 2)
+    out = {"queue": next_up(open_tasks, blocks, tz, now), "task": None, "timezone": str(tz)}
     task_id = _int(request.args.get("task_id"))
     if task_id is None:
         return jsonify(out)
@@ -245,7 +245,6 @@ def cockpit(user_id):
     import cognitive_api
     profile = telemetry_engine.get_profile(conn, user_id, tz=tz)
     conn.commit()
-    blocks = planner_view._study_blocks(conn, user_id, tz, now, 2)
     out["task"] = {
         "id": task["id"], "title": task["title"], "subject": task["subject"] or "",
         "estimated_minutes": task["estimated_minutes"], "notes": task["notes"] or "",
@@ -500,13 +499,8 @@ def checkin(user_id):
              "estimated_minutes": 30}, user_id=user_id)
         if error:
             return api_error(error, "VALIDATION_ERROR", 400)
-        fid = conn.execute(
-            """INSERT INTO planner_tasks (user_id, title, subject, due_date, due_time, estimated_minutes, priority,
-                                          notes, completed, is_deleted)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 0, 0) RETURNING id""",
-            (user_id, validated["title"], validated["subject"], validated["due_date"], validated["due_time"],
-             validated["estimated_minutes"], validated["priority"], f"Follow-up from a focus session on “{task['title']}”."),
-        ).fetchone()["id"]
+        fid = planner.insert_task(conn, user_id, **{
+            **validated, "notes": f"Follow-up from a focus session on “{task['title']}”."})
         out["followup"] = {"id": fid, "title": validated["title"]}
     if outcome in ("done", "followup") and task is not None:
         out["task_completed"] = _complete_task(conn, user_id, task["id"])

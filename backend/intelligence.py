@@ -32,6 +32,7 @@ import db
 from auth import require_auth
 import mcts_scheduler
 import openai_client
+import planner
 import rebalance
 import revisions
 import rules_api
@@ -202,10 +203,7 @@ def update_calendar(user_id, calendar_id):
 @require_auth
 def task_dependencies(user_id, task_id):
     conn = db.get_db()
-    owned = conn.execute(
-        "SELECT id FROM planner_tasks WHERE id = %s AND user_id = %s AND is_deleted = 0", (task_id, user_id)
-    ).fetchone()
-    if not owned:
+    if not planner.owned_ids(conn, user_id, [task_id]):
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
 
     if request.method == "GET":
@@ -233,13 +231,8 @@ def task_dependencies(user_id, task_id):
     ).fetchall()}
     if any(w not in all_ids for w in wanted):
         return api_error("One or more prerequisite tasks were not found.", "TASK_NOT_FOUND", 404)
-    edges = [
-        (r["task_id"], r["depends_on_task_id"])
-        for r in conn.execute(
-            "SELECT task_id, depends_on_task_id FROM task_dependencies WHERE user_id = %s", (user_id,)
-        ).fetchall()
-        if r["task_id"] != task_id and r["task_id"] in all_ids and r["depends_on_task_id"] in all_ids
-    ]
+    edges = [(tid, needed) for tid, needed in scheduling_data.dependency_edges(conn, user_id)
+             if tid != task_id and tid in all_ids and needed in all_ids]
     edges += [(task_id, w) for w in wanted]
     try:
         validate_dag(all_ids, edges)
@@ -247,11 +240,7 @@ def task_dependencies(user_id, task_id):
         return api_error("That would create a circular dependency.", "CYCLE_DETECTED", 400, cycle=exc.cycle)
 
     conn.execute("DELETE FROM task_dependencies WHERE task_id = %s AND user_id = %s", (task_id, user_id))
-    for w in wanted:
-        conn.execute(
-            "INSERT INTO task_dependencies (user_id, task_id, depends_on_task_id) VALUES (%s, %s, %s)",
-            (user_id, task_id, w),
-        )
+    planner.add_prerequisites(conn, user_id, [(task_id, w) for w in wanted])
     conn.commit()
     return jsonify({"success": True, "task_id": task_id, "depends_on": wanted})
 

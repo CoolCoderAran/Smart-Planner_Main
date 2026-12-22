@@ -282,6 +282,21 @@ def _clamp(value, lo, hi, default):
     return max(lo, min(hi, value))
 
 
+def logged_minutes(conn, user_id):
+    """``{task id: minutes of finished focus sessions}``"""
+    return {r["task_id"]: int(r["minutes"] or 0) for r in conn.execute(
+        """SELECT task_id, SUM(duration_minutes) AS minutes FROM focus_sessions
+            WHERE user_id = %s AND status = 'completed' AND task_id IS NOT NULL GROUP BY task_id""",
+        (user_id,),
+    ).fetchall()}
+
+
+def dependency_edges(conn, user_id):
+    """Pairs of a task and the task that has to be done before it (either may be deleted by now)."""
+    return [(r["task_id"], r["depends_on_task_id"]) for r in conn.execute(
+        "SELECT task_id, depends_on_task_id FROM task_dependencies WHERE user_id = %s", (user_id,)).fetchall()]
+
+
 def load_inputs(conn, user_id, now=None, overrides=None):
     """Build ``(tasks, events, existing_blocks, cfg, meta)`` for the optimizer."""
     overrides = overrides or {}
@@ -322,24 +337,8 @@ def load_inputs(conn, user_id, now=None, overrides=None):
             out.extend(leaves(k, seen))
         return out
 
-    logged = {
-        r["task_id"]: r["minutes"] or 0
-        for r in conn.execute(
-            """SELECT task_id, SUM(duration_minutes) AS minutes
-                 FROM focus_sessions
-                WHERE user_id = %s AND status = 'completed' AND task_id IS NOT NULL
-                GROUP BY task_id""",
-            (user_id,),
-        ).fetchall()
-    }
-
-    edges = [
-        (r["task_id"], r["depends_on_task_id"])
-        for r in conn.execute(
-            "SELECT task_id, depends_on_task_id FROM task_dependencies WHERE user_id = %s",
-            (user_id,),
-        ).fetchall()
-    ]
+    logged = logged_minutes(conn, user_id)
+    edges = dependency_edges(conn, user_id)
 
     def inherited_deadline(tid):
         cur = by_id.get(tid)

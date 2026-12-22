@@ -23,6 +23,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import db
+import planner
 
 STUDY_MODES = db.STUDY_MODES
 DEFAULT_STUDY_MODE = "balanced"
@@ -253,7 +254,7 @@ def seed_sample_week(user_id, study_mode, conn=None, now=None):
         with c.transaction():
             # FOR UPDATE serialises concurrent seeds (double-clicks, two tabs).
             user = c.execute(
-                "SELECT username, timezone, has_sample_data FROM users WHERE id = %s FOR UPDATE",
+                "SELECT timezone, has_sample_data FROM users WHERE id = %s FOR UPDATE",
                 (user_id,),
             ).fetchone()
             if user is None:
@@ -264,7 +265,6 @@ def seed_sample_week(user_id, study_mode, conn=None, now=None):
             tz = _zone(user["timezone"])
             now_local = (now or datetime.now(tz)).astimezone(tz)
             today = now_local.date()
-            username = user["username"]
 
             # -- tasks (inserted first so focus sessions can point at them) --------
             task_ids = []
@@ -273,26 +273,20 @@ def seed_sample_week(user_id, study_mode, conn=None, now=None):
                 completed_at = None
                 if done:
                     completed_at = _ts_utc(now_local + timedelta(days=offset or 0, hours=-2))
-                row = c.execute(
-                    """INSERT INTO planner_tasks
-                           (user_id, username, title, subject, due_date, due_time,
-                            estimated_minutes, priority, notes, completed, completed_at, is_sample)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, TRUE)
-                       RETURNING id""",
-                    (user_id, username, title, course, due_date, due_time, minutes, priority,
-                     SAMPLE_NOTE, 1 if done else 0, completed_at),
-                ).fetchone()
-                task_ids.append(row["id"])
+                task_ids.append(planner.insert_task(
+                    c, user_id, title=title, subject=course, due_date=due_date, due_time=due_time,
+                    estimated_minutes=minutes, priority=priority, notes=SAMPLE_NOTE, completed=int(done),
+                    completed_at=completed_at, is_sample=True))
 
             # -- events: classes, study blocks, planned focus blocks ----------------
             events = _build_events(mode, today, tz)
             for title, category, begin, end in events:
                 c.execute(
                     """INSERT INTO events
-                           (user_id, username, title, description, category,
+                           (user_id, title, description, category,
                             start_time, end_time, is_all_day, is_sample)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, 0, TRUE)""",
-                    (user_id, username, title, SAMPLE_NOTE, category,
+                       VALUES (%s, %s, %s, %s, %s, %s, 0, TRUE)""",
+                    (user_id, title, SAMPLE_NOTE, category,
                      _event_utc(begin), _event_utc(end)),
                 )
 

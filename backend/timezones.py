@@ -1,7 +1,7 @@
 """Time zones and dates as they arrive from outside: a browser, a form, an AI reply or an old row."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 
@@ -25,3 +25,10 @@ def parse_day(text):
     if not plausible(day):
         raise ValueError(f"implausible year: {text}")
     return day
+
+
+def day_bounds(day, tz):
+    """Start and end of a student's day in UTC, written the way the database stores times."""
+    start = datetime.combine(day, time.min, tzinfo=tz)
+    return tuple(moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                 for moment in (start, start + timedelta(days=1)))
