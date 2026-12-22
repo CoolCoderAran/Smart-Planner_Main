@@ -29,17 +29,14 @@ def evaluate(source, max_steps=10_000, timeout=0.005):
     """Evaluate a standalone expression program (helpers + one final expression). For tests,
     docs and the REPL-style API; rules go through validate_program."""
     from .reader import read_all as _read
-    from .rules import _DEFUN
+    from .rules import _DEFUN, check_defuns
     forms = _read(source)
     if not forms:
         return None
     fns, arity = {}, {}
-    probe = Compiler(fns, arity)
-    defuns = [f for f in forms if type(f) is tuple and f[0] is _DEFUN]
-    exprs = [f for f in forms if not (type(f) is tuple and f[0] is _DEFUN)]
-    for f in defuns:
-        _names, nreq, rest = probe._params(f[2], f)
-        arity[f[1]] = (nreq, rest)
+    defuns = [f for f in forms if type(f) is tuple and f and f[0] is _DEFUN]
+    exprs = [f for f in forms if not (type(f) is tuple and f and f[0] is _DEFUN)]
+    check_defuns(defuns, arity)
     comp = Compiler(fns, arity)
     for f in defuns:
         comp.compile_defun(f)

@@ -61,9 +61,13 @@ def apply_option(conn, user_id, option, *, fingerprint=None, fingerprint_since=N
     now_utc = utc_text(now)
     blocks = option.get("blocks") or []
 
-    if fingerprint is not None and fingerprint_since:
-        if blocks_fingerprint(study_blocks_since(conn, user_id, fingerprint_since)) != fingerprint:
-            raise StalePlanError("Your study blocks changed since this plan was generated.")
+    # ONE read of the movable blocks: the fingerprint check and the compare-and-set writes below
+    # (see _guarded) must judge the same snapshot, or an edit landing between two reads would
+    # become the baseline and be overwritten.
+    checked = fingerprint is not None and fingerprint_since
+    snapshot = study_blocks_since(conn, user_id, min(fingerprint_since, now_utc) if checked else now_utc)
+    if checked and blocks_fingerprint([b for b in snapshot if b["start_time"] >= fingerprint_since]) != fingerprint:
+        raise StalePlanError("Your study blocks changed since this plan was generated.")
 
     past = [b["title"] for b in blocks if b["start_utc"] < now_utc]
     if past:
@@ -95,7 +99,7 @@ def apply_option(conn, user_id, option, *, fingerprint=None, fingerprint_since=N
         if clashes:
             raise StalePlanError("Your calendar changed since this plan was generated.", clashes)
 
-    existing = study_blocks_since(conn, user_id, now_utc)
+    existing = [b for b in snapshot if b["start_time"] >= now_utc]
 
     label = option.get("label", "plan")
     recorder = RevisionRecorder(conn, user_id, kind, f"{verb} schedule ({label})")
@@ -124,12 +128,10 @@ def apply_option(conn, user_id, option, *, fingerprint=None, fingerprint_since=N
         # 2) reuse remaining old rows by moving them (remote copy gets PATCHed)
         for b, o in zip(list(new), list(old)):
             before = recorder.capture("event", o["id"])
-            conn.execute(
-                """UPDATE events SET start_time = %s, end_time = %s, title = %s,
-                          updated_at = CURRENT_TIMESTAMP
-                    WHERE id = %s AND user_id = %s""",
-                (b["start_utc"], b["end_utc"], _title(b), o["id"], user_id),
-            )
+            _guarded(conn, """UPDATE events SET start_time = %s, end_time = %s, title = %s,
+                                     updated_at = CURRENT_TIMESTAMP
+                               WHERE id = %s AND user_id = %s""",
+                     (b["start_utc"], b["end_utc"], _title(b), o["id"], user_id), o)
             needs_push = reconcile_event(conn, user_id, o["id"], "update") or needs_push
             recorder.updated("event", o["id"], before)
             new.remove(b)
@@ -138,11 +140,8 @@ def apply_option(conn, user_id, option, *, fingerprint=None, fingerprint_since=N
         # 3) leftovers: soft-delete surplus blocks (remote copy gets DELETEd), create missing ones
         for o in old:
             before = recorder.capture("event", o["id"])
-            conn.execute(
-                "UPDATE events SET is_deleted = 1, updated_at = CURRENT_TIMESTAMP "
-                "WHERE id = %s AND user_id = %s",
-                (o["id"], user_id),
-            )
+            _guarded(conn, "UPDATE events SET is_deleted = 1, updated_at = CURRENT_TIMESTAMP "
+                           "WHERE id = %s AND user_id = %s", (o["id"], user_id), o)
             needs_push = reconcile_event(conn, user_id, o["id"], "delete") or needs_push
             recorder.deleted("event", o["id"], before)
             removed += 1
@@ -167,6 +166,21 @@ def apply_option(conn, user_id, option, *, fingerprint=None, fingerprint_since=N
         recorder.discard()      # plan identical to the calendar: nothing to undo
     return {"revision_id": recorder.revision_id, "created": created, "moved": moved,
             "removed": removed, "kept": kept, "summary": summary, "needs_push": needs_push}
+
+
+def _guarded(conn, sql, params, seen):
+    """Run an UPDATE of one existing study block only if the row is still exactly what the plan
+    was checked against. The fingerprint check above runs before any write, and manual calendar
+    edits don't take the schedule lock, so a student's drag can commit in between; this compare-
+    and-set (re-evaluated by PostgreSQL after it waits on the row lock) turns that race into a
+    StalePlanError instead of silently overwriting the student's change."""
+    cur = conn.execute(
+        sql + """ AND is_deleted = 0 AND title = %s AND start_time = %s AND end_time = %s
+                  AND updated_at IS NOT DISTINCT FROM %s""",
+        (*params, seen["title"], seen["start_time"], seen["end_time"], seen["updated_at"]),
+    )
+    if cur.rowcount != 1:
+        raise StalePlanError("A study block changed while this plan was being applied.", [seen["title"]])
 
 
 def _title(block):

@@ -221,9 +221,40 @@ def _ceil_to(value, step):
     return -(-value // step) * step
 
 
+def dst_unavailable(cfg: SchedulerConfig, day0: date):
+    """Abs-minute intervals of local wall-clock time that doesn't exist (the hour skipped by a
+    spring-forward jump) or happens twice (the hour repeated at fall-back) within the horizon.
+
+    The optimizer measures each day in wall-clock minutes; a block placed in a skipped hour would
+    land on the same real instant as the block after it (a double booking), and one straddling a
+    repeated hour would last an hour longer than planned. Only transition days are scanned."""
+    out = []
+    for d in range(cfg.horizon_days):
+        day = day0 + timedelta(days=d)
+        midnight = datetime(day.year, day.month, day.day, tzinfo=cfg.tz)
+        nxt = day + timedelta(days=1)
+        if midnight.utcoffset() == datetime(nxt.year, nxt.month, nxt.day, tzinfo=cfg.tz).utcoffset():
+            continue
+        run = None
+        for minute in range(DAY + 1):
+            naive = datetime(day.year, day.month, day.day) + timedelta(minutes=minute)
+            bad = False
+            if minute < DAY:
+                aware = naive.replace(tzinfo=cfg.tz)
+                skipped = aware.astimezone(timezone.utc).astimezone(cfg.tz).replace(tzinfo=None) != naive
+                repeated = aware.replace(fold=0).utcoffset() != aware.replace(fold=1).utcoffset()
+                bad = skipped or repeated
+            if bad and run is None:
+                run = minute
+            elif not bad and run is not None:
+                out.append((d * DAY + run, d * DAY + minute))
+                run = None
+    return out
+
+
 def free_intervals(cfg: SchedulerConfig, events: Sequence[CalendarEvent], day0: date):
-    """Free (abs start, abs end) intervals per day, after busy time + buffers."""
-    busy = busy_intervals(events, cfg, day0)
+    """Free (abs start, abs end) intervals per day, after busy time, DST gaps and buffers."""
+    busy = busy_intervals(events, cfg, day0) + dst_unavailable(cfg, day0)
     buf = cfg.buffer_minutes
     widened = sorted((s - buf, e + buf) for s, e in busy)
     now_abs = _to_abs(cfg.now, cfg, day0)

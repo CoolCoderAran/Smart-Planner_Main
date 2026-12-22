@@ -1,0 +1,144 @@
+"""The dashboard with real PostgreSQL data: the full-viewport workspace, every widget, escaping
+of user content, overlapping events split into lanes, the 72h pressure / focus velocity model,
+CRUD that still goes through the classic planner routes, theme persistence + legacy 'nordic'
+migration, and the unverified-email banner. One student's seeded week (TestDashboard, in order)."""
+import re
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+import pytest
+
+import dashboard_data
+import db
+import settings_store
+
+TZ = ZoneInfo("America/New_York")
+
+
+@pytest.fixture(scope="module")
+def dash(app, sql):
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("OPENAI_API_KEY", "x")
+        sql("DELETE FROM auth_throttle")
+        c = app.test_client()
+        c.get("/signup")
+
+        def tok():
+            with c.session_transaction() as s:
+                return s["csrf_token"]
+        email = f"dash-{datetime.now().timestamp():.0f}@ws.test"
+        c.post("/signup", data={"email": email, "password": "Str0ng-Passw0rd!", "timezone": "America/New_York"},
+               headers={"X-CSRF-Token": tok(), "X-Requested-With": "XMLHttpRequest"})
+        uid = sql.scalar("SELECT id FROM users WHERE email = %s", email)
+        now = datetime.now(TZ)
+        today = now.date()
+
+        def d(n):
+            return (today + timedelta(days=n)).isoformat()
+        ids = {}
+        for key, body in {
+            "over": dict(title="Overdue essay", due_date=d(-1), due_time="17:00", estimated_minutes=90, priority=1, subject="English"),
+            "today": dict(title="Chem lab report", due_date=d(0), due_time="23:30", estimated_minutes=120, priority=1, subject="Chem"),
+            "t2": dict(title="Calc FRQ set", due_date=d(1), due_time="09:00", estimated_minutes=60, priority=2),
+            "t5": dict(title="APUSH DBQ", due_date=d(5), due_time="18:00", estimated_minutes=75, priority=3),
+            "none": dict(title="Read novel ch. 4", estimated_minutes=45, priority=2),
+            "xss": dict(title="<script>alert(1)</script> task", due_date=d(0), due_time="22:00", estimated_minutes=10),
+        }.items():
+            r = c.post("/planner/add", json=body, headers={"X-CSRF-Token": tok()})
+            assert r.status_code == 201, (key, r.get_data(as_text=True)[:100])
+            ids[key] = r.get_json()["task"]["id"]
+
+        def utc(dt):
+            return dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        base = datetime.combine(today, datetime.min.time(), tzinfo=TZ)
+        for title, start, end, all_day in (
+                ("Practice", utc(base.replace(hour=15)), utc(base.replace(hour=17)), 0),
+                ("Overlap sync", utc(base.replace(hour=15, minute=30)), utc(base.replace(hour=16, minute=15)), 0),
+                ("Early class", utc(base.replace(hour=6)), utc(base.replace(hour=7)), 0),     # outside 8-22: range widens
+                ("Tomorrow lab", utc((base + timedelta(days=1)).replace(hour=13)), utc((base + timedelta(days=1)).replace(hour=14)), 0),
+                ("School holiday", d(2), d(3), 1)):
+            sql.insert("events", user_id=uid, username="dash", title=title, start_time=start, end_time=end, is_all_day=all_day)
+        for i in range(7):
+            when = (base - timedelta(days=i)).replace(hour=12).astimezone(timezone.utc).replace(tzinfo=None)
+            sql.insert("focus_sessions", user_id=uid, status="completed", duration_minutes=25 * (i % 3 + 1), completed_at=when,
+                       started_at=when, mode="pomodoro")
+        yield SimpleNamespace(c=c, tok=tok, uid=uid, ids=ids, now=now, html=c.get("/dashboard").get_data(as_text=True))
+
+
+class TestDashboard:
+    def test_the_workspace_renders_every_region_and_widget(self, dash):
+        html = dash.html
+        assert 'class="ws min-h-screen w-full"' in html
+        assert all(x in html for x in ('id="rail"', 'id="main"', 'id="inspector"'))
+        assert re.search(r'<html lang="en" data-theme="obsidian"', html)
+        assert "nordic" not in html.lower()
+        assert re.findall(r'data-theme-choice="(\w+)"', html) == ["obsidian", "modern", "glass", "midnight"]
+        assert 'id="dictMic"' in html and 'data-slot="transcript"' in html
+        assert 'data-action="rebalance-week"' in html and "Rebalance Week" in html
+        assert all(x in html for x in ("Deadline pressure · 72h", 'data-slot="focus-velocity"', "data-terra-connect"))
+        assert html.count('role="tab"') == 7 and html.count('role="tabpanel"') == 7
+        assert len(re.findall(r'role="tabpanel"[^>]*data-day-panel="[^"]+" hidden', html)) == 6
+
+    def test_user_content_is_escaped_and_the_canvas_shows_the_week(self, dash):
+        html = dash.html
+        assert "<script>alert(1)</script>" not in html and "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+        assert re.search(r'Pending tasks</span>\s*<span class="metric-value">6<', html)
+        assert "Overdue essay" in html and "is-danger" in html and "Read novel ch. 4" in html
+        assert "6 AM" in html and "Early class" in html                                   # timeline widened
+        assert html.count("width: calc(50.0% - 4px)") >= 2                                # overlapping lanes
+        assert "School holiday" in html
+        assert f'action="/planner/toggle/{dash.ids["today"]}"' in html
+
+    def test_the_workspace_data_model(self, dash, app):
+        with app.test_request_context("/"):
+            conn = db.get_db()
+            st = settings_store.get_settings(conn, dash.uid)
+            rows = [dict(t) for t in conn.execute("SELECT * FROM planner_tasks WHERE user_id=%s AND is_deleted=0 AND completed=0",
+                                                  (dash.uid,)).fetchall()]
+            out = dashboard_data.build(conn, dash.uid, TZ, dash.now, st, rows)
+        pr = out["pressure"]
+        assert pr["task_count"] == 4 and pr["overdue_count"] == 1
+        assert pr["pct"] > 0 and pr["level"] in ("light", "steady", "tight", "over")
+        assert len(out["velocity"]["bars"]) == 7 and out["velocity"]["has_data"] and out["velocity"]["bars"][-1]["is_today"]
+        assert out["week"][0]["is_today"] and len(out["week"][0]["overdue"]) == 1
+        assert [e["title"] for e in out["week"][1]["events"]] == ["Tomorrow lab"]
+        assert out["readiness"]["connected"] is False
+
+    def test_crud_still_works_through_the_classic_routes(self, dash, sql):
+        c, tok, ids = dash.c, dash.tok, dash.ids
+        r = c.post(f"/planner/toggle/{ids['today']}", headers={"X-CSRF-Token": tok(), "Referer": "http://localhost/dashboard"})
+        assert r.status_code == 302 and r.headers["Location"].endswith("/dashboard")
+        assert sql.scalar("SELECT completed FROM planner_tasks WHERE id = %s", ids["today"]) == 1
+        r = c.post("/planner/add", json={"title": "Quick add via bar p1 tomorrow"}, headers={"X-CSRF-Token": tok()})
+        assert r.status_code == 201 and r.get_json()["task"]["priority"] == 1
+        r = c.post("/focus/start", json={"task_id": ids["t2"], "mode": "pomodoro", "duration_minutes": 25},
+                   headers={"X-CSRF-Token": tok()})
+        assert r.status_code in (200, 201) and c.get("/focus/active").status_code == 200
+        r = c.post(f"/planner/delete/{ids['xss']}", headers={"X-CSRF-Token": tok(), "X-Requested-With": "XMLHttpRequest"})
+        assert r.status_code == 200
+
+    @pytest.mark.parametrize("path", ["/planner", "/calendar", "/study", "/ai", "/analytics", "/settings"])
+    def test_every_page_still_renders_with_the_theme_boot(self, dash, path):
+        rr = dash.c.get(path)
+        assert rr.status_code == 200
+        if path != "/settings":
+            assert b"theme-boot.js" in rr.data and b"nordic" not in rr.data.lower()
+
+    def test_themes_persist_and_legacy_nordic_is_migrated(self, dash, sql):
+        c, tok = dash.c, dash.tok
+        r = c.post("/api/settings", json={"changes": {"theme": "glass"}}, headers={"X-CSRF-Token": tok()})
+        assert r.status_code == 200 and r.get_json()["settings"]["theme"] == "glass"
+        assert '<html lang="en" data-theme="glass"' in c.get("/dashboard").get_data(as_text=True)
+        assert c.post("/api/settings", json={"changes": {"theme": "nordic"}}, headers={"X-CSRF-Token": tok()}).status_code == 400
+        sql("""UPDATE users SET preferences = jsonb_set(preferences, '{theme}', '"nordic"') WHERE id = %s""", dash.uid)
+        assert '<html lang="en" data-theme="obsidian"' in c.get("/dashboard").get_data(as_text=True)
+        tiles = re.findall(r'data-value="(\w+)" class="theme-tile"', c.get("/settings").get_data(as_text=True))
+        assert tiles == ["obsidian", "modern", "glass", "midnight"]
+
+    def test_the_unverified_banner_shows_until_verified(self, dash, sql):
+        html = dash.c.get("/dashboard").get_data(as_text=True)
+        assert 'id="spvb"' in html and "Resend verification email" in html
+        assert 'id="spvb-x"' in html and 'data-endpoint="/resend-verification"' in html
+        sql("UPDATE users SET email_verified = TRUE WHERE id = %s", dash.uid)
+        assert 'id="spvb"' not in dash.c.get("/dashboard").get_data(as_text=True)

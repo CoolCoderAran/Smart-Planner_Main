@@ -1,0 +1,243 @@
+"""MCTS rebalance end to end (HTTP + PostgreSQL): preferences, hidden calendars, prerequisite
+ordering, buffers around real events, minimal churn, stale plans (calendar change, hand-moved
+block, plan in the past), two tabs applying at once, focus velocity, rate limiting + retention,
+the search-budget clamp, and the Dashboard "Rebalance Week" button's backend path."""
+import os
+import threading
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+import db
+import intelligence
+import rebalance
+import scheduling_data
+
+
+def utc(dt):
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def soon(days):
+    return (datetime.now(timezone.utc) + timedelta(days=days)).date().isoformat()
+
+
+def test_rebalance_end_to_end_honours_hidden_calendars_prerequisites_buffers_and_churn(make_client, sql):
+    c = make_client("America/New_York")
+    now = datetime.now(timezone.utc)
+    assert c.post("/api/intelligence/preferences", json={"work_start": "08:00", "work_end": "22:00", "buffer_minutes": 15,
+                                                         "block_minutes": 60, "max_daily_minutes": 300,
+                                                         "horizon_days": 5}).status_code == 200
+    assert c.post("/api/intelligence/preferences", json={"buffer_minutes": 5}).status_code == 400
+    a = c.post("/planner/add", json={"title": "Read", "estimated_minutes": 60, "due_date": soon(4)}).get_json()["task"]["id"]
+    b = c.post("/planner/add", json={"title": "Write", "estimated_minutes": 120, "due_date": soon(4), "priority": 1}).get_json()["task"]["id"]
+    c.post(f"/api/intelligence/tasks/{b}/dependencies", json={"depends_on": [a]})
+    start = (now + timedelta(days=1)).replace(hour=15, minute=0, second=0, microsecond=0)
+    user_event = sql.insert("events", user_id=c.user_id, title="Soccer practice", start_time=utc(start),
+                            end_time=utc(start + timedelta(hours=2)), source="calendar")
+    cal = sql.insert("calendar_connections", user_id=c.user_id, provider="ics", external_calendar_id="bdays",
+                     display_name="Birthdays", is_visible=False)
+    sql("""INSERT INTO events (user_id, title, start_time, end_time, is_all_day, source, connection_id, provider, external_id)
+           VALUES (%s, 'Busy week (hidden)', %s, %s, 1, 'ics', %s, 'ics', 'hidden-1')""",
+        c.user_id, (now - timedelta(days=1)).date().isoformat(), (now + timedelta(days=10)).date().isoformat(), cal)
+    assert [x["is_hidden"] for x in c.get("/api/intelligence/calendars").get_json()["calendars"] if x["id"] == cal] == [True]
+
+    r = c.post("/api/intelligence/rebalance", json={"time_budget_ms": 300})
+    plan = r.get_json()
+    rec = plan["options"][0]
+    assert r.status_code == 200 and plan["proposal_id"] and plan["best"] == "recommended"
+    assert plan["iterations"] > 0 and 0 <= plan["reward"] <= 1 and len(rec["day_metrics"]) == 5
+    assert "blocks_fingerprint" not in plan and "blocks_since" not in plan            # internals not exposed
+    assert max(x["end"] for x in rec["blocks"] if x["task_id"] == a) <= min(x["start"] for x in rec["blocks"] if x["task_id"] == b)
+
+    applied = c.post("/api/intelligence/rebalance/apply", json={"proposal_id": plan["proposal_id"]}).get_json()
+    assert applied["created"] == len(rec["blocks"]) and applied["revision_id"]
+    blocks = sql("SELECT start_time, end_time FROM events WHERE user_id = %s AND source = 'ai' AND is_deleted = 0", c.user_id)
+    assert sql.one("SELECT title, start_time, is_deleted FROM events WHERE id = %s", user_event) == {
+        "title": "Soccer practice", "start_time": utc(start), "is_deleted": 0}
+    assert all(x["end_time"] <= utc(start - timedelta(minutes=15)) or x["start_time"] >= utc(start + timedelta(hours=2, minutes=15))
+               for x in blocks)
+    m = sql("SELECT mcts_iterations, reward_score FROM ai_request_metrics WHERE user_id = %s AND endpoint = 'rebalance'", c.user_id)
+    assert m and m[0]["mcts_iterations"] == plan["iterations"] and m[0]["reward_score"] is not None
+
+    r2 = c.post("/api/intelligence/rebalance", json={"time_budget_ms": 300}).get_json()
+    applied2 = c.post("/api/intelligence/rebalance/apply", json={"proposal_id": r2["proposal_id"]}).get_json()
+    assert applied2.get("kept", 0) >= 1                                               # minimal churn
+    chk = c.get(f"/api/intelligence/revisions/{applied['revision_id']}/check").get_json()
+    assert len(chk["conflicts"]) == applied2.get("moved", 0) + applied2.get("removed", 0)
+
+
+def test_a_new_busy_event_makes_the_plan_stale(client, sql):
+    client.post("/planner/add", json={"title": "Essay", "estimated_minutes": 60, "due_date": soon(3)})
+    plan = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
+    blk = plan["options"][0]["blocks"][0]
+    sql.insert("events", user_id=client.user_id, title="Dentist", start_time=blk["start_utc"], end_time=blk["end_utc"],
+               source="calendar")
+    r = client.post("/api/intelligence/rebalance/apply", json={"proposal_id": plan["proposal_id"]})
+    assert r.status_code == 409 and r.get_json()["code"] == "PLAN_STALE"
+
+
+def test_a_block_moved_by_hand_after_the_preview_makes_the_plan_stale_and_stays_put(client, sql):
+    client.post("/planner/add", json={"title": "Essay", "estimated_minutes": 120, "due_date": soon(5)})
+    first = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
+    client.post("/api/intelligence/rebalance/apply", json={"proposal_id": first["proposal_id"]})
+    plan = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
+    mine = sql.one("SELECT id FROM events WHERE user_id = %s AND source = 'ai' AND is_deleted = 0 ORDER BY id LIMIT 1",
+                   client.user_id)["id"]
+    sql("UPDATE events SET start_time = %s, end_time = %s, updated_at = CURRENT_TIMESTAMP WHERE id = %s",
+        "2031-06-01 20:00:00", "2031-06-01 21:00:00", mine)                              # the student drags a block
+    r = client.post("/api/intelligence/rebalance/apply", json={"proposal_id": plan["proposal_id"]})
+    assert r.status_code == 409 and r.get_json()["code"] == "PLAN_STALE"
+    assert sql.scalar("SELECT start_time FROM events WHERE id = %s", mine) == "2031-06-01 20:00:00"
+    assert sql.scalar("SELECT consumed_at FROM ai_proposals WHERE id = %s", plan["proposal_id"]) is None   # retryable
+
+
+def test_a_plan_whose_blocks_already_started_is_stale(make_user, seed, app):
+    uid = make_user()
+    tid = seed.task(uid, "Old plan")
+    old = {"label": "Recommended", "blocks": [{"task_id": tid, "title": "Old plan", "chunk_index": 1, "chunk_count": 1,
+           "start": "2026-01-01T10:00:00+00:00", "end": "2026-01-01T11:00:00+00:00",
+           "start_utc": "2026-01-01 10:00:00", "end_utc": "2026-01-01 11:00:00"}]}
+    with app.app_context():
+        conn = db.get_db()
+        try:
+            rebalance.apply_option(conn, uid, old)
+            stale = None
+        except rebalance.StalePlanError as exc:
+            stale = str(exc)
+        conn.rollback()
+    assert stale and "past" in stale
+
+
+def test_two_tabs_applying_two_plans_at_once_one_wins_and_no_duplicates(client, sql):
+    client.post("/planner/add", json={"title": "Project", "estimated_minutes": 180, "due_date": soon(6)})
+    p1 = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
+    p2 = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
+    results = {}
+
+    def apply(name, pid):
+        results[name] = client.other_device().post("/api/intelligence/rebalance/apply", json={"proposal_id": pid})
+    threads = [threading.Thread(target=apply, args=(n, p["proposal_id"])) for n, p in (("one", p1), ("two", p2))]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sorted(r.status_code for r in results.values()) == [200, 409]
+    live = sql.scalar("SELECT COUNT(*) FROM events WHERE user_id = %s AND source = 'ai' AND is_deleted = 0", client.user_id)
+    winner = next(r for r in results.values() if r.status_code == 200).get_json()
+    assert live == winner["created"]
+
+
+def test_the_same_proposal_cannot_be_applied_twice(client):
+    client.post("/planner/add", json={"title": "Essay", "estimated_minutes": 60, "due_date": soon(3)})
+    plan = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
+    assert client.post("/api/intelligence/rebalance/apply", json={"proposal_id": plan["proposal_id"]}).status_code == 200
+    again = client.post("/api/intelligence/rebalance/apply", json={"proposal_id": plan["proposal_id"]})
+    assert again.status_code == 409 and again.get_json()["code"] == "PROPOSAL_CONSUMED"
+
+
+def test_focus_velocity_scales_the_remaining_work(client, sql):
+    done = client.post("/planner/add", json={"title": "Old task", "estimated_minutes": 60}).get_json()["task"]["id"]
+    client.post(f"/planner/toggle/{done}", json={})
+    for _ in range(3):
+        sql("""INSERT INTO focus_sessions (user_id, task_id, started_at, completed_at, duration_minutes, status)
+               VALUES (%s, %s, %s, %s, 60, 'completed')""", client.user_id, done, "2099-01-01T10:00:00Z",
+            datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    velocity = client.get("/api/intelligence/preferences").get_json()["velocity"]
+    assert velocity["samples"] == 1 and velocity["ratio"] > 1.0                         # 180 actual vs 60 estimated, shrunk
+    client.post("/planner/add", json={"title": "New task", "estimated_minutes": 100, "due_date": soon(6)})
+    plan = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
+    assert sum(x["minutes"] for x in plan["options"][0]["blocks"]) >= round(100 * velocity["ratio"]) - 5
+
+
+def test_no_open_tasks_is_a_friendly_empty_plan(client):
+    r = client.post("/api/intelligence/rebalance", json={})
+    assert r.status_code == 200 and r.get_json()["empty"] is True and r.get_json()["message"]
+
+
+def test_rebalance_is_rate_limited_and_old_previews_are_pruned(client, sql):
+    client.post("/planner/add", json={"title": "Essay", "estimated_minutes": 60, "due_date": soon(3)})
+    sql("INSERT INTO ai_proposals (user_id, kind, payload) SELECT %s, 'rebalance', '{}'::jsonb FROM generate_series(1, %s)",
+        client.user_id, intelligence.REBALANCE_PER_MINUTE)
+    r = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250})
+    assert r.status_code == 429 and r.get_json()["code"] == "RATE_LIMITED"
+    sql("UPDATE ai_proposals SET created_at = now() - interval '3 days' WHERE user_id = %s", client.user_id)
+    r = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250})
+    assert r.status_code == 200
+    assert sql.scalar("SELECT COUNT(*) FROM ai_proposals WHERE user_id = %s", client.user_id) == 1
+
+
+def test_load_inputs_clamps_the_search_budget(make_user, app):
+    uid = make_user()
+    with app.app_context():
+        conn = db.get_db()
+        *_x, big, _m = scheduling_data.load_inputs(conn, uid, overrides={"iterations": 100000, "time_budget_ms": 9000})
+        *_x, small, _m = scheduling_data.load_inputs(conn, uid, overrides={"iterations": 3, "time_budget_ms": 5})
+        *_x, default, _m = scheduling_data.load_inputs(conn, uid)
+    assert (big.iterations, big.time_budget_ms) == (2000, 500)
+    assert (small.iterations, small.time_budget_ms) == (500, 250)
+    assert 500 <= default.iterations <= 2000 and 250 <= default.time_budget_ms <= 500 and default.buffer_minutes == 15
+
+
+# --------------------------------------------------------------------------- the Dashboard button's backend path
+def test_rebalance_week_button_preview_apply_and_refreshed_dashboard(client, seed, sql):
+    html = client.get("/dashboard").get_data(as_text=True)
+    assert 'id="rebalanceBtn"' in html and 'id="schedule"' in html and 'class="section-head"' in html
+    js = open(os.path.join(os.path.dirname(__file__), "..", "..", "static", "dashboard.js"), encoding="utf-8").read()
+    assert '"/api/intelligence/rebalance"' in js and '"/api/intelligence/rebalance/apply"' in js and "coming soon" not in js
+    seed.task(client.user_id, "Essay draft", due_date=soon(4), estimated_minutes=120, priority=1)
+    body = client.post("/api/intelligence/rebalance", json={"horizon_days": 7}).get_json()
+    assert body.get("proposal_id") and body.get("best")
+    res = client.post("/api/intelligence/rebalance/apply", json={"proposal_id": body["proposal_id"], "option": body["best"]}).get_json()
+    assert res["success"] and res["created"] >= 1 and "summary" in res
+    blocks = sql("SELECT title FROM events WHERE user_id = %s AND is_deleted = 0 AND source <> 'calendar'", client.user_id)
+    assert any("Essay draft" in b["title"] for b in blocks)
+    fresh = client.get("/dashboard")
+    assert fresh.status_code == 200 and 'id="schedule"' in fresh.get_data(as_text=True)
+    again = client.post("/api/intelligence/rebalance/apply", json={"proposal_id": body["proposal_id"], "option": body["best"]})
+    assert again.status_code == 409 and again.get_json()["code"] == "PROPOSAL_CONSUMED"     # a double-click can't apply twice
+
+
+@pytest.mark.parametrize("moment", ["before_the_write", "during_the_calendar_check"])
+def test_a_drag_that_lands_mid_apply_is_never_overwritten(client, sql, monkeypatch, moment):
+    """Deterministic version of the race in test_revisions.py: the student's drag commits while an
+    apply is in flight, either right before the AI writes that block or between the fingerprint
+    check and the read the writes are based on. Regression: the AI used to overwrite the drag
+    silently; now the writes are compare-and-set against the snapshot the fingerprint checked."""
+    import rebalance
+    import revisions
+    task_id = client.post("/planner/add", json={"title": "Project", "estimated_minutes": 180,
+                                                "due_date": soon(6)}).get_json()["task"]["id"]
+    first = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
+    client.post("/api/intelligence/rebalance/apply", json={"proposal_id": first["proposal_id"]})
+    # less work left: the next plan has to remove surplus blocks (the guarded write path)
+    client.post(f"/planner/update/{task_id}", json={"title": "Project", "estimated_minutes": 50, "due_date": soon(6)})
+    second = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
+    blocks = [b["id"] for b in sql("SELECT id FROM events WHERE user_id = %s AND source = 'ai' AND is_deleted = 0 "
+                                   "ORDER BY start_time", client.user_id)]
+    dragged = []
+
+    def drag(event_id):
+        dragged.append(event_id)
+        sql("UPDATE events SET title = 'Moved by me', start_time = '2031-06-01 20:00:00', end_time = '2031-06-01 21:00:00', "
+            "updated_at = CURRENT_TIMESTAMP WHERE id = %s", event_id)                 # commits on its own connection
+
+    if moment == "before_the_write":
+        original = revisions.RevisionRecorder.capture
+
+        def capture(self, entity_type, entity_id):
+            if entity_type == "event" and not dragged and entity_id in blocks:
+                drag(entity_id)
+            return original(self, entity_type, entity_id)
+        monkeypatch.setattr(revisions.RevisionRecorder, "capture", capture)
+    else:
+        original = rebalance._busy_now
+
+        def busy_now(*args, **kwargs):
+            if not dragged:
+                drag(blocks[-1])                                                     # a surplus block the plan drops
+            return original(*args, **kwargs)
+        monkeypatch.setattr(rebalance, "_busy_now", busy_now)
+    r = client.post("/api/intelligence/rebalance/apply", json={"proposal_id": second["proposal_id"]})
+    assert dragged, "the apply reached the injection point"
+    assert r.status_code == 409 and r.get_json()["code"] == "PLAN_STALE"
+    assert sql.one("SELECT title, start_time, is_deleted FROM events WHERE id = %s", dragged[0]) == {
+        "title": "Moved by me", "start_time": "2031-06-01 20:00:00", "is_deleted": 0}

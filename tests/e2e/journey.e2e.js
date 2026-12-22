@@ -1,0 +1,164 @@
+/* The whole student journey in headless Chromium against a live Syllabix (tests/e2e/test_browser_journey.py):
+ * sign up -> onboarding -> Planner NLP quick-add + /rule -> view tabs -> course filter + Lisp toggle ->
+ * slide-over inspector (row click, Esc, click outside) -> hover Start Focus -> Focus session + FSRS check-in
+ * -> Rescue My Week -> Analytics (heatmap, energy chart, badges), with zero console errors throughout.
+ *   node tests/e2e/journey.e2e.js <base-url> <email> <password>                                          */
+const { open, check, drain, finish } = require("./lib");
+const [base, email, password] = process.argv.slice(2);
+setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(2); }, 240000).unref();
+
+(async () => {
+  const { browser, page, problems } = await open(base, { width: 1440, height: 900 });
+  const clean = step => { const p = drain(problems); check(`${step}: no console errors, page errors or 5xx`, p.length === 0, p.join(" | ")); };
+  const rowFor = title => page.locator(".pl-row", { hasText: title }).first();
+  const quickAdd = async text => {
+    await page.fill("#plInput", text);
+    const done = page.waitForResponse(r => r.url().endsWith("/planner/quick-add") && r.request().method() === "POST");
+    await page.press("#plInput", "Enter");
+    return (await done).status();
+  };
+  try {
+    /* ---- sign up + onboarding ---- */
+    await page.goto(base + "/signup");
+    await page.fill("#email", email);
+    await page.fill("#password", password);
+    await Promise.all([page.waitForURL(/\/dashboard$/, { timeout: 20000 }), page.press("#password", "Enter")]);
+    check("sign up lands on the dashboard", page.url().endsWith("/dashboard"));
+    check("the onboarding walk-in modal is shown", await page.isVisible("#onboarding"));
+    await Promise.all([page.waitForEvent("load"), page.click("#obSkip")]);
+    await page.waitForLoadState("networkidle");
+    check("skipping onboarding leaves a clean workspace", !(await page.isVisible("#onboarding")) && !(await page.isVisible("#sampleBar")));
+    clean("sign up + onboarding");
+
+    /* ---- Planner: NLP quick-add ---- */
+    await page.goto(base + "/planner");
+    await page.waitForSelector("#plList");
+    await page.fill("#plInput", "Calc problem set fri 5pm p1 45m");
+    await page.waitForSelector("#plChips .pl-chip, #plChips [class*='chip']", { timeout: 5000 }).catch(() => null);
+    const chips = await page.locator("#plChips").innerText();
+    check("typing shows the parsed chips live (priority, time, duration)", /P1|p1|High/i.test(chips) && /5(:00)?\s?PM|17:00/i.test(chips) && /45/.test(chips), chips);
+    let code = await (async () => {
+      const done = page.waitForResponse(r => r.url().endsWith("/planner/quick-add") && r.request().method() === "POST");
+      await page.press("#plInput", "Enter");
+      return (await done).status();
+    })();
+    check("Enter saves the parsed task", code === 201, code);
+    check("quick-add for a memory-style task", await quickAdd("Bio quiz flashcards tomorrow 30m p1") === 201);
+    check("quick-add for an 8h crunch task", await quickAdd("Problem set A tomorrow 8h p1") === 201);
+    check("quick-add for a second 8h crunch task", await quickAdd("Problem set B tomorrow 8h p1") === 201);
+    await page.click('.pl-view[data-view="active"]');
+    await page.waitForSelector('.pl-view[data-view="active"][aria-selected="true"]');
+    for (const title of ["Calc problem set", "Bio quiz flashcards", "Problem set A", "Problem set B"]) {
+      check(`"${title}" is listed with a clean title`, await rowFor(title).isVisible());
+    }
+
+    /* ---- /rule -> compiled Lisp, saved, toggled in the context rail ---- */
+    await page.fill("#plInput", "/rule no math after 7pm");
+    await page.press("#plInput", "Enter");
+    await page.waitForSelector("#plRuleBox .pl-rulecard", { timeout: 10000 });
+    check("/rule compiles the sentence into a Lisp rule card", /defrule no-late-math/.test(await page.locator("#plRuleBox").innerText()));
+    await page.click("#plRuleBox .pl-rulecard button.btn-primary");
+    await page.waitForSelector("#plRuleChips .pl-rulerow", { timeout: 10000 });
+    const sw = page.locator("#plRuleChips .pl-switch").first();
+    check("the saved rule appears in the rail, switched on", (await sw.getAttribute("aria-checked")) === "true");
+    await sw.click();
+    await page.waitForFunction(() => document.querySelector("#plRuleChips .pl-switch")?.getAttribute("aria-checked") === "false");
+    check("the Lisp toggle turns the rule off", (await page.locator("#plRuleChips .pl-switch").first().getAttribute("aria-checked")) === "false");
+    await page.locator("#plRuleChips .pl-switch").first().click();
+    await page.waitForFunction(() => document.querySelector("#plRuleChips .pl-switch")?.getAttribute("aria-checked") === "true");
+    check("...and back on", true);
+    clean("quick-add + rules");
+
+    /* ---- view tabs ---- */
+    for (const [view, label] of [["today", "Today"], ["next7", "Next 7 days"], ["blocked", "Blocked"], ["active", "All active"], ["completed", "Completed"]]) {
+      await page.click(`.pl-view[data-view="${view}"]`);
+      const selected = await page.getAttribute(`.pl-view[data-view="${view}"]`, "aria-selected");
+      check(`the "${label}" tab switches the view`, selected === "true" && (await page.locator("#plViewTitle").innerText()).length > 0);
+    }
+    await page.click('.pl-view[data-view="active"]');
+
+    /* ---- context rail: course filter ---- */
+    const course = page.locator('#plCourseChips .pl-fchip[data-filter="course"]').first();
+    if (await course.count()) {
+      await course.click();
+      check("a course chip filters the list", (await course.getAttribute("aria-pressed")) === "true");
+      await course.click();
+      check("...and clicking it again clears the filter", (await course.getAttribute("aria-pressed")) === "false");
+    } else {
+      check("the courses module lists the student's courses", false, await page.locator("#plCourseChips").innerText());
+    }
+
+    /* ---- slide-over TASK DETAILS inspector ---- */
+    const ws = page.locator("#workspace");
+    await rowFor("Calc problem set").locator(".pl-title").click();
+    await page.waitForFunction(() => document.querySelector("#workspace").getAttribute("data-inspector") === "open");
+    await page.waitForSelector("#inspector .pl-insp-title", { timeout: 10000 }).catch(() => null);
+    const inspected = await page.locator("#inspector .pl-insp-title").inputValue().catch(() => "");
+    check("clicking a row opens the TASK DETAILS slide-over on that task", (await ws.getAttribute("data-inspector")) === "open" &&
+          inspected === "Calc problem set", inspected);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.querySelector("#workspace").getAttribute("data-inspector") !== "open");
+    check("Esc closes it", (await ws.getAttribute("data-inspector")) !== "open");
+    await rowFor("Calc problem set").click();
+    await page.waitForFunction(() => document.querySelector("#workspace").getAttribute("data-inspector") === "open");
+    await page.mouse.click(720, 40);                                            // the page header, outside the drawer
+    await page.waitForFunction(() => document.querySelector("#workspace").getAttribute("data-inspector") !== "open");
+    check("a click outside closes it", (await ws.getAttribute("data-inspector")) !== "open");
+    clean("views, filters + inspector");
+
+    /* ---- hover Start Focus -> Focus session + FSRS check-in ---- */
+    const quiz = rowFor("Bio quiz flashcards");
+    await quiz.hover();
+    const focusLink = quiz.locator(".pl-focus");
+    check("hovering a row reveals Start Focus", await focusLink.isVisible());
+    await Promise.all([page.waitForURL(/\/focus\?task_id=\d+/), focusLink.click()]);
+    await page.waitForFunction(() => /Bio quiz flashcards/.test(document.querySelector("#fxTitle")?.textContent || ""), null, { timeout: 10000 });
+    check("Focus opens on that task", true);
+    const started = page.waitForResponse(r => r.url().endsWith("/focus/start") && r.request().method() === "POST");
+    await page.click("#btnPrimary");
+    check("Start focus creates a session", (await started).status() === 200);
+    await page.waitForSelector("#fxComplete:not([hidden])", { timeout: 5000 }).catch(() => null);
+    const completed = page.waitForResponse(r => r.url().endsWith("/focus/complete") && r.request().method() === "POST");
+    await page.click("#fxComplete");
+    check("Complete finishes the session", (await completed).status() === 200);
+    await page.waitForSelector("#fxCheckin:not([hidden])", { timeout: 10000 });
+    check("the check-in asks for a 1-tap recall rating", await page.isVisible("#fxFsrs"));
+    await page.click('.fx-rate[data-rating="good"]');
+    await page.click('.fx-outcome[data-outcome="progress"]');
+    const saved = page.waitForResponse(r => r.url().endsWith("/focus/checkin") && r.request().method() === "POST");
+    await page.click("#fxCheckinSave");
+    const ck = await saved;
+    check("the check-in (Good + progress) is saved", ck.status() === 200, ck.status());
+    await page.waitForSelector("#fxCheckin", { state: "hidden", timeout: 10000 });
+    clean("focus + FSRS");
+
+    /* ---- Rescue My Week ---- */
+    await page.goto(base + "/planner");
+    const rescueBtn = page.locator("#plRisk button", { hasText: "Rescue my week" });
+    await rescueBtn.waitFor({ timeout: 15000 });
+    check("an overloaded week offers Rescue My Week", await rescueBtn.isVisible());
+    await rescueBtn.click();
+    await page.waitForSelector("#plRescue .pl-plan", { timeout: 20000 });
+    check("three recovery plans are shown side by side", (await page.locator("#plRescue .pl-plan").count()) === 3);
+    const applied = page.waitForResponse(r => r.url().endsWith("/api/rescue/apply"));
+    await page.locator("#plRescue .pl-plan button.btn-primary").first().click();
+    check("applying a plan succeeds", (await applied).status() === 200);
+    await page.waitForSelector("#plRescue", { state: "hidden", timeout: 10000 });
+    clean("rescue");
+
+    /* ---- Analytics ---- */
+    await page.goto(base + "/analytics");
+    await page.waitForFunction(() => document.querySelectorAll("#anHeat rect, #anHeat [data-date]").length >= 84, null, { timeout: 15000 });
+    check("the 12-week heatmap renders 84 days", (await page.locator("#anHeat rect, #anHeat [data-date]").count()) >= 84);
+    check("the energy chart renders", (await page.locator("#anEnergy svg").count()) === 1);
+    await page.waitForFunction(() => document.querySelectorAll("#anBadgeGroups .an-badge, #anBadgeGroups [data-badge]").length >= 12, null, { timeout: 10000 });
+    check("all 12 achievement badges render", (await page.locator("#anBadgeGroups .an-badge, #anBadgeGroups [data-badge]").count()) >= 12);
+    check("the focus KPI shows the finished session", /\d/.test(await page.locator("#kpiFocus").innerText()));
+    clean("analytics");
+  } catch (err) {
+    check("journey ran to the end", false, err.stack || err);
+  } finally {
+    await browser.close();
+    finish();
+  }
+})();

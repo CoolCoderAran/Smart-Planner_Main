@@ -1,0 +1,311 @@
+"""Planner over HTTP + PostgreSQL: the 3-pane page and view model, task/subtask CRUD and
+validation, batch actions, quick-add (fields, recurrence, prerequisites), deterministic and AI
+parsing (graceful without a key), drag-and-drop reorder, recurrence on completion, the inspector
+(edges, est vs actual, placement reasons, rule traces) and rule insights."""
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+import planner_view
+from support.fakes import completion
+from support.samples import RULES
+
+TODAY = datetime.now(timezone.utc).date()      # test users live in UTC
+
+
+def d(n):
+    return (TODAY + timedelta(days=n)).isoformat()
+
+
+def add(c, **kw):
+    r = c.post("/planner/quick-add", json=kw)
+    return r, (r.get_json() or {}).get("task", {})
+
+
+@pytest.fixture
+def prereq(client):
+    """The client plus a "Data cleaning" task other tests use as a prerequisite."""
+    _r, task = add(client, title="Data cleaning", subject="Stats", priority=1, due_date=d(1), due_time="17:00",
+                   estimated_minutes=90)
+    client.prereq = task
+    return client
+
+
+# --------------------------------------------------------------------------- page + view model
+def test_the_page_renders_the_3_pane_workspace(client):
+    html = client.raw.get("/planner").get_data(as_text=True)
+    for marker in ('id="planner-data"', 'id="inspector"', 'id="plInput"', 'data-view="blocked"', 'id="taskModal"',
+                   'role="tablist"', 'id="plSort"', 'id="plFilterMenu"', 'data-inspector-default="closed"'):
+        assert marker in html, marker
+    assert all(f'data-mod="{m}"' in html for m in ("pulse", "courses", "rules"))
+    assert html.index('id="plBar"') < html.index('role="tablist"') < html.index('id="plRescue"')
+    assert ">New task<" not in html.split('id="taskModal"')[0]
+
+
+def test_the_legacy_json_route_and_the_view_model(client):
+    assert set(client.get("/planner").get_json()) == {"tasks"}
+    view = client.get("/planner/view").get_json()
+    assert len(view["days"]) == 7 and view["days"][0]["date"] == TODAY.isoformat()
+    assert view["days"][0]["capacity_minutes"] == view["max_daily_minutes"] and view["ai_configured"] is False
+    assert view["sustainable_source"] in ("learned", "default") and 0 < view["sustainable_daily_minutes"] <= 24 * 60
+
+
+# --------------------------------------------------------------------------- CRUD + validation
+def test_add_update_toggle_and_delete_a_task(client, sql):
+    task = client.post("/planner/add", json={"title": "Essay", "subject": "English", "estimated_minutes": 60,
+                                             "priority": 2, "due_date": d(2)}).get_json()["task"]
+    r = client.post(f"/planner/update/{task['id']}", json={"title": "Essay v2", "estimated_minutes": 75, "priority": 1,
+                                                           "due_date": d(3), "subject": "Lit", "notes": "outline first"})
+    row = sql.one("SELECT title, estimated_minutes, priority, due_date, subject, notes FROM planner_tasks WHERE id = %s",
+                  task["id"])
+    assert r.status_code == 200 and row == {"title": "Essay v2", "estimated_minutes": 75, "priority": 1, "due_date": d(3),
+                                            "subject": "Lit", "notes": "outline first"}
+    assert client.post(f"/planner/toggle/{task['id']}").status_code == 200
+    assert sql.one("SELECT completed, completed_at FROM planner_tasks WHERE id = %s", task["id"])["completed"] == 1
+    client.post(f"/planner/toggle/{task['id']}")
+    assert sql.one("SELECT completed, completed_at FROM planner_tasks WHERE id = %s", task["id"]) == {"completed": 0,
+                                                                                                     "completed_at": None}
+    assert client.post(f"/planner/delete/{task['id']}").status_code == 200
+    assert sql.scalar("SELECT is_deleted FROM planner_tasks WHERE id = %s", task["id"]) == 1
+    assert client.post(f"/planner/delete/{task['id']}").status_code == 404           # already gone
+    assert client.post(f"/planner/update/{task['id']}", json={"title": "zombie"}).status_code == 404
+
+
+def test_deleting_a_parent_deletes_its_subtasks(client, sql):
+    parent = client.post("/planner/add", json={"title": "Project"}).get_json()["task"]["id"]
+    sub = client.post("/planner/subtask/add", json={"parent_id": parent, "title": "Step 1"}).get_json()["task"]["id"]
+    client.delete(f"/planner/delete/{parent}")
+    assert sql.scalar("SELECT is_deleted FROM planner_tasks WHERE id = %s", sub) == 1
+
+
+@pytest.mark.parametrize("body, code", [
+    ({"title": "   "}, "VALIDATION_ERROR"), ({"title": "x" * 256}, "VALIDATION_ERROR"),
+    ({"title": "x", "estimated_minutes": 0}, "VALIDATION_ERROR"), ({"title": "x", "estimated_minutes": 1441}, "VALIDATION_ERROR"),
+    ({"title": "x", "estimated_minutes": "abc"}, "VALIDATION_ERROR"), ({"title": "x", "due_date": "2027-13-40"}, "VALIDATION_ERROR"),
+    ({"title": "x", "due_date": "2027-02-30"}, "VALIDATION_ERROR"), ({"title": "x", "due_time": "25:61", "due_date": "2030-01-01"}, "VALIDATION_ERROR"),
+    ({"title": "p1"}, "VALIDATION_ERROR"),                                              # only a shortcut, no title left
+])
+def test_invalid_task_input_is_rejected_with_nothing_written(client, sql, body, code):
+    r = client.post("/planner/add", json=body)
+    assert r.status_code == 400 and r.get_json()["code"] == code
+    assert sql.scalar("SELECT COUNT(*) FROM planner_tasks WHERE user_id = %s", client.user_id) == 0
+
+
+def test_titles_at_the_limit_unicode_and_long_notes_round_trip(client, sql):
+    title = "Révision 🧪 — " + "é" * 242
+    assert len(title) == 255
+    task = client.post("/planner/add", json={"title": title, "notes": "n" * 9000}).get_json()["task"]
+    row = sql.one("SELECT title, notes FROM planner_tasks WHERE id = %s", task["id"])
+    assert row["title"] == title and len(row["notes"]) == 5000                          # notes are capped, not rejected
+    listed = client.get("/planner/view").get_json()["tasks"]
+    assert any(t["title"] == title for t in listed)
+
+
+def test_a_leap_day_due_date_is_accepted(client, sql):
+    task = client.post("/planner/add", json={"title": "Leap essay", "due_date": "2028-02-29"}).get_json()["task"]
+    assert sql.scalar("SELECT due_date FROM planner_tasks WHERE id = %s", task["id"]) == "2028-02-29"
+
+
+@pytest.mark.parametrize("body, status, code", [
+    ({"parent_id": "abc", "title": "x"}, 400, "INVALID_PARENT_ID"), ({"parent_id": 0, "title": ""}, 400, None),
+    ({"parent_id": 999999999, "title": "x"}, 404, "PARENT_TASK_NOT_FOUND"),
+])
+def test_subtask_validation(client, body, status, code):
+    r = client.post("/planner/subtask/add", json=body)
+    assert r.status_code == status and (code is None or r.get_json()["code"] == code)
+
+
+def test_batch_complete_delete_and_shift_today(client, sql):
+    ids = [client.post("/planner/add", json={"title": f"T{i}", "due_date": d(5)}).get_json()["task"]["id"] for i in range(3)]
+    r = client.post("/planner/batch", json={"action": "shift_today", "task_ids": ids[:2]})
+    assert r.status_code == 200 and r.get_json()["updated"] == 2
+    assert {x["due_date"] for x in sql("SELECT due_date FROM planner_tasks WHERE id = ANY(%s)", ids[:2])} == {TODAY.isoformat()}
+    client.post("/planner/batch", json={"action": "complete", "task_ids": [ids[0], ids[0]]})        # duplicates collapse
+    assert sql.scalar("SELECT completed FROM planner_tasks WHERE id = %s", ids[0]) == 1
+    client.post("/planner/batch", json={"action": "delete", "task_ids": ids[1:]})
+    assert sql.scalar("SELECT COUNT(*) FROM planner_tasks WHERE id = ANY(%s) AND is_deleted = 1", ids[1:]) == 2
+
+
+@pytest.mark.parametrize("body, code", [
+    ({"action": "explode", "task_ids": [1]}, "INVALID_BATCH_ACTION"), ({"action": "complete", "task_ids": []}, "TASK_IDS_REQUIRED"),
+    ({"action": "complete", "task_ids": "1,2"}, "TASK_IDS_REQUIRED"), ({"action": "complete", "task_ids": ["x"]}, "INVALID_TASK_IDS"),
+    ({"action": "complete", "task_ids": list(range(1, 102))}, "BATCH_TOO_LARGE"),
+])
+def test_batch_validation(client, body, code):
+    r = client.post("/planner/batch", json=body)
+    assert r.status_code == 400 and r.get_json()["code"] == code
+
+
+def test_a_batch_touching_someone_elses_task_changes_nothing(make_client, sql):
+    alice, bob = make_client(), make_client()
+    mine = alice.post("/planner/add", json={"title": "Mine"}).get_json()["task"]["id"]
+    theirs = bob.post("/planner/add", json={"title": "Theirs"}).get_json()["task"]["id"]
+    r = alice.post("/planner/batch", json={"action": "delete", "task_ids": [mine, theirs]})
+    assert r.status_code == 404
+    assert sql.scalar("SELECT COUNT(*) FROM planner_tasks WHERE id = ANY(%s) AND is_deleted = 1", [mine, theirs]) == 0
+
+
+# --------------------------------------------------------------------------- quick-add
+def test_quick_add_saves_structured_fields(prereq):
+    a = prereq.prereq
+    assert (a["priority"], a["due_date"], a["due_time"], a["estimated_minutes"], a["subject"]) == (1, d(1), "17:00", 90, "Stats")
+
+
+def test_quick_add_with_recurrence_and_a_prerequisite(prereq, sql):
+    r, b = add(prereq, title="Write about today's results p1", depends_on=[prereq.prereq["id"]], recurrence="weekly:mon,wed",
+               estimated_minutes=45)
+    assert b["title"] == "Write about today's results p1" and b["priority"] == 2      # not re-parsed by the legacy parser
+    assert b["recurrence"] == "weekly:mon,wed" and b["due_date"] >= TODAY.isoformat()
+    assert datetime.fromisoformat(b["due_date"]).weekday() in (0, 2)
+    assert sql.scalar("SELECT COUNT(*) FROM task_dependencies WHERE task_id = %s AND depends_on_task_id = %s",
+                      b["id"], prereq.prereq["id"]) == 1
+
+
+def test_quick_add_rejections(prereq, make_client):
+    _, foreign = add(make_client(), title="Someone else's task")
+    assert add(prereq, title="x", depends_on=[foreign["id"]])[0].status_code == 404
+    assert add(prereq, title="x", recurrence="every tuesday")[0].status_code == 400
+    assert add(prereq, title="x", depends_on=list(range(1, 20)))[0].status_code == 400
+    assert add(prereq, title="   ")[0].status_code == 400
+    assert add(prereq, title="x", due_date="2027-13-40")[0].status_code == 400
+
+
+def test_a_double_submitted_quick_add_creates_two_distinct_tasks(client, sql):
+    """No hidden de-duplication: two identical submissions are two tasks (the UI disables the
+    button while saving); both are real, independently editable rows."""
+    r1, t1 = add(client, title="Flashcards", estimated_minutes=20)
+    r2, t2 = add(client, title="Flashcards", estimated_minutes=20)
+    assert r1.status_code == r2.status_code == 201 and t1["id"] != t2["id"]
+    assert sql.scalar("SELECT COUNT(*) FROM planner_tasks WHERE user_id = %s AND title = 'Flashcards'", client.user_id) == 2
+
+
+# --------------------------------------------------------------------------- parsing
+def test_server_parse_matches_planner_nlp_and_resolves_prerequisites(prereq):
+    p = prereq.post("/planner/parse", json={"text": 'Lab report fri 5pm p1 #stats 45m after "Data cleaning"'}).get_json()["parsed"]
+    assert p["title"] == "Lab report" and p["priority"] == 1 and p["estimated_minutes"] == 45 and p["subject"] == "Stats"
+    assert p["depends_on"] == [{"title": "Data cleaning", "id": prereq.prereq["id"]}]
+
+
+def test_ai_parse_without_a_key_is_503_with_the_local_parse(client):
+    r = client.post("/planner/parse/ai", json={"text": "add a two hour p1 physics lab draft due next thursday"})
+    body = r.get_json()
+    assert r.status_code == 503 and body["code"] == "AI_NOT_CONFIGURED"
+    assert body["parsed"]["title"] == "physics lab draft" and body["parsed"]["priority"] == 1
+
+
+def test_ai_parse_uses_structured_outputs_and_the_deterministic_date(prereq, use_ai):
+    wrong_date = (TODAY + timedelta(days=40)).isoformat()
+    fake = use_ai(completion(parsed=planner_view.ParsedTask(
+        title="Physics lab draft", subject="physics", due_expression="tomorrow", due_date=wrong_date, due_time=None,
+        estimated_minutes=120, priority=1, recurrence=None, depends_on_titles=["data cleaning"], notes=None), usage=(10, 5)))
+    r = prereq.post("/planner/parse/ai", json={"text": "Add a two-hour P1 physics lab draft due tomorrow after I finish data cleaning"})
+    body = r.get_json()
+    assert r.status_code == 200 and body["source"] == "ai" and fake.calls[0]["response_format"] is planner_view.ParsedTask
+    assert body["parsed"]["due_date"] == d(1)                                         # the resolver beats the model's arithmetic
+    assert body["parsed"]["estimated_minutes"] == 120 and body["parsed"]["priority"] == 1 and body["parsed"]["subject"] == "Physics"
+    assert body["parsed"]["depends_on"] == [{"title": "data cleaning", "id": prereq.prereq["id"]}]
+    system = fake.calls[0]["messages"][0]["content"]
+    assert TODAY.isoformat() in system and "Data cleaning" in system
+
+
+def test_an_ai_parse_refusal_falls_back_to_the_local_parse(client, use_ai):
+    use_ai(completion(refusal="I can't help with that."))
+    r = client.post("/planner/parse/ai", json={"text": "something odd"})
+    assert r.status_code == 422 and r.get_json()["parsed"]["title"] == "something odd"
+
+
+# --------------------------------------------------------------------------- drag and drop + recurrence
+def test_reorder_saves_order_priority_and_dropped_day(client, sql, make_client):
+    _, t1 = add(client, title="One", priority=2)
+    _, t2 = add(client, title="Two", priority=2)
+    r = client.post("/planner/reorder", json={"ordered_ids": [t2["id"], t1["id"]], "moved_id": t2["id"], "priority": 1})
+    rows = {x["id"]: x for x in sql("SELECT id, sort_order, priority FROM planner_tasks WHERE id = ANY(%s)", [t1["id"], t2["id"]])}
+    assert r.status_code == 200 and rows[t2["id"]]["sort_order"] < rows[t1["id"]]["sort_order"]
+    assert rows[t2["id"]]["priority"] == 1 and rows[t1["id"]]["priority"] == 2
+    client.post("/planner/reorder", json={"ordered_ids": [t1["id"]], "moved_id": t1["id"], "due_date": d(3)})
+    assert sql.one("SELECT due_date, due_time FROM planner_tasks WHERE id = %s", t1["id"]) == {"due_date": d(3), "due_time": "23:59"}
+    _, foreign = add(make_client(), title="Not yours")
+    assert client.post("/planner/reorder", json={"ordered_ids": [foreign["id"]]}).status_code == 404
+    assert client.post("/planner/reorder", json={"ordered_ids": [t1["id"]], "moved_id": t1["id"], "priority": 7}).status_code == 400
+
+
+def test_completing_a_recurring_task_adds_the_next_occurrence_once(client, sql):
+    _, b = add(client, title="Weekly review", recurrence="weekly:mon,wed", estimated_minutes=45)
+    client.post(f"/planner/toggle/{b['id']}")
+    spawned = sql("SELECT due_date, completed FROM planner_tasks WHERE user_id = %s AND title = %s ORDER BY id",
+                  client.user_id, b["title"])
+    assert len(spawned) == 2 and spawned[1]["completed"] == 0 and spawned[1]["due_date"] > b["due_date"]
+    assert datetime.fromisoformat(spawned[1]["due_date"]).weekday() in (0, 2)
+    client.post(f"/planner/toggle/{b['id']}")
+    client.post(f"/planner/toggle/{b['id']}")
+    assert sql.scalar("SELECT COUNT(*) FROM planner_tasks WHERE user_id = %s AND title = %s AND completed = 0",
+                      client.user_id, b["title"]) == 1
+
+
+def test_recurrence_can_be_set_and_cleared_only_by_the_owner(client, sql, make_client):
+    _, t = add(client, title="Gym")
+    r = client.post(f"/planner/recurrence/{t['id']}", json={"recurrence": "daily"})
+    assert r.status_code == 200
+    assert client.post(f"/planner/recurrence/{t['id']}", json={"recurrence": None}).status_code == 200
+    assert sql.scalar("SELECT recurrence FROM planner_tasks WHERE id = %s", t["id"]) is None
+    assert make_client().post(f"/planner/recurrence/{t['id']}", json={"recurrence": "daily"}).status_code == 404
+
+
+# --------------------------------------------------------------------------- inspector + rule insights
+@pytest.fixture
+def inspected(make_client, sql):
+    c = make_client()
+    _, pre = add(c, title="Clean the dataset", subject="Stats", priority=1, due_date=d(1), estimated_minutes=60)
+    _, main = add(c, title="Calc problem set", subject="Math", priority=2, due_date=d(2), estimated_minutes=100,
+                  depends_on=[pre["id"]])
+    sub = c.post("/planner/subtask/add", json={"parent_id": main["id"], "title": "Problems 1-5"}).get_json()["task"]
+    start = (datetime.now(timezone.utc) + timedelta(days=1)).replace(hour=14, minute=0, second=0, microsecond=0)
+    sql.insert("events", user_id=c.user_id, title="Study", start_time=start.strftime("%Y-%m-%d %H:%M:%S"),
+               end_time=(start + timedelta(minutes=50)).strftime("%Y-%m-%d %H:%M:%S"), source="ai", planner_task_id=sub["id"])
+    sql("INSERT INTO focus_sessions (user_id, task_id, duration_minutes, status, started_at) VALUES (%s, %s, 35, 'completed', now())",
+        c.user_id, sub["id"])
+    c.post("/api/rules", json={"lisp_code": RULES["no_late_math"]})
+    c.post("/api/rules", json={"lisp_code": '(defrule early-math :soft (task slot) (if (and (string-equal (task-course task) "Math") '
+                                            '(< (slot-hour slot) 15)) 20 0))'})
+    c.ids = {"pre": pre["id"], "main": main["id"], "sub": sub["id"]}
+    return c
+
+
+def test_details_show_edges_subtasks_actuals_and_the_focus_link(inspected):
+    det = inspected.get(f"/planner/task/{inspected.ids['main']}/details").get_json()
+    assert [x["title"] for x in det["row"]["blocked_by"]] == ["Clean the dataset"]
+    assert det["task"]["subtasks"][0]["title"] == "Problems 1-5"
+    assert det["row"]["actual_minutes"] == 35 and det["focus_sessions"] == 1
+    assert det["focus_url"] == f"/focus?task_id={inspected.ids['main']}"
+
+
+def test_details_explain_block_placement_and_rule_traces(inspected):
+    det = inspected.get(f"/planner/task/{inspected.ids['main']}/details").get_json()
+    block = det["blocks"][0] if det["blocks"] else {}
+    assert block.get("task_id") == inspected.ids["sub"]
+    assert any("before the deadline" in x for x in block["reasons"])
+    assert any("Rule `early-math` +20" in x for x in block["reasons"])
+    assert any("Respects rule `no-late-math`" in x for x in block["reasons"])
+    names = {(f["rule"], f["kind"]) for f in det["rules"]}
+    assert ("no-late-math", "hard") in names and ("early-math", "soft") in names
+    assert any(f.get("blocked") and f["message"].startswith("Blocked by rule `no-late-math`") for f in det["rules"])
+
+
+def test_rule_insights_roll_subtask_findings_up_to_their_row(inspected):
+    ins = inspected.get("/planner/insights/rules").get_json()
+    assert {r["name"] for r in ins["rules"]} == {"no-late-math", "early-math"}
+    main, sub, pre = (str(inspected.ids[k]) for k in ("main", "sub", "pre"))
+    assert main in ins["tasks"] and all(f["task_id"] == int(sub) for f in ins["tasks"][main]) and pre not in ins["tasks"]
+
+
+def test_view_model_ring_slot_chip_lock_and_daily_load(inspected):
+    view = inspected.get("/planner/view").get_json()
+    row = next(t for t in view["tasks"] if t["id"] == inspected.ids["main"])
+    assert (row["subtask_done"], row["subtask_total"]) == (0, 1) and row["next_block"] and row["next_block"]["label"]
+    assert row["blocked_by"][0]["id"] == inspected.ids["pre"]
+    assert sum(x["scheduled_minutes"] for x in view["days"]) == 50
+
+
+def test_no_rules_means_empty_insights_and_details_are_private(client, inspected):
+    assert client.get("/planner/insights/rules").get_json() == {"rules": [], "tasks": {}, "warnings": []}
+    assert client.get(f"/planner/task/{inspected.ids['main']}/details").status_code == 404

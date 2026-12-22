@@ -78,6 +78,24 @@
     {"text": "/rule no math after 7pm", "expect": {"mode": "rule", "title": "no math after 7pm", "rule_text": "no math after 7pm"}},
     {"text": "  /RULE", "expect": {"mode": "rule", "title": "", "rule_text": ""}},
     {"text": "week 3 essay", "context": {"semester_start": null}, "expect": {"title": "week 3 essay", "warnings": 1}},
-    {"text": "Add a two-hour p1 physics lab due next thursday #physics", "expect": {"title": "two-hour physics lab", "priority": 1, "due_date": "2027-01-14", "subject": "Physics", "tags": ["#physics"]}}
+    {"text": "Add a two-hour p1 physics lab due next thursday #physics", "expect": {"title": "two-hour physics lab", "priority": 1, "due_date": "2027-01-14", "subject": "Physics", "tags": ["#physics"]}},
+    {"text": "um add lab report due friday at five pm", "expect": {"title": "lab report", "due_date": "2027-01-08", "due_time": "17:00"}},
+    {"text": "lab at five thirty pm", "expect": {"title": "lab", "due_date": "2027-01-07", "due_time": "17:30"}},
+    {"text": "Call mom at seven o'clock pm", "expect": {"title": "Call mom", "due_date": "2027-01-06", "due_time": "19:00"}},
+    {"text": "Erm flashcards at eleven forty five p.m.", "expect": {"title": "flashcards", "due_date": "2027-01-06", "due_time": "23:45"}},
+    {"text": "Hmm read ch 2 at twelve am", "expect": {"title": "read ch 2", "due_date": "2027-01-07", "due_time": "00:00"}},
+    {"text": "uh, umm add calc problem set tomorrow", "expect": {"title": "calc problem set", "due_date": "2027-01-07"}},
+    {"text": "um, study for the chem quiz at 7 p.m.", "expect": {"title": "study for the chem quiz", "due_date": "2027-01-06", "due_time": "19:00"}},
+    {"text": "Add a biology lab report due Friday at 5 PM for two hours", "expect": {"title": "biology lab report", "due_date": "2027-01-08", "due_time": "17:00", "estimated_minutes": 120}},
+    {"text": "physics problem set due next Tuesday at 11:59 p.m. high priority", "expect": {"title": "physics problem set", "priority": 1, "due_date": "2027-01-12", "due_time": "23:59"}},
+    {"text": "flashcards every weekday at 8 a.m.", "expect": {"title": "flashcards", "due_date": "2027-01-07", "due_time": "08:00", "recurrence": "weekly:mon,tue,wed,thu,fri"}},
+    {"text": "Umbrella shopping tomorrow", "expect": {"title": "Umbrella shopping", "due_date": "2027-01-07"}},
+    {"text": "Uhura fan essay", "expect": {"title": "Uhura fan essay"}},
+    {"text": "Quiz tomorow", "expect": {"title": "Quiz tomorow"}},
+    {"text": "at thirteen pm", "expect": {"title": "thirteen pm"}},
+    {"text": "Lab 25h", "expect": {"title": "Lab 25h"}},
+    {"text": "p4 task", "expect": {"title": "p4 task"}},
+    {"text": "Study 🧪 chem #bio p1", "expect": {"title": "Study 🧪 chem", "priority": 1, "subject": "Biology", "tags": ["#bio"]}},
+    {"text": "Lab report P1 #Bio 30M", "expect": {"title": "Lab report", "priority": 1, "estimated_minutes": 30, "subject": "Biology", "tags": ["#Bio"]}}
   ]
 }

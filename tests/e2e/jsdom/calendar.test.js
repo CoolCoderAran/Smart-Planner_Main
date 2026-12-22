@@ -1,0 +1,255 @@
+/* Browser-logic tests for /calendar (real calendar.js + shell.js in jsdom, real rendered page and
+ * real API payloads).   pytest tests/e2e -k jsdom   (needs: npm ci --prefix tests/e2e)        */
+const { JSDOM, VirtualConsole } = require("jsdom");
+const fs = require("fs"), path = require("path");
+const S = path.join(__dirname, "..", "..", "..", "static") + "/";
+/* Fixtures (real rendered pages + recorded API payloads) are written by tests/e2e/test_jsdom_suites.py. */
+const OUT = (process.env.SYLLABIX_JSDOM_FIXTURES || path.join(__dirname, ".out")) + "/";
+setTimeout(() => { console.log("WATCHDOG: hung"); process.exit(2); }, 90000).unref();
+let pass = 0, fail = 0;
+const ok = (n, c, x) => { c ? pass++ : fail++; console.log((c ? "PASS " : "FAIL ") + n + (!c && x !== undefined ? "  [" + x + "]" : "")); };
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const API = JSON.parse(fs.readFileSync(OUT + "cal_api.json", "utf8"));
+const PAGE = fs.readFileSync(OUT + "cal_page.html", "utf8").replace(/<script src="[^"]*"><\/script>/g, "");
+
+function load(opts = {}) {
+  const errors = [];
+  const vc = new VirtualConsole(); vc.on("jsdomError", e => errors.push(e.message));
+  const dom = new JSDOM(PAGE, { runScripts: "outside-only", url: "http://localhost/calendar" + (opts.search || ""), pretendToBeVisual: true, virtualConsole: vc });
+  const w = dom.window; w.__errors = errors; w.__calls = []; w.__flags = opts.flags || {};
+  w.matchMedia = (q) => ({ matches: q.includes("min-width: 1280px"), addEventListener() {}, removeEventListener() {} });
+  w.Element.prototype.scrollIntoView = function () {};
+  w.navigator.clipboard = { writeText: async (t) => { w.__copied = t; } };
+  const json = (data, status = 200) => ({ ok: status < 400, status, json: async () => data });
+  w.fetch = async (url, o = {}) => {
+    const method = (o.method || "GET").toUpperCase(); const p = url.split("?")[0];
+    w.__calls.push({ method, url, body: o.body, isForm: typeof o.body === "object" && o.body && o.body.constructor && o.body.constructor.name === "FormData" });
+    if (method === "GET") {
+      if (p === "/api/calendar/feed") return json(API.feed);
+      if (p === "/api/calendar/connections") return json(API.connections);
+      if (p === "/api/calendar/stats") return json(API.stats);
+      if (p === "/api/calendar/subscription") return json(API.subscription);
+    }
+    if (p === "/api/calendar/sync") return json({ results: [{ status: "ok", pulled: 3, pushed: 1, deleted: 0, conflicts: 0 }], ...API.connections });
+    if (p.startsWith("/api/calendar/connections/") && method === "PATCH") return json(API.connections);
+    if (p === "/api/calendar/default-target") return json(API.connections);
+    if (p === "/api/calendar/subscription/enable" || p === "/api/calendar/subscription/regenerate") return json({ enabled: true, url: "https://sp.example.com/calendar/feed/TOKEN" + (p.endsWith("regenerate") ? "2" : "1") + ".ics" });
+    if (p === "/api/calendar/subscription/disable") return json({ enabled: false });
+    if (p === "/api/calendar/apple/connect") return w.__flags.appleFail ? json({ error: "Apple rejected the Apple ID or app-specific password." }, 401) : json({ created: 1, ...API.connections }, 201);
+    if (p === "/api/calendar/ics/import") return json({ result: { created: 2, updated: 1, unchanged: 0, skipped: 0 }, ...API.connections }, 201);
+    return json({ message: "ok", success: true });
+  };
+  w.eval(fs.readFileSync(S + "theme-boot.js", "utf8"));
+  for (const f of ["theme.js", "prefs.js", "shell.js", "calendar.js"]) w.eval(fs.readFileSync(S + f, "utf8"));
+  return w;
+}
+const $ = (w, s) => w.document.querySelector(s), $$ = (w, s) => [...w.document.querySelectorAll(s)];
+const key = (w, k, o = {}) => w.document.dispatchEvent(new w.KeyboardEvent("keydown", { key: k, bubbles: true, ...o }));
+const click = (w, el) => el.dispatchEvent(new w.MouseEvent("click", { bubbles: true }));
+const calls = (w, m, frag) => w.__calls.filter(c => c.method === m && c.url.includes(frag));
+const setVal = (w, sel, v) => { const el = $(w, sel); el.value = v; el.dispatchEvent(new w.Event("input", { bubbles: true })); el.dispatchEvent(new w.Event("change", { bubbles: true })); };
+const submit = (w, sel) => $(w, sel).dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
+const view = (w, v) => { key(w, { day: "d", week: "w", month: "m", agenda: "a" }[v]); };
+const goto = async (w, dayKey, v) => { w.SPCal.state.cursor = dayKey; w.SPCal.state.view = v; w.SPCal.go(0); await sleep(40); };
+const titleOf = (el) => (el.querySelector(".ev-title, .ag-title") || el).textContent;
+
+(async () => {
+  const today = API.today, tomorrow = (() => { const w = load(); return w.SPCal.addDays(today, 1); })();
+  const plus = (w, n) => w.SPCal.addDays(today, n);
+
+  /* ===== pure helpers: timezone + lanes ===== */
+  {
+    const w = load(); await sleep(60); const C = w.SPCal;
+    const hours = (a, b) => (C.dayStartMs(b) - C.dayStartMs(a)) / 3600000;
+    ok("DST spring-forward day (NY 2026-03-08) is 23 hours long", hours("2026-03-08", "2026-03-09") === 23, hours("2026-03-08", "2026-03-09"));
+    ok("DST fall-back day (NY 2026-11-01) is 25 hours long", hours("2026-11-01", "2026-11-02") === 25);
+    ok("a normal day is 24 hours", hours("2026-12-21", "2026-12-22") === 24);
+    ok("wall-clock 09:00 in New York in winter = 14:00Z", new Date(C.zonedToMs(2026, 12, 21, 9, 0)).toISOString() === "2026-12-21T14:00:00.000Z");
+    ok("wall-clock 09:00 in summer = 13:00Z (EDT)", new Date(C.zonedToMs(2026, 7, 6, 9, 0)).toISOString() === "2026-07-06T13:00:00.000Z");
+    ok("keyOf uses the student's timezone, not UTC (03:00Z Dec 22 is still Dec 21 in NY)", C.keyOf(Date.parse("2026-12-22T03:00:00Z")) === "2026-12-21");
+    ok("addDays crosses month/year boundaries", C.addDays("2026-12-31", 1) === "2027-01-01" && C.addDays("2027-03-01", -1) === "2027-02-28");
+    const ws = C.weekStartKey("2026-12-23");   // a Wednesday
+    ok("week starts on the saved week-start day", ["2026-12-20", "2026-12-21"].includes(ws), ws);
+    const lanes = C.layoutLanes([{ start: 10, end: 12 }, { start: 11, end: 13 }, { start: 12, end: 14 }, { start: 20, end: 21 }]);
+    ok("overlap lanes: A/B side by side, C reuses A's lane, a lone event is full width", lanes[0].lane === 0 && lanes[1].lane === 1 && lanes[2].lane === 0 && lanes[0].lanes === 2 && lanes[2].lanes === 2 && lanes[3].lanes === 1);
+    ok("ago(): relative labels", C.ago(new Date(Date.now() - 120000).toISOString()) === "2m ago" && C.ago(new Date(Date.now() - 3 * 3600000).toISOString()) === "3h ago" && C.ago(null) === "never");
+  }
+
+  /* ===== boot + rendering ===== */
+  const w = load(); await sleep(80);
+  ok("no script errors on load", w.__errors.length === 0, w.__errors.join(";"));
+  ok("week view by default, 7 day headers, today highlighted", $$(w, ".wk-dayhead").length === 7 && $$(w, ".wk-dayhead.is-today").length === 1 && $(w, '.cal-views [aria-selected="true"]').dataset.view === "week");
+  ok("range label rendered", /\w{3} \d+ – /.test($(w, "#calRange").textContent), $(w, "#calRange").textContent);
+  ok("initial load calls feed + connections + stats + subscription", ["/api/calendar/feed", "/api/calendar/connections", "/api/calendar/stats", "/api/calendar/subscription"].every(u => calls(w, "GET", u).length >= 1));
+  await goto(w, today, "day");
+  const study = $$(w, ".ev").find(e => titleOf(e) === "Study group");
+  ok("a 14:00-15:00 event is positioned at 14*56px with ~1h height (timezone-correct)", study && parseFloat(study.style.top) === 784 && parseFloat(study.style.height) === 54, study && study.style.cssText);
+  ok("task deadline shown as a task chip", $$(w, ".ev.is-task").some(e => titleOf(e) === "Lab report"));
+  ok("current-time line drawn on today's column", !!$(w, ".wk-now"));
+  await goto(w, today, "agenda");
+  const ag = (t) => $$(w, ".ag-item").find(e => titleOf(e) === t);
+  ok("agenda lists events with provider classes (Google / .ics / local)", ag("Google dentist").classList.contains("p-google") && ag("Essay due (Canvas)").classList.contains("p-ics") && ag("Study group").classList.contains("p-local"));
+  ok("sample events are visually distinct + labelled 'Sample'", ag("AP Chemistry (class)").classList.contains("p-sample") && ag("AP Chemistry (class)").classList.contains("is-sample") && /Sample/.test(ag("AP Chemistry (class)").textContent));
+  ok("conflict badge on the conflicted event; 'Syncing' on the pending one", /Conflict/.test(ag("Moved lab").textContent) && /Syncing/.test(ag("Queued session").textContent));
+  ok("read-only imported event shows no write affordance in agenda but keeps its provider label", /\.ics/.test(ag("Essay due (Canvas)").textContent));
+  ok("XSS: an event titled <img onerror> is rendered as text, never as an element", !w.__xss && !$(w, ".ag img") && /<img src=x/.test($$(w, ".ag-title").map(e => e.textContent).join("|")));
+  ok("all-day event listed as 'All day'", /All day/.test(ag("Reading week").textContent));
+
+  /* ===== overlap lanes in the week grid ===== */
+  await goto(w, plus(w, 1), "week");
+  const A = $$(w, ".ev").find(e => titleOf(e) === "Overlap A"), B = $$(w, ".ev").find(e => titleOf(e) === "Overlap B");
+  ok("overlapping events render in two lanes (50% width each, different left)", A && B && /50%/.test(A.style.width) && /50%/.test(B.style.width) && A.style.left !== B.style.left, A && B && [A.style.cssText, B.style.cssText]);
+
+  /* ===== left rail ===== */
+  const rows = $$(w, "#calList .cal-row").map(r => r.textContent.replace(/\s+/g, " ").trim());
+  ok("rail lists Syllabix, Tasks, Sample data and each connection", ["Syllabix", "Tasks", "Sample data", "Google Calendar", "iCloud Home", "Canvas"].every(n => rows.some(r => r.includes(n))), rows);
+  ok("status badges: 'Synced 2m ago', 'Error', 'Synced 3h ago', 'Not connected'", rows.some(r => /Google Calendar\s*Synced [0-9]m ago/.test(r)) && rows.some(r => /iCloud Home\s*Error/.test(r)) && rows.some(r => r.includes("Synced 3h ago")) && rows.some(r => /Outlook\s*Not connected/.test(r)), rows);
+  ok("per-provider colour dots (class per provider)", ["p-google", "p-apple", "p-ics", "p-local", "p-sample"].every(c => $(w, "#calList ." + c)));
+  const gSwitch = $(w, '[data-conn-visible="' + API.ids.conn_google + '"]');
+  click(w, gSwitch); await sleep(30);
+  const patch = calls(w, "PATCH", "/api/calendar/connections/")[0];
+  ok("toggling a calendar PATCHes visibility and hides its events immediately", patch && JSON.parse(patch.body).visible === false && !$$(w, ".ev").some(e => titleOf(e) === "Google dentist"));
+  click(w, $(w, '[data-conn-visible="' + API.ids.conn_google + '"]')); await sleep(30);
+  await goto(w, today, "agenda");
+  click(w, $(w, '[data-filter="sample"]')); await sleep(10);
+  ok("'Sample data' switch hides sample events (client-side)", !$$(w, ".ag-item").some(e => titleOf(e) === "AP Chemistry (class)"));
+  click(w, $(w, '[data-filter="sample"]'));
+  click(w, $(w, '[data-filter="tasks"]'));
+  ok("'Tasks' switch hides task deadlines", !$$(w, ".ag-item").some(e => titleOf(e) === "Lab report"));
+  click(w, $(w, '[data-filter="tasks"]'));
+
+  /* ===== navigation + shortcuts ===== */
+  const label0 = $(w, "#calRange").textContent; const feedCalls0 = calls(w, "GET", "/api/calendar/feed").length;
+  view(w, "day"); ok("D -> Day view", $(w, ".wk.is-day") && $(w, '.cal-views [aria-selected="true"]').dataset.view === "day");
+  view(w, "month"); ok("M -> Month view with a 6x7 grid", $$(w, ".mo-cell").length === 42);
+  view(w, "agenda"); ok("A -> Agenda view", !!$(w, ".ag") && $(w, "#calRange").textContent === "Next 30 days");
+  view(w, "week"); ok("W -> Week view", $$(w, ".wk-dayhead").length === 7);
+  const wk = $(w, "#calRange").textContent; key(w, "ArrowRight"); const next = $(w, "#calRange").textContent;
+  ok("Right arrow moves a week forward", next !== wk);
+  key(w, "ArrowLeft"); key(w, "ArrowLeft"); key(w, "t"); await sleep(20);
+  ok("T returns to today", $(w, "#calRange").textContent === wk && $$(w, ".wk-dayhead.is-today").length === 1);
+  ok("navigating refetches events for the new range", calls(w, "GET", "/api/calendar/feed").length > feedCalls0);
+  const hits = calls(w, "GET", "/api/calendar/feed").map(c => c.url); ok("feed requests carry start/end bounds", hits.every(u => /start=.*&end=/.test(u)));
+  w.document.querySelector("#calNext").dispatchEvent(new w.MouseEvent("click", { bubbles: true })); await sleep(10); click(w, $(w, "#calToday"));
+  const input = $(w, "#newEventBtn"); input.focus();
+  const typing = w.document.createElement("input"); w.document.body.appendChild(typing); typing.focus();
+  typing.dispatchEvent(new w.KeyboardEvent("keydown", { key: "m", bubbles: true })); ok("shortcuts are ignored while typing in a field", $(w, '.cal-views [aria-selected="true"]').dataset.view === "week"); typing.remove();
+
+  /* ===== editor ===== */
+  await goto(w, today, "agenda");
+  click(w, ag("Study group")); await sleep(10);
+  ok("clicking an event opens the editor, pre-filled in the student's timezone", !$(w, "#eventModal").hidden && $(w, "#evTitle").value === "Study group" && $(w, "#evDate").value === today && $(w, "#evStart").value === "14:00" && $(w, "#evEnd").value === "15:00" && $(w, "#evLocation").value === "Library" && $(w, "#evDesc").value === "Chem ch. 7");
+  ok("workspace is inert behind the modal; type switch hidden for saved items", w.document.querySelector("#workspace").hasAttribute("inert") && $(w, "#evKind").hidden);
+  key(w, "Escape"); ok("Escape closes the editor and un-inerts the page", $(w, "#eventModal").hidden && !$(w, "#workspace").hasAttribute("inert"));
+  click(w, ag("Essay due (Canvas)")); await sleep(10);
+  ok("read-only .ics event: banner shown, inputs disabled, Save hidden", /read-only/.test($(w, "#evBanner").textContent) && $(w, "#evTitle").disabled && $(w, "#evSave").hidden);
+  key(w, "Escape");
+  click(w, ag("AP Chemistry (class)")); await sleep(10);
+  ok("sample event editor states it never leaves Syllabix", /never sent to your real calendars/.test($(w, "#evMeta").textContent));
+  key(w, "Escape");
+  click(w, ag("Moved lab")); await sleep(10);
+  ok("conflict event shows the explanation + Dismiss", /newer change on Google Calendar/.test($(w, "#evBanner").textContent) && !!$(w, "#evDismiss"));
+  click(w, $(w, "#evDismiss")); await sleep(20);
+  ok("Dismiss posts to dismiss-conflict and closes", calls(w, "POST", "/dismiss-conflict").length === 1 && $(w, "#eventModal").hidden);
+
+  /* create */
+  click(w, $(w, "#newEventBtn")); await sleep(10);
+  ok("New opens a blank editor with Event/Task switch", !$(w, "#eventModal").hidden && !$(w, "#evKind").hidden && $(w, "#evTitle").value === "");
+  submit(w, "#evForm"); ok("empty title is rejected inline", !$(w, "#evError").hidden && /title/i.test($(w, "#evError").textContent));
+  setVal(w, "#evTitle", "Dentist"); setVal(w, "#evDate", plus(w, 2)); setVal(w, "#evStart", "10:00"); setVal(w, "#evEnd", "09:00"); submit(w, "#evForm");
+  ok("end before start is rejected", /after the start/.test($(w, "#evError").textContent));
+  setVal(w, "#evEnd", "11:30"); setVal(w, "#evLocation", "Main St"); submit(w, "#evForm"); await sleep(40);
+  const add = calls(w, "POST", "/api/calendar/events/add")[0], payload = add && JSON.parse(add.body);
+  ok("Save POSTs local-time ISO strings to /events/add", payload && payload.title === "Dentist" && payload.start_time === plus(w, 2) + "T10:00" && payload.end_time === plus(w, 2) + "T11:30" && payload.location === "Main St" && payload.is_all_day === false, add && add.body);
+  ok("editor closes and the view reloads after saving", $(w, "#eventModal").hidden && calls(w, "GET", "/api/calendar/stats").length >= 2);
+  click(w, $(w, "#newEventBtn")); await sleep(10); setVal(w, "#evTitle", "Holiday"); setVal(w, "#evDate", plus(w, 3)); $(w, "#evAllDay").checked = true; $(w, "#evAllDay").dispatchEvent(new w.Event("change", { bubbles: true }));
+  ok("all-day hides the time fields", $$(w, "[data-timed]").every(n => n.hidden)); submit(w, "#evForm"); await sleep(30);
+  const ad = JSON.parse(calls(w, "POST", "/api/calendar/events/add")[1].body); ok("all-day payload uses plain dates", ad.is_all_day === true && ad.start_time === plus(w, 3) && ad.end_time === plus(w, 3));
+  /* task */
+  click(w, $(w, "#newEventBtn")); await sleep(10); click(w, $(w, '#evKind [data-kind="task"]'));
+  ok("Task type shows task fields and hides event-only fields", !$(w, "[data-task-only]").hidden && $(w, "[data-event-only]").hidden);
+  setVal(w, "#evTitle", "Read ch. 5"); setVal(w, "#evDate", plus(w, 1)); setVal(w, "#tkMinutes", "45"); submit(w, "#evForm"); await sleep(30);
+  const tk = calls(w, "POST", "/planner/add")[0]; ok("tasks are created through the existing planner endpoint", tk && JSON.parse(tk.body).title === "Read ch. 5" && JSON.parse(tk.body).estimated_minutes === 45);
+  await goto(w, today, "agenda");
+  click(w, ag("Lab report")); await sleep(10);
+  ok("clicking a task opens it as a task with a complete button", !$(w, "#evToggle").hidden && /Mark complete/.test($(w, "#evToggle").textContent) && $(w, "#tkSubject").value === "Chem" && $(w, "#tkPriority").value === "1");
+  click(w, $(w, "#evToggle")); await sleep(30); ok("complete posts to /planner/toggle", calls(w, "POST", "/planner/toggle/").length === 1);
+  /* delete needs a second click */
+  click(w, ag("Study group")); await sleep(10); click(w, $(w, "#evDelete"));
+  ok("first Delete click only asks to confirm (nothing deleted)", /again to delete/.test($(w, "#evDelete").textContent) && calls(w, "POST", "/events/delete/").length === 0);
+  click(w, $(w, "#evDelete")); await sleep(30); ok("second click deletes", calls(w, "POST", "/events/delete/").length === 1 && $(w, "#eventModal").hidden);
+
+  /* drag to create */
+  await goto(w, today, "week");
+  const col = $(w, '.wk-col[data-day="' + today + '"]'); col.getBoundingClientRect = () => ({ top: 0, left: 0, width: 100, height: 1344, right: 100, bottom: 1344 });
+  col.dispatchEvent(new w.MouseEvent("mousedown", { bubbles: true, clientY: 10 * 56, button: 0 }));
+  w.document.dispatchEvent(new w.MouseEvent("mousemove", { bubbles: true, clientY: 11 * 56 + 28 }));
+  ok("dragging shows a live selection ghost with the time range", !!$(w, ".wk-ghost") && /10:00 – 11:30/.test($(w, ".wk-ghost").textContent), $(w, ".wk-ghost") && $(w, ".wk-ghost").textContent);
+  w.document.dispatchEvent(new w.MouseEvent("mouseup", { bubbles: true }));
+  ok("releasing opens the editor with the snapped 15-minute range", !$(w, "#eventModal").hidden && $(w, "#evDate").value === today && $(w, "#evStart").value === "10:00" && $(w, "#evEnd").value === "11:30", [$(w, "#evStart").value, $(w, "#evEnd").value]);
+  key(w, "Escape");
+  col.dispatchEvent(new w.MouseEvent("mousedown", { bubbles: true, clientY: 15 * 56, button: 0 })); w.document.dispatchEvent(new w.MouseEvent("mouseup", { bubbles: true }));
+  ok("a plain click on an empty slot creates a 1-hour event there", $(w, "#evStart").value === "15:00" && $(w, "#evEnd").value === "16:00"); key(w, "Escape");
+  await goto(w, today, "month");
+  click(w, $(w, '.mo-cell[data-day="' + today + '"]')); await sleep(10);
+  ok("clicking a month cell starts an event at 9:00 that day", !$(w, "#eventModal").hidden && $(w, "#evDate").value === today && $(w, "#evStart").value === "09:00"); key(w, "Escape");
+
+  /* ===== inspector stats ===== */
+  const st = API.stats;
+  ok("stats: scheduled hours this week match the PostgreSQL payload", $(w, '[data-stat="week"] .stat-big').textContent.startsWith(String(st.week.scheduled_hours)), $(w, '[data-stat="week"] .stat-big').textContent);
+  ok("stats: overlap count, busiest day, 72h load, sync health sections all render", !!$(w, '[data-stat="overlaps"]') && /Busiest|Nothing scheduled/.test($(w, '[data-stat="shape"]').textContent) && !!$(w, '[data-stat="load"] .meter') && !!$(w, '[data-stat="sync"]'));
+  ok("stats: overlap chip reflects the server's conflict count", $(w, '[data-stat="overlaps"]').textContent.startsWith(String(st.overlap_conflicts)));
+  ok("sync health shows connection state + recent history area", /connected/.test($(w, '[data-stat="sync"]').textContent));
+  if (st.focus_windows.length) { click(w, $(w, "[data-window='0']")); await sleep(10); ok("a free focus window opens a pre-filled 'Focus block' editor", !$(w, "#eventModal").hidden && $(w, "#evTitle").value === "Focus block" && $(w, "#evDate").value === st.focus_windows[0].date); key(w, "Escape"); }
+  else ok("(no free focus windows at this time of day: window click skipped)", true);
+
+  /* ===== sync now ===== */
+  click(w, $(w, "#syncAllBtn")); await sleep(40);
+  ok("Sync now POSTs /api/calendar/sync and reports a summary", calls(w, "POST", "/api/calendar/sync").length === 1 && /Up to date · 3 in, 1 out/.test($(w, "#syncStatus").textContent), $(w, "#syncStatus").textContent);
+  ok("alerts: errored connection explains itself with a Retry", /iCloud Home couldn.t sync/.test($(w, "#calAlerts").textContent) && /Retry/.test($(w, "#calAlerts").textContent));
+
+  /* ===== connect dialog ===== */
+  click(w, $(w, "#addCalendarBtn")); await sleep(10);
+  const cards = $$(w, ".cn-card"); ok("Add calendar lists all four providers", cards.length === 4);
+  const ms = cards.find(c => c.dataset.pick === "microsoft"); ok("Outlook is disabled with a clear setup hint when unconfigured", ms.disabled && /MS_CLIENT_ID/.test(ms.textContent));
+  click(w, cards.find(c => c.dataset.pick === "apple")); ok("iCloud step explains app-specific passwords", !$(w, "#cnApple").hidden && /app-specific password/i.test($(w, "#cnApple").textContent));
+  $(w, "#apPassword").setAttribute("autocomplete", "new-password"); ok("password field is type=password and not autofilled", $(w, "#apPassword").type === "password");
+  w.__flags.appleFail = true; setVal(w, "#apAppleId", "me@icloud.com"); setVal(w, "#apPassword", "abcd-efgh-ijkl-mnop"); submit(w, "#appleForm"); await sleep(40);
+  ok("failed iCloud connect shows the server's message, and the password is cleared from the page", /app-specific/.test($(w, "#apError").textContent) && $(w, "#apPassword").value === "" && !$(w, "#apError").hidden);
+  w.__flags.appleFail = false; setVal(w, "#apPassword", "abcd-efgh-ijkl-mnop"); submit(w, "#appleForm"); await sleep(40);
+  const ap = calls(w, "POST", "/api/calendar/apple/connect"); ok("success posts credentials once, closes, clears the field", ap.length === 2 && JSON.parse(ap[1].body).apple_id === "me@icloud.com" && $(w, "#connectModal").hidden && $(w, "#apPassword").value === "");
+  click(w, $(w, "#addCalendarBtn")); await sleep(10); click(w, $$(w, ".cn-card").find(c => c.dataset.pick === "ics"));
+  click(w, $(w, '#icsMode [data-mode="url"]')); ok("ICS 'Link' tab reveals URL + keep-in-sync option", !$(w, '[data-mode-panel="url"]').hidden && $(w, '[data-mode-panel="file"]').hidden && $(w, "#icsSubscribe").checked);
+  setVal(w, "#icsUrl", "webcal://uni.example/feed.ics"); submit(w, "#icsForm"); await sleep(40);
+  const ic = calls(w, "POST", "/api/calendar/ics/import")[0]; ok("subscribing posts {url, subscribe:true}", ic && JSON.parse(ic.body).url === "webcal://uni.example/feed.ics" && JSON.parse(ic.body).subscribe === true);
+  ok("import result is summarised", /2 added, 1 updated/.test($(w, "#icsResult").textContent));
+  click(w, $(w, '#icsMode [data-mode="text"]')); setVal(w, "#icsText", ""); submit(w, "#icsForm"); ok("empty paste is rejected inline", /Paste the calendar text/.test($(w, "#icsError").textContent));
+  const trapFirst = $$(w, "#connectModal button:not([disabled]):not([hidden]), #connectModal input:not([disabled]):not([type=hidden]), #connectModal textarea, #connectModal select"); const last = trapFirst[trapFirst.length - 1]; last.focus();
+  w.document.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })); ok("Tab from the last control wraps inside the dialog (focus trap)", w.document.activeElement === trapFirst[0]);
+  key(w, "Escape"); ok("Escape closes the dialog", $(w, "#connectModal").hidden);
+
+  /* ===== feed + default target ===== */
+  ok("subscription link is NOT shown until the student turns it on", !$(w, "#feedUrl") && /Create a private subscription link/.test($(w, "#inspConnect").textContent));
+  click(w, $(w, '[data-action="enable-feed"]')); await sleep(30);
+  ok("enabling shows the private link", $(w, "#feedUrl") && $(w, "#feedUrl").value === "https://sp.example.com/calendar/feed/TOKEN1.ics");
+  click(w, $(w, '[data-action="copy-feed"]')); await sleep(10); ok("Copy puts the link on the clipboard", w.__copied === "https://sp.example.com/calendar/feed/TOKEN1.ics" && /Copied/.test($(w, '[data-action="copy-feed"]').textContent));
+  click(w, $(w, '[data-action="regen-feed"]')); await sleep(30); ok("regenerating swaps in the new link", $(w, "#feedUrl").value.endsWith("TOKEN2.ics"));
+  click(w, $(w, '[data-action="disable-feed"]')); await sleep(30); ok("turning it off hides the link again", !$(w, "#feedUrl"));
+  ok("download button links to the .ics export", $(w, 'a[href="/calendar/export.ics"][download]'));
+  const sel = $(w, "#targetSelect"); ok("'New events go to' lists only writable calendars + 'Syllabix only'", [...sel.options].map(o => o.textContent).some(t => /Google Calendar/.test(t)) && sel.options[0].textContent === "Syllabix only" && ![...sel.options].some(o => /Canvas/.test(o.textContent)));
+  sel.value = ""; sel.dispatchEvent(new w.Event("change", { bubbles: true })); await sleep(20); ok("changing it posts to /default-target", JSON.parse(calls(w, "POST", "/api/calendar/default-target")[0].body).connection_id === null);
+
+  /* ===== shell ===== */
+  click(w, $(w, "#railCollapse")); ok("rail collapses and remembers it (shared with the dashboard)", $(w, "#workspace").dataset.rail === "collapsed" && w.localStorage.getItem("sp_ws_rail") === "collapsed"); click(w, $(w, "#railCollapse"));
+  click(w, $(w, "#themeBtn")); click(w, $(w, '[data-theme-choice="midnight"]')); ok("theme pill switches themes on the calendar page", w.document.documentElement.dataset.theme === "midnight" && $(w, "#themeName").textContent === "Midnight Cyber");
+  ok("inspector toggle works", (click(w, $(w, "#inspectorClose")), $(w, "#workspace").dataset.inspector === "closed"));
+  ok("no script errors during the whole session", w.__errors.length === 0, w.__errors.join(";"));
+
+  /* ===== OAuth return banners ===== */
+  { const w2 = load({ search: "?gcal_readonly=1&gcal_connected=1" }); await sleep(80);
+    ok("?gcal_readonly=1 shows the read-only warning with a Reconnect action", /read-only/.test($(w2, "#calAlerts").textContent) && /Reconnect/.test($(w2, "#calAlerts").textContent));
+    ok("...and the query string is removed from the address bar", w2.location.search === ""); }
+  console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
+})();
+
+

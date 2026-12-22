@@ -1,0 +1,154 @@
+"""Browser-logic suites in jsdom (tests/e2e/jsdom/*.test.js): the real static JS (calendar.js,
+shell.js, dashboard.js, onboarding.js, tour.js + vendored Driver.js) against real server-rendered
+pages and real recorded API payloads. The fixtures are generated here from the session database
+(this replaces the three manual tests/browser/dump_*.py steps)."""
+import json
+import os
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import pytest
+
+import calendar_engine as eng
+import db
+from support.node import E2E, checks_from, run_node
+
+TZ = ZoneInfo("America/New_York")
+
+
+def signed_in(app, uid, csrf="T"):
+    c = app.test_client()
+    with c.session_transaction() as s:
+        s.update(user_id=uid, username=f"user{uid}", sv=0, csrf_token=csrf)
+    return c
+
+
+def write_calendar_fixtures(out, app, sql, make_user, monkeypatch):
+    """The real /calendar page + feed/connections/stats/subscription payloads for a student with
+    three connections in different states and events covering every badge and edge case."""
+    monkeypatch.setenv("APP_BASE_URL", "https://sp.example.com")
+    monkeypatch.delenv("MS_CLIENT_ID", raising=False)
+    monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
+    uid = make_user("America/New_York", email_verified=True)
+    today = datetime.now(TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def utc(dt):
+        return dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+    def at(day_off, h, m=0):
+        return today + timedelta(days=day_off, hours=h, minutes=m)
+    with app.app_context():
+        cn = db.get_db()
+        conns = {
+            "google": eng.create_connection(cn, uid, "google", "primary", display_name="Google Calendar", account_label="stu@gmail.com",
+                                            access_token="a", refresh_token="b", expires_in=3600, scope="x", can_write=True),
+            "apple": eng.create_connection(cn, uid, "apple", "https://p01/cal/home/", display_name="iCloud Home",
+                                           account_label="me@icloud.com", credentials={"username": "me@icloud.com", "password": "pw"},
+                                           can_write=True),
+            "ics": eng.create_connection(cn, uid, "ics", "feed1", display_name="Canvas", source_url="https://canvas.example/f.ics"),
+        }
+
+    def states():
+        sql("UPDATE calendar_connections SET status='connected', last_error=NULL, "
+            "last_synced_at=(now() at time zone 'utc') - interval '2 minutes' WHERE id = %s", conns["google"])
+        sql("UPDATE calendar_connections SET status='error', last_error='iCloud is busy right now. We will retry shortly.' "
+            "WHERE id = %s", conns["apple"])
+        sql("UPDATE calendar_connections SET status='connected', last_error=NULL, "
+            "last_synced_at=(now() at time zone 'utc') - interval '3 hours' WHERE id = %s", conns["ics"])
+    states()
+
+    def ev(title, start, end, **kw):
+        cols = dict(user_id=uid, title=title, start_time=utc(start) if hasattr(start, "hour") else start,
+                    end_time=utc(end) if hasattr(end, "hour") else end, is_all_day=0, source="calendar", provider="local",
+                    sync_status="local", is_sample=False, connection_id=None, external_id=None, location="", description="",
+                    conflict_note=None, sync_error=None)
+        cols.update(kw)
+        return sql.insert("events", **cols)
+    ids = {"local": ev("Study group", at(0, 14), at(0, 15), location="Library", description="Chem ch. 7"),
+           "a": ev("Overlap A", at(1, 10), at(1, 12)), "b": ev("Overlap B", at(1, 11), at(1, 13)),
+           "google": ev("Google dentist", at(0, 9), at(0, 10), source="google", provider="google", connection_id=conns["google"],
+                        external_id="g1", sync_status="synced"),
+           "ics": ev("Essay due (Canvas)", at(2, 9), at(2, 10), source="ics", provider="ics", connection_id=conns["ics"],
+                     external_id="c1", sync_status="synced"),
+           "sample": ev("AP Chemistry (class)", at(0, 11), at(0, 11, 50), is_sample=True, location="Rm 12"),
+           "conflict": ev("Moved lab", at(3, 15), at(3, 16), source="google", provider="google", connection_id=conns["google"],
+                          external_id="g2", sync_status="conflict",
+                          conflict_note="A newer change on Google Calendar replaced your unsynced edit."),
+           "pending": ev("Queued session", at(3, 9), at(3, 10), sync_status="pending"),
+           "allday": ev("Reading week", (today + timedelta(days=4)).strftime("%Y-%m-%d"),
+                        (today + timedelta(days=5)).strftime("%Y-%m-%d"), is_all_day=1),
+           "xss": ev("<img src=x onerror=window.__xss=1>", at(4, 13), at(4, 14))}
+    tid = sql.insert("planner_tasks", user_id=uid, title="Lab report", due_date=today.strftime("%Y-%m-%d"), due_time="17:00",
+                     estimated_minutes=60, priority=1, subject="Chem", completed=0, is_deleted=0)
+    cl = signed_in(app, uid)
+    html = cl.get("/calendar").get_data(as_text=True)
+    cl.get("/api/calendar/connections")            # opening the calendar refreshes stale connections; absorb, then restore
+    states()
+    start = (today - timedelta(days=40)).astimezone(timezone.utc).isoformat()
+    end = (today + timedelta(days=60)).astimezone(timezone.utc).isoformat()
+    api = {"feed": cl.get(f"/api/calendar/feed?start={start}&end={end}").get_json(),
+           "connections": cl.get("/api/calendar/connections").get_json(),
+           "stats": cl.get("/api/calendar/stats").get_json(), "subscription": cl.get("/api/calendar/subscription").get_json(),
+           "ids": {**ids, "task": tid, **{"conn_" + k: v for k, v in conns.items()}}, "today": today.strftime("%Y-%m-%d")}
+    json.dump(api, open(os.path.join(out, "cal_api.json"), "w"), default=str)
+    open(os.path.join(out, "cal_page.html"), "w").write(html)
+
+
+def write_dashboard_pages(out, app, sql):
+    """The dashboard for a brand-new student, with the sample week, and after clearing it."""
+    sql("DELETE FROM auth_throttle")
+    c = app.test_client()
+    c.get("/signup")
+
+    def token():
+        with c.session_transaction() as s:
+            return s["csrf_token"]
+    email = f"dom-{datetime.now().timestamp():.0f}@dom.test"
+    c.post("/signup", data={"email": email, "password": "Str0ng-Passw0rd!", "timezone": "America/New_York"},
+           headers={"X-CSRF-Token": token(), "X-Requested-With": "XMLHttpRequest"})
+
+    def dump(name):
+        open(os.path.join(out, name), "w").write(c.get("/dashboard").get_data(as_text=True))
+    dump("dom_new.html")
+    c.post("/api/onboarding/complete", json={"study_mode": "finals_crunch"}, headers={"X-CSRF-Token": token()})
+    dump("dom_sample.html")
+    c.post("/api/onboarding/clear-sample", json={}, headers={"X-CSRF-Token": token()})
+    dump("dom_clear.html")
+
+
+def write_rebalance_round_trip(out, app, sql, make_user):
+    """The dashboard before, the real /api/intelligence/rebalance preview and /apply, and after."""
+    uid = make_user()
+    for title, days, minutes in [("Essay draft", 3, 120), ("Problem set 5", 2, 90), ("Lab report", 5, 60)]:
+        sql.insert("planner_tasks", user_id=uid, title=title, priority=1, estimated_minutes=minutes,
+                   due_date=(datetime.now(timezone.utc).date() + timedelta(days=days)).isoformat())
+    c = signed_in(app, uid, "dom-csrf")
+    headers = {"X-CSRF-Token": "dom-csrf", "X-Requested-With": "XMLHttpRequest"}
+    open(os.path.join(out, "rebal_before.html"), "w").write(c.get("/dashboard").get_data(as_text=True))
+    preview = c.post("/api/intelligence/rebalance", json={"horizon_days": 7}, headers=headers).get_json()
+    applied = c.post("/api/intelligence/rebalance/apply", headers=headers,
+                     json={"proposal_id": preview["proposal_id"], "option": preview["best"]}).get_json()
+    open(os.path.join(out, "rebal_after.html"), "w").write(c.get("/dashboard").get_data(as_text=True))
+    json.dump({"preview": preview, "apply": applied}, open(os.path.join(out, "rebal_api.json"), "w"), default=str)
+    assert applied["created"] >= 1
+
+
+@pytest.fixture(scope="module")
+def fixtures(app, sql, make_user, tmp_path_factory):
+    out = str(tmp_path_factory.mktemp("jsdom"))
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("OPENAI_API_KEY", "x")
+        write_calendar_fixtures(out, app, sql, make_user, mp)
+        write_dashboard_pages(out, app, sql)
+        mp.delenv("OPENAI_API_KEY")
+        write_rebalance_round_trip(out, app, sql, make_user)
+    return out
+
+
+@pytest.mark.parametrize("suite, minimum", [("calendar", 96), ("onboarding_tour", 48), ("dashboard_rebalance", 23)])
+def test_jsdom_suite(node, jsdom_node, fixtures, suite, minimum):
+    env = dict(jsdom_node, SYLLABIX_JSDOM_FIXTURES=fixtures)
+    code, stdout, stderr = run_node(node, os.path.join(E2E, "jsdom", f"{suite}.test.js"), env=env, timeout=180)
+    passed, failed = checks_from(stdout)
+    assert code == 0 and not failed, "\n".join(failed) or stderr[-1500:]
+    assert len(passed) >= minimum, f"only {len(passed)} checks ran"

@@ -1,0 +1,10 @@
+{
+  "name": "syllabix-e2e",
+  "private": true,
+  "description": "Test-only Node dependencies for tests/e2e: jsdom for the browser-logic suites, and pinned copies of the Alpine.js and Lucide builds the pages load from CDNs (Playwright serves these locally so the browser tests are hermetic). Playwright itself comes from the environment.",
+  "devDependencies": {
+    "alpinejs": "3.14.8",
+    "jsdom": "31.3.0",
+    "lucide": "0.469.0"
+  }
+}
