@@ -121,6 +121,16 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     check("ticking a row shows the batch bar", await bar.isVisible() && (await selected()) === "1 task selected", await selected());
     await tick("Spare reading");
     check("...which counts", (await selected()) === "2 tasks selected", await selected());
+    const ticks = () => page.locator(".pl-select:checked").count(), order = await page.locator("#plSort").inputValue();
+    await page.selectOption("#plSort", "due");
+    check("sorting the list keeps the ticks", (await ticks()) === 2 && (await selected()) === "2 tasks selected", await ticks());
+    await page.selectOption("#plSort", order);
+    await page.click('.pl-view[data-view="completed"]');
+    check("a view without those tasks has nothing selected", !(await bar.isVisible()));
+    await page.click('.pl-view[data-view="active"]');
+    check("...nor is anything selected behind their back", (await ticks()) === 0 && !(await bar.isVisible()), await ticks());
+    await tick("Old worksheet");
+    await tick("Spare reading");
 
     await page.route("**/planner/batch", route => route.fulfill({ status: 409, contentType: "application/json", body: '{"error": "Try that again."}' }));
     await Promise.all([page.waitForEvent("dialog"), press("Shift to Today")]);

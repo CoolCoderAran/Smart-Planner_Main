@@ -32,7 +32,7 @@ def test_a_student_signs_up_plans_focuses_rescues_and_reviews_progress(node, pla
                                     env=playwright_node, timeout=300)
     passed, failed = checks_from(stdout)
     assert code == 0 and not failed, "\n".join(failed) + "\n" + stderr[-1500:]
-    assert len(passed) >= 48, f"only {len(passed)} checks ran:\n{stdout[-1500:]}"
+    assert len(passed) >= 51, f"only {len(passed)} checks ran:\n{stdout[-1500:]}"
 
     uid = sql.scalar("SELECT id FROM users WHERE email = %s", email)
     assert sql.scalar("SELECT onboarding_completed FROM users WHERE id = %s", uid) is True

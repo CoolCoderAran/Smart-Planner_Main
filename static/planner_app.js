@@ -228,7 +228,7 @@
                              "aria-label": t.title + (t.completed ? ", completed" : "") },
             el("span", { class: "pl-grip", "aria-hidden": "true" }, "⋮⋮"),
             el("input", { type: "checkbox", class: "task-select-cb pl-select", value: t.id, "aria-label": "Select " + t.title,
-                          onchange: function (e) { tick(t.id, e.target.checked); } }),
+                          onchange: updateBatchBar }),
             el("button", { type: "button", class: "pl-check", "data-action": "toggle", "aria-pressed": String(t.completed),
                            "aria-label": (t.completed ? "Mark not done: " : "Mark done: ") + t.title }, icon("check")),
             el("span", { class: "pl-title", title: t.title }, t.title),
@@ -243,17 +243,18 @@
     }
 
     /* ------------------------------------------------------------------ several tasks at once */
-    var ticked = new Set(), batchBar = $("#batchBar");
-    function tick(id, on) {
-        ticked[on ? "add" : "delete"](id);
-        batchBar.hidden = !ticked.size;
-        $("#selectedCount").textContent = ticked.size + " task" + (ticked.size === 1 ? "" : "s") + " selected";
-        list.classList.toggle("has-selection", $$(".pl-select:checked", list).length > 0);
+    var batchBar = $("#batchBar");
+    function ticked() { return $$(".pl-select:checked", list).map(function (box) { return Number(box.value); }); }
+    function updateBatchBar() {
+        var n = ticked().length;
+        batchBar.hidden = !n;
+        $("#selectedCount").textContent = n + " task" + (n === 1 ? "" : "s") + " selected";
+        list.classList.toggle("has-selection", n > 0);
     }
     batchBar.addEventListener("click", async function (e) {
         var btn = e.target.closest("[data-batch]"), action = btn && btn.dataset.batch;
         if (!action || (action === "delete" && !confirm("Delete all selected tasks?"))) return;
-        var res = await request("/planner/batch", "POST", { action: action, task_ids: Array.from(ticked) });
+        var res = await request("/planner/batch", "POST", { action: action, task_ids: ticked() });
         if (res.ok) window.location.reload();
         else alert(res.data.error || "Request failed (HTTP " + res.status + ").");
     });
@@ -284,7 +285,10 @@
             if (!rows.length) ul.appendChild(el("li", { class: "pl-empty-row", text: state.view === "next7" ? "Nothing due — drop a task here to move its due date." : "Drop a task here." }));
             frag.appendChild(el("section", { class: "pl-group", "data-group": g.key }, head, ul));
         });
+        var keep = ticked();        // ticks survive a redraw; a task that is no longer shown is no longer selected
         list.replaceChildren(frag);
+        $$(".pl-select", list).forEach(function (box) { box.checked = keep.indexOf(Number(box.value)) >= 0; });
+        updateBatchBar();
         if (!shown && !groups.some(function (g) { return g.keepEmpty; })) {
             list.appendChild(emptyState());
         } else if (!shown && (state.query || anyFilter())) {
