@@ -15,7 +15,7 @@ The original planner routes (planner.py: /planner, /add, /update, /toggle, /dele
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
 from typing import List, Optional
 
 from flask import Blueprint, current_app, jsonify, request
@@ -30,7 +30,7 @@ import revisions
 import scheduling_data
 from ai_metrics import Timer, log_request
 from auth import require_auth
-from timezones import parse_day
+from timezones import clock, parse_day, user_zone, utc_text
 
 planner_view_bp = Blueprint("planner_view", __name__, url_prefix="/planner")
 
@@ -53,9 +53,6 @@ def _json():
 # Time helpers
 # ---------------------------------------------------------------------------
 
-def _fmt_clock(dt):
-    return dt.strftime("%I:%M %p").lstrip("0")
-
 
 def _slot_label(start, end, today):
     day = start.date()
@@ -67,7 +64,7 @@ def _slot_label(start, end, today):
         head = start.strftime("%a")
     else:
         head = start.strftime("%b %d").replace(" 0", " ")
-    return f"{head} {_fmt_clock(start)}", f"{head} {_fmt_clock(start)}–{_fmt_clock(end)}"
+    return f"{head} {clock(start)}", f"{head} {clock(start)}–{clock(end)}"
 
 
 def _human_span(minutes):
@@ -95,14 +92,13 @@ def _descendants(children, tid):
 
 
 def _study_blocks(conn, user_id, tz, now, days):
-    now_utc = now.astimezone(timezone.utc)
     rows = conn.execute(
         """SELECT planner_task_id, start_time, end_time FROM events
             WHERE user_id = %s AND is_deleted = 0 AND source = ANY(%s) AND planner_task_id IS NOT NULL
               AND end_time >= %s AND start_time < %s
             ORDER BY start_time, id""",
-        (user_id, list(scheduling_data.STUDY_BLOCK_SOURCES), scheduling_data.utc_text(now_utc),
-         scheduling_data.utc_text(now_utc + timedelta(days=days))),
+        (user_id, list(scheduling_data.STUDY_BLOCK_SOURCES), utc_text(now),
+         utc_text(now + timedelta(days=days))),
     ).fetchall()
     out = []
     for r in rows:
@@ -169,7 +165,7 @@ def _task_rows(conn, user_id, tasks, blocks, today):
 
 def build_view(conn, user_id, tasks):
     """Everything the Planner page needs beyond the task rows planner.py already loads."""
-    tz = scheduling_data.user_tz(conn, user_id)
+    tz = user_zone(conn, user_id)
     now = datetime.now(tz)
     today = now.date()
     prefs = scheduling_data.get_prefs(conn, user_id)
@@ -272,7 +268,7 @@ def quick_add(user_id):
 
 
 def _parse_context(conn, user_id):
-    tz = scheduling_data.user_tz(conn, user_id)
+    tz = user_zone(conn, user_id)
     now = datetime.now(tz)
     prefs = scheduling_data.get_prefs(conn, user_id)
     sem = prefs.get("semester_start_date")
@@ -683,7 +679,7 @@ def task_details(user_id, task_id):
     task = planner._task_response(conn, task_id, user_id)
     if task is None or task.get("is_deleted"):
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
-    tz = scheduling_data.user_tz(conn, user_id)
+    tz = user_zone(conn, user_id)
     now = datetime.now(tz)
     planned = _study_blocks(conn, user_id, tz, now, BLOCK_WINDOW_DAYS)
     rows, _all = _task_rows(conn, user_id, [task], planned, now.date())

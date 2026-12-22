@@ -27,6 +27,7 @@ import planner_view
 import scheduling_data
 import telemetry_engine
 from auth import require_auth
+from timezones import clock, parse_utc, user_zone, utc_text
 
 focus_cockpit_bp = Blueprint("focus_cockpit", __name__, url_prefix="/focus")
 
@@ -53,18 +54,6 @@ def _int(value):
         return None
 
 
-def _aware(value):
-    if value is None:
-        return None
-    if isinstance(value, str):
-        value = datetime.fromisoformat(value.replace("Z", "+00:00").replace(" ", "T"))
-    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-
-
-def _clock(dt):
-    return dt.strftime("%I:%M %p").lstrip("0")
-
-
 _SESSION_COLS = """id, task_id, started_at, paused_at, total_paused_seconds, planned_minutes, mode, status,
                    pause_count, extended_minutes, est_minutes, calibrated_minutes, duration_minutes, outcome"""
 
@@ -78,9 +67,9 @@ def _session(conn, user_id, session_id, lock=False):
 
 def timing(row, now):
     """(elapsed_seconds, planned_end or None, projected_end) of a session at ``now``."""
-    started = _aware(row["started_at"])
+    started = parse_utc(row["started_at"])
     paused = row["total_paused_seconds"] or 0
-    paused_at = _aware(row["paused_at"])
+    paused_at = parse_utc(row["paused_at"])
     if paused_at:
         paused += max(0, (now - paused_at).total_seconds())
     elapsed = max(0.0, (now - started).total_seconds() - paused)
@@ -112,7 +101,7 @@ def _due_label(task, tz, today):
         return "Overdue"
     head = "today" if local.date() == today else "tomorrow" if local.date() == today + timedelta(days=1) \
         else local.strftime("%a")
-    return f"Due {head} {_clock(local)}" if task.get("due_time") else f"Due {head}"
+    return f"Due {head} {clock(local)}" if task.get("due_time") else f"Due {head}"
 
 
 def next_up(open_tasks, blocks, tz, now):
@@ -126,7 +115,7 @@ def next_up(open_tasks, blocks, tz, now):
             continue
         seen.add(tid)
         live = s <= now < e
-        label = f"Now · until {_clock(e)}" if live else planner_view._slot_label(s, e, today)[0]
+        label = f"Now · until {clock(e)}" if live else planner_view._slot_label(s, e, today)[0]
         queue.append({"task_id": tid, "title": task["title"], "subject": task["subject"] or "",
                       "estimated_minutes": task["estimated_minutes"], "label": label, "source": "mcts",
                       "start": s.isoformat(), "end": e.isoformat(), "live": live})
@@ -183,7 +172,7 @@ def why_now(conn, user_id, task, tz, now, blocks):
     chips, detail = [], []
     if block:
         s, e = block
-        chips.append(f"Scheduled block until {_clock(e)}" if s <= now else
+        chips.append(f"Scheduled block until {clock(e)}" if s <= now else
                      f"Scheduled {planner_view._slot_label(s, e, now.astimezone(tz).date())[0]}")
     at = (block[0] if block and block[0] > now else now).astimezone(tz)
     m = at.hour * 60 + at.minute
@@ -231,7 +220,7 @@ def memory_info(conn, user_id, task, now):
 @require_auth
 def cockpit(user_id):
     conn = db.get_db()
-    tz = scheduling_data.user_tz(conn, user_id)
+    tz = user_zone(conn, user_id)
     now = datetime.now(timezone.utc)
     open_tasks = _open_tasks(conn, user_id)
     blocks = planner_view._study_blocks(conn, user_id, tz, now, 2)
@@ -270,7 +259,7 @@ def _upcoming_today(conn, user_id, tz, now):
     end_of_day = datetime.combine(now.astimezone(tz).date() + timedelta(days=1), datetime.min.time(), tzinfo=tz)
     items = []
     for r in conn.execute(scheduling_data.VISIBLE_EVENT_SQL,
-                          (user_id, scheduling_data.utc_text(now), scheduling_data.utc_text(end_of_day))).fetchall():
+                          (user_id, utc_text(now), utc_text(end_of_day))).fetchall():
         if r["hidden"] or r["is_all_day"] or (r["transparency"] or "opaque") == "transparent":
             continue
         try:
@@ -293,7 +282,7 @@ def _slot(conn, user_id, row, tz, now):
     did not end before the session started."""
     if not row["task_id"]:
         return None
-    started = _aware(row["started_at"])
+    started = parse_utc(row["started_at"])
     best = None
     for tid, s, e in planner_view._study_blocks(conn, user_id, tz, started - timedelta(hours=12), 1):
         if tid == row["task_id"] and s <= now and e >= started - timedelta(minutes=10):
@@ -303,7 +292,7 @@ def _slot(conn, user_id, row, tz, now):
 
 def drift_for(conn, user_id, row, extended=False, now=None):
     now = now or datetime.now(timezone.utc)
-    tz = scheduling_data.user_tz(conn, user_id)
+    tz = user_zone(conn, user_id)
     _elapsed, planned_end, projected = timing(row, now)
     return focus_drift.detect(now, projected, _upcoming_today(conn, user_id, tz, now),
                               slot=_slot(conn, user_id, row, tz, now), planned_end=planned_end,
@@ -334,7 +323,7 @@ def heartbeat(user_id):
         active = max(0, min(active, int(elapsed) + 5))
     conn.execute("UPDATE focus_sessions SET last_heartbeat_at = %s, client_active_seconds = COALESCE(%s, client_active_seconds) "
                  "WHERE id = %s AND user_id = %s AND status = 'active'",
-                 (scheduling_data.utc_text(now), active, row["id"], user_id))
+                 (utc_text(now), active, row["id"], user_id))
     conn.commit()
     try:
         drift = drift_for(conn, user_id, row, now=now)
@@ -418,7 +407,7 @@ def drift_shift(user_id):
         return api_error("The scheduler hit an unexpected problem.", "SCHEDULER_ERROR", 500)
     payload = {"options": [plan["option"]], "best": plan["option"]["key"]}
     fsrs.remap_review_ids(payload, meta.get("review_map"))
-    since = scheduling_data.utc_text(now)
+    since = utc_text(now)
     fingerprint = scheduling_data.blocks_fingerprint(scheduling_data.study_blocks_since(conn, user_id, since))
     proposal_id = intelligence._store_proposal(conn, user_id, "rebalance", dict(
         payload, source="focus_drift", session_id=row["id"], blocks_since=since, blocks_fingerprint=fingerprint))
@@ -487,7 +476,7 @@ def checkin(user_id):
     ).fetchone() if row["task_id"] else None
     if task is None and (outcome != "progress" or rating not in (None, "")):
         return api_error("This session has no task to update.", "NO_TASK", 409)
-    tz = scheduling_data.user_tz(conn, user_id)
+    tz = user_zone(conn, user_id)
     before = _velocity(telemetry_engine.get_profile(conn, user_id, tz=tz), task)
     out = {"success": True, "session_id": row["id"], "outcome": outcome, "task_completed": False,
            "followup": None, "review": None}

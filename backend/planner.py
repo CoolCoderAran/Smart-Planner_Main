@@ -1,6 +1,5 @@
 from datetime import datetime, timedelta, timezone
 import re
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from flask import Blueprint, current_app, jsonify, render_template, request, redirect
 from psycopg import sql
 
@@ -8,7 +7,7 @@ import achievements
 import settings_store
 from auth import require_auth, require_owned_row
 from db import get_db
-from timezones import parse_day
+from timezones import parse_day, user_zone, utc_text
 
 planner_bp = Blueprint("planner", __name__, url_prefix="/planner")
 MAX_BATCH_TASKS = 100
@@ -16,24 +15,9 @@ MAX_SUBTASK_LEVELS = 20
 MAX_TITLE_LENGTH = 255
 
 
-def _get_user_timezone(user_id):
-    row = get_db().execute(
-        "SELECT timezone FROM users WHERE id = %s",
-        (user_id,),
-    ).fetchone()
-    try:
-        return ZoneInfo(row["timezone"] if row and row["timezone"] else "UTC")
-    except ZoneInfoNotFoundError:
-        return timezone.utc
-
-
 def _user_today_date(user_id=None):
-    tz = _get_user_timezone(user_id) if user_id else timezone.utc
+    tz = user_zone(get_db(), user_id) if user_id else timezone.utc
     return datetime.now(tz).date()
-
-
-def _utc_today(user_id=None):
-    return _user_today_date(user_id).isoformat()
 
 
 def api_error(message, code, status):
@@ -210,7 +194,7 @@ def _subtasks(conn, user_id, condition="TRUE", params=()):
 
 def set_completed(conn, user_id, task_ids, done=True):
     """Tick (or untick) tasks and everything below them. What was done before keeps its time."""
-    completed_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S") if done else None
+    completed_at = utc_text(datetime.now(timezone.utc)) if done else None
     conn.execute(
         """UPDATE planner_tasks
            SET completed = %s, completed_at = %s, updated_at = CURRENT_TIMESTAMP
@@ -255,7 +239,7 @@ def load_index_tasks(conn, user_id):
 
     tasks = []
     subtasks = _subtasks(conn, user_id)
-    today = _utc_today(user_id)
+    today = _user_today_date(user_id).isoformat()
     for task in raw_tasks:
         item = dict(task)
         item["is_overdue"] = bool(
@@ -493,7 +477,7 @@ def batch_tasks(user_id):
     elif action == "shift_today":
         conn.execute(
             "UPDATE planner_tasks SET due_date = %s, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s AND id = ANY(%s)",
-            (_utc_today(user_id), user_id, task_ids),
+            (_user_today_date(user_id).isoformat(), user_id, task_ids),
         )
 
     conn.commit()

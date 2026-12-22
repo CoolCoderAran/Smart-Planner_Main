@@ -28,6 +28,7 @@ import telemetry_engine
 import throttle
 from ai_metrics import Timer, log_request
 from auth import require_auth
+from timezones import user_zone, utc_text
 
 cognitive_bp = Blueprint("cognitive", __name__, url_prefix="/api")
 
@@ -77,7 +78,7 @@ def calibration_for(profile, row):
 @require_auth
 def telemetry_profile(user_id):
     conn = db.get_db()
-    tz = scheduling_data.user_tz(conn, user_id)
+    tz = user_zone(conn, user_id)
     profile = telemetry_engine.get_profile(conn, user_id, tz=tz, refresh=request.args.get("refresh") == "1")
     conn.commit()
     out = telemetry_engine.profile_to_dict(profile)
@@ -104,7 +105,7 @@ def telemetry_override(user_id):
     opt_out = data.get("use_my_estimate") in (True, 1, "1", "true")
     conn.execute("UPDATE planner_tasks SET calibration_opt_out = %s, updated_at = CURRENT_TIMESTAMP "
                  "WHERE id = %s AND user_id = %s", (opt_out, row["id"], user_id))
-    profile = telemetry_engine.get_profile(conn, user_id, tz=scheduling_data.user_tz(conn, user_id))
+    profile = telemetry_engine.get_profile(conn, user_id, tz=user_zone(conn, user_id))
     conn.commit()
     return jsonify({"success": True, "task_id": row["id"],
                     "calibration": calibration_for(profile, dict(row, calibration_opt_out=opt_out))})
@@ -246,7 +247,7 @@ def rescue_propose(user_id):
         return api_error("The scheduler hit an unexpected problem.", "SCHEDULER_ERROR", 500)
     for p in plans:
         fsrs.remap_review_ids({"options": [p["option"]]}, meta.get("review_map"))
-    since = scheduling_data.utc_text(now)
+    since = utc_text(now)
     stored = {"plans": plans, "blocks_since": since,
               "blocks_fingerprint": scheduling_data.blocks_fingerprint(scheduling_data.study_blocks_since(conn, user_id, since))}
     proposal_id = conn.execute("INSERT INTO rescue_proposals (user_id, payload) VALUES (%s, %s) RETURNING id",

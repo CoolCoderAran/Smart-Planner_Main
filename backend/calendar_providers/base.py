@@ -178,25 +178,6 @@ def guarded(call):
 # time helpers
 # ---------------------------------------------------------------------------
 
-def utc_str(dt: datetime) -> str:
-    """Aware datetime -> 'YYYY-MM-DD HH:MM:SS' UTC (the events-table format)."""
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-
-
-def parse_dt(text) -> Optional[datetime]:
-    """Parse an ISO-8601 / RFC 3339 timestamp (with 'Z', offsets, fractional seconds, or the
-    space-separated DB form) to an AWARE datetime. Naive input is assumed UTC."""
-    if not text:
-        return None
-    value = str(text).strip().replace("Z", "+00:00").replace(" ", "T")
-    # Graph returns 7 fractional digits; fromisoformat accepts at most 6.
-    value = re.sub(r"(\.\d{6})\d+", r"\1", value)
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
-
 
 def naive_utc(dt: Optional[datetime]) -> Optional[datetime]:
     if dt is None:

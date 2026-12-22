@@ -20,9 +20,10 @@ import icalendar
 import recurring_ical_events
 
 import cpu_limit
+from timezones import parse_utc, utc_text
 
 from .base import (Connection, Provider, ProviderError, PullResult, RemoteEvent, Window, http,
-                   naive_utc, utc_str)
+                   naive_utc)
 from .public_http import PublicAdapter, is_public, private_allowed
 
 MAX_ICS_BYTES = 5 * 1024 * 1024
@@ -127,7 +128,7 @@ def _to_utc(value, user_tz):
     if isinstance(value, datetime):
         if value.tzinfo is None:
             value = value.replace(tzinfo=user_tz)
-        return utc_str(value), False
+        return utc_text(value), False
     return value.strftime("%Y-%m-%d"), True
 
 
@@ -257,9 +258,6 @@ def _read_events(text, user_tz, window):
 # generation
 # ---------------------------------------------------------------------------
 
-def _aware_utc(text):
-    return datetime.strptime(str(text)[:19].replace("T", " "), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
-
 
 def build_ics(events, calendar_name="Syllabix") -> bytes:
     """Local events -> VCALENDAR bytes. UIDs are stable (sp-<id>@smartplanner) so subscribers
@@ -287,8 +285,8 @@ def build_ics(events, calendar_name="Syllabix") -> bytes:
             vevent.add("DTSTART", start)
             vevent.add("DTEND", end)
         else:
-            vevent.add("DTSTART", _aware_utc(row["start_time"]))
-            vevent.add("DTEND", _aware_utc(row["end_time"]))
+            vevent.add("DTSTART", parse_utc(row["start_time"]))
+            vevent.add("DTEND", parse_utc(row["end_time"]))
         if row.get("description"):
             vevent.add("DESCRIPTION", row["description"])
         if row.get("location"):

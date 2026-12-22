@@ -1,8 +1,10 @@
+import logging
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
 import db
 import streaks
+from timezones import to_local, user_zone
 
 
 def unlock(conn, user_id, achievement_ids):
@@ -15,9 +17,8 @@ def unlock(conn, user_id, achievement_ids):
     )
 
 
-def _collect_stats(conn, user_id):
+def _collect_stats(conn, user_id, tz):
     """Gather every metric the achievement rules need with a handful of queries."""
-    tz = streaks.get_user_zone(user_id)
     # Sample-week rows (Cycle 4 onboarding) must never earn permanent badges.
     db.ensure_onboarding_schema()
 
@@ -39,7 +40,7 @@ def _collect_stats(conn, user_id):
         total_minutes += minutes
         modes[row["mode"] or "pomodoro"] += 1
 
-        local = streaks.to_local_datetime(row["completed_at"], tz)
+        local = to_local(row["completed_at"], tz)
         if local is None:
             continue
         day = local.date()
@@ -64,7 +65,7 @@ def _collect_stats(conn, user_id):
         "SELECT created_at FROM users WHERE id = %s", (user_id,)
     ).fetchone()
     account_age_days = 0
-    created_local = streaks.to_local_datetime(created["created_at"], tz) if created else None
+    created_local = to_local(created["created_at"], tz) if created else None
     if created_local is not None:
         account_age_days = (today - created_local.date()).days
 
@@ -95,7 +96,8 @@ def check_achievements(user_id):
         definitions = conn.execute(
             "SELECT id, requirement_type, requirement_value FROM achievements"
         ).fetchall()
-        stats = _collect_stats(conn, user_id)
+        tz = user_zone(conn, user_id)
+        stats = _collect_stats(conn, user_id, tz)
 
         unlock(conn, user_id, [row["id"] for row in definitions
                                if stats.get(row["requirement_type"], -1) >= row["requirement_value"]])
@@ -104,11 +106,10 @@ def check_achievements(user_id):
         conn.rollback()
         raise
     try:
-        check_mastery(conn, user_id)
+        check_mastery(conn, user_id, collect_mastery_stats(conn, user_id, tz))
         conn.commit()
     except Exception:  # noqa: BLE001 - Mastery badges are additive; never fail the caller's action
         conn.rollback()
-        import logging
         logging.getLogger("syllabix.achievements").warning("Mastery evaluation failed", exc_info=True)
 
 
@@ -268,12 +269,11 @@ def sync_catalog(conn):
         )
 
 
-def collect_mastery_stats(conn, user_id, now=None):
+def collect_mastery_stats(conn, user_id, tz):
     """Metric values from PostgreSQL (sample-week rows never count)."""
     import analytics_engine
     import scheduling_data
-    tz = scheduling_data.user_tz(conn, user_id)
-    now = (now or datetime.now(timezone.utc)).astimezone(tz)
+    now = datetime.now(tz)
     prefs = scheduling_data.get_prefs(conn, user_id)
     peak_s = scheduling_data._hhmm_to_minutes(prefs["peak_start"])
     peak_e = scheduling_data._hhmm_to_minutes(prefs["peak_end"])
@@ -288,10 +288,8 @@ def collect_mastery_stats(conn, user_id, now=None):
     days = []
     for r in rows:
         minutes = int(r["duration_minutes"] or 0)
-        ended = streaks.to_local_datetime(r["completed_at"], tz)
-        started = streaks.to_local_datetime(r["started_at"], tz) or ended
-        if ended is None:
-            continue
+        ended = to_local(r["completed_at"], tz)
+        started = to_local(r["started_at"], tz) or ended
         if minutes > 0:
             days.append(ended.date())
         stats["longest_session"] = max(stats["longest_session"], minutes)
@@ -312,11 +310,10 @@ def collect_mastery_stats(conn, user_id, now=None):
     return stats
 
 
-def check_mastery(conn, user_id, stats=None):
+def check_mastery(conn, user_id, stats):
     """Unlock every Mastery badge the student has earned. Returns the newly unlocked ids.
     The caller commits."""
     sync_catalog(conn)
-    stats = stats or collect_mastery_stats(conn, user_id)
     earned = {r["achievement_id"] for r in conn.execute(
         "SELECT achievement_id FROM user_achievements WHERE user_id = %s AND achievement_id = ANY(%s)",
         (user_id, list(MASTERY_IDS)),
@@ -333,7 +330,7 @@ def check_mastery(conn, user_id, stats=None):
 
 def mastery_payload(conn, user_id):
     """Evaluate (unlocking anything newly earned) and return the badge list for the UI."""
-    stats = collect_mastery_stats(conn, user_id)
+    stats = collect_mastery_stats(conn, user_id, user_zone(conn, user_id))
     check_mastery(conn, user_id, stats)
     rows = conn.execute(
         """SELECT achievement_id, earned_at, seen_at FROM user_achievements

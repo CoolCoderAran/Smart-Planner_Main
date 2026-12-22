@@ -19,9 +19,11 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode
 
+from timezones import parse_utc, utc_text
+
 from .base import (Connection, Provider, ProviderError, PullResult, PushResult, RemoteConflict,
                    RemoteEvent, RemoteGone, SyncTokenExpired, all_day_bounds, guarded,
-                   http, naive_utc, parse_dt, sanitize_error, utc_str)
+                   http, naive_utc, sanitize_error)
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 SCOPES = "offline_access User.Read Calendars.ReadWrite"
@@ -89,16 +91,16 @@ def _to_remote(item: dict) -> RemoteEvent:
         start_time = str(start.get("dateTime", ""))[:10]
         end_time = str(end.get("dateTime", ""))[:10] or start_time
     else:
-        s, e = parse_dt(start.get("dateTime")), parse_dt(end.get("dateTime"))
+        s, e = parse_utc(start.get("dateTime")), parse_utc(end.get("dateTime"))
         if s is None or e is None:
             return RemoteEvent(external_id=external_id, deleted=True)
-        is_all_day, start_time, end_time = 0, utc_str(s), utc_str(e)       # Prefer header pins UTC
+        is_all_day, start_time, end_time = 0, utc_text(s), utc_text(e)       # Prefer header pins UTC
     return RemoteEvent(
         external_id=external_id, title=(item.get("subject") or "(No title)")[:255],
         description=((item.get("body") or {}).get("content") or "")[:2000],
         location=((item.get("location") or {}).get("displayName") or "")[:255],
         start_time=start_time, end_time=end_time, is_all_day=is_all_day,
-        etag=item.get("@odata.etag"), modified_at=naive_utc(parse_dt(item.get("lastModifiedDateTime"))),
+        etag=item.get("@odata.etag"), modified_at=naive_utc(parse_utc(item.get("lastModifiedDateTime"))),
         category="Outlook",
         # showAs: free | tentative | busy | oof | workingElsewhere | unknown. Only "free" is free time.
         transparency="transparent" if str(item.get("showAs") or "").lower() == "free" else "opaque")
@@ -200,8 +202,8 @@ class MicrosoftProvider(Provider):
             url, params = delta_link, None
         else:
             url = f"{GRAPH}{self._calendar_path(conn)}/calendarView/delta"
-            params = {"startDateTime": utc_str(window.start).replace(" ", "T") + "Z",
-                      "endDateTime": utc_str(window.end).replace(" ", "T") + "Z"}
+            params = {"startDateTime": utc_text(window.start).replace(" ", "T") + "Z",
+                      "endDateTime": utc_text(window.end).replace(" ", "T") + "Z"}
         events, token = [], None
         while url:
             data = self._request(conn, "GET", url, params=params, headers={"Prefer": PREFER_READ}).json()
@@ -223,7 +225,7 @@ class MicrosoftProvider(Provider):
     @staticmethod
     def _result(data):
         return PushResult(external_id=data["id"], etag=data.get("@odata.etag"),
-                          modified_at=naive_utc(parse_dt(data.get("lastModifiedDateTime"))))
+                          modified_at=naive_utc(parse_utc(data.get("lastModifiedDateTime"))))
 
     def push_create(self, conn, event):
         data = self._request(conn, "POST", f"{GRAPH}{self._calendar_path(conn)}/events",

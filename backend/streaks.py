@@ -1,35 +1,9 @@
-from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from datetime import datetime, timedelta
 
 from db import get_db
+from timezones import to_local, user_zone
 
 ONE_DAY = timedelta(days=1)
-
-
-def get_user_zone(user_id):
-    """Return the user's configured timezone, falling back to UTC."""
-    row = get_db().execute(
-        "SELECT timezone FROM users WHERE id = %s",
-        (user_id,),
-    ).fetchone()
-    try:
-        return ZoneInfo(row["timezone"]) if row and row["timezone"] else timezone.utc
-    except (ZoneInfoNotFoundError, ValueError):
-        return timezone.utc
-
-
-def to_local_datetime(value, tz):
-    """Convert a naive-UTC database timestamp (or ISO string) to a local datetime."""
-    if value is None:
-        return None
-    if isinstance(value, str):
-        try:
-            value = datetime.fromisoformat(value.replace("Z", "+00:00").replace(" ", "T"))
-        except ValueError:
-            return None
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(tz)
 
 
 def streaks_from_dates(dates, today):
@@ -60,8 +34,9 @@ def streaks_from_dates(dates, today):
 
 def calculate_streaks(user_id, today=None):
     """Calculate streaks from completed focus sessions, in the user's timezone."""
-    tz = get_user_zone(user_id)
-    rows = get_db().execute(
+    conn = get_db()
+    tz = user_zone(conn, user_id)
+    rows = conn.execute(
         """SELECT completed_at
              FROM focus_sessions
             WHERE user_id = %s
@@ -70,14 +45,5 @@ def calculate_streaks(user_id, today=None):
         (user_id,),
     ).fetchall()
 
-    dates = []
-    for row in rows:
-        local = to_local_datetime(row["completed_at"], tz)
-        if local is not None:
-            dates.append(local.date())
-
+    dates = [to_local(row["completed_at"], tz).date() for row in rows]
     return streaks_from_dates(dates, today or datetime.now(tz).date())
-
-
-
-

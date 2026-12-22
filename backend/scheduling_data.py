@@ -12,11 +12,10 @@ import json
 import math
 import re
 from datetime import date, datetime, time, timedelta, timezone
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import settings_store
 from mcts_scheduler import CalendarEvent, SchedulerConfig, TaskSpec
-from timezones import parse_day
+from timezones import parse_day, user_zone
 
 # Event sources that are Syllabix-owned study blocks ('ai' is what this repo's AI schedule
 # writes). Only these are ever moved or deleted by the optimizer; every other event is the user's.
@@ -44,14 +43,6 @@ MAX_TASKS = 60
 # MCTS budget: 500-2000 iterations, 250-500 ms wall clock (whichever is hit first).
 MIN_ITERATIONS, MAX_ITERATIONS, DEFAULT_ITERATIONS = 500, 2000, 1500
 MIN_BUDGET_MS, MAX_BUDGET_MS, DEFAULT_BUDGET_MS = 250, 500, 400
-
-
-def user_tz(conn, user_id):
-    row = conn.execute("SELECT timezone FROM users WHERE id = %s", (user_id,)).fetchone()
-    try:
-        return ZoneInfo(row["timezone"] if row and row["timezone"] else "UTC")
-    except (ZoneInfoNotFoundError, ValueError):
-        return timezone.utc
 
 
 def _hhmm_to_minutes(value):
@@ -270,10 +261,6 @@ def blocks_fingerprint(blocks):
     return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
 
 
-def utc_text(moment):
-    return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-
-
 def _clamp(value, lo, hi, default):
     try:
         value = int(value)
@@ -300,7 +287,7 @@ def dependency_edges(conn, user_id):
 def load_inputs(conn, user_id, now=None, overrides=None):
     """Build ``(tasks, events, existing_blocks, cfg, meta)`` for the optimizer."""
     overrides = overrides or {}
-    tz = user_tz(conn, user_id)
+    tz = user_zone(conn, user_id)
     now = (now or datetime.now(timezone.utc)).astimezone(tz)
     prefs = get_prefs(conn, user_id)
     velocity = focus_velocity(conn, user_id)

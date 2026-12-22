@@ -9,13 +9,12 @@ drawer is alive during onboarding.
 from __future__ import annotations
 
 from bisect import bisect_left
-from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from datetime import datetime, timedelta
 
 import calendar_engine
 import dashboard_data
 import settings_store
-from calendar_providers.base import utc_str
+from timezones import to_local, user_zone, utc_text
 
 VISIBLE = "(e.connection_id IS NULL OR c.is_visible)"
 FROM_VISIBLE = "FROM events e LEFT JOIN calendar_connections c ON c.id = e.connection_id"
@@ -40,7 +39,7 @@ def _scheduled_hours(conn, user_id, start_dt, end_dt):
               {FROM_VISIBLE}
              WHERE e.user_id = %s AND e.is_deleted = 0 AND e.is_all_day = 0 AND {VISIBLE}
                AND e.start_time >= %s AND e.start_time < %s""",
-        (user_id, utc_str(start_dt), utc_str(end_dt))).fetchone()
+        (user_id, utc_text(start_dt), utc_text(end_dt))).fetchone()
     return float(row["hours"]), int(row["events"])
 
 
@@ -61,17 +60,13 @@ def _overlaps(conn, user_id, week_start, week_end):
                    AND e.end_time >= %(from)s)
             SELECT * FROM timed WHERE starts <= (SELECT MAX(ends) FROM timed WHERE this_week)
              ORDER BY starts, ends""",
-        {"user": user_id, "from": utc_str(week_start), "to": utc_str(week_end)}).fetchall()
+        {"user": user_id, "from": utc_text(week_start), "to": utc_text(week_end)}).fetchall()
     return (_pairs([(r["starts"], r["ends"]) for r in rows])
             - _pairs([(r["starts"], r["ends"]) for r in rows if not r["this_week"]]))
 
 
 def compute(conn, user_id, now=None):
-    user = conn.execute("SELECT timezone FROM users WHERE id = %s", (user_id,)).fetchone()
-    try:
-        tz = ZoneInfo(user["timezone"] if user and user["timezone"] else "UTC")
-    except ZoneInfoNotFoundError:
-        tz = timezone.utc
+    tz = user_zone(conn, user_id)
     now = (now or datetime.now(tz)).astimezone(tz)
     prefs = settings_store.get_settings(conn, user_id) or {}
     week_start = "sunday" if prefs.get("week_start") == "sunday" else "monday"
@@ -92,7 +87,7 @@ def compute(conn, user_id, now=None):
              WHERE e.user_id = %s AND e.is_deleted = 0 AND e.is_all_day = 0 AND {VISIBLE}
                AND e.start_time >= %s AND e.start_time < %s
              GROUP BY 1 ORDER BY hours DESC, day LIMIT 1""",
-        (getattr(tz, "key", "UTC"), user_id, utc_str(this_start), utc_str(this_end))).fetchone()
+        (getattr(tz, "key", "UTC"), user_id, utc_text(this_start), utc_text(this_end))).fetchone()
 
     # ---- overlapping (conflicting) events this week -----------------------------------------------------
     overlaps = _overlaps(conn, user_id, this_start, this_end)
@@ -108,11 +103,10 @@ def compute(conn, user_id, now=None):
             f"""SELECT e.start_time, e.end_time {FROM_VISIBLE}
                  WHERE e.user_id = %s AND e.is_deleted = 0 AND e.is_all_day = 0 AND {VISIBLE}
                    AND e.start_time < %s AND e.end_time > %s ORDER BY e.start_time""",
-            (user_id, utc_str(day_start + timedelta(days=1)), utc_str(day_start))).fetchall()
+            (user_id, utc_text(day_start + timedelta(days=1)), utc_text(day_start))).fetchall()
         busy = []
         for r in rows:
-            s = datetime.strptime(r["start_time"][:19].replace("T", " "), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).astimezone(tz)
-            e = datetime.strptime(r["end_time"][:19].replace("T", " "), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).astimezone(tz)
+            s, e = to_local(r["start_time"], tz), to_local(r["end_time"], tz)
             busy.append((max((s - day_start).total_seconds() / 60, work_start), min((e - day_start).total_seconds() / 60, work_end)))
         cursor_min = max(work_start, (now - day_start).total_seconds() / 60 if offset == 0 else work_start)
         for s, e in sorted(busy):

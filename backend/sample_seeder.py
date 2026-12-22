@@ -20,10 +20,10 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import db
 import planner
+from timezones import utc_text, zone
 
 STUDY_MODES = db.STUDY_MODES
 DEFAULT_STUDY_MODE = "balanced"
@@ -146,26 +146,9 @@ def _connection(conn):
             yield pooled, True
 
 
-def _zone(name):
-    try:
-        return ZoneInfo(name or "UTC")
-    except (ZoneInfoNotFoundError, ValueError):
-        return timezone.utc
-
-
 def _at(day, hhmm, tz):
     hh, mm = hhmm.split(":")
     return datetime(day.year, day.month, day.day, int(hh), int(mm), tzinfo=tz)
-
-
-def _event_utc(dt):
-    """events.start_time/end_time are TEXT in 'YYYY-MM-DD HH:MM:SS' UTC."""
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-
-
-def _ts_utc(dt):
-    """focus_sessions timestamps are TIMESTAMP WITHOUT TIME ZONE holding UTC."""
-    return dt.astimezone(timezone.utc).replace(tzinfo=None, microsecond=0)
 
 
 def _split_minutes(total):
@@ -262,7 +245,7 @@ def seed_sample_week(user_id, study_mode, conn=None, now=None):
             if user["has_sample_data"]:
                 return {"seeded": False, "reason": "already_seeded", "study_mode": mode}
 
-            tz = _zone(user["timezone"])
+            tz = zone(user["timezone"], timezone.utc)
             now_local = (now or datetime.now(tz)).astimezone(tz)
             today = now_local.date()
 
@@ -272,7 +255,7 @@ def seed_sample_week(user_id, study_mode, conn=None, now=None):
                 due_date = (today + timedelta(days=offset)).isoformat() if offset is not None else None
                 completed_at = None
                 if done:
-                    completed_at = _ts_utc(now_local + timedelta(days=offset or 0, hours=-2))
+                    completed_at = utc_text(now_local + timedelta(days=offset or 0, hours=-2))
                 task_ids.append(planner.insert_task(
                     c, user_id, title=title, subject=course, due_date=due_date, due_time=due_time,
                     estimated_minutes=minutes, priority=priority, notes=SAMPLE_NOTE, completed=int(done),
@@ -287,7 +270,7 @@ def seed_sample_week(user_id, study_mode, conn=None, now=None):
                             start_time, end_time, is_all_day, is_sample)
                        VALUES (%s, %s, %s, %s, %s, %s, 0, TRUE)""",
                     (user_id, title, SAMPLE_NOTE, category,
-                     _event_utc(begin), _event_utc(end)),
+                     utc_text(begin), utc_text(end)),
                 )
 
             # -- completed focus sessions (focus velocity + streak) -----------------
@@ -298,7 +281,7 @@ def seed_sample_week(user_id, study_mode, conn=None, now=None):
                            (user_id, task_id, started_at, completed_at, duration_minutes,
                             planned_minutes, status, mode, note, is_sample)
                        VALUES (%s, %s, %s, %s, %s, %s, 'completed', 'pomodoro', %s, TRUE)""",
-                    (user_id, task_ids[index % len(task_ids)], _ts_utc(start), _ts_utc(end),
+                    (user_id, task_ids[index % len(task_ids)], utc_text(start), utc_text(end),
                      minutes, minutes, "Sample session"),
                 )
 

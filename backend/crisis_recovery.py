@@ -40,6 +40,7 @@ from datetime import timedelta, timezone
 
 import engine_client
 import mcts_scheduler as mcts
+from timezones import utc_text
 
 RHO = 0.5
 SPIKE_FACTOR = 1.3
@@ -246,7 +247,7 @@ def fingerprint(tasks, events, existing, cfg, sustainable):
 def _plan_metrics(option, existing, tasks_by_id):
     keep = {(b["task_id"], b["start_utc"]) for b in option["blocks"]}
     moved = sum(1 for tid, s, _e in existing
-                if (tid, s.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")) not in keep)
+                if (tid, utc_text(s)) not in keep)
     late_minutes = sum(b["minutes"] for b in option["blocks"] if b["late"])
     missing = sum(u["minutes"] for u in option["unscheduled"])
     broken = {b["task_id"] for b in option["blocks"] if b["late"]} | {u["task_id"] for u in option["unscheduled"]}

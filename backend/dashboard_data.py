@@ -16,11 +16,13 @@ Keys returned
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
+
+from scheduling_data import task_deadline
+from timezones import to_local, utc_text
 
 HOUR_PX = 60            # height of one timeline hour
 MIN_EVENT_PX = 26       # keep very short events clickable/legible
-DEFAULT_DUE_TIME = "23:59"
 PRIORITY_LABELS = {1: "high", 2: "medium", 3: "low"}
 
 
@@ -54,33 +56,6 @@ def _hour_label(hour, use_24h):
     return f"{(h % 12) or 12} {'AM' if h < 12 else 'PM'}"
 
 
-def _utc_str(local_dt):
-    return local_dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-
-
-def _parse_stamp(raw, tz):
-    """Event timestamp ('YYYY-MM-DD HH:MM:SS' UTC or ISO with Z) -> aware local datetime."""
-    try:
-        parsed = datetime.fromisoformat(str(raw).replace("Z", "+00:00").replace(" ", "T"))
-    except (TypeError, ValueError):
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(tz)
-
-
-def _due_dt(task, tz):
-    """A task's due moment as an aware local datetime, or None when undated."""
-    if not task.get("due_date"):
-        return None
-    try:
-        day = datetime.strptime(task["due_date"], "%Y-%m-%d")
-        hh, mm = str(task.get("due_time") or DEFAULT_DUE_TIME).split(":")[:2]
-        return day.replace(hour=int(hh), minute=int(mm), tzinfo=tz)
-    except (TypeError, ValueError):
-        return None
-
-
 def _due_label(due, today, use_24h):
     if due is None:
         return "No date"
@@ -96,7 +71,7 @@ def _due_label(due, today, use_24h):
 
 
 def _task_view(task, tz, today, use_24h):
-    due = _due_dt(task, tz)
+    due = task_deadline(task.get("due_date"), task.get("due_time"), tz)
     return {
         "id": task["id"],
         "title": task["title"],
@@ -182,7 +157,7 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
                   AND ((is_all_day = 0 AND start_time >= %s AND start_time < %s)
                        OR (is_all_day = 1 AND start_time < %s AND end_time > %s))
                 ORDER BY start_time ASC""",
-            (user_id, _utc_str(window_start), _utc_str(window_end),
+            (user_id, utc_text(window_start), utc_text(window_end),
              window_end.strftime("%Y-%m-%d"), days[0].isoformat()),
         ).fetchall()
         for row in rows:
@@ -196,8 +171,8 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
                     if first <= d < max(last, first + timedelta(days=1)):
                         all_day[d].append({"id": row["id"], "title": row["title"]})
                 continue
-            start = _parse_stamp(row["start_time"], tz)
-            end = _parse_stamp(row["end_time"], tz) or start
+            start = to_local(row["start_time"], tz)
+            end = to_local(row["end_time"], tz) or start
             if start is None or start.date() not in timed:
                 continue
             end_min = (end.hour * 60 + end.minute) if end.date() == start.date() else 24 * 60
@@ -316,16 +291,11 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
     sessions = conn.execute(
         """SELECT completed_at, duration_minutes FROM focus_sessions
             WHERE user_id = %s AND status = 'completed' AND completed_at >= %s""",
-        (user_id, since.astimezone(timezone.utc).replace(tzinfo=None)),
+        (user_id, utc_text(since)),
     ).fetchall()
     per_day = {}
     for s in sessions:
-        stamp = s["completed_at"]
-        if stamp is None:
-            continue
-        if stamp.tzinfo is None:
-            stamp = stamp.replace(tzinfo=timezone.utc)
-        key = stamp.astimezone(tz).date()
+        key = to_local(s["completed_at"], tz).date()
         per_day[key] = per_day.get(key, 0) + (s["duration_minutes"] or 0)
     last7 = [today - timedelta(days=6 - i) for i in range(7)]
     mins = [per_day.get(d, 0) for d in last7]

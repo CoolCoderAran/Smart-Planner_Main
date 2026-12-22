@@ -20,7 +20,8 @@ import db
 from calendar_engine import after_local_change
 from revisions import RevisionRecorder
 from scheduling_data import (STUDY_BLOCK_SOURCES, VISIBLE_EVENT_SQL, blocks_fingerprint, parse_event_time,
-                             study_blocks_since, user_tz, utc_text)
+                             study_blocks_since)
+from timezones import user_zone, utc_text
 
 NEW_BLOCK_SOURCE = "ai"   # this repo's source tag for AI-scheduled blocks
 
@@ -58,7 +59,7 @@ def apply_option(conn, user_id, option, *, fingerprint=None, fingerprint_since=N
     calendar_engine.schedule_push when ``needs_push`` is set.
     """
     db.lock_user_schedule(conn, user_id)
-    tz = user_tz(conn, user_id)
+    tz = user_zone(conn, user_id)
     now = now or datetime.now(timezone.utc)
     now_utc = utc_text(now)
     blocks = option.get("blocks") or []

@@ -1,5 +1,4 @@
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import (
     Blueprint,
@@ -8,7 +7,6 @@ from flask import (
     redirect,
     render_template,
     request,
-    session,
     url_for,
 )
 
@@ -18,7 +16,7 @@ import achievements
 import db
 import streaks
 from auth import get_authenticated_user_id
-from timezones import day_bounds
+from timezones import day_bounds, parse_utc, to_local, user_zone, utc_text
 
 focus_bp = Blueprint("focus", __name__)
 
@@ -54,61 +52,10 @@ def _auth_redirect():
     return redirect(url_for("login"))
 
 
-def _utc_now():
-    return datetime.now(timezone.utc)
-
-
-def _parse_utc_timestamp(value):
-    if not value:
-        return None
-
-    try:
-        clean_value = (
-            str(value).replace(" ", "T").replace("Z", "+00:00")
-        )
-        parsed = datetime.fromisoformat(clean_value)
-    except (ValueError, TypeError):
-        return None
-
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-
-    return parsed.astimezone(timezone.utc)
-
-
 def _iso_utc(value):
-    """Format a stored UTC timestamp (datetime or string) as ISO-8601 with Z."""
-    parsed = _parse_utc_timestamp(value)
-    return parsed.strftime("%Y-%m-%dT%H:%M:%SZ") if parsed else None
-
-
-def _user_row(user_id):
-    return db.get_db().execute(
-        """SELECT id, username, password_hash, display_name,
-                  default_focus_mins, break_mins, ai_tone, timezone
-             FROM users
-            WHERE id = %s""",
-        (user_id,),
-    ).fetchone()
-
-
-def _get_user_timezone(user_id=None):
-    if user_id:
-        user = _user_row(user_id)
-        if user and user["timezone"]:
-            try:
-                return ZoneInfo(user["timezone"])
-            except (ZoneInfoNotFoundError, ValueError):
-                pass
-
-    header_tz = request.headers.get("X-Timezone")
-    if header_tz:
-        try:
-            return ZoneInfo(header_tz)
-        except (ZoneInfoNotFoundError, ValueError):
-            pass
-
-    return timezone.utc
+    """A moment, or a stored timestamp, as ISO-8601 with Z."""
+    moment = to_local(value, timezone.utc)
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ") if moment else None
 
 
 @focus_bp.route("/study")
@@ -116,10 +63,6 @@ def _get_user_timezone(user_id=None):
 def study():
     user_id = get_authenticated_user_id()
     if user_id is None:
-        return _auth_redirect()
-
-    if _user_row(user_id) is None:
-        session.clear()
         return _auth_redirect()
 
     rows = db.get_db().execute(
@@ -235,7 +178,7 @@ def start_focus():
             )
 
     conn = db.get_db()
-    now = _utc_now()
+    now = datetime.now(timezone.utc)
     snapshot = _session_snapshot(conn, user_id, task_id, now)
 
     # Sessions forgotten in a closed tab must not block new ones forever.
@@ -248,9 +191,9 @@ def start_focus():
               AND status = 'active'
               AND started_at < %s""",
         (
-            now.strftime("%Y-%m-%d %H:%M:%S"),
+            utc_text(now),
             user_id,
-            (now - timedelta(hours=STALE_SESSION_HOURS)).strftime("%Y-%m-%d %H:%M:%S"),
+            utc_text(now - timedelta(hours=STALE_SESSION_HOURS)),
         ),
     )
 
@@ -270,7 +213,7 @@ def start_focus():
             409,
         )
 
-    now_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    now_iso = _iso_utc(now)
     try:
         cursor = conn.execute(
             """INSERT INTO focus_sessions
@@ -281,7 +224,7 @@ def start_focus():
                RETURNING id""",
             (user_id, task_id, now_iso, mode, planned_minutes,
              snapshot["est_minutes"], snapshot["calibrated_minutes"], snapshot["time_bucket"],
-             now.strftime("%Y-%m-%d %H:%M:%S")),
+             utc_text(now)),
         )
         conn.commit()
     except UniqueViolation:
@@ -309,8 +252,7 @@ def _session_snapshot(conn, user_id, task_id, now):
     import telemetry_engine
     out = {"est_minutes": None, "calibrated_minutes": None, "time_bucket": None}
     try:
-        import scheduling_data
-        tz = scheduling_data.user_tz(conn, user_id)
+        tz = user_zone(conn, user_id)
         out["time_bucket"] = telemetry_engine.time_of_day_bucket(now.astimezone(tz).hour)
         if task_id:
             task = conn.execute(
@@ -336,9 +278,8 @@ def _refresh_profile(conn, user_id):
     """Recompute the velocity / energy profile after a session ends (the focus data's
     fingerprint changed, so get_profile rebuilds and persists it)."""
     try:
-        import scheduling_data
         import telemetry_engine
-        telemetry_engine.get_profile(conn, user_id, tz=scheduling_data.user_tz(conn, user_id))
+        telemetry_engine.get_profile(conn, user_id, tz=user_zone(conn, user_id))
         conn.commit()
     except Exception:  # noqa: BLE001
         conn.rollback()
@@ -367,7 +308,7 @@ def pause_focus():
         )
 
     conn = db.get_db()
-    now_iso = _utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")
+    now_iso = _iso_utc(datetime.now(timezone.utc))
 
     changed = conn.execute(
         """UPDATE focus_sessions
@@ -460,7 +401,7 @@ def complete_focus():
             ),
         }), 409
 
-    started = _parse_utc_timestamp(row["started_at"])
+    started = parse_utc(row["started_at"])
     if started is None:
         return _json_error(
             "Stored focus start time is invalid.",
@@ -468,7 +409,7 @@ def complete_focus():
             500,
         )
 
-    now = _utc_now()
+    now = datetime.now(timezone.utc)
     if now < started:
         return _json_error(
             "Session completion time is before start time.",
@@ -478,12 +419,7 @@ def complete_focus():
 
     total_paused_seconds = row["total_paused_seconds"] or 0
     if row["paused_at"]:
-        paused_since = _parse_utc_timestamp(row["paused_at"])
-        if paused_since:
-            total_paused_seconds += max(
-                0,
-                (now - paused_since).total_seconds(),
-            )
+        total_paused_seconds += max(0, (now - parse_utc(row["paused_at"])).total_seconds())
 
     elapsed_seconds = max(
         0,
@@ -507,7 +443,7 @@ def complete_focus():
     else:
         max_minutes = row["planned_minutes"] or MAX_SESSION_MINUTES
         elapsed_minutes = min(max(1, round(elapsed_seconds / 60)), max_minutes)
-    now_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    now_iso = _iso_utc(now)
 
     updated = conn.execute(
         """UPDATE focus_sessions
@@ -587,6 +523,7 @@ def abandon_focus():
         )
 
     conn = db.get_db()
+    now = utc_text(datetime.now(timezone.utc))
     changed = conn.execute(
         """UPDATE focus_sessions
               SET status = 'abandoned',
@@ -599,8 +536,8 @@ def abandon_focus():
               AND user_id = %s
               AND status = 'active'""",
         (
-            _utc_now().strftime("%Y-%m-%d %H:%M:%S"),
-            _utc_now().strftime("%Y-%m-%d %H:%M:%S"),
+            now,
+            now,
             session_id,
             user_id,
         ),
@@ -683,19 +620,8 @@ def resume_focus():
             409,
         )
 
-    paused_since = _parse_utc_timestamp(row["paused_at"])
-    if paused_since is None:
-        return _json_error(
-            "Stored pause time is invalid.",
-            "SESSION_TIME_INVALID",
-            500,
-        )
-
-    now = _utc_now()
-    paused_seconds = max(
-        0,
-        int((now - paused_since).total_seconds()),
-    )
+    now = datetime.now(timezone.utc)
+    paused_seconds = max(0, int((now - parse_utc(row["paused_at"])).total_seconds()))
 
     updated = conn.execute(
         """UPDATE focus_sessions
@@ -720,7 +646,7 @@ def resume_focus():
     return jsonify({
         "success": True,
         "session_id": session_id,
-        "resumed_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "resumed_at": _iso_utc(now),
         "paused_seconds": paused_seconds,
         "total_paused_seconds": updated["total_paused_seconds"],
     })
@@ -836,12 +762,12 @@ def get_study_stats():
     if user_id is None:
         return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
 
-    user_tz = _get_user_timezone(user_id)
+    conn = db.get_db()
+    user_tz = user_zone(conn, user_id)
     today_user = datetime.now(user_tz).date()
     today_start_utc, today_end_utc = day_bounds(today_user, user_tz)
     week_start_utc, _ = day_bounds(today_user - timedelta(days=6), user_tz)
 
-    conn = db.get_db()
     stats = conn.execute(
         """SELECT
                COALESCE(
@@ -885,8 +811,9 @@ def get_recent_sessions():
     if user_id is None:
         return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
 
-    user_tz = _get_user_timezone(user_id)
-    rows = db.get_db().execute(
+    conn = db.get_db()
+    user_tz = user_zone(conn, user_id)
+    rows = conn.execute(
         """SELECT fs.id,
                   fs.duration_minutes AS minutes,
                   fs.completed_at,
@@ -905,21 +832,13 @@ def get_recent_sessions():
 
     result = []
     for row in rows:
-        completed_at_str = row["completed_at"]
-
-        if completed_at_str:
-            completed_at = _parse_utc_timestamp(completed_at_str)
-            if completed_at:
-                completed_at_str = completed_at.astimezone(
-                    user_tz
-                ).isoformat()
-
+        ended = to_local(row["completed_at"], user_tz)
         result.append({
             "id": row["id"],
             "task": row["task"],
             "mode": row["mode"] or "focus",
             "minutes": row["minutes"],
-            "completed_at": completed_at_str,
+            "completed_at": ended.isoformat() if ended else None,
             "task_id": row["task_id"],
             "note": row["note"] or "",
         })

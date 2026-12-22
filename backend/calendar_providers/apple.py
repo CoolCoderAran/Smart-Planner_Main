@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 
 import icalendar
 
+from timezones import parse_utc
+
 from . import ics as ics_module
 from .base import (Connection, Provider, ProviderError, PullResult, PushResult, RemoteGone, Window,
                    all_day_bounds, naive_utc)
@@ -30,10 +32,6 @@ def _client(conn: Connection) -> CalDAVClient:
 def discover(username: str, password: str):
     """Used by the connect form: validates the credentials and lists the account's calendars."""
     return CalDAVClient(username, password).discover_calendars()
-
-
-def _aware(text):
-    return datetime.strptime(str(text)[:19].replace("T", " "), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
 
 
 def _apply(vevent, event: dict):
@@ -56,8 +54,8 @@ def _apply(vevent, event: dict):
         put("DTSTART", datetime.strptime(start, "%Y-%m-%d").date())
         put("DTEND", datetime.strptime(end, "%Y-%m-%d").date())
     else:
-        put("DTSTART", _aware(event["start_time"]))
-        put("DTEND", _aware(event["end_time"]))
+        put("DTSTART", parse_utc(event["start_time"]))
+        put("DTEND", parse_utc(event["end_time"]))
     now = datetime.now(timezone.utc)
     put("DTSTAMP", now)
     put("LAST-MODIFIED", now)

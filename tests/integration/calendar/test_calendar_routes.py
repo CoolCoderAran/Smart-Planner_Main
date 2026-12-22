@@ -28,6 +28,7 @@ from calendar_providers import ics as icsmod
 from support.calendar_fakes import CooperativeGoogle, FakeICloud
 from support.clock import days_ahead
 from support.fakes import FakeResp
+from timezones import utc_text
 
 ACCESS, REFRESH = CooperativeGoogle.ACCESS, CooperativeGoogle.REFRESH
 H = {"X-CSRF-Token": "T"}
@@ -339,7 +340,7 @@ def test_overlaps_of_the_week_match_a_check_of_every_pair(app, make_user, sql):
         for _ in range(rng.randrange(14)):
             start = week + half_hour * rng.randrange(-96, 7 * 48 + 96)
             events.append((start, start + half_hour * rng.choice((0, 0, 1, 2, 3, 6, 60, 400))))
-            sql.insert("events", user_id=user_id, title="x", start_time=base.utc_str(start), end_time=base.utc_str(events[-1][1]),
+            sql.insert("events", user_id=user_id, title="x", start_time=utc_text(start), end_time=utc_text(events[-1][1]),
                        is_all_day=0)
         expected = sum(1 for (a, b), (c, d) in combinations(events, 2)
                        if a < d and c < b and (week <= a < after or week <= c < after))

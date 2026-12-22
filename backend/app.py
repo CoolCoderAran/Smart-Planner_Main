@@ -59,7 +59,7 @@ import terra_context
 import settings_store
 import streaks
 import throttle
-from timezones import day_bounds, zone
+from timezones import clock, day_bounds, user_zone, zone
 
 from auth import get_authenticated_user_id, require_auth, same_secret
 
@@ -155,8 +155,7 @@ def clock_filter(value):
             return value
     if use_24h:
         return value.strftime("%H:%M")
-    text = value.strftime("%I:%M %p")
-    return text[1:] if text.startswith("0") else text
+    return clock(value)
 
 
 @app.context_processor
@@ -321,34 +320,6 @@ def _auth_redirect():
     ):
         return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
     return redirect(url_for("login"))
-
-
-def _utc_now():
-    return datetime.now(timezone.utc)
-
-
-# ---------------------------------------------------------------------------
-# Timezone Utilities
-# ---------------------------------------------------------------------------
-
-def _get_user_timezone(user_id=None):
-    """Resolve user timezone from explicit ID, request header, or fallback to UTC."""
-    if user_id:
-        user = _user_row(user_id)
-        if user and zone(user["timezone"]):
-            return zone(user["timezone"])
-
-    # Client-supplied timezone header support (e.g. 'America/New_York')
-    return zone(request.headers.get("X-Timezone"), timezone.utc)
-
-
-def _user_row(user_id):
-    return db.get_db().execute(
-        """SELECT id, username, password_hash, display_name,
-                  default_focus_mins, break_mins, ai_tone, timezone
-           FROM users WHERE id = %s""",
-        (user_id,),
-    ).fetchone()
 
 
 def _dashboard_suggestion(next_task, today_events_count, focus_today):
@@ -1165,14 +1136,15 @@ def dashboard():
         return _auth_redirect()
 
     # User-localized datetime calculations
-    user_tz = _get_user_timezone(user_id)
+    conn = db.get_db()
+    prefs = settings_store.get_settings(conn, user_id) or {}
+    user_tz = zone(prefs.get("timezone"), timezone.utc)
     now = datetime.now(user_tz)
     greeting_time = "morning" if now.hour < 12 else "afternoon" if now.hour < 18 else "evening"
     current_date_str = now.strftime("%A, %b %d")
     today_str = now.strftime("%Y-%m-%d")
 
     start_utc, end_utc = day_bounds(now.date(), user_tz)
-    conn = db.get_db()
 
     tasks = conn.execute(
         """SELECT * FROM planner_tasks
@@ -1213,7 +1185,6 @@ def dashboard():
     # Workspace data (adaptive schedule canvas, 72h pressure, focus velocity).
     # Additive and failure-tolerant: the classic dashboard values below must still
     # render if this block ever has a problem.
-    prefs = settings_store.get_settings(conn, user_id) or {}
     try:
         workspace = dashboard_data.build(
             conn, user_id, user_tz, now, prefs, active_tasks,
@@ -1224,8 +1195,7 @@ def dashboard():
         app.logger.exception("Could not build dashboard workspace data")
         workspace = {"week": [], "timeline": None, "pressure": None, "velocity": None,
                      "readiness": {"connected": False}, "unscheduled": []}
-    user_row = _user_row(user_id)
-    who = ((user_row["display_name"] if user_row else "") or session.get("username") or "there")
+    who = prefs.get("display_name") or session.get("username") or "there"
     first_name = str(who).strip().split(" ")[0][:24] or "there"
 
     # Cycle 4: onboarding walk-in, sample-data banner, live Terra pacing advice.
@@ -1344,7 +1314,7 @@ def calendar_page():
     if user_id is None:
         return _auth_redirect()
 
-    user_tz = _get_user_timezone(user_id)
+    user_tz = user_zone(db.get_db(), user_id)
     now = datetime.now(user_tz)
 
     # The workspace loads events/tasks/connections/stats through /api/calendar/*;
@@ -1371,8 +1341,8 @@ def analytics_page():
 @require_auth
 def get_analytics_data(user_id):
     conn = db.get_db()
-    user_tz = _get_user_timezone(user_id)
-    
+    user_tz = user_zone(conn, user_id)
+
     tasks = conn.execute(
         """SELECT id, subject, priority, due_date, estimated_minutes, completed, completed_at
            FROM planner_tasks

@@ -24,8 +24,10 @@ import csv
 import io
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
+
+from timezones import parse_utc, to_local, user_zone
 
 GRACE_WINDOW_DAYS = 7
 HEATMAP_WEEKS = 12
@@ -453,30 +455,6 @@ def weekly_wins(sessions, tasks, today, streak, reviews_this_week=0, peak=None):
 # PostgreSQL loader
 # ---------------------------------------------------------------------------
 
-def _local(value, tz):
-    if value is None:
-        return None
-    if isinstance(value, str):
-        value = datetime.fromisoformat(value.replace("Z", "+00:00").replace(" ", "T"))
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(tz)
-
-
-def _deadline(due_date, due_time, tz):
-    if not due_date:
-        return None
-    try:
-        d = date.fromisoformat(str(due_date)[:10])
-    except ValueError:
-        return None
-    try:
-        hh, mm = (int(x) for x in str(due_time or "23:59")[:5].split(":"))
-        t = time(hh, mm)
-    except (ValueError, TypeError):
-        t = time(23, 59)
-    return datetime.combine(d, t, tzinfo=tz)
-
 
 def load(conn, user_id, tz):
     """(sessions, top-level tasks, course display names, first activity date)."""
@@ -512,7 +490,7 @@ def load(conn, user_id, tz):
     ).fetchall()
     sessions, actual = [], defaultdict(float)
     for r in sess_rows:
-        start, end = _local(r["started_at"], tz), _local(r["completed_at"], tz)
+        start, end = to_local(r["started_at"], tz), to_local(r["completed_at"], tz)
         paused = (r["total_paused_seconds"] or 0) / 60.0
         done = r["status"] == "completed"
         minutes = float(r["duration_minutes"] or 0) if done else max(0.0, (end - start).total_seconds() / 60.0 - paused)
@@ -531,9 +509,9 @@ def load(conn, user_id, tz):
         est = int(r["estimated_minutes"] or 0)
         cal = est if r["calibration_opt_out"] else telemetry_engine.calibrate(profile, est, r["subject"])["minutes"]
         tasks.append(Task(r["id"], r["title"], telemetry_engine.course_key(r["subject"]), est,
-                          _deadline(r["due_date"], r["due_time"], tz),
-                          _local(r["completed_at"], tz) if r["completed"] else None, actual.get(r["id"], 0.0), cal))
-    firsts = [s.ended.date() for s in sessions] + [_local(r["created_at"], tz).date() for r in rows if r["created_at"]]
+                          scheduling_data.task_deadline(r["due_date"], r["due_time"], tz),
+                          to_local(r["completed_at"], tz) if r["completed"] else None, actual.get(r["id"], 0.0), cal))
+    firsts = [s.ended.date() for s in sessions] + [to_local(r["created_at"], tz).date() for r in rows if r["created_at"]]
     return sessions, tasks, names, (min(firsts) if firsts else None), profile
 
 
@@ -552,7 +530,7 @@ def prepare(conn, user_id, range_key="7d", course=None, now=None):
     """Everything the summary and the export share: data loaded once, course filter applied."""
     import scheduling_data
     import telemetry_engine
-    tz = scheduling_data.user_tz(conn, user_id)
+    tz = user_zone(conn, user_id)
     now = (now or datetime.now(timezone.utc)).astimezone(tz)
     today = now.date()
     all_sessions, all_tasks, names, first_day, profile = load(conn, user_id, tz)
@@ -612,10 +590,10 @@ def build_summary(conn, user_id, range_key="7d", course=None, now=None):
         d = fsrs_scheduler.state_to_dict(row, now.astimezone(timezone.utc))
         units.append({"task_id": row["task_id"], "title": row["title"], "course": names.get(key, row["subject"]),
                       "retrievability": d["retrievability"], "reps": d["reps"],
-                      "next_review_at": fsrs_scheduler._aware(row["next_review_at"]).astimezone(tz) if row["next_review_at"] else None,
+                      "next_review_at": to_local(row["next_review_at"], tz),
                       "last_reviewed_at": row["last_reviewed_at"]})
     week_ago = now - timedelta(days=7)
-    reviews_week = sum(1 for u in units if u["last_reviewed_at"] and fsrs_scheduler._aware(u["last_reviewed_at"]) >= week_ago)
+    reviews_week = sum(1 for u in units if u["last_reviewed_at"] and parse_utc(u["last_reviewed_at"]) >= week_ago)
 
     k = kpis(sessions, tasks, rng, streak)
     k["accuracy"]["global_multiplier"] = round(profile.global_.multiplier, 2) if profile.global_.sample_count else None

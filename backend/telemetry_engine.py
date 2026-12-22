@@ -32,10 +32,13 @@ and recomputes only when the underlying focus data changed (fingerprint).
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Sequence
+
+from timezones import parse_utc
 
 PRIOR_K = 3.0
 HALF_LIFE_DAYS = 45.0
@@ -271,13 +274,6 @@ def profile_to_dict(profile: Profile):
 # PostgreSQL: load, persist, refresh on change
 # ---------------------------------------------------------------------------
 
-def _aware(value):
-    if value is None:
-        return None
-    if isinstance(value, str):
-        value = datetime.fromisoformat(value.replace("Z", "+00:00").replace(" ", "T"))
-    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-
 
 def _fingerprint(conn, user_id):
     s = conn.execute(
@@ -298,7 +294,7 @@ def load_inputs(conn, user_id, tz=timezone.utc, now=None):
     now = now or datetime.now(timezone.utc)
     since = (now - timedelta(days=LOOKBACK_DAYS)).replace(tzinfo=None)
     obs = [
-        Observation(int(r["est"]), int(r["actual"]), r["subject"] or "", _aware(r["ended"]))
+        Observation(int(r["est"]), int(r["actual"]), r["subject"] or "", parse_utc(r["ended"]))
         for r in conn.execute(
             """SELECT t.id, t.estimated_minutes AS est, t.subject, SUM(f.duration_minutes) AS actual,
                       MAX(f.completed_at) AS ended
@@ -319,7 +315,7 @@ def load_inputs(conn, user_id, tz=timezone.utc, now=None):
               AND started_at IS NOT NULL AND completed_at IS NOT NULL AND completed_at >= %s""",
         (user_id, since),
     ).fetchall():
-        start, end = _aware(r["started_at"]), _aware(r["completed_at"])
+        start, end = parse_utc(r["started_at"]), parse_utc(r["completed_at"])
         paused = (r["total_paused_seconds"] or 0) / 60.0
         if r["status"] == "completed":
             active = float(r["duration_minutes"] or 0)
@@ -407,7 +403,6 @@ def get_profile(conn, user_id, tz=timezone.utc, refresh=False):
         with conn.transaction():          # savepoint: a failed write never breaks the caller's work
             _persist(conn, user_id, profile, fp)
     except Exception:  # noqa: BLE001
-        import logging
         logging.getLogger("syllabix.telemetry").warning("Could not persist the velocity profile", exc_info=True)
     _SUSTAINABLE_CACHE[user_id] = (fp, profile.sustainable_daily_minutes)
     return profile

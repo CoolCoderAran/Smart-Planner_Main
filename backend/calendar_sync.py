@@ -1,7 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, jsonify, request
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from auth import require_auth
 from validator import validate_schedule
@@ -9,7 +8,7 @@ import calendar_engine
 import planner
 from revisions import RevisionRecorder
 import db
-from timezones import plausible
+from timezones import parse_utc, plausible, user_zone, utc_text
 
 
 calendar_bp = Blueprint("calendar", __name__, url_prefix="/api/calendar")
@@ -23,57 +22,23 @@ def api_error(message, code, status):
     }), status
 
 
-def _user_timezone(conn, user_id):
-    row = conn.execute(
-        "SELECT timezone FROM users WHERE id = %s",
-        (user_id,),
-    ).fetchone()
-
-    try:
-        return ZoneInfo(
-            row["timezone"]
-            if row and row["timezone"]
-            else "UTC"
-        )
-    except ZoneInfoNotFoundError:
-        return timezone.utc
-
-
-def _format_utc(dt):
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-
-
 def _feed_time(value, is_all_day):
     """Return a timed event boundary as ISO-8601 UTC ('...Z')."""
     if is_all_day or not value or len(str(value)) == 10:
         return value
 
-    try:
-        parsed = datetime.fromisoformat(
-            str(value).replace("Z", "+00:00").replace(" ", "T")
-        )
-    except ValueError:
-        return value
-
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-
-    return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    moment = parse_utc(value)
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if moment else value
 
 
 def _request_boundary(value):
     try:
-        parsed = datetime.fromisoformat(
-            str(value).replace("Z", "+00:00")
-        )
-
-        if parsed.tzinfo is None:
-            return str(value)[:19].replace("T", " ")
-
-        return _format_utc(parsed)
-
-    except (TypeError, ValueError, OverflowError):
-        return str(value)[:19].replace("T", " ")
+        moment = datetime.fromisoformat(value)
+        if moment.tzinfo:
+            return utc_text(moment)
+    except (ValueError, OverflowError):
+        pass
+    return value[:19].replace("T", " ")
 
 
 def validate_event_input(data, *, user_tz=timezone.utc):
@@ -146,8 +111,8 @@ def validate_event_input(data, *, user_tz=timezone.utc):
         start_out = start_dt.strftime("%Y-%m-%d")
         end_out = end_dt.strftime("%Y-%m-%d")
     else:
-        start_out = _format_utc(start_dt)
-        end_out = _format_utc(end_dt)
+        start_out = utc_text(start_dt)
+        end_out = utc_text(end_dt)
 
     return {
         "title": title,
@@ -182,7 +147,7 @@ def get_feed(user_id):
 
     conn = db.get_db()
     cursor = conn.cursor()
-    user_tz = _user_timezone(conn, user_id)
+    user_tz = user_zone(conn, user_id)
 
     cursor.execute(
         """
@@ -273,8 +238,8 @@ def get_feed(user_id):
             end_local = start_local + timedelta(
                 minutes=task["estimated_minutes"] or 30
             )
-            start_iso = _format_utc(start_local)
-            end_iso = _format_utc(end_local)
+            start_iso = utc_text(start_local)
+            end_iso = utc_text(end_local)
         except (ValueError, OverflowError):
             continue
 
@@ -329,7 +294,7 @@ def add_calendar_event(user_id):
 
     data, error = validate_event_input(
         payload,
-        user_tz=_user_timezone(conn, user_id),
+        user_tz=user_zone(conn, user_id),
     )
 
     if error:
@@ -421,7 +386,7 @@ def update_calendar_event(user_id, event_id):
 
     data, error = validate_event_input(
         payload,
-        user_tz=_user_timezone(conn, user_id),
+        user_tz=user_zone(conn, user_id),
     )
 
     if error:
@@ -562,10 +527,10 @@ def apply_schedule(user_id):
 
     conn = db.get_db()
 
-    user_tz = _user_timezone(conn, user_id)
+    user_tz = user_zone(conn, user_id)
 
     def moment(block, key):
-        return _format_utc(datetime.strptime(f"{block['date']} {block[key]}", "%Y-%m-%d %H:%M").replace(tzinfo=user_tz))
+        return utc_text(datetime.strptime(f"{block['date']} {block[key]}", "%Y-%m-%d %H:%M").replace(tzinfo=user_tz))
 
     for block in sanitized:
         try:

@@ -36,6 +36,7 @@ from psycopg.types.json import Jsonb
 
 import calendar_engine
 from scheduling_data import STUDY_BLOCK_SOURCES
+from timezones import utc_text
 
 TASK_FIELDS = (
     "title", "subject", "notes", "due_date", "due_time", "estimated_minutes",
@@ -58,10 +59,6 @@ class ConflictError(Exception):
     def __init__(self, conflicts):
         super().__init__(f"{len(conflicts)} conflict(s) need a decision")
         self.conflicts = conflicts
-
-
-def _utcnow():
-    return datetime.now(timezone.utc)
 
 
 def _norm(value):
@@ -152,7 +149,7 @@ class RevisionRecorder:
         self.revision_id = conn.execute(
             "INSERT INTO ai_revisions (user_id, kind, summary, created_at) "
             "VALUES (%s, %s, %s, %s) RETURNING id",
-            (user_id, kind, summary[:500], _utcnow()),
+            (user_id, kind, summary[:500], datetime.now(timezone.utc)),
         ).fetchone()["id"]
 
     def capture(self, entity_type, entity_ids):
@@ -398,7 +395,7 @@ def revert(conn, user_id, revision_id, direction="undo", resolutions=None):
     if direction == "undo":
         conn.execute(
             "UPDATE ai_revisions SET status = %s, reverted_at = %s WHERE id = %s",
-            ("partially_undone" if kept else "undone", _utcnow(), revision_id),
+            ("partially_undone" if kept else "undone", datetime.now(timezone.utc), revision_id),
         )
     else:
         conn.execute("UPDATE ai_revisions SET status = 'applied', reverted_at = NULL WHERE id = %s",
@@ -422,7 +419,7 @@ def _cascade_study_blocks(conn, user_id, revision_id, task_ids, state):
     """Soft-delete the future study blocks of tasks this revert removed, recording each as an
     is_cascade item left in ``state`` so the opposite revert revives it.
     Returns (event_ids, needs_push)."""
-    now_utc = _utcnow().strftime("%Y-%m-%d %H:%M:%S")
+    now_utc = utc_text(datetime.now(timezone.utc))
     rows = conn.execute(
         """SELECT id FROM events
             WHERE user_id = %s AND is_deleted = 0 AND source = ANY(%s)

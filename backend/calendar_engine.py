@@ -29,7 +29,6 @@ import secrets
 import threading
 import time
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from psycopg import errors as pg_errors
 
@@ -39,7 +38,8 @@ import secret_box
 from calendar_providers import PROVIDER_LABELS, get_provider
 from calendar_providers import ics as ics_module
 from calendar_providers.base import (Connection, ProviderError, RemoteConflict, RemoteEvent,
-                                     RemoteGone, Window, naive_utc, sanitize_error, utc_str)
+                                     RemoteGone, Window, naive_utc, sanitize_error)
+from timezones import parse_utc, user_zone, utc_text
 
 logger = logging.getLogger("syllabix.calendar")
 
@@ -60,14 +60,6 @@ def _now() -> datetime:
 
 def _iso(dt):
     return dt.isoformat() + "Z" if dt else None
-
-
-def _zone(conn, user_id):
-    row = conn.execute("SELECT timezone FROM users WHERE id = %s", (user_id,)).fetchone()
-    try:
-        return ZoneInfo(row["timezone"] if row and row["timezone"] else "UTC")
-    except ZoneInfoNotFoundError:
-        return timezone.utc
 
 
 # ===========================================================================
@@ -146,7 +138,7 @@ def load_connection(conn, user_id, connection_id):
         refresh_token=secret_box.decrypt(row["refresh_token_enc"]),
         token_expiry=row["token_expiry"], granted_scope=row["granted_scope"] or "",
         credentials=credentials, source_url=secret_box.decrypt(row["source_url_enc"]),
-        sync_token=row["sync_token"], user_tz=_zone(conn, user_id), save_tokens=save_tokens)
+        sync_token=row["sync_token"], user_tz=user_zone(conn, user_id), save_tokens=save_tokens)
     return row, c
 
 
@@ -311,8 +303,7 @@ def _create_google_task(conn, user_id, remote, tz):
     if remote.is_all_day:
         due_date = remote.start_time[:10] or None
     else:
-        start = datetime.strptime(remote.start_time[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
-        end = datetime.strptime(remote.end_time[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+        start, end = parse_utc(remote.start_time), parse_utc(remote.end_time)
         local = start.astimezone(tz)
         due_date, due_time = local.strftime("%Y-%m-%d"), local.strftime("%H:%M")
         minutes = min(max(int((end - start).total_seconds() // 60), 1), 1440)
@@ -438,7 +429,7 @@ def _apply_pull(conn, user_id, c_row, c, result, window, stats):
             """SELECT id, external_id FROM events
                 WHERE connection_id = %s AND is_deleted = 0 AND sync_status IN ('synced', 'conflict')
                   AND start_time >= %s AND start_time < %s""",
-            (c_row["id"], utc_str(window.start), utc_str(window.end))).fetchall()
+            (c_row["id"], utc_text(window.start), utc_text(window.end))).fetchall()
         missing = [r["id"] for r in stale if r["external_id"] not in present]
         # A feed that suddenly returns nothing is more likely broken than deliberately emptied.
         if missing and not (not present and len(stale) >= 5 and c_row["provider"] in ("ics", "apple")):
@@ -628,7 +619,7 @@ def _queue_backfill(conn, user_id, c_row):
             WHERE user_id = %s AND NOT is_sample AND is_deleted = 0 AND provider = 'local'
               AND connection_id IS NULL AND sync_status = 'local' AND source = ANY(%s)
               AND start_time >= %s""",
-        (_now(), user_id, list(LOCAL_ORIGIN_SOURCES), utc_str(window.start)))
+        (_now(), user_id, list(LOCAL_ORIGIN_SOURCES), utc_text(window.start)))
     conn.commit()
 
 
@@ -797,7 +788,7 @@ def _ics_connection(conn, user_id, key, name, source_url=None):
 def import_ics_text(conn, user_id, text, name="Imported .ics"):
     """One-off import of an uploaded/pasted .ics. De-duplicates by UID: re-importing the same
     file (or an updated export) updates in place and never creates duplicates."""
-    tz = _zone(conn, user_id)
+    tz = user_zone(conn, user_id)
     now = datetime.now(timezone.utc)
     events, skipped = ics_module.parse_ics(text, tz, Window(now - timedelta(days=365), now + timedelta(days=730)))
     c_id = _ics_connection(conn, user_id, "upload", name)
@@ -865,7 +856,7 @@ def user_for_feed_token(conn, token):
 def feed_events(conn, user_id):
     """Events Syllabix itself owns: local-origin only (imports already live in the student's
     other calendars, and exporting them back would duplicate), never samples, never deleted."""
-    cutoff = utc_str(datetime.now(timezone.utc) - timedelta(days=FEED_PAST_DAYS))
+    cutoff = utc_text(datetime.now(timezone.utc) - timedelta(days=FEED_PAST_DAYS))
     return [dict(r) for r in conn.execute(
         """SELECT id, title, description, location, category, start_time, end_time, is_all_day, updated_at
              FROM events WHERE user_id = %s AND is_deleted = 0 AND NOT is_sample AND source = ANY(%s)

@@ -341,7 +341,7 @@ def test_two_resumes_at_once_count_the_pause_once(client, sql, meet, at_once):
     sid = client.post("/focus/start", json={"planned_minutes": 25}).get_json()["session_id"]
     ten_minutes_ago = (datetime.now(timezone.utc) - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
     sql("UPDATE focus_sessions SET paused_at = %s WHERE id = %s", ten_minutes_ago, sid)
-    meet(focus, "_parse_utc_timestamp")                         # both have seen the pause
+    meet(focus, "parse_utc")                         # both have seen the pause
     answers = at_once(*[lambda: client.other_device().post("/focus/resume", json={"session_id": sid}) for _ in range(2)])
     assert sorted(r.status_code for r in answers) == [200, 409]
     row = sql.one("SELECT paused_at, total_paused_seconds FROM focus_sessions WHERE id = %s", sid)

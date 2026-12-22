@@ -44,6 +44,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import engine_client
+from timezones import utc_text
 
 DAY = 1440
 MIN_CHUNK = 15
@@ -977,8 +978,8 @@ def _describe(problem, state, reward, comps, profile, day0, existing_abs):
             "chunk_count": counts[tid],
             "start": start_dt.isoformat(),
             "end": end_dt.isoformat(),
-            "start_utc": start_dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
-            "end_utc": end_dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+            "start_utc": utc_text(start_dt),
+            "end_utc": utc_text(end_dt),
             "date": start_dt.date().isoformat(),
             "start_time": start_dt.strftime("%H:%M"),
             "end_time": end_dt.strftime("%H:%M"),

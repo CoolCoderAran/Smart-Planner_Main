@@ -41,7 +41,7 @@ import syllabus_ingest
 import throttle
 from task_dag import CycleError, validate_dag
 from ai_metrics import Timer, log_request
-from timezones import parse_day
+from timezones import parse_day, user_zone, utc_text
 
 intelligence_bp = Blueprint("intelligence", __name__, url_prefix="/api/intelligence")
 
@@ -64,10 +64,6 @@ def _json():
     return request.get_json(silent=True) or {}
 
 
-def _now():
-    return datetime.now(timezone.utc)
-
-
 def _push_if(user_id, needed):
     if needed:
         calendar_engine.schedule_push(user_id)
@@ -78,7 +74,7 @@ def _push_if(user_id, needed):
 # ---------------------------------------------------------------------------
 
 def _store_proposal(conn, user_id, kind, payload):
-    now = _now()
+    now = datetime.now(timezone.utc)
     conn.execute("DELETE FROM ai_proposals WHERE user_id = %s AND created_at < %s",
                  (user_id, now - PROPOSAL_KEEP))
     return conn.execute(
@@ -107,7 +103,7 @@ def _load_proposal(conn, user_id, proposal_id, kind):
         return None, api_error("Proposal not found.", "PROPOSAL_NOT_FOUND", 404)
     if row["consumed_at"]:
         return None, api_error("This proposal was already applied.", "PROPOSAL_CONSUMED", 409)
-    if _now() - row["created_at"] > PROPOSAL_TTL:
+    if datetime.now(timezone.utc) - row["created_at"] > PROPOSAL_TTL:
         return None, api_error("This proposal expired. Generate a new one.", "PROPOSAL_EXPIRED", 410)
     return revisions.load_json(row["payload"]), None
 
@@ -117,7 +113,7 @@ def _consume(conn, user_id, proposal_id):
     row = conn.execute(
         "UPDATE ai_proposals SET consumed_at = %s WHERE id = %s AND user_id = %s AND consumed_at IS NULL "
         "RETURNING id",
-        (_now(), int(proposal_id), user_id),
+        (datetime.now(timezone.utc), int(proposal_id), user_id),
     ).fetchone()
     return row is not None
 
@@ -272,7 +268,7 @@ def rebalance_preview(user_id):
     }
     conn = db.get_db()
     timer = Timer()
-    now = _now()
+    now = datetime.now(timezone.utc)
     tasks, events, existing, cfg, meta = scheduling_data.load_inputs(conn, user_id, now=now, overrides=overrides)
     rules, rule_warnings = rules_api.active_rules(conn, user_id)
     if not tasks:
@@ -302,7 +298,7 @@ def rebalance_preview(user_id):
         "task_count": len(tasks),
         "existing_block_count": len(existing),
     })
-    since = scheduling_data.utc_text(now)
+    since = utc_text(now)
     stored = dict(payload, blocks_since=since,
                   blocks_fingerprint=scheduling_data.blocks_fingerprint(
                       scheduling_data.study_blocks_since(conn, user_id, since)))
@@ -386,7 +382,7 @@ def ingest_preview(user_id):
     if not allowed:
         return api_error(rate_error, "RATE_LIMITED", 429)
 
-    tz = scheduling_data.user_tz(conn, user_id)
+    tz = user_zone(conn, user_id)
     anchor = datetime.now(tz).date()
     db.release_db()     # nothing pending; don't pin a pool connection for the model call
     timer = Timer()

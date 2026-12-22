@@ -13,7 +13,6 @@ import json
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, List, Optional
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import (
     Blueprint,
@@ -40,6 +39,7 @@ import openai_client
 from openai_client import AIError, AIRefusal
 from ai_metrics import Timer, log_request
 from revisions import RevisionRecorder, jsonb, to_jsonable
+from timezones import user_zone
 from validator import validate_schedule
 
 ai_bp = Blueprint("ai", __name__)
@@ -159,17 +159,6 @@ def _auth_redirect():
     return redirect(url_for("login"))
 
 
-def _get_user_timezone(conn, user_id):
-    row = conn.execute(
-        "SELECT timezone FROM users WHERE id = %s",
-        (user_id,),
-    ).fetchone()
-    try:
-        return ZoneInfo(row["timezone"] if row and row["timezone"] else "UTC")
-    except ZoneInfoNotFoundError:
-        return timezone.utc
-
-
 def _personalisation_block(profile):
     """Turn the student's saved settings into extra system instructions."""
     tone = profile.get("tone") if profile.get("tone") in TONE_INSTRUCTIONS else "balanced"
@@ -206,7 +195,7 @@ def ai_page():
     if user_id is None:
         return _auth_redirect()
     return render_template("ai.html", ai_configured=openai_client.is_configured(),
-                           user_timezone=str(_get_user_timezone(db.get_db(), user_id)))
+                           user_timezone=str(user_zone(db.get_db(), user_id)))
 
 
 @ai_bp.route("/api/ai/status", methods=["GET"])
@@ -259,9 +248,6 @@ def _live_context_prompt(conn, user_id):
 # Threads (persisted chat history)
 # ---------------------------------------------------------------------------
 
-def _utcnow():
-    return datetime.now(timezone.utc)
-
 
 def _thread_row(conn, user_id, thread_id):
     return conn.execute(
@@ -274,7 +260,7 @@ def _new_thread(conn, user_id, title):
     title = " ".join(str(title or "").split())[:60] or "New conversation"
     return conn.execute(
         "INSERT INTO chat_threads (user_id, title, created_at, updated_at) VALUES (%s, %s, %s, %s) RETURNING id",
-        (user_id, title, _utcnow(), _utcnow()),
+        (user_id, title, datetime.now(timezone.utc), datetime.now(timezone.utc)),
     ).fetchone()["id"]
 
 
@@ -299,9 +285,9 @@ def _save_message(conn, user_id, thread_id, role, content, payload=None, status=
         """INSERT INTO chat_messages (thread_id, user_id, role, content, payload, status, created_at)
            VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
         (thread_id, user_id, role, str(content or "")[:MAX_AI_MESSAGE_LENGTH * 2], jsonb(payload),
-         status, _utcnow()),
+         status, datetime.now(timezone.utc)),
     ).fetchone()["id"]
-    conn.execute("UPDATE chat_threads SET updated_at = %s WHERE id = %s", (_utcnow(), thread_id))
+    conn.execute("UPDATE chat_threads SET updated_at = %s WHERE id = %s", (datetime.now(timezone.utc), thread_id))
     return message_id
 
 
@@ -416,7 +402,7 @@ def import_local_history():
     conn = db.get_db()
     recent = conn.execute(
         "SELECT COUNT(*) AS n FROM chat_threads WHERE user_id = %s AND title = %s AND created_at >= %s",
-        (user_id, IMPORTED_THREAD_TITLE, _utcnow() - timedelta(days=1)),
+        (user_id, IMPORTED_THREAD_TITLE, datetime.now(timezone.utc) - timedelta(days=1)),
     ).fetchone()["n"]
     if recent >= MAX_IMPORTS_PER_DAY:
         return _json_error("This history was already imported.", "ALREADY_IMPORTED", 429)
@@ -487,7 +473,7 @@ def _prepare_chat(user_id):
     messages = build_terra_messages(
         user_query,
         build_user_context(user_id),
-        user_tz=_get_user_timezone(conn, user_id),
+        user_tz=user_zone(conn, user_id),
         profile=_get_ai_profile(conn, user_id),
         live_context=_live_context_prompt(conn, user_id),
         history=history,

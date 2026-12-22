@@ -14,9 +14,11 @@ import os
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode
 
+from timezones import parse_utc, utc_text
+
 from .base import (Connection, Provider, ProviderError, PullResult, PushResult, RemoteConflict,
                    RemoteEvent, RemoteGone, SyncTokenExpired, Window, all_day_bounds, guarded,
-                   http, naive_utc, parse_dt, rfc3339, sanitize_error, utc_str)
+                   http, naive_utc, rfc3339, sanitize_error)
 
 API = "https://www.googleapis.com/calendar/v3"
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -83,11 +85,11 @@ def _to_remote(item: dict) -> RemoteEvent:
     if "date" in start:
         is_all_day, start_time, end_time = 1, start["date"], end.get("date") or start["date"]
     else:
-        s, e = parse_dt(start.get("dateTime")), parse_dt(end.get("dateTime"))
+        s, e = parse_utc(start.get("dateTime")), parse_utc(end.get("dateTime"))
         if s is None or e is None:
             return RemoteEvent(external_id=external_id, deleted=True)   # unusable item
-        is_all_day, start_time, end_time = 0, utc_str(s), utc_str(e)
-    modified = parse_dt(item.get("updated"))
+        is_all_day, start_time, end_time = 0, utc_text(s), utc_text(e)
+    modified = parse_utc(item.get("updated"))
     return RemoteEvent(
         external_id=external_id,
         title=(item.get("summary") or "(No title)")[:255],
@@ -196,8 +198,8 @@ class GoogleProvider(Provider):
         if sync_token:
             params["syncToken"] = sync_token
         else:
-            params["timeMin"] = rfc3339(utc_str(window.start))
-            params["timeMax"] = rfc3339(utc_str(window.end))
+            params["timeMin"] = rfc3339(utc_text(window.start))
+            params["timeMax"] = rfc3339(utc_text(window.end))
         events, next_token = [], None
         while True:
             try:
@@ -230,7 +232,7 @@ class GoogleProvider(Provider):
 
     @staticmethod
     def _result(data) -> PushResult:
-        return PushResult(external_id=data["id"], etag=data.get("etag"), modified_at=naive_utc(parse_dt(data.get("updated"))))
+        return PushResult(external_id=data["id"], etag=data.get("etag"), modified_at=naive_utc(parse_utc(data.get("updated"))))
 
     def push_create(self, conn, event):
         data = self._request(conn, "POST", self._events_url(conn), params={"sendUpdates": "none"}, json=_body(event)).json()
