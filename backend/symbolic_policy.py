@@ -164,7 +164,7 @@ class SymbolicPolicy:
         n = len(state.placements)
         if not n:
             return 0.5
-        return 0.5 + 0.5 * math.tanh(self.soft_total(state) / n / SOFT_SCALE)
+        return 0.5 + 0.5 * round(math.tanh(self.soft_total(state) / n / SOFT_SCALE), 9)
 
     def candidate_score(self, state, tid, start, end):
         load = state.load[start // DAY]

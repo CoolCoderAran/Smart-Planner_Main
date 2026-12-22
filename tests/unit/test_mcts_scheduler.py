@@ -1,6 +1,7 @@
 """MCTS scheduler (backend/mcts_scheduler.py) without rules: prerequisites, hidden calendars,
 all-day busy vs free, working hours/days, buffers, churn, alternatives, calibration, budgets,
 release times, energy curves, determinism, ties, empty/overloaded inputs, cycles and DST."""
+import random
 from datetime import datetime, timedelta
 
 import pytest
@@ -9,6 +10,7 @@ import mcts_scheduler
 from mcts_scheduler import CalendarEvent, SchedulerConfig, TaskSpec, optimize, split_chunks
 from support.perf import cpu_clock
 from support.samples import NEW_YORK as TZ
+from support.weeks import random_week
 
 NOW = datetime(2026, 12, 21, 7, 0, tzinfo=TZ)          # Monday 07:00 local
 
@@ -213,6 +215,36 @@ def test_deterministic_for_a_fixed_seed_and_iteration_budget():
     a = optimize(seven, [], cfg(iterations=200, time_budget_ms=10_000))
     b = optimize(seven, [], cfg(iterations=200, time_budget_ms=10_000))
     assert [o["blocks"] for o in a.options] == [o["blocks"] for o in b.options]
+
+
+def test_the_starting_schedules_are_built_once_not_once_per_alternative(monkeypatch):
+    """With 60 tasks they took three quarters of the time budget, so the search itself barely ran."""
+    built = []
+    greedy = mcts_scheduler._greedy
+    monkeypatch.setattr(mcts_scheduler, "_greedy", lambda problem, strategy, *a: built.append(strategy) or greedy(problem, strategy, *a))
+    tasks = [TaskSpec(i, f"T{i}", 100, deadline=at(1 + i % 4, 17)) for i in range(1, 5)]
+    result = optimize(tasks, [], cfg(iterations=9), existing_blocks=[(1, at(1, 10), at(1, 11))])
+    assert result.iterations == 9 and sorted(built) == ["balanced", "earliest", "earliest", "peak"]      # + "keep what is there"
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_the_running_list_of_tasks_that_can_go_next_matches_its_definition(seed):
+    tasks, events, config, existing, rules = random_week(seed)
+    problem, day0, now_abs, _ = mcts_scheduler.build_problem(tasks, events, config, rules)
+    rng = random.Random(seed)
+    for _ in range(5):
+        state, given_up = problem.initial_state(), set()
+        while True:
+            left = {tid for tid, t in problem.tasks.items() if state.progress[tid] < len(t.chunks)}
+            expected = [tid for tid, t in problem.tasks.items()
+                        if tid in left and tid not in given_up and not left & {d for d in t.deps if d in problem.tasks}]
+            assert state.avail == expected
+            if not expected:
+                break
+            tid = rng.choice(expected)
+            if not problem.place(state, tid, rng.choice(problem.strategies)):
+                given_up.add(tid)
+        assert len({(t, i) for t, i, _s, _e in state.placements}) == len(state.placements)
 
 
 def test_two_or_three_distinct_named_alternatives():

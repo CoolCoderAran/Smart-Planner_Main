@@ -2,6 +2,12 @@
 form is refused with a message a student can act on, no call shape can dodge the step, depth or
 time budgets, nothing forbidden is reachable at run time, and a rule that breaks in the middle of
 a search is switched off instead of breaking the schedule."""
+import json
+import os
+import subprocess
+import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -11,7 +17,7 @@ import mcts_scheduler as m
 import symbolic_policy
 from lisp_engine import (DepthLimitExceeded, EvalTimeout, LispCompileError, LispError, LispRuntimeError, LispSyntaxError,
                          Now, Prefs, RuleBinding, Slot, State, StepLimitExceeded, Task, compile_program, evaluate, intern,
-                         read_all, read_one, runtime, to_str, validate_program)
+                         read_all, read_one, reader, runtime, to_str, validate_program)
 from support.samples import MONDAY_8AM as NOW, NEW_YORK as TZ, binding, scheduler_config
 
 BUDGETS = (DepthLimitExceeded, StepLimitExceeded, EvalTimeout)
@@ -151,6 +157,153 @@ def test_domain_primitives_are_charged_too(call):
     assert rule.run(values) is True
     with pytest.raises(StepLimitExceeded):
         rule.run(values, max_steps=40)
+
+
+# --------------------------------------------------------------------------- no single step does unbounded work
+DOUBLE = "(defun d (x n) (if (= n 0) x (d (append x x) (- n 1)))) "
+POWER = "(defun f (x n) (if (= n 0) x (f {} (- n 1)))) "
+
+
+def shared(name, levels=40):
+    """let* bindings of a list with 2**levels elements made of a few dozen cells."""
+    pairs = [f"({name}0 (list 1 1))"] + [f"({name}{i} (list {name}{i - 1} {name}{i - 1}))" for i in range(1, levels)]
+    return " ".join(pairs)
+
+
+HOSTILE = {      # each of these used to hang a worker, exhaust its memory or raise a raw Python error
+    "print a shared list": f"(let* ({shared('x')}) (+ 1 x39))",
+    "compare shared lists": f"(let* ({shared('x')} {shared('y')}) (equal x39 y39))",
+    "compare shared lists loosely": f"(let* ({shared('x')} {shared('y')}) (equalp x39 y39))",
+    "square a ratio": POWER.format("(* x x)") + "(f 1/3 60)", "add up ratios": POWER.format("(+ x (/ 1 x))") + "(f 3/2 60)",
+    "subtract ratios": POWER.format("(- x (/ 1 x))") + "(f 7/2 60)", "square by dividing": POWER.format("(/ x (/ 1 x))") + "(f 3 60)",
+    "nested powers": "(expt (expt (expt 1/3 256) 256) 256)", "a huge number": "(= 1 " + "9" * 5000 + ")",
+    "a huge ratio": "(= 1 1/" + "9" * 5000 + ")", "multiply a long list": DOUBLE + "(apply #'* (d (list 18446744073709551557/18446744073709551533) 13))",
+    "append many lists": DOUBLE + "(let* ((big (d (list 1) 13)) (l (mapcar (lambda (e) big) big))) (apply #'append l))",
+    "join many strings": DOUBLE + "(defun s (x n) (if (= n 0) x (s (concatenate 'string x x) (- n 1)))) (let* ((big (d (list 1) 13)) "
+                                  "(str (s \"\U0001F600\" 13)) (l (cons 'string (mapcar (lambda (e) str) big)))) (apply #'concatenate l))",
+    "copy rest arguments": DOUBLE + "(defun r (&rest xs) xs) (let ((big (d (list 1) 13))) (mapcar (lambda (e) (apply #'r big)) big))",
+    "remove duplicates": DOUBLE + "(remove-duplicates (append (mapcar (lambda (x) (list x)) (d (list 1) 13)) (list 3)))",
+    "search a list": DOUBLE + "(search (append (d (list 1) 12) (list 2)) (d (list 1) 13))",
+    "round infinity": "(round 1e999)", "root of a negative number": "(expt -8 0.5)", "zero to a negative power": "(expt 0.0 -1)",
+}
+CHILD = """
+import json, resource, sys, time
+resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
+sys.path.insert(0, sys.argv[1])
+from lisp_engine import LispError, evaluate
+out = {}
+for name, src in json.load(sys.stdin).items():
+    t0 = time.process_time()
+    try:
+        out[name] = ["accepted", ""]
+        evaluate(src)
+    except LispError as exc:
+        out[name] = [exc.code, str(exc)]
+    except BaseException as exc:
+        out[name] = ["raw " + type(exc).__name__, str(exc)[:200]]
+    out[name].append(time.process_time() - t0)
+print(json.dumps(out))
+"""
+
+
+def test_programs_that_blow_up_inside_one_step_are_stopped_at_once():
+    """In a process of its own, so a regression ends in a timeout instead of taking the test run down."""
+    backend = os.path.join(os.path.dirname(__file__), "..", "..", "backend")
+    run = subprocess.run([sys.executable, "-c", CHILD, backend], input=json.dumps(HOSTILE), capture_output=True, text=True,
+                         timeout=30, env={k: v for k, v in os.environ.items() if not k.startswith("COV")})
+    assert run.returncode == 0, run.stderr[-600:]
+    results = json.loads(run.stdout)
+    assert set(results) == set(HOSTILE)
+    for name, (code, message, seconds) in results.items():
+        assert code in {"RUNTIME_ERROR", "STEP_LIMIT", "MEMORY_LIMIT", "TIMEOUT", "DEPTH_LIMIT", "SYNTAX_ERROR"}, (name, code, message)
+        assert len(message) < 300 and seconds < 0.5, (name, message, seconds)
+
+
+NUMBERS = " ".join(str(i) for i in range(300))
+
+
+@pytest.mark.parametrize("call, expected", [
+    ("(member 299 xs)", "(299)"), ("(find 299 xs)", "299"), ("(position 299 xs)", "299"), ("(count 299 xs)", "1"),
+    ("(length (remove 299 xs))", "299"), ("(assoc 299 (mapcar #'list xs))", "(299)"), ("(search '(299) xs)", "299"),
+    ("(length (remove-duplicates xs))", "300"), ("(equal xs ys)", "t"), ("(equalp xs ys)", "t"), ("(apply #'max (append xs xs xs xs xs xs xs xs))", "299"),
+])
+def test_builtins_pay_for_the_elements_they_look_at(call, expected):
+    program = f"(let ((xs '({NUMBERS})) (ys '({NUMBERS}))) {call})"
+    assert to_str(evaluate(program, max_steps=10**6, timeout=5.0)) == expected
+    with pytest.raises(StepLimitExceeded):
+        evaluate(program, max_steps=290, timeout=5.0)
+
+
+def test_lists_too_deep_to_compare_or_print_are_refused_not_a_python_recursion_error():
+    deep = "(reduce (lambda (acc i) (list acc)) '(" + NUMBERS + "))"
+    with pytest.raises(DepthLimitExceeded, match="deeper than 100 levels"):
+        evaluate(f"(equal {deep} {deep})", timeout=5.0)
+    assert to_str(evaluate(deep, timeout=5.0)) == "(" * 100 + "..." + ")" * 100
+
+
+def test_an_error_message_quotes_a_big_value_only_in_part():
+    with pytest.raises(LispRuntimeError) as err:
+        evaluate(f"(+ 1 '({NUMBERS}))")
+    assert str(err.value).startswith("+: (0 1 2 3 ") and str(err.value).endswith("… is not a number") and len(str(err.value)) < 230
+
+
+def test_a_busy_server_does_not_switch_harmless_rules_off():
+    """The time budget is CPU time. In wall time this rule's fraction of a millisecond became several
+    times the 5 ms budget whenever another thread was running, and the scheduler dropped the rule."""
+    rule = validate_program("(defrule busy :hard (task slot) (= 499500 (reduce #'+ (mapcar (lambda (i) (+ i 1000)) '("
+                            + " ".join(str(i) for i in range(-1000, 0)) + ")))))".replace("499500", "499500"))
+    values = (Task(1, "Essay", "English"), Slot(600, 650, 1, 0, "2027-01-05"), State({}), None, Prefs(), Now(0))
+    stop = threading.Event()
+
+    def spin():
+        while not stop.is_set():
+            sum(range(1000))
+    threads = [threading.Thread(target=spin, daemon=True) for _ in range(4)]
+    for t in threads:
+        t.start()
+    try:
+        assert all(rule.allows(values) for _ in range(40))
+    finally:
+        stop.set()
+        for t in threads:
+            t.join()
+
+
+# --------------------------------------------------------------------------- answers that don't depend on Python's internals
+@pytest.mark.parametrize("src, expected", [
+    ("(eq \"Math\" \"Math\")", "t"), ("(eql (string-upcase \"math\") \"MATH\")", "t"), ("(eq \"a\" \"a\")", "t"), ("(eq \"a\" 'a)", "nil"),
+    ("(member \"Math\" '(\"Art\" \"Math\"))", "(\"Math\")"), ("(case \"Math\" (\"Art\" 1) (\"Math\" 2))", "2"),
+    ("(eq '(1) '(1))", "nil"), ("(let ((x '(1))) (eq x x))", "t"), ("(eql 1e999 1e999)", "t"),
+    ("(sort '((1 a) (0 b) (1 c) (0 d)) #'< :key #'car)", "((0 b) (0 d) (1 a) (1 c))"),                          # stable
+    ("(sort '((1 a) (0 b) (1 c) (0 d)) #'<= :key #'car)", "((0 d) (0 b) (1 c) (1 a))"),                         # sloppy, but always the same
+    ("(let ((calls 0)) (sort '(4 3 2 1) (lambda (a b) (setq calls (+ calls 1)) (< a b))) calls)", "5"),
+    ("(+ 1 ٣)", None), ("(let ((ß 1)) ß)", None),                                                              # ASCII digits and names only
+])
+def test_results_are_defined_by_the_language_not_by_object_identity_or_the_sort_in_use(src, expected):
+    if expected is None:
+        with pytest.raises(LispSyntaxError, match="invalid symbol"):
+            evaluate(src)
+    else:
+        assert to_str(evaluate(src)) == expected
+
+
+def test_two_threads_reading_a_new_name_get_the_same_symbol(monkeypatch):
+    """Two symbols of one name would make a valid rule fail with "unbound variable"."""
+    both_inside = threading.Barrier(2)
+
+    class Slow(reader.Symbol):
+        __slots__ = ()
+
+        def __init__(self, name):
+            try:
+                both_inside.wait(0.3)       # both threads get here together only without the lock
+            except threading.BrokenBarrierError:
+                pass
+            super().__init__(name)
+    monkeypatch.setattr(reader, "Symbol", Slow)
+    with ThreadPoolExecutor(2) as pool:
+        first, second = pool.map(intern, ["a-name-nobody-used-before"] * 2)
+    assert first is second
 
 
 # --------------------------------------------------------------------------- escapes
