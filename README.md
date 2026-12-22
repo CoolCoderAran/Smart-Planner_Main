@@ -2,6 +2,8 @@
 
 <p align="center"><b>Turn a messy syllabus into a conflict-free week.</b></p>
 
+<p align="center"><a href="https://github.com/CoolCoderAran/Smart-Planner_Main/actions/workflows/ci.yml"><img src="https://github.com/CoolCoderAran/Smart-Planner_Main/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a></p>
+
 > An intelligent, full-stack student productivity suite featuring natural language task shortcuts, automated study scheduling via Syllabix AI, custom focus sessions, and bidirectional Google Calendar integration. 
 
 ---
@@ -78,6 +80,7 @@ syllabix/
 ├── templates/              # Jinja2 HTML layout templates
 ├── engine-go/              # Optional Go sidecar: schedule search, rule checks, AI streaming
 ├── tests/                  # pytest suite: unit, property, integration, e2e
+├── .github/workflows/      # CI: migrations on an empty database, all tests, coverage floor
 ├── .env.example            # Environment setup template
 ├── .gitignore              # Repository exclusions
 ├── build.sh                # Production build pipeline (compiles Tailwind)
@@ -140,7 +143,7 @@ syllabix/
 8. **Run the tests.** They create a database of their own on this server and drop it afterwards (see `tests/README.md`):
    ```bash
    pip install -r requirements-dev.txt
-   TEST_DATABASE_URL=postgresql://user:pw@localhost/postgres pytest
+   TEST_DATABASE_URL=postgresql://user:pw@localhost/postgres pytest -n 4 --dist loadfile
    ```
 
 9. **Optional: the Go sidecar.** On a small server it makes Rebalance and Rescue 5 to 20 times faster and keeps every other page responsive meanwhile. Without it everything runs in Python. See [`engine-go/README.md`](engine-go/README.md).

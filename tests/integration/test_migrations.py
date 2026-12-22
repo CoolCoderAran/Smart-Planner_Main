@@ -104,6 +104,17 @@ def test_init_db_is_idempotent_through_the_public_entry_point(scratch_database):
     assert migrations == len(VERSIONS) and achievements >= 50
 
 
+def test_init_db_does_not_report_success_when_a_migration_failed(app, sql, monkeypatch, tmp_path):
+    """The first request may shrug and try again later. The command a deployment runs has to stop it."""
+    (tmp_path / "0998_fine.sql").write_text("CREATE TABLE half_done (id INT);")
+    (tmp_path / "0999_broken.sql").write_text("ALTER TABLE no_such_table ADD COLUMN x INT;")
+    monkeypatch.setattr(db, "_MIGRATIONS_DIR", str(tmp_path))
+    result = app.test_cli_runner().invoke(args=["init-db"])
+    assert result.exit_code != 0 and "no_such_table" in str(result.exception) and "initialized" not in result.output
+    assert sql.scalar("SELECT to_regclass('half_done')") is None
+    assert sql("SELECT version FROM schema_migrations WHERE version LIKE '099%%'") == []
+
+
 # --------------------------------------------------------------------------- constraints (session database)
 def _rejects(sql_text, *args):
     with db.get_pool().connection() as conn:

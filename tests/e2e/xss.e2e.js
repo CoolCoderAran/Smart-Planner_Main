@@ -7,7 +7,7 @@ const [base, email, password, taskId] = process.argv.slice(2);
 setTimeout(() => { console.log("FAIL watchdog: the XSS sweep hung"); process.exit(2); }, 150000).unref();
 
 (async () => {
-  const { browser, page, problems } = await open(base, { width: 1440, height: 900 });
+  const { page, problems, close } = await open(base, { width: 1440, height: 900 });
   const visit = async path => { await page.goto(base + path, { waitUntil: "load" }); await settled(page); };
   /** `shown` proves the panel really displayed the planted text, so a clean result is not an empty page. */
   const inert = async (name, shown = "body") => {
@@ -85,7 +85,7 @@ setTimeout(() => { console.log("FAIL watchdog: the XSS sweep hung"); process.exi
   } catch (err) {
     check("the sweep ran to the end", false, err.stack || err);
   } finally {
-    await browser.close();
+    await close("xss");
     finish();
   }
 })();

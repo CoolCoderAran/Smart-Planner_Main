@@ -837,14 +837,16 @@ def _create_schema(connection) -> None:
 
 
 def init_db() -> None:
-    """Create the complete schema and seed canonical achievements."""
+    """Create the complete schema and seed canonical achievements. Raises an error if any part can't be applied."""
     pool = get_pool()
     with pool.connection() as connection:
         # Prevent concurrent application workers from initializing at once.
         connection.execute("SELECT pg_advisory_xact_lock(741852963)")
         _create_schema(connection)
         insert_achievements(connection)
-    ensure_sql_migrations()
+    with pool.connection() as connection:
+        connection.execute("SELECT pg_advisory_xact_lock(741852966)")
+        apply_sql_migrations(connection)
 
 
 def insert_achievements(conn) -> None:

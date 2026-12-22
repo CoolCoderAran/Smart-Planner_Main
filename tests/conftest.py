@@ -58,6 +58,14 @@ except ImportError:  # pragma: no cover - property tests are skipped with a clea
     pass
 
 
+def pytest_sessionfinish(session):
+    """On a CI server every test has to run: a browser that is missing must not look like a passed browser test."""
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    if os.environ.get("CI") and reporter and reporter.stats.get("skipped") and not session.exitstatus:
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+        reporter.write_line("\nSkipped tests count as failures here, because CI is set.", red=True)
+
+
 def pytest_collection_modifyitems(config, items):
     """Mark every test with its layer from its directory, so ``-m unit`` etc. just work."""
     for item in items:

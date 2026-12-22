@@ -8,7 +8,7 @@ const [base, email, password] = process.argv.slice(2);
 setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(2); }, 240000).unref();
 
 (async () => {
-  const { browser, page, problems } = await open(base, { width: 1440, height: 900 });
+  const { page, problems, close } = await open(base, { width: 1440, height: 900 });
   const clean = step => { const p = drain(problems); check(`${step}: no console errors, page errors or 5xx`, p.length === 0, p.join(" | ")); };
   const rowFor = title => page.locator(".pl-row", { hasText: title }).first();
   const quickAdd = async text => {
@@ -207,7 +207,7 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
   } catch (err) {
     check("journey ran to the end", false, err.stack || err);
   } finally {
-    await browser.close();
+    await close("journey");
     finish();
   }
 })();
