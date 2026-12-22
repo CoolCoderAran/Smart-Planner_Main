@@ -81,3 +81,24 @@ def test_tailwind_scans_the_partials_and_scripts_that_use_its_classes():
 
 def test_no_test_scripts_ship_inside_the_backend_package():
     assert not [n for n in os.listdir(os.path.join(ROOT, "backend")) if re.search(r"(smoke|_test)\.py$|^test_", n)]
+
+
+def test_tests_wait_on_conditions_never_on_fixed_sleeps():
+    """A fixed sleep is either too short on a slow machine (a flake) or too long everywhere else. Tests wait
+    on conditions: Playwright's waits, tests/e2e/jsdom/wait.js, or a polling loop with a deadline."""
+    polling_loops = {os.path.join("tests", "support", "dbtools.py"),      # polls the pool until idle, with a deadline
+                     os.path.join("tests", "e2e", "jsdom", "wait.js"),    # the condition-wait helpers themselves
+                     os.path.join("tests", "unit", "test_static_contract.py")}
+    fixed = re.compile(r"\bwaitForTimeout\(|\btime\.sleep\(|(?<![\w.])sleep\(|setTimeout\(\s*r\s*,\s*[1-9]")
+    offenders = []
+    for folder, dirs, files in os.walk(os.path.join(ROOT, "tests")):
+        dirs[:] = [d for d in dirs if d not in ("node_modules", "__pycache__", ".out")]
+        for name in files:
+            if not name.endswith((".py", ".js")):
+                continue
+            rel = os.path.relpath(os.path.join(folder, name), ROOT)
+            if rel in polling_loops:
+                continue
+            with open(os.path.join(folder, name), encoding="utf-8") as fh:
+                offenders += [f"{rel}:{n}" for n, line in enumerate(fh, 1) if fixed.search(line)]
+    assert not offenders, offenders

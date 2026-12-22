@@ -8,7 +8,7 @@ const OUT = (process.env.SYLLABIX_JSDOM_FIXTURES || path.join(__dirname, ".out")
 setTimeout(() => { console.log("WATCHDOG: hung"); process.exit(2); }, 30000).unref();
 let pass = 0, fail = 0;
 const ok = (n, c, x) => { c ? pass++ : fail++; console.log((c ? "PASS " : "FAIL ") + n + (!c && x !== undefined ? "  [" + x + "]" : "")); };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const { nextTurn, until } = require("./wait");
 const strip = (html) => html.replace(/<script src="[^"]*"><\/script>/g, "");
 const BEFORE = strip(fs.readFileSync(OUT + "rebal_before.html", "utf8"));
 const AFTER = fs.readFileSync(OUT + "rebal_after.html", "utf8");
@@ -26,7 +26,7 @@ function load(routes) {
   w.fetch = async (url, o = {}) => {
     const method = (o.method || "GET").toUpperCase(), p = url.split("?")[0];
     w.__calls.push({ method, url: p, body: o.body ? JSON.parse(o.body) : null, disabled: w.document.getElementById("rebalanceBtn").disabled });
-    await sleep(5);
+    await nextTurn();
     const r = routes[`${method} ${p}`];
     if (r) return r(json);
     return json({ error: "unexpected " + method + " " + p }, 500);
@@ -40,7 +40,6 @@ const happy = {
   "POST /api/intelligence/rebalance/apply": (j) => j(API.apply),
   "GET /dashboard": () => ({ ok: true, status: 200, text: async () => AFTER }),
 };
-const until = async (w, cond) => { for (let i = 0; i < 200 && !cond(); i++) await sleep(10); };
 const status = (w) => w.document.getElementById("rebalanceStatus");
 const studyTitles = (w) => [...w.document.querySelectorAll(".tl-event strong")].map(e => e.textContent).filter(t => t.startsWith("Study"));
 
@@ -57,7 +56,7 @@ const studyTitles = (w) => [...w.document.querySelectorAll(".tl-event strong")].
     btn.click();
     ok("button disabled + busy while running", btn.disabled && btn.getAttribute("aria-busy") === "true");
     ok("status says it's working", /Rebalancing/.test(status(w).textContent));
-    await until(w, () => !btn.disabled);
+    await until(() => !btn.disabled);
     const seq = w.__calls.map(c => `${c.method} ${c.url}`);
     ok("calls the existing routes in order, then re-fetches the page", JSON.stringify(seq) === JSON.stringify(
       ["POST /api/intelligence/rebalance", "POST /api/intelligence/rebalance/apply", "GET /dashboard"]), seq);
@@ -84,7 +83,7 @@ const studyTitles = (w) => [...w.document.querySelectorAll(".tl-event strong")].
   {
     const w = load({ ...happy, "POST /api/intelligence/rebalance": (j) => j({ error: "Too many rebalances in a short period. Please wait a moment and try again.", code: "RATE_LIMITED" }, 429) });
     const btn = w.document.getElementById("rebalanceBtn");
-    btn.click(); await until(w, () => !btn.disabled);
+    btn.click(); await until(() => !btn.disabled);
     ok("429: error message shown", status(w).classList.contains("is-error") && /Too many rebalances/.test(status(w).textContent));
     ok("429: no apply, no refresh", w.__calls.length === 1);
     ok("429: no script errors", w.__errors.length === 0, w.__errors);
@@ -92,13 +91,13 @@ const studyTitles = (w) => [...w.document.querySelectorAll(".tl-event strong")].
   {
     const w = load({ ...happy, "POST /api/intelligence/rebalance/apply": (j) => j({ error: "stale", code: "PLAN_STALE" }, 409) });
     const btn = w.document.getElementById("rebalanceBtn");
-    btn.click(); await until(w, () => !btn.disabled);
+    btn.click(); await until(() => !btn.disabled);
     ok("stale plan: tells the student to try again", status(w).classList.contains("is-error") && /Press Rebalance Week again/.test(status(w).textContent));
   }
   {
     const w = load({ ...happy, "POST /api/intelligence/rebalance": () => Promise.reject(new TypeError("Failed to fetch")) });
     const btn = w.document.getElementById("rebalanceBtn");
-    btn.click(); await until(w, () => !btn.disabled);
+    btn.click(); await until(() => !btn.disabled);
     ok("network failure: error shown, button re-enabled", status(w).classList.contains("is-error") && !btn.disabled);
   }
 
@@ -106,7 +105,7 @@ const studyTitles = (w) => [...w.document.querySelectorAll(".tl-event strong")].
   {
     const w = load({ ...happy, "POST /api/intelligence/rebalance": (j) => j({ success: true, empty: true, message: "No open tasks need study time right now." }) });
     const btn = w.document.getElementById("rebalanceBtn");
-    btn.click(); await until(w, () => !btn.disabled);
+    btn.click(); await until(() => !btn.disabled);
     ok("empty plan: friendly message, no apply", status(w).textContent === "No open tasks need study time right now." && w.__calls.length === 1);
   }
 
@@ -114,7 +113,7 @@ const studyTitles = (w) => [...w.document.querySelectorAll(".tl-event strong")].
   {
     const w = load(happy);
     w.document.addEventListener("sp:rebalance-week", e => e.preventDefault());
-    w.document.getElementById("rebalanceBtn").click(); await sleep(30);
+    w.document.getElementById("rebalanceBtn").click(); await nextTurn();
     ok("preventDefault() on sp:rebalance-week skips the built-in run", w.__calls.length === 0);
   }
 

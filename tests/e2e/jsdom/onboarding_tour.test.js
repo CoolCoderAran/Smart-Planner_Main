@@ -9,7 +9,7 @@ const OUT = (process.env.SYLLABIX_JSDOM_FIXTURES || path.join(__dirname, ".out")
 setTimeout(() => { console.log("WATCHDOG: test hung"); process.exit(2); }, 100000).unref();
 let pass = 0, fail = 0;
 const ok = (n, c, x) => { c ? pass++ : fail++; console.log((c ? "PASS " : "FAIL ") + n + (!c && x !== undefined ? "  [" + x + "]" : "")); };
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const { until } = require("./wait");
 const SCRIPTS = ["theme.js", "prefs.js", "dashboard.js", "vendor/driver/driver.js.iife.js", "onboarding.js", "tour.js"];
 
 function load(file, { fetchImpl, flagTour } = {}) {
@@ -30,7 +30,14 @@ function load(file, { fetchImpl, flagTour } = {}) {
   return w;
 }
 const esc = (w, el) => (el || w.document).dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-const next = (w) => { w.document.querySelector(".driver-popover .driver-popover-next-btn").click(); return sleep(25); };
+const progress = (w) => { const p = w.document.querySelector(".driver-popover .driver-popover-progress-text"); return p ? p.textContent : null; };
+const next = async (w) => {
+  const before = progress(w);
+  w.document.querySelector(".driver-popover .driver-popover-next-btn").click();
+  await until(() => progress(w) && progress(w) !== before);
+};
+const tourClosed = (w) => until(() => !w.document.querySelector(".driver-popover"));
+const posted = (w, url) => until(() => w.__calls.some(c => c.url === url));
 
 (async () => {
   /* ===== A. first visit: the one-question modal ===== */
@@ -50,31 +57,33 @@ const next = (w) => { w.document.querySelector(".driver-popover .driver-popover-
     btns[0].focus(); ov.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }));
     ok("A: Shift+Tab from the first wraps to the last", d.activeElement === btns[btns.length - 1]);
     w.fetch = (url, opts) => { w.__calls.push({ url, opts }); return new Promise(() => {}); };   // stays pending
-    d.querySelector('[data-study-mode="finals_crunch"]').click(); await sleep(10);
+    d.querySelector('[data-study-mode="finals_crunch"]').click(); await posted(w, "/api/onboarding/complete");
     const post = w.__calls.find(c => c.url === "/api/onboarding/complete");
     ok("A: card click posts study_mode (JSON + CSRF header)", post && JSON.parse(post.opts.body).study_mode === "finals_crunch" && post.opts.headers["X-CSRF-Token"] && post.opts.headers["Content-Type"] === "application/json", post && post.opts.body);
     ok("A: cards + skip disabled while saving; status announced", [...d.querySelectorAll(".ob-card")].every(c => c.disabled) && $("#obSkip").disabled && /Setting up your week/.test($("#obStatus").textContent));
   }
   {
     const w = load("dom_new.html", { fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ success: true, start_tour: true }) }) });
-    w.document.querySelector('[data-study-mode="balanced"]').click(); await sleep(500);
+    w.document.querySelector('[data-study-mode="balanced"]').click(); await until(() => w.__reloads === 1);
     ok("A: success flags the tour for after the reload", w.sessionStorage.getItem("sp_start_tour") === "1");
     ok("A: success reloads the page (server-rendered sample week)", w.__reloads === 1, w.__reloads);
   }
   {
     const w = load("dom_new.html", { fetchImpl: async () => ({ ok: false, status: 500, json: async () => ({ error: "Boom from server" }) }) });
-    w.document.querySelector('[data-study-mode="daily_flow"]').click(); await sleep(25);
+    w.document.querySelector('[data-study-mode="daily_flow"]').click();
+    await until(() => w.document.querySelector("#obStatus").classList.contains("is-error"));
     const st = w.document.querySelector("#obStatus");
     ok("A: server error shown inline; cards usable again", st.textContent === "Boom from server" && st.classList.contains("is-error") && [...w.document.querySelectorAll(".ob-card")].every(c => !c.disabled));
     ok("A: no reload / no tour flag after an error", w.__reloads === 0 && !w.sessionStorage.getItem("sp_start_tour"));
   }
   {
     const w = load("dom_new.html", { fetchImpl: async () => { throw new Error("offline"); } });
-    w.document.querySelector('[data-study-mode="balanced"]').click(); await sleep(25);
+    w.document.querySelector('[data-study-mode="balanced"]').click();
+    await until(() => /Couldn.t reach the server/.test(w.document.querySelector("#obStatus").textContent));
     ok("A: network failure -> friendly message, can retry", /Couldn.t reach the server/.test(w.document.querySelector("#obStatus").textContent) && !w.document.querySelector(".ob-card").disabled);
   }
   {
-    const w = load("dom_new.html"); w.document.querySelector("#obSkip").click(); await sleep(10);
+    const w = load("dom_new.html"); w.document.querySelector("#obSkip").click(); await posted(w, "/api/onboarding/complete");
     const body = JSON.parse(w.__calls.find(c => c.url === "/api/onboarding/complete").opts.body);
     ok("A: 'Skip for now' posts skip_sample (no sample, no tour)", body.skip_sample === true && body.study_mode === "balanced");
   }
@@ -96,10 +105,10 @@ const next = (w) => { w.document.querySelector(".driver-popover .driver-popover-
     ok("B: step 1 = Dictation Bar", /Capture anything, hands-free/.test(pop.querySelector(".driver-popover-title").textContent) && /Typing works today/.test(pop.querySelector(".driver-popover-description").textContent));
     ok("B: progress '1 of 3'", /1 of 3/.test(pop.querySelector(".driver-popover-progress-text").textContent), pop.querySelector(".driver-popover-progress-text").textContent);
     ok("B: step 1 highlights #dictation", $("#dictation").classList.contains("driver-active-element"));
-    await sleep(60); ok("B: overlay rendered", !!d.querySelector(".driver-overlay"));
+    await until(() => d.querySelector(".driver-overlay")); ok("B: overlay rendered", !!d.querySelector(".driver-overlay"));
     await next(w); pop = $(".driver-popover");
     ok("B: step 2 = Adaptive Schedule Canvas (#schedule)", /adaptive schedule/i.test(pop.querySelector(".driver-popover-title").textContent) && $("#schedule").classList.contains("driver-active-element") && /2 of 3/.test(pop.querySelector(".driver-popover-progress-text").textContent));
-    pop.querySelector(".driver-popover-prev-btn").click(); await sleep(25);
+    pop.querySelector(".driver-popover-prev-btn").click(); await until(() => /1 of 3/.test(progress(w) || ""));
     ok("B: Back returns to step 1", /Capture anything/.test($(".driver-popover .driver-popover-title").textContent));
     await next(w); await next(w); pop = $(".driver-popover");
     ok("B: step 3 = Terra Context drawer (#inspector), '3 of 3'", /Syllabix Intelligence context/.test(pop.querySelector(".driver-popover-title").textContent) && $("#inspector").classList.contains("driver-active-element") && /3 of 3/.test(pop.querySelector(".driver-popover-progress-text").textContent));
@@ -107,30 +116,30 @@ const next = (w) => { w.document.querySelector(".driver-popover .driver-popover-
     ok("B: step 3 primary CTA is 'Keep exploring'", /Keep exploring/.test(pop.querySelector(".driver-popover-next-btn").textContent), pop.querySelector(".driver-popover-next-btn").textContent);
     const cta = pop.querySelector(".sp-tour-clear");
     ok("B: step 3 also offers 'Clear sample data & start fresh'", cta && /Clear sample data & start fresh/.test(cta.textContent));
-    cta.click(); await sleep(520);
+    cta.click(); await until(() => w.__reloads === 1);
     ok("B: that CTA calls /api/onboarding/clear-sample then reloads", w.__calls.some(c => c.url === "/api/onboarding/clear-sample") && w.__reloads === 1, w.__reloads);
   }
   {
     const w = load("dom_sample.html"); const d = w.document;
     w.SPTour.start(); await next(w); await next(w);
-    d.querySelector(".driver-popover .driver-popover-next-btn").click(); await sleep(30);
+    d.querySelector(".driver-popover .driver-popover-next-btn").click(); await tourClosed(w);
     ok("B: 'Keep exploring' closes the tour without touching data", !d.querySelector(".driver-popover") && !w.__calls.some(c => c.url === "/api/onboarding/clear-sample"));
-    d.querySelector("#tourBtn").click(); await sleep(20);
+    d.querySelector("#tourBtn").click(); await until(() => d.querySelector(".driver-popover"));
     ok("B: replay from the header button works", !!d.querySelector(".driver-popover"));
-    d.querySelector(".driver-popover-close-btn").click(); await sleep(30);
+    d.querySelector(".driver-popover-close-btn").click(); await tourClosed(w);
     ok("B: closing mid-tour with X works; can replay again", !d.querySelector(".driver-popover") && w.SPTour.start() === true);
   }
   {
     const w = load("dom_sample.html", { fetchImpl: async () => ({ ok: false, status: 500, json: async () => ({ error: "Nope" }) }) });
-    w.document.querySelector("#sampleClear").click(); await sleep(25);
+    w.document.querySelector("#sampleClear").click(); await until(() => w.document.querySelector("#sampleStatus").textContent === "Nope");
     ok("B: banner clear failure -> error shown, button re-enabled, no reload", w.document.querySelector("#sampleStatus").textContent === "Nope" && !w.document.querySelector("#sampleClear").disabled && w.__reloads === 0);
   }
   {
-    const w = load("dom_sample.html"); w.document.querySelector("#sampleClear").click(); await sleep(520);
+    const w = load("dom_sample.html"); w.document.querySelector("#sampleClear").click(); await until(() => w.__reloads === 1);
     ok("B: banner clear posts to /api/onboarding/clear-sample and reloads", w.__calls.some(c => c.url === "/api/onboarding/clear-sample") && w.__reloads === 1, w.__reloads);
   }
   {
-    const w = load("dom_sample.html", { flagTour: true }); await sleep(750);
+    const w = load("dom_sample.html", { flagTour: true }); await until(() => w.document.querySelector(".driver-popover"));
     ok("B: tour auto-starts once after onboarding (flag consumed)", !!w.document.querySelector(".driver-popover") && w.sessionStorage.getItem("sp_start_tour") === null);
   }
 
@@ -145,7 +154,7 @@ const next = (w) => { w.document.querySelector(".driver-popover .driver-popover-
     const w = load("dom_clear.html"); const d = w.document;
     w.SPWorkspace.closeInspector(); w.SPTour.start(); await next(w); await next(w);
     const during = w.SPWorkspace.isInspectorOpen();
-    d.querySelector(".driver-popover .driver-popover-next-btn").click(); await sleep(30);
+    d.querySelector(".driver-popover .driver-popover-next-btn").click(); await tourClosed(w);
     ok("C: drawer opens for step 3 then returns to how the student had it", during === true && w.SPWorkspace.isInspectorOpen() === false);
     ok("C: the tour never changed the saved drawer preference", w.localStorage.getItem("sp_ws_inspector") === null);
   }

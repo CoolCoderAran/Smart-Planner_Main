@@ -48,6 +48,8 @@ local copies instead and fails on any other external request, so browser runs ar
 * **Leaked connections:** an integration test fails if it leaves a pooled PostgreSQL connection checked out.
 * **Network:** no test talks to OpenAI, Resend, Google, Microsoft, Apple or a CDN; every boundary is faked.
 * **Every Lisp builtin has a case:** unit/test_lisp_builtins.py fails if a builtin is registered without one.
+* **No fixed sleeps:** tests wait on conditions (Playwright's waits, `e2e/jsdom/wait.js`, polling with a
+  deadline); unit/test_static_contract.py fails if a `sleep(…)` or `waitForTimeout(…)` comes back.
 
 ## Where the old suites went
 
