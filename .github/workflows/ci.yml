@@ -4,7 +4,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, claude/nifty-dijkstra-qkci7i]     # the branch only for a trial run
   pull_request:
   workflow_dispatch:
 
