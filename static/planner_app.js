@@ -686,10 +686,13 @@
         });
         var add = el("input", { class: "glass-input", placeholder: "Add a subtask and press Enter", maxlength: "255" });
         add.addEventListener("keydown", async function (e) {
-            if (e.key !== "Enter" || !add.value.trim()) return;
+            if (e.key !== "Enter" || !add.value.trim() || add.readOnly) return;
             e.preventDefault();
+            add.readOnly = true;                                    // a second Enter must not add it twice
             var res = await request("/planner/subtask/add", "POST", { parent_id: t.id, title: add.value.trim() });
+            add.readOnly = false;
             if (!res.ok) { status(res.data.error || "Couldn’t add the subtask.", "error"); return; }
+            add.value = "";
             await refresh();
         });
         s.appendChild(ul);
@@ -889,11 +892,18 @@
         }
     });
 
+    var sending = null;                                             // the text that is being saved or compiled right now
     async function submitBar() {
         var text = input.value.trim();
+        if (text && text === sending) return;                       // Enter pressed twice
+        sending = text;
+        await submitText(text);
+        if (sending === text) sending = null;
+    }
+    async function submitText(text) {
         if (!text) { input.focus(); status("Type a task, e.g. “Lab report fri 5pm p1 #bio 45m”.", "info"); return; }
         var local = parseLocal(text);
-        if (local.mode === "rule") { compileRule(local.rule_text); return; }
+        if (local.mode === "rule") return compileRule(local.rule_text);
         var p = state.aiParsed && state.aiText === text ? state.aiParsed : local;
         if (!p.title) { status("Add a title — the rest of the text became dates, tags or a priority.", "error"); return; }
         var deps = p.depends_on.filter(function (d) { return d.id; }).map(function (d) { return d.id; });
@@ -915,8 +925,10 @@
         status("Added “" + p.title + "”" + (bits.length ? " · " + bits.join(" · ") : "") +
                (missing.length ? ". Couldn’t find “" + missing.join("”, “") + "”, so it was added without that prerequisite." : "."),
                missing.length ? "warn" : "success");
-        input.value = "";
-        state.aiParsed = null;
+        if (input.value.trim() === text) {                          // otherwise the next task is being typed already
+            input.value = "";
+            state.aiParsed = null;
+        }
         onBarInput();
         await refresh();
         var row = $('.pl-row[data-id="' + res.data.task.id + '"]', list);

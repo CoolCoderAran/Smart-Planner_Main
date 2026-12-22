@@ -562,7 +562,7 @@ async function handleChatSubmit(event) {
 
 function usePrompt(promptText) {
     const inputArea = document.getElementById("userInput");
-    if (inputArea) {
+    if (inputArea && !inputArea.disabled) {          // disabled: a reply is still on its way
         inputArea.value = promptText;
         handleChatSubmit();
     }
