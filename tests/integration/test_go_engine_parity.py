@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
+import config
 import crisis_recovery
 import engine_client
 import lisp_engine
@@ -520,7 +521,7 @@ def test_a_bug_in_the_client_does_not_reach_the_student(fallback, sidecar, clien
 @pytest.mark.parametrize("setting, milliseconds", [("", 200), ("350", 350), ("soon", 200), ("0", 10), ("-5", 10)])
 def test_a_senseless_timeout_is_not_taken_literally(monkeypatch, setting, milliseconds):
     monkeypatch.setenv("GO_ENGINE_TIMEOUT_MS", setting)
-    assert engine_client._timeout_ms() == milliseconds
+    assert config.go_engine_timeout_ms() == milliseconds
 
 
 def test_a_slow_sidecar_is_given_up_after_the_timeout(fallback):

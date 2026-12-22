@@ -135,7 +135,7 @@ def test_a_broken_client_library_is_an_error_message_not_a_crash(client, monkeyp
     def broken(**_kw):
         raise TypeError("unexpected keyword argument 'proxies'")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-key")
-    monkeypatch.setattr(ai, "OpenAI", broken)
+    monkeypatch.setattr("openai.OpenAI", broken)
     r = client.post("/api/ai/chat", json={"query": "Plan my week"})
     assert r.status_code == 500 and r.get_json()["code"] == "AI_ERROR" and "proxies" not in r.get_data(as_text=True)
     sse = stream(client)

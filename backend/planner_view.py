@@ -21,6 +21,7 @@ from typing import List, Optional
 from flask import Blueprint, current_app, jsonify
 from pydantic import BaseModel, ConfigDict, Field
 
+import config
 import db
 import engine_client
 import openai_client
@@ -387,11 +388,11 @@ def parse_text_ai(user_id):
         result = openai_client.parse_structured(
             [{"role": "system", "content": _ai_prompt(ctx)}, {"role": "user", "content": text}], ParsedTask)
     except openai_client.AIRefusal as exc:
-        log_request(user_id, "planner_parse", "refused", model=openai_client.model_name(),
+        log_request(user_id, "planner_parse", "refused", model=config.openai_model(),
                     latency_ms=timer.ms, usage=exc.usage)
         return api_error(exc.refusal, "AI_REFUSED", 422, parsed=local, source="local")
     except openai_client.AIError as exc:
-        log_request(user_id, "planner_parse", "error", model=openai_client.model_name(),
+        log_request(user_id, "planner_parse", "error", model=config.openai_model(),
                     error_code=exc.code, latency_ms=timer.ms)
         return api_error(exc.message, exc.code, exc.status, parsed=local, source="local")
     log_request(user_id, "planner_parse", "ok", model=result.model, latency_ms=timer.ms, usage=result.usage)

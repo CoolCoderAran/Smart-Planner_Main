@@ -16,44 +16,22 @@ Environment:
 import functools
 import json
 import logging
-import os
 import socket
 import threading
 from http.client import HTTPConnection, HTTPException
 from time import monotonic
 from urllib.parse import urlsplit
 
+import config
 from lisp_engine import ENGINE_VERSION
 
 logger = logging.getLogger("syllabix.engine_client")
-
-DEFAULT_URL = "http://127.0.0.1:8088"
-DEFAULT_TIMEOUT_MS = 200
 SEARCH_SHARE = 0.6         # of the timeout; the rest is for the way there and back
 MAX_SEARCH_MS = 10_000     # the sidecar accepts no more
 PAUSE_SECONDS = 5.0        # after a failure, don't make every request wait for the next one
 SILENCE_SECONDS = 30.0     # a stream has an event every five seconds, or its sidecar is dead
 _local = threading.local()
 _paused_until = 0.0
-
-
-def _switched_on(name):
-    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
-
-
-def enabled():
-    return _switched_on("USE_GO_ENGINE")
-
-
-def ai_stream_enabled():
-    return _switched_on("USE_GO_AI_STREAM")
-
-
-def _timeout_ms():
-    try:
-        return max(10, int(os.environ.get("GO_ENGINE_TIMEOUT_MS") or DEFAULT_TIMEOUT_MS))
-    except ValueError:
-        return DEFAULT_TIMEOUT_MS
 
 
 # ---------------------------------------------------------------------------
@@ -106,10 +84,10 @@ def _exchange(url, path, body, headers, deadline):
 
 def _target():
     headers = {"Content-Type": "application/json"}
-    token = os.environ.get("GO_ENGINE_TOKEN", "").strip()
+    token = config.go_engine_token()
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    return (os.environ.get("GO_ENGINE_URL") or DEFAULT_URL).strip(), headers
+    return config.go_engine_url(), headers
 
 
 def _post(path, payload):
@@ -120,7 +98,7 @@ def _post(path, payload):
     try:
         url, headers = _target()
         body = json.dumps(payload, allow_nan=False, separators=(",", ":"))
-        status, data = _exchange(url, path, body, headers, monotonic() + _timeout_ms() / 1000)
+        status, data = _exchange(url, path, body, headers, monotonic() + config.go_engine_timeout_ms() / 1000)
         reply = json.loads(data)
         if status != 200:
             logger.warning("Go engine refused %s (%s %s); using Python", path, status, reply["error"]["message"][:300])
@@ -165,7 +143,7 @@ def open_stream(path, payload):
     conn = None
     try:
         url, headers = _target()
-        conn = _open(url, _timeout_ms() / 1000)
+        conn = _open(url, config.go_engine_timeout_ms() / 1000)
         conn.request("POST", path, json.dumps(payload), headers)
         sock = conn.sock
         response = conn.getresponse()
@@ -223,7 +201,7 @@ def _problem_request(problem, existing):
             "peak_start": cfg.peak_start, "peak_end": cfg.peak_end, "buffer_minutes": cfg.buffer_minutes,
             "block_minutes": cfg.block_minutes, "max_daily_minutes": cfg.max_daily_minutes, "slot_minutes": cfg.slot_minutes,
             "lead_minutes": cfg.lead_minutes, "iterations": cfg.iterations,
-            "time_budget_ms": min(cfg.time_budget_ms, int(SEARCH_SHARE * _timeout_ms()), MAX_SEARCH_MS), "seed": cfg.seed,
+            "time_budget_ms": min(cfg.time_budget_ms, int(SEARCH_SHARE * config.go_engine_timeout_ms()), MAX_SEARCH_MS), "seed": cfg.seed,
             "churn_horizon_hours": cfg.churn_horizon_hours, "exploration": cfg.exploration,
             "max_branching_tasks": cfg.max_branching_tasks, "profiles": cfg.profiles, "velocity_cv": cfg.velocity_cv,
             "energy_curve": cfg.energy_curve, "priority_first": cfg.priority_first,
@@ -291,7 +269,7 @@ def accept(problem, reply):
 @_or_python
 def search(problem, existing):
     """Search a plan for every profile of ``problem.cfg``; see :func:`accept` for the result."""
-    if not enabled():
+    if not config.use_go_engine():
         return None
     return accept(problem, _post("/v1/schedule/mcts", _problem_request(problem, existing)))
 
@@ -311,7 +289,7 @@ def rescue(problem, existing, sustainable_minutes):
 def check_rules(bindings, tasks, values, events, horizon_days, limit):
     """Every rule against every task at every slot. ``values`` holds the rule inputs of each slot (their
     task is ignored). Returns the sidecar's reply, with one finding per task and rule in that order, or None."""
-    if not enabled() or not tasks or not values:
+    if not config.use_go_engine() or not tasks or not values:
         return None
     _task, _slot, _state, _prev, prefs, now, profile = values[0]
     return _post("/v1/lisp/evaluate", {

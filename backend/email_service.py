@@ -31,7 +31,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import os
 import threading
 from typing import Callable, Optional, Tuple
 
@@ -60,18 +59,10 @@ _warned_unconfigured = False
 # Configuration
 # ---------------------------------------------------------------------------
 
-def _api_key() -> str:
-    return os.environ.get("RESEND_API_KEY", "").strip()
-
-
-def _from_address() -> str:
-    return (os.environ.get("RESEND_FROM_EMAIL", "").strip()
-            or os.environ.get("RESEND_FROM", "").strip())
-
 
 def is_configured() -> bool:
     """True only when both the API key and a sender address are set."""
-    return bool(_api_key() and _from_address())
+    return bool(config.resend_api_key() and config.resend_sender())
 
 
 def _base_url() -> str:
@@ -92,7 +83,7 @@ def _resend():
     except ImportError:
         logger.warning("The 'resend' package is not installed; email is disabled.")
         return None
-    resend.api_key = _api_key()
+    resend.api_key = config.resend_api_key()
     resend.default_http_client = resend.RequestsClient(timeout=SEND_TIMEOUT_SECONDS)
     return resend
 
@@ -117,7 +108,7 @@ def _run_in_background(label: str, fn: Callable, *args) -> Optional[threading.Th
             with _pending_lock:
                 _pending.discard(threading.current_thread())
 
-    if os.environ.get("EMAIL_SEND_SYNC") == "1":
+    if config.send_mail_at_once():
         runner()
         return None
 
@@ -142,8 +133,8 @@ def wait_for_pending(timeout: float = 10.0) -> None:
 
 def _log_unconfigured(kind: str, to: str, link: Optional[str]) -> None:
     global _warned_unconfigured
-    missing = [n for n, v in (("RESEND_API_KEY", _api_key()),
-                              ("RESEND_FROM_EMAIL", _from_address())) if not v]
+    missing = [n for n, v in (("RESEND_API_KEY", config.resend_api_key()),
+                              ("RESEND_FROM_EMAIL", config.resend_sender())) if not v]
     if not _warned_unconfigured:
         logger.warning("Email is not configured (missing %s); messages are not sent.",
                        ", ".join(missing))
@@ -167,7 +158,7 @@ def _queue_email(kind: str, to: str, subject: str, html: str, text: str, *,
         return False
 
     payload = {
-        "from": _from_address(),
+        "from": config.resend_sender(),
         "to": [to],
         "subject": subject,
         "html": html,
@@ -409,8 +400,7 @@ def remove_newsletter_contact(email: str) -> bool:
         if not is_configured():
             _log_unconfigured("contact-remove", email, None)
             return False
-        audience_id = os.environ.get("RESEND_AUDIENCE_ID", "").strip()
-        _run_in_background("contact-remove", _delete_contact, email, audience_id)
+        _run_in_background("contact-remove", _delete_contact, email, config.resend_audience())
         return True
     except Exception:  # noqa: BLE001
         logger.warning("Could not queue Resend contact removal.", exc_info=True)
@@ -426,8 +416,7 @@ def sync_newsletter_contact(email: str, subscribed: bool = True) -> bool:
         if not is_configured():
             _log_unconfigured("newsletter-contact", email, None)
             return False
-        audience_id = os.environ.get("RESEND_AUDIENCE_ID", "").strip()
-        _run_in_background("newsletter-contact", _post_contact, email, subscribed, audience_id)
+        _run_in_background("newsletter-contact", _post_contact, email, subscribed, config.resend_audience())
         return True
     except Exception:  # noqa: BLE001
         logger.warning("Could not queue newsletter contact sync.", exc_info=True)

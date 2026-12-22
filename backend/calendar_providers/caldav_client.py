@@ -11,30 +11,22 @@ Security
 """
 from __future__ import annotations
 
-import os
 from datetime import datetime, timezone
 from urllib.parse import urljoin, urlsplit
 
 import defusedxml.ElementTree as SafeET
 
-from .base import ProviderError, RemoteConflict, RemoteGone, guarded, http
+import config
 
-DEFAULT_BASE_URL = "https://caldav.icloud.com/"
+from .base import ProviderError, RemoteConflict, RemoteGone, guarded, http
 NS = {"d": "DAV:", "c": "urn:ietf:params:xml:ns:caldav", "cs": "http://calendarserver.org/ns/"}
 MAX_REDIRECTS = 5
 XML_HEADERS = {"Content-Type": "application/xml; charset=utf-8"}
 
 
-def base_url() -> str:
-    return os.environ.get("APPLE_CALDAV_BASE_URL", "").strip() or DEFAULT_BASE_URL
-
-
 def _host_allowed(url: str) -> bool:
     host = (urlsplit(url).hostname or "").lower()
-    if host == "icloud.com" or host.endswith(".icloud.com"):
-        return True
-    extra = [h.strip().lower() for h in os.environ.get("APPLE_CALDAV_ALLOW_HOSTS", "").split(",") if h.strip()]
-    return host in extra
+    return host == "icloud.com" or host.endswith(".icloud.com") or host in config.apple_caldav_hosts()
 
 
 def _ts(dt: datetime) -> str:
@@ -44,7 +36,7 @@ def _ts(dt: datetime) -> str:
 class CalDAVClient:
     def __init__(self, username: str, password: str, root: str = None):
         self._auth = (username, password)
-        self.root = root or base_url()
+        self.root = root or config.apple_caldav_url()
 
     # -- transport ------------------------------------------------------------
     def _request(self, method, url, *, body=None, headers=None):

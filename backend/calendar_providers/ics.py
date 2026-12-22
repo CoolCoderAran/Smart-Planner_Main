@@ -19,12 +19,13 @@ from urllib.parse import urljoin, urlsplit
 import icalendar
 import recurring_ical_events
 
+import config
 import cpu_limit
 from timezones import parse_utc, utc_text
 
 from .base import (Connection, Provider, ProviderError, PullResult, RemoteEvent, Window, http,
                    naive_utc)
-from .public_http import PublicAdapter, is_public, private_allowed
+from .public_http import PublicAdapter, is_public
 
 MAX_ICS_BYTES = 5 * 1024 * 1024
 MAX_EVENTS = 5000
@@ -61,7 +62,7 @@ def validate_public_url(url: str) -> str:
         raise ProviderError("Calendar links with a username or password aren't supported.", "bad_url")
     if port not in (None, 80, 443):
         raise ProviderError("That link uses an unsupported port.", "bad_url")
-    if private_allowed():
+    if config.private_hosts_allowed():
         return url
     try:                                    # an IP literal is judged on its own value, never via DNS
         public = is_public(host)

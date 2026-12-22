@@ -24,7 +24,6 @@ import contextlib
 import hashlib
 import json
 import logging
-import os
 import secrets
 import threading
 import time
@@ -32,6 +31,7 @@ from datetime import datetime, timedelta, timezone
 
 from psycopg import errors as pg_errors
 
+import config
 import db
 import planner
 import secret_box
@@ -68,14 +68,14 @@ def _iso(dt):
 
 def provider_availability():
     """What the UI may offer, and the setup hint for anything that needs server config."""
-    from calendar_providers import google, microsoft
+    from calendar_providers import microsoft
     return [
         {"id": "google", "label": PROVIDER_LABELS["google"], "kind": "oauth",
-         "configured": google.configured(),
-         "setup_hint": "" if google.configured() else "Google sync isn't set up on this server (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET)."},
+         "configured": config.google_client().configured,
+         "setup_hint": "" if config.google_client().configured else "Google sync isn't set up on this server (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET)."},
         {"id": "microsoft", "label": PROVIDER_LABELS["microsoft"], "kind": "oauth",
-         "configured": microsoft.configured(),
-         "setup_hint": "" if microsoft.configured() else microsoft.SETUP_HINT},
+         "configured": config.microsoft_client().configured,
+         "setup_hint": "" if config.microsoft_client().configured else microsoft.SETUP_HINT},
         {"id": "apple", "label": PROVIDER_LABELS["apple"], "kind": "password", "configured": True, "setup_hint": ""},
         {"id": "ics", "label": PROVIDER_LABELS["ics"], "kind": "file", "configured": True, "setup_hint": ""},
     ]
@@ -702,7 +702,7 @@ def syncing(user_id):
 
 
 def _spawn(target, *args):
-    if os.environ.get("CALENDAR_SYNC_INLINE") == "1":          # deterministic for tests
+    if config.sync_calendars_at_once():
         target(*args)
         return
     thread = threading.Thread(target=target, args=args, daemon=True, name="calendar-sync")

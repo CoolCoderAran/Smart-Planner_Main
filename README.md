@@ -60,7 +60,9 @@ syllabix/
 │   ├── engine_client.py    # Client of the Go sidecar, with Python as the fallback
 │   ├── ai_metrics.py       # ai_request_metrics logging
 │   ├── app.py              # Flask app factory & core blueprint registration
+│   ├── api.py              # Reading requests and answering with errors, shared by all endpoints
 │   ├── auth.py             # User authentication & session management
+│   ├── config.py           # Every environment variable, typed (see .env.example)
 │   ├── db.py               # Canonical database schema & connection helper
 │   ├── focus.py            # Focus mode session management
 │   ├── planner.py          # Task CRUD & subtask recursive logic

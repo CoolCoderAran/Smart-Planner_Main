@@ -253,7 +253,7 @@ def test_the_whole_conversation_arrives_either_way(upstream, monkeypatch):
     for switch in "0", "1":
         monkeypatch.setenv("USE_GO_AI_STREAM", switch)
         upstream.script, upstream.requests = [reply(json.dumps(REPLY))], []
-        with openai_client.chat_stream(ai._client(), "message", model="m", messages=messages, response_format=ai.TerraReply,
+        with openai_client.chat_stream(openai_client.get_client(), "message", model="m", messages=messages, response_format=ai.TerraReply,
                                        stream_options={"include_usage": True}) as events:
             assert [value for kind, value in events if kind == "completion"][0].choices[0].message.parsed.message == TEXT
         bodies.append(upstream.requests[0]["body"])

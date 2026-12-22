@@ -290,14 +290,12 @@ def use_ai(monkeypatch):
 
     ``use_ai(*replies, stream_events=..., stream_final=..., on_call=..., parse_fn=...)`` or
     ``use_ai(fake=FakeOpenAI(...))`` -> the fake (inspect ``fake.calls``)."""
-    import ai as ai_module
     import openai_client
     from support.fakes import FakeOpenAI
 
     def install(*replies, fake=None, **kw):
         fake = fake or FakeOpenAI(*replies, **kw)
         monkeypatch.setenv("OPENAI_API_KEY", "sk-test-key")
-        monkeypatch.setattr(ai_module, "OpenAI", lambda **_kw: fake)
         monkeypatch.setattr(openai_client, "get_client", lambda: fake)
         return fake
 

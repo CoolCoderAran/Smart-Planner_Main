@@ -11,7 +11,6 @@ Guarantees for every response in this module
 from __future__ import annotations
 
 import hashlib
-import os
 import secrets
 import time
 from functools import wraps
@@ -20,9 +19,10 @@ from flask import (Blueprint, Response, jsonify, redirect, request, session, url
 
 import calendar_engine as engine
 import calendar_stats
+import config
 import db
 import throttle
-from api import api_error, json_body, sent_fields
+from api import api_error, json_body, sent_fields, site_url
 from auth import require_auth, same_secret
 from calendar_providers import PROVIDER_LABELS, apple, google, microsoft
 from calendar_providers import ics as ics_module
@@ -33,10 +33,6 @@ calendar_feed_bp = Blueprint("calendar_feed", __name__)
 
 MAX_UPLOAD = 6 * 1024 * 1024
 OAUTH_MAX_AGE = 15 * 60
-
-
-def _public_base():
-    return os.environ.get("APP_BASE_URL", "").strip().rstrip("/") or request.url_root.rstrip("/")
 
 
 def _connections_payload(conn, user_id):
@@ -135,7 +131,7 @@ def sync_one(user_id, connection_id):
 # ===========================================================================
 
 def _google_redirect_uri():
-    return os.environ.get("GOOGLE_REDIRECT_URI", "").strip() or f"{_public_base()}/api/calendar/google/callback"
+    return config.google_redirect_uri() or f"{site_url()}/api/calendar/google/callback"
 
 
 @calendar_hub_bp.route("/google/status", methods=["GET"])
@@ -144,7 +140,7 @@ def google_status(user_id):
     conn = db.get_db()
     mine = [c for c in engine.list_connections(conn, user_id) if c["provider"] == "google"]
     first = mine[0] if mine else None
-    return jsonify({"configured": google.configured(), "connected": first is not None,
+    return jsonify({"configured": config.google_client().configured, "connected": first is not None,
                     "last_synced_at": first["last_synced_at"] if first else None,
                     "status": first["status"] if first else None, "can_write": first["can_write"] if first else None})
 
@@ -152,7 +148,7 @@ def google_status(user_id):
 @calendar_hub_bp.route("/google/connect", methods=["GET"])
 @require_auth
 def google_connect(user_id):
-    if not google.configured():
+    if not config.google_client().configured:
         return api_error("Google Calendar sync isn't set up on this server. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.",
                          "GOOGLE_NOT_CONFIGURED", 503)
     state = secrets.token_urlsafe(24)
@@ -164,7 +160,7 @@ def google_connect(user_id):
 @calendar_hub_bp.route("/google/callback", methods=["GET"])
 @require_auth
 def google_callback(user_id):
-    if not google.configured():
+    if not config.google_client().configured:
         return api_error("Google Calendar sync isn't set up on this server.", "GOOGLE_NOT_CONFIGURED", 503)
     if request.args.get("error"):
         return redirect(url_for("calendar_page", gcal_error=request.args["error"][:40]))
@@ -234,13 +230,13 @@ def google_sync(user_id):
 # ===========================================================================
 
 def _ms_redirect_uri():
-    return os.environ.get("MS_REDIRECT_URI", "").strip() or f"{_public_base()}/api/calendar/microsoft/callback"
+    return config.microsoft_redirect_uri() or f"{site_url()}/api/calendar/microsoft/callback"
 
 
 @calendar_hub_bp.route("/microsoft/connect", methods=["GET"])
 @require_auth
 def microsoft_connect(user_id):
-    if not microsoft.configured():
+    if not config.microsoft_client().configured:
         return api_error(microsoft.SETUP_HINT, "MS_NOT_CONFIGURED", 503)
     verifier, challenge = microsoft.pkce_pair()
     state = secrets.token_urlsafe(24)
@@ -251,7 +247,7 @@ def microsoft_connect(user_id):
 @calendar_hub_bp.route("/microsoft/callback", methods=["GET"])
 @require_auth
 def microsoft_callback(user_id):
-    if not microsoft.configured():
+    if not config.microsoft_client().configured:
         return api_error(microsoft.SETUP_HINT, "MS_NOT_CONFIGURED", 503)
     pending = session.pop("ms_oauth", None)
     if request.args.get("error"):
@@ -366,7 +362,7 @@ def ics_import(user_id):
 # ===========================================================================
 
 def _feed_url(token):
-    return f"{_public_base()}/calendar/feed/{token}.ics"
+    return f"{site_url()}/calendar/feed/{token}.ics"
 
 
 @calendar_hub_bp.route("/subscription", methods=["GET"])

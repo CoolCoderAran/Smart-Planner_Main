@@ -1,5 +1,7 @@
-"""What the JSON endpoints share: reading a request and answering with an error."""
+"""What the endpoints share: reading a request and answering with an error."""
 from flask import jsonify, request
+
+import config
 
 
 def api_error(message, code, status=400, /, **extra):
@@ -20,6 +22,11 @@ def wants_json():
     """Does a script ask? Otherwise it is a browser that shows a page."""
     return (request.path.startswith("/api/") or request.is_json
             or request.headers.get("X-Requested-With") == "XMLHttpRequest")
+
+
+def site_url():
+    """The address of this site: the public one if it is set, else the one the browser asked for."""
+    return config.app_base_url() or request.url_root.rstrip("/")
 
 
 def whole_number(value):

@@ -20,29 +20,26 @@ from __future__ import annotations
 import base64
 import hashlib
 import logging
-import os
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+
+import config
 
 logger = logging.getLogger("syllabix.secret_box")
 PREFIX = "v1:"
 
 
 def _fernet() -> MultiFernet:
-    configured = [k.strip() for k in os.environ.get("CALENDAR_ENCRYPTION_KEY", "").split(",") if k.strip()]
     keys = []
-    for key in configured:
+    for key in config.calendar_encryption_keys():
         try:
             keys.append(Fernet(key.encode()))
         except (ValueError, TypeError):
             raise RuntimeError("CALENDAR_ENCRYPTION_KEY contains an invalid Fernet key.") from None
     if not keys:
-        secret = os.environ.get("SECRET_KEY", "")
-        if not secret:
-            raise RuntimeError("Set CALENDAR_ENCRYPTION_KEY (or SECRET_KEY) to store calendar credentials.")
         # Legacy key-derivation label from before the Syllabix rename. Never change it:
         # doing so makes every stored calendar credential undecryptable.
-        derived = hashlib.sha256(b"smartplanner/calendar-credentials/v1|" + secret.encode()).digest()
+        derived = hashlib.sha256(b"smartplanner/calendar-credentials/v1|" + config.secret_key().encode()).digest()
         keys.append(Fernet(base64.urlsafe_b64encode(derived)))
     return MultiFernet(keys)
 

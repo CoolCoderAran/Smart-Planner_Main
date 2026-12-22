@@ -17,6 +17,7 @@ from psycopg_pool import PoolTimeout
 import achievements
 import ai
 import ai_metrics
+import config
 import db
 import syllabus_ingest
 from engine_client import _UnixConnection
@@ -200,10 +201,10 @@ def test_impossible_pool_sizes_are_refused(sizes):
 
 def test_the_database_url_is_required_and_the_legacy_scheme_is_rewritten(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", "postgres://u:p@host/name")                      # Render and Heroku still hand this out
-    assert db._database_url() == "postgresql://u:p@host/name"
+    assert config.database_url() == "postgresql://u:p@host/name"
     monkeypatch.setenv("DATABASE_URL", "   ")
     with pytest.raises(RuntimeError, match="DATABASE_URL is required"):
-        db._database_url()
+        config.database_url()
 
 
 # --------------------------------------------------------------------------- lazy migrations

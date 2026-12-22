@@ -1,17 +1,13 @@
 """HTTP for links that people type in: only to public addresses, and only for so long."""
 import contextlib
 import ipaddress
-import os
 import socket
 import threading
 
 import urllib3
 from requests.adapters import HTTPAdapter
 
-
-def private_allowed() -> bool:
-    """Test-only escape hatch (never set in production): lets the suite use a local server."""
-    return os.environ.get("ICS_ALLOW_PRIVATE_HOSTS") == "1"
+import config
 
 
 def is_public(address: str) -> bool:
@@ -58,7 +54,7 @@ class PublicAdapter(HTTPAdapter):
                 spare.shutdown(socket.SHUT_RDWR)
 
     def _admit(self, sock, to_proxy):
-        if not (to_proxy or private_allowed() or is_public(sock.getpeername()[0])):
+        if not (to_proxy or config.private_hosts_allowed() or is_public(sock.getpeername()[0])):
             sock.close()
             raise OSError("not a public address")
         self._open.append(sock.dup())

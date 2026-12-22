@@ -22,6 +22,7 @@ import psycopg
 from flask import Blueprint, current_app, jsonify
 from pydantic import BaseModel, ConfigDict, Field
 
+import config
 import db
 import openai_client
 import throttle
@@ -370,11 +371,11 @@ def compile_rules(user_id):
     try:
         results, unsupported, usage, model = compile_natural_language(text)
     except openai_client.AIRefusal as exc:
-        log_request(user_id, "rules_compile", "refused", model=openai_client.model_name(),
+        log_request(user_id, "rules_compile", "refused", model=config.openai_model(),
                     latency_ms=timer.ms, usage=exc.usage)
         return api_error(exc.refusal, "AI_REFUSED", 422, refused=True)
     except openai_client.AIError as exc:
-        log_request(user_id, "rules_compile", "error", model=openai_client.model_name(),
+        log_request(user_id, "rules_compile", "error", model=config.openai_model(),
                     error_code=exc.code, latency_ms=timer.ms)
         return api_error(exc.message, exc.code, exc.status, retryable=exc.retryable)
 

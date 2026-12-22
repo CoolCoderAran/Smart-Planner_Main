@@ -10,7 +10,6 @@
 * Every request writes a structured ``ai_request_metrics`` row (ai_metrics.py).
 """
 import json
-import os
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, List, Optional
 
@@ -23,10 +22,10 @@ from flask import (
     request,
     stream_with_context,
 )
-from openai import OpenAI
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 import achievements
+import config
 import db
 import planner
 import settings_store
@@ -46,7 +45,6 @@ ai_bp = Blueprint("ai", __name__)
 MAX_AI_MESSAGE_LENGTH = 4000
 MAX_SUGGESTED_ACTIONS = 10
 MAX_ACTION_LENGTH = 200
-AI_REQUEST_TIMEOUT_SECONDS = 20
 MAX_CONTEXT_TASKS = 50
 # Prior turns are read newest-first (at most MAX_HISTORY_MESSAGES rows) and then trimmed, oldest
 # first, to HISTORY_TOKEN_BUDGET estimated tokens (estimate_tokens: ~4 characters a token).
@@ -58,9 +56,6 @@ MAX_PROPOSED_TASKS = 5
 MAX_IMPORT_MESSAGES = 200
 IMPORTED_THREAD_TITLE = "Imported from this device"
 MAX_IMPORTS_PER_DAY = 3        # one per device; the browser clears its copy after importing
-NOT_CONFIGURED_MESSAGE = (
-    "Syllabix AI isn't available right now because the AI service isn't set up on this server."
-)
 
 MAX_DAILY_REQUESTS = 50
 MAX_SHORT_TERM_REQUESTS = 10
@@ -184,9 +179,9 @@ def ai_status(user_id):
     configured = openai_client.is_configured()
     return jsonify({
         "configured": configured,
-        "model": openai_client.model_name() if configured else None,
+        "model": config.openai_model() if configured else None,
         "message": None if configured else (
-            NOT_CONFIGURED_MESSAGE + " Ask the admin to set OPENAI_API_KEY."
+            openai_client.NOT_CONFIGURED_MESSAGE + " Ask the admin to set OPENAI_API_KEY."
         ),
     })
 
@@ -424,7 +419,7 @@ def _prepare_chat(user_id):
 
     # No key, no call: answer clearly (and don't spend the student's rate-limit quota).
     if not openai_client.is_configured():
-        return None, api_error(NOT_CONFIGURED_MESSAGE, "AI_NOT_CONFIGURED", 503, ai_configured=False)
+        return None, api_error(openai_client.NOT_CONFIGURED_MESSAGE, "AI_NOT_CONFIGURED", 503, ai_configured=False)
 
     allowed, rate_error = check_rate_limit(user_id)
     if not allowed:
@@ -466,26 +461,26 @@ def ai_chat(user_id):
 
     timer = Timer()
     try:
-        result = openai_client.parse_structured(ctx["messages"], TerraReply, client=_client())
+        result = openai_client.parse_structured(ctx["messages"], TerraReply)
     except AIRefusal as exc:
         conn = db.get_db()
         payload = _refusal_payload(exc.refusal)
         message_id = _save_message(conn, user_id, ctx["thread_id"], "assistant", exc.refusal, payload, "refused")
         conn.commit()
-        log_request(user_id, "chat", "refused", model=openai_client.model_name(),
+        log_request(user_id, "chat", "refused", model=config.openai_model(),
                     latency_ms=timer.ms, usage=exc.usage)
         return jsonify({**payload, "thread_id": ctx["thread_id"], "message_id": message_id})
     except AIError as exc:
         conn = db.get_db()
         _save_message(conn, user_id, ctx["thread_id"], "assistant", exc.message, None, "error")
         conn.commit()
-        log_request(user_id, "chat", "error", model=openai_client.model_name(),
+        log_request(user_id, "chat", "error", model=config.openai_model(),
                     error_code=exc.code, latency_ms=timer.ms)
         return api_error(exc.message, exc.code, exc.status, retryable=exc.retryable,
                          thread_id=ctx["thread_id"])
     except Exception:
         current_app.logger.exception("AI request failed")
-        log_request(user_id, "chat", "error", model=openai_client.model_name(),
+        log_request(user_id, "chat", "error", model=config.openai_model(),
                     error_code="AI_ERROR", latency_ms=timer.ms)
         return api_error("Syllabix could not process that request. Please try again.", "AI_ERROR", 500)
 
@@ -518,9 +513,9 @@ def ai_chat_stream(user_id):
             yield _sse("meta", {"thread_id": ctx["thread_id"], "user_message_id": ctx["user_message_id"]})
             completion = None
             with openai_client.chat_stream(
-                _client(),
+                openai_client.get_client(),
                 "message",
-                model=openai_client.model_name(),
+                model=config.openai_model(),
                 messages=ctx["messages"],
                 response_format=TerraReply,
                 stream_options={"include_usage": True},
@@ -546,7 +541,7 @@ def ai_chat_stream(user_id):
                 payload = _refusal_payload(refusal)
                 mid = _save_message(conn, user_id, ctx["thread_id"], "assistant", refusal, payload, "refused")
                 conn.commit()
-                log_request(user_id, "chat_stream", "refused", model=openai_client.model_name(),
+                log_request(user_id, "chat_stream", "refused", model=config.openai_model(),
                             latency_ms=timer.ms, usage=usage)
                 yield _sse("final", {**payload, "thread_id": ctx["thread_id"], "message_id": mid})
                 return
@@ -557,7 +552,7 @@ def ai_chat_stream(user_id):
             mid = _save_message(conn, user_id, ctx["thread_id"], "assistant", payload["message"], payload)
             conn.commit()
             log_request(user_id, "chat_stream", "ok",
-                        model=getattr(completion, "model", None) or openai_client.model_name(),
+                        model=getattr(completion, "model", None) or config.openai_model(),
                         latency_ms=timer.ms, usage=usage)
             yield _sse("final", {**payload, "thread_id": ctx["thread_id"], "message_id": mid})
         except GeneratorExit:
@@ -584,7 +579,7 @@ def ai_chat_stream(user_id):
                           {"message": sent_text} if sent_text else None,
                           "partial" if sent_text else "error")
             conn.commit()
-            log_request(user_id, "chat_stream", "error", model=openai_client.model_name(),
+            log_request(user_id, "chat_stream", "error", model=config.openai_model(),
                         error_code=err.code, latency_ms=timer.ms)
             yield _sse("error", {**err.to_dict(), "partial_text": sent_text})
 
@@ -714,18 +709,6 @@ def _sanitize_proposed_tasks(payload):
         if len(tasks) == MAX_PROPOSED_TASKS:
             break
     return tasks
-
-
-def _client():
-    """The OpenAI client (``ai.OpenAI`` stays the factory, so tests can swap it).
-    Raises AIError('AI_NOT_CONFIGURED') when no key is set."""
-    if not openai_client.is_configured():
-        raise AIError("AI_NOT_CONFIGURED", NOT_CONFIGURED_MESSAGE, status=503)
-    try:
-        timeout = float(os.environ.get("AI_REQUEST_TIMEOUT_SECONDS") or AI_REQUEST_TIMEOUT_SECONDS)
-    except ValueError:
-        timeout = AI_REQUEST_TIMEOUT_SECONDS
-    return OpenAI(api_key=os.environ["OPENAI_API_KEY"].strip(), timeout=max(3.0, timeout), max_retries=1)
 
 
 def build_terra_messages(user_query, task_context, user_tz=timezone.utc, tone="balanced", profile=None,

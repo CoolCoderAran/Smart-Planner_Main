@@ -25,12 +25,12 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import os
 import random
 from datetime import datetime, timedelta, timezone
 
 from flask import current_app, request
 
+import config
 import db
 
 logger = logging.getLogger("syllabix.throttle")
@@ -44,11 +44,7 @@ def _utc_now() -> datetime:
 
 
 def client_ip() -> str:
-    try:
-        trusted = int(os.environ.get("TRUSTED_PROXY_COUNT", "1"))
-    except ValueError:
-        trusted = 1
-
+    trusted = config.trusted_proxies()
     if trusted > 0:
         parts = [p.strip() for p in request.headers.get("X-Forwarded-For", "").split(",") if p.strip()]
         if len(parts) >= trusted:

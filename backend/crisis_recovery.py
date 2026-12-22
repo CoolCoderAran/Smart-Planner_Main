@@ -38,6 +38,7 @@ import math
 from dataclasses import replace
 from datetime import timedelta, timezone
 
+import config
 import engine_client
 import mcts_scheduler as mcts
 from timezones import utc_text
@@ -286,7 +287,7 @@ def propose(tasks, events, cfg, existing=(), rules=(), sustainable_minutes=None)
          "P1 work first; soft rules are relaxed until the crunch is over."),
     ]
     solutions = {}
-    if engine_client.enabled():
+    if config.use_go_engine():
         problem, day0, _now, _warnings = mcts.build_problem(tasks, events, base, rules)
         blocks = [(tid, mcts._to_abs(s, cfg, day0), mcts._to_abs(e, cfg, day0)) for tid, s, e in existing]
         solutions = engine_client.rescue(problem, blocks, sustainable) or {}

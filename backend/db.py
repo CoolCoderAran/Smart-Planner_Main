@@ -11,22 +11,11 @@ from psycopg.pq import TransactionStatus
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
+import config
+
 
 _pool: ConnectionPool | None = None
 _pool_lock = threading.RLock()
-
-
-def _database_url() -> str:
-    """Return the configured PostgreSQL URL."""
-    url = os.environ.get("DATABASE_URL", "").strip()
-    if not url:
-        raise RuntimeError(
-            "DATABASE_URL is required. Configure a PostgreSQL connection URL; "
-            "SQLite is not supported."
-        )
-    if url.startswith("postgres://"):
-        url = "postgresql://" + url[len("postgres://"):]
-    return url
 
 
 def _check_connection(connection) -> None:
@@ -48,7 +37,7 @@ def init_pool(*, min_size: int = 1, max_size: int = 10) -> ConnectionPool:
     with _pool_lock:
         if _pool is None:
             pool = ConnectionPool(
-                conninfo=_database_url(),
+                conninfo=config.database_url(),
                 min_size=min_size,
                 max_size=max_size,
                 kwargs={"row_factory": dict_row},

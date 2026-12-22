@@ -14,11 +14,11 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import os
 import secrets
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode
 
+import config
 from timezones import parse_utc, utc_text
 
 from .base import (Connection, Provider, ProviderError, PullResult, PushResult, RemoteConflict,
@@ -34,16 +34,8 @@ SETUP_HINT = ("Outlook sync isn't set up on this server. An admin needs to set M
               "MS_CLIENT_SECRET (Azure app registration).")
 
 
-def configured() -> bool:
-    return bool(os.environ.get("MS_CLIENT_ID") and os.environ.get("MS_CLIENT_SECRET"))
-
-
-def _tenant() -> str:
-    return os.environ.get("MS_TENANT", "").strip() or "common"
-
-
 def _auth_url_base() -> str:
-    return f"https://login.microsoftonline.com/{_tenant()}/oauth2/v2.0"
+    return f"https://login.microsoftonline.com/{config.microsoft_tenant()}/oauth2/v2.0"
 
 
 def pkce_pair():
@@ -54,15 +46,14 @@ def pkce_pair():
 
 def authorization_url(state: str, redirect_uri: str, code_challenge: str) -> str:
     return _auth_url_base() + "/authorize?" + urlencode({
-        "client_id": os.environ["MS_CLIENT_ID"], "response_type": "code", "redirect_uri": redirect_uri,
+        "client_id": config.microsoft_client().client_id, "response_type": "code", "redirect_uri": redirect_uri,
         "response_mode": "query", "scope": SCOPES, "state": state, "prompt": "select_account",
         "code_challenge": code_challenge, "code_challenge_method": "S256"})
 
 
 def exchange_code(code: str, redirect_uri: str, verifier: str) -> dict:
     resp = guarded(lambda: http.request("POST", _auth_url_base() + "/token", data={
-        "client_id": os.environ["MS_CLIENT_ID"], "client_secret": os.environ["MS_CLIENT_SECRET"],
-        "code": code, "redirect_uri": redirect_uri, "grant_type": "authorization_code",
+        **config.microsoft_client()._asdict(), "code": code, "redirect_uri": redirect_uri, "grant_type": "authorization_code",
         "code_verifier": verifier, "scope": SCOPES}))
     if resp.status_code != 200:
         raise ProviderError("Microsoft didn't accept the sign-in. Please try connecting again.", "oauth", status=resp.status_code)
@@ -129,8 +120,7 @@ class MicrosoftProvider(Provider):
         if not conn.refresh_token:
             raise ProviderError("Microsoft needs you to reconnect your calendar.", "reauth", needs_reauth=True)
         resp = guarded(lambda: http.request("POST", _auth_url_base() + "/token", data={
-            "client_id": os.environ.get("MS_CLIENT_ID", ""), "client_secret": os.environ.get("MS_CLIENT_SECRET", ""),
-            "refresh_token": conn.refresh_token, "grant_type": "refresh_token", "scope": SCOPES}))
+            **config.microsoft_client()._asdict(), "refresh_token": conn.refresh_token, "grant_type": "refresh_token", "scope": SCOPES}))
         if resp.status_code == 200:
             data = resp.json()
             conn.access_token = data["access_token"]

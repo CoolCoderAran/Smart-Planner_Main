@@ -61,7 +61,7 @@ import streaks
 import throttle
 from timezones import clock, day_bounds, user_zone, zone
 
-from api import api_error, json_body, sent_fields, wants_json
+from api import api_error, json_body, sent_fields, site_url, wants_json
 from auth import get_authenticated_user_id, require_auth, require_auth_page, same_secret
 
 
@@ -73,13 +73,7 @@ app = Flask(
     static_folder=BASE_DIR / "static",
 )
 
-SECRET_KEY = os.environ.get("SECRET_KEY")
-if not SECRET_KEY:
-    raise RuntimeError(
-        "SECRET_KEY must be configured before starting Syllabix."
-    )
-
-app.secret_key = SECRET_KEY
+app.secret_key = config.secret_key()
 app.permanent_session_lifetime = timedelta(days=30)
 
 app.config.update(
@@ -620,21 +614,13 @@ GOOGLE_SIGNIN_ATTEMPTS = (20, 15 * 60)       # callbacks per client IP
 GOOGLE_FLOW_MAX_AGE = 10 * 60                # seconds a started sign-in stays valid
 
 
-def _google_signin_configured():
-    return bool(os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET"))
-
-
 def _google_signin_url():
     """URL for the "Continue with Google" button, or None when not configured."""
-    return url_for("google_signin") if _google_signin_configured() else None
+    return url_for("google_signin") if config.google_client().configured else None
 
 
 def _google_redirect_uri():
-    explicit = os.environ.get("GOOGLE_SIGNIN_REDIRECT_URI", "").strip()
-    if explicit:
-        return explicit
-    base = os.environ.get("APP_BASE_URL", "").strip().rstrip("/") or request.url_root.rstrip("/")
-    return base + "/auth/google/callback"
+    return config.google_signin_redirect_uri() or f"{site_url()}/auth/google/callback"
 
 
 def _b64url(raw):
@@ -651,7 +637,7 @@ def _google_fail(message):
 def google_signin():
     if get_authenticated_user_id() is not None:
         return redirect(url_for("dashboard"))
-    if not _google_signin_configured():
+    if not config.google_client().configured:
         return _google_fail("Google sign-in isn't available right now. Please use your email and password.")
 
     state = secrets.token_urlsafe(24)
@@ -663,7 +649,7 @@ def google_signin():
     }
 
     params = {
-        "client_id": os.environ["GOOGLE_CLIENT_ID"],
+        "client_id": config.google_client().client_id,
         "redirect_uri": _google_redirect_uri(),
         "response_type": "code",
         "scope": "openid email profile",     # identity only; Calendar has its own consent
@@ -687,8 +673,7 @@ def _google_claims(code, pending):
         response = requests.post(
             GOOGLE_TOKEN_ENDPOINT,
             data={
-                "client_id": os.environ["GOOGLE_CLIENT_ID"],
-                "client_secret": os.environ["GOOGLE_CLIENT_SECRET"],
+                **config.google_client()._asdict(),
                 "code": code,
                 "code_verifier": pending["verifier"],
                 "grant_type": "authorization_code",
@@ -706,7 +691,7 @@ def _google_claims(code, pending):
         app.logger.warning("Google sign-in token exchange failed.", exc_info=True)
         return None
 
-    client_id = os.environ["GOOGLE_CLIENT_ID"]
+    client_id = config.google_client().client_id
     aud = claims.get("aud")
     audience_ok = aud == client_id or (isinstance(aud, list) and client_id in aud)
     if (claims.get("iss") not in GOOGLE_ISSUERS or not audience_ok
@@ -760,7 +745,7 @@ def google_signin_callback():
             or not same_secret(state, pending.get("state"))
             or time.time() - pending.get("ts", 0) > GOOGLE_FLOW_MAX_AGE):
         return _google_fail("That Google sign-in link expired. Please try again.")
-    if not _google_signin_configured():
+    if not config.google_client().configured:
         return _google_fail("Google sign-in isn't available right now. Please use your email and password.")
 
     wait = throttle.acquire(("google_ip", throttle.client_ip(), *GOOGLE_SIGNIN_ATTEMPTS))
@@ -1277,7 +1262,7 @@ def calendar_page(user_id):
         "calendar.html",
         tz_name=getattr(user_tz, "key", "UTC"),
         today_date=now.date().isoformat(),
-        gcal_configured=bool(os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET")),
+        gcal_configured=config.google_client().configured,
     )
 
 # ---------------------------------------------------------------------------
@@ -1374,10 +1359,7 @@ def get_analytics_data(user_id):
     return jsonify({"success": True, "data": payload})
 
 if __name__ == "__main__":
-    app.run(
-        debug=os.environ.get("FLASK_DEBUG", "").lower() in {"1", "true", "yes"},
-        port=int(os.environ.get("PORT", "5000")),
-    )
+    app.run(debug=config.debug(), port=config.port())
 
 
 

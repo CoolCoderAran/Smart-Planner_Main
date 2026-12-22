@@ -10,10 +10,10 @@ What changed from the old inline implementation (and why exports "never pushed")
 """
 from __future__ import annotations
 
-import os
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode
 
+import config
 from timezones import parse_utc, utc_text
 
 from .base import (Connection, Provider, ProviderError, PullResult, PushResult, RemoteConflict,
@@ -34,9 +34,6 @@ RATE_LIMIT_REASONS = {"rateLimitExceeded", "userRateLimitExceeded", "quotaExceed
 # OAuth helpers (used by the connect/callback routes)
 # ---------------------------------------------------------------------------
 
-def configured() -> bool:
-    return bool(os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET"))
-
 
 def has_write_scope(scope: str) -> bool:
     granted = (scope or "").split()
@@ -45,7 +42,7 @@ def has_write_scope(scope: str) -> bool:
 
 def authorization_url(state: str, redirect_uri: str) -> str:
     return AUTH_URL + "?" + urlencode({
-        "client_id": os.environ["GOOGLE_CLIENT_ID"], "redirect_uri": redirect_uri,
+        "client_id": config.google_client().client_id, "redirect_uri": redirect_uri,
         "response_type": "code", "scope": SCOPES, "access_type": "offline",
         # consent guarantees a refresh token; include_granted_scopes keeps sign-in scopes.
         "prompt": "consent", "include_granted_scopes": "true", "state": state,
@@ -54,8 +51,7 @@ def authorization_url(state: str, redirect_uri: str) -> str:
 
 def exchange_code(code: str, redirect_uri: str) -> dict:
     resp = guarded(lambda: http.request("POST", TOKEN_URL, data={
-        "code": code, "client_id": os.environ["GOOGLE_CLIENT_ID"],
-        "client_secret": os.environ["GOOGLE_CLIENT_SECRET"],
+        **config.google_client()._asdict(), "code": code,
         "redirect_uri": redirect_uri, "grant_type": "authorization_code"}))
     if resp.status_code != 200:
         raise ProviderError("Google didn't accept the sign-in. Please try connecting again.", "oauth", status=resp.status_code)
@@ -124,8 +120,7 @@ class GoogleProvider(Provider):
         if not conn.refresh_token:
             raise ProviderError("Google needs you to reconnect your calendar.", "reauth", needs_reauth=True)
         resp = guarded(lambda: http.request("POST", TOKEN_URL, data={
-            "client_id": os.environ.get("GOOGLE_CLIENT_ID", ""), "client_secret": os.environ.get("GOOGLE_CLIENT_SECRET", ""),
-            "refresh_token": conn.refresh_token, "grant_type": "refresh_token"}))
+            **config.google_client()._asdict(), "refresh_token": conn.refresh_token, "grant_type": "refresh_token"}))
         if resp.status_code == 200:
             data = resp.json()
             conn.access_token = data["access_token"]

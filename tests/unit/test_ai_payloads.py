@@ -143,12 +143,11 @@ def test_a_bad_timeout_setting_never_disables_the_timeout(monkeypatch, raw, seco
     monkeypatch.delenv("AI_REQUEST_TIMEOUT_SECONDS", raising=False)
     if raw is not None:
         monkeypatch.setenv("AI_REQUEST_TIMEOUT_SECONDS", raw)
-    assert openai_client.timeout_seconds() == seconds
     made = {}
     monkeypatch.setenv("OPENAI_API_KEY", " sk-test-key ")
-    monkeypatch.setattr(ai, "OpenAI", made.update)
-    ai._client()
-    assert made["api_key"] == "sk-test-key" and made["max_retries"] == 1 and 3.0 <= made["timeout"] <= 40.0
+    monkeypatch.setattr("openai.OpenAI", made.update)
+    openai_client.get_client()
+    assert made == {"api_key": "sk-test-key", "max_retries": 1, "timeout": seconds}
 
 
 @pytest.mark.parametrize("key", [None, "", "   ", "sk-proj-your_key_here"])
@@ -156,7 +155,6 @@ def test_a_missing_or_placeholder_key_is_not_configured(monkeypatch, key):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     if key is not None:
         monkeypatch.setenv("OPENAI_API_KEY", key)
-    for make in (openai_client.get_client, ai._client):
-        with pytest.raises(openai_client.AIError) as error:
-            make()
-        assert error.value.code == "AI_NOT_CONFIGURED" and error.value.status == 503
+    with pytest.raises(openai_client.AIError) as error:
+        openai_client.get_client()
+    assert error.value.code == "AI_NOT_CONFIGURED" and error.value.status == 503

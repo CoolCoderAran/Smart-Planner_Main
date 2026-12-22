@@ -28,6 +28,7 @@ from datetime import datetime, timedelta, timezone
 from flask import Blueprint, current_app, jsonify, request
 
 import calendar_engine
+import config
 import db
 from api import api_error, json_body, sent_fields, whole_number
 from auth import require_auth
@@ -126,7 +127,7 @@ def status(user_id):
     configured = openai_client.is_configured()
     return jsonify({
         "ai_configured": configured,
-        "model": openai_client.model_name() if configured else None,
+        "model": config.openai_model() if configured else None,
         "scheduler": {
             "engine": "mcts-uct",
             "profiles": list(mcts_scheduler.PROFILES),
@@ -374,11 +375,11 @@ def ingest_preview(user_id):
     try:
         result = syllabus_ingest.extract_with_ai(text, anchor, str(tz), semester_start)
     except openai_client.AIRefusal as exc:
-        log_request(user_id, "ingest", "refused", model=openai_client.model_name(),
+        log_request(user_id, "ingest", "refused", model=config.openai_model(),
                     latency_ms=timer.ms, usage=exc.usage)
         return api_error(exc.refusal, "AI_REFUSED", 422, refused=True)
     except openai_client.AIError as exc:
-        log_request(user_id, "ingest", "error", model=openai_client.model_name(),
+        log_request(user_id, "ingest", "error", model=config.openai_model(),
                     error_code=exc.code, latency_ms=timer.ms)
         return api_error(exc.message, exc.code, exc.status, retryable=exc.retryable)
 
