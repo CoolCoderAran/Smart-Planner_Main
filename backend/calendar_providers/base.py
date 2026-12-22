@@ -74,7 +74,6 @@ class RemoteEvent:
     modified_at: Optional[datetime] = None      # naive UTC, as stored in the DB
     deleted: bool = False
     category: str = "General"
-    read_only: bool = False                     # e.g. one instance of a recurring series
     transparency: str = "opaque"                # "transparent" = free time (does not block study)
 
 
@@ -170,7 +169,7 @@ def guarded(call):
     """Run an HTTP call, turning network failures into retryable ProviderErrors."""
     try:
         return call()
-    except requests.RequestException as exc:
+    except requests.RequestException:
         raise ProviderError("Network error while contacting the calendar service.",
                             "network", retryable=True) from None
 

@@ -80,11 +80,7 @@ def test_rating_parsing_and_validation():
         fs.review(fs.MemoryState(), "maybe", T0)
 
 
-def test_due_at_and_memory_unit_hints():
-    state = run(["good", "good"])[-1][0]
-    assert fs.due_at(state) == pytest.approx(state.last_review + timedelta(days=fs.interval_days(state.stability)),
-                                              abs=timedelta(seconds=1))
-    assert fs.due_at(fs.MemoryState()) is None
+def test_memory_unit_hints():
     assert fs.looks_like_memory_unit("Bio midterm unit 3") and fs.looks_like_memory_unit("Spanish vocab", "")
     assert not fs.looks_like_memory_unit("Email advisor")
     assert fs.review_minutes(None, new=True) == 30 and 15 <= fs.review_minutes(5.0) <= 35

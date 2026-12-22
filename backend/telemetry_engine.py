@@ -96,9 +96,6 @@ class Profile:
     def energy_sessions(self):
         return sum(self.energy_samples)
 
-    def energy_at(self, hour):
-        return self.energy[int(hour) % 24]
-
     def relative_energy(self):
         """The curve rescaled to [0, 1] for the scheduler (None while there's too little data)."""
         if self.energy_sessions < MIN_ENERGY_SESSIONS:

@@ -323,33 +323,8 @@ def _auth_redirect():
     return redirect(url_for("login"))
 
 
-def _parse_positive_minutes(value, maximum=1440):
-    try:
-        minutes = int(value)
-    except (TypeError, ValueError):
-        return None
-    return minutes if 1 <= minutes <= maximum else None
-
-
 def _utc_now():
     return datetime.now(timezone.utc)
-
-
-def _utc_today():
-    return _utc_now().date().isoformat()
-
-
-def _parse_utc_timestamp(value):
-    if not value:
-        return None
-    try:
-        clean_str = str(value).replace(" ", "T").replace("Z", "+00:00")
-        parsed = datetime.fromisoformat(clean_str)
-    except (ValueError, TypeError):
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
 
 
 # ---------------------------------------------------------------------------
@@ -370,11 +345,6 @@ def _get_user_timezone(user_id=None):
 def _user_now(user_id=None):
     """Return the current localized datetime for the specified user."""
     return datetime.now(_get_user_timezone(user_id))
-
-
-def _user_today(user_id=None):
-    """Return the current local date (YYYY-MM-DD) for the specified user."""
-    return _user_now(user_id).date().isoformat()
 
 
 def _user_day_utc_bounds(user_id=None, target_date=None):
@@ -404,14 +374,10 @@ def _user_row(user_id):
     ).fetchone()
 
 
-def _dashboard_suggestion(active_tasks, today_events, focus_today):
-    if not active_tasks and not today_events:
+def _dashboard_suggestion(next_task, today_events_count, focus_today):
+    if not next_task and not today_events_count:
         return "Your plan is clear right now. Add a task or schedule a focus block when you are ready."
-    if active_tasks:
-        next_task = sorted(
-            active_tasks,
-            key=lambda task: (task.get("priority", 2), task.get("due_date") or "9999-12-31", task["id"]),
-        )[0]
+    if next_task:
         if focus_today == 0:
             return f"Start with {next_task['title']} and log one focused session before switching tasks."
         return f"Keep momentum by moving next to {next_task['title']} while your focus streak is warm."
@@ -1215,34 +1181,6 @@ def settings():
 # Dashboard
 # ---------------------------------------------------------------------------
 
-PRIORITY_LABELS = {1: "high", 2: "medium", 3: "low"}
-
-
-def _localize_event(row, user_tz, today_str):
-    """Attach local start datetime / date label to an events row for display."""
-    event = dict(row)
-    event["start_dt"] = None
-    event["date_str"] = None
-
-    start_raw = str(event["start_time"] or "")
-    try:
-        if event["is_all_day"]:
-            local_date = datetime.strptime(start_raw[:10], "%Y-%m-%d").date()
-        else:
-            parsed = datetime.fromisoformat(start_raw.replace("Z", "+00:00").replace(" ", "T"))
-            if parsed.tzinfo is None:
-                parsed = parsed.replace(tzinfo=timezone.utc)
-            local = parsed.astimezone(user_tz)
-            event["start_dt"] = local
-            local_date = local.date()
-    except (TypeError, ValueError):
-        return event
-
-    if local_date.isoformat() != today_str:
-        event["date_str"] = local_date.strftime("%a, %b %d")
-    return event
-
-
 @app.route("/dashboard")
 def dashboard():
     user_id = get_authenticated_user_id()
@@ -1268,42 +1206,16 @@ def dashboard():
                     id ASC""",
         (user_id,),
     ).fetchall()
-    task_dicts = [dict(row) for row in tasks]
-    for task in task_dicts:
-        task["priority_label"] = PRIORITY_LABELS.get(task.get("priority"), "medium")
-    active_tasks = [task for task in task_dicts if not task["completed"]]
+    active_tasks = [dict(task) for task in tasks if not task["completed"]]
 
-    # Everything due today or already overdue.
-    due_now = [
-        task for task in active_tasks
-        if task.get("due_date") and task["due_date"] <= today_str
-    ]
-
-    upcoming_events = [
-        _localize_event(row, user_tz, today_str)
-        for row in conn.execute(
-            """SELECT id, title, start_time, end_time, is_all_day
-               FROM events
-              WHERE user_id = %s AND is_deleted = 0
-                AND ((is_all_day = 0 AND start_time >= %s)
-                     OR (is_all_day = 1 AND end_time > %s))
-              ORDER BY start_time ASC LIMIT 10""",
-            (user_id, start_utc, today_str),
-        ).fetchall()
-    ]
-
-    today_events = [
-        _localize_event(row, user_tz, today_str)
-        for row in conn.execute(
-            """SELECT id, title, start_time, end_time, is_all_day
-               FROM events
-              WHERE user_id = %s AND is_deleted = 0
-                AND ((is_all_day = 0 AND start_time >= %s AND start_time < %s)
-                     OR (is_all_day = 1 AND start_time <= %s AND end_time > %s))
-              ORDER BY is_all_day DESC, start_time ASC""",
-            (user_id, start_utc, end_utc, today_str, today_str),
-        ).fetchall()
-    ]
+    today_events_count = conn.execute(
+        """SELECT COUNT(*) AS n
+             FROM events
+            WHERE user_id = %s AND is_deleted = 0
+              AND ((is_all_day = 0 AND start_time >= %s AND start_time < %s)
+                   OR (is_all_day = 1 AND start_time <= %s AND end_time > %s))""",
+        (user_id, start_utc, end_utc, today_str, today_str),
+    ).fetchone()["n"]
 
     focus_today = conn.execute(
         """SELECT COALESCE(SUM(duration_minutes), 0) AS minutes
@@ -1313,13 +1225,13 @@ def dashboard():
         (user_id, start_utc, end_utc),
     ).fetchone()["minutes"]
 
-    total = len(task_dicts)
-    completed = sum(1 for task in task_dicts if task["completed"])
+    total = len(tasks)
+    completed = total - len(active_tasks)
     completion_rate = round(completed / total * 100, 1) if total else 0.0
-    priority_tasks = sorted(
-        active_tasks,
+    next_up_task = min(
+        active_tasks, default=None,
         key=lambda task: (task.get("priority", 2), task.get("due_date") or "9999-12-31", task["id"]),
-    )[:5]
+    )
 
     # Workspace data (adaptive schedule canvas, 72h pressure, focus velocity).
     # Additive and failure-tolerant: the classic dashboard values below must still
@@ -1369,19 +1281,14 @@ def dashboard():
         **workspace,
         greeting_time=greeting_time,
         current_date_str=current_date_str,
-        today_tasks=due_now,
-        next_up_task=priority_tasks[0] if priority_tasks else None,
-        tasks_remaining_count=len(active_tasks),
+        next_up_task=next_up_task,
         estimated_workload_mins=sum(task.get("estimated_minutes") or 0 for task in active_tasks),
-        upcoming_events=upcoming_events,
-        today_events=today_events,
-        today_events_count=len(today_events),
-        priority_tasks=priority_tasks,
+        today_events_count=today_events_count,
         pending_tasks_count=len(active_tasks),
         today_focus_mins=focus_today,
         current_streak=streaks.calculate_streaks(user_id)["current_streak"],
         completion_rate=completion_rate,
-        ai_suggestion_text=_dashboard_suggestion(active_tasks, today_events, focus_today),
+        ai_suggestion_text=_dashboard_suggestion(next_up_task, today_events_count, focus_today),
     )
 
 
@@ -1462,8 +1369,6 @@ def calendar_page():
 
     user_tz = _get_user_timezone(user_id)
     now = datetime.now(user_tz)
-    user_row = _user_row(user_id)
-    who = ((user_row["display_name"] if user_row else "") or session.get("username") or "there")
 
     # The workspace loads events/tasks/connections/stats through /api/calendar/*;
     # the page only needs the student's timezone and today's date to render.
@@ -1471,7 +1376,6 @@ def calendar_page():
         "calendar.html",
         tz_name=getattr(user_tz, "key", "UTC"),
         today_date=now.date().isoformat(),
-        first_name=str(who).strip().split(" ")[0][:24] or "there",
         gcal_configured=bool(os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET")),
     )
 

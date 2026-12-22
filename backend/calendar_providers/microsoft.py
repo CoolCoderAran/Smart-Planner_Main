@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode
 
 from .base import (Connection, Provider, ProviderError, PullResult, PushResult, RemoteConflict,
-                   RemoteEvent, RemoteGone, SyncTokenExpired, Window, all_day_bounds, guarded,
+                   RemoteEvent, RemoteGone, SyncTokenExpired, all_day_bounds, guarded,
                    http, naive_utc, parse_dt, sanitize_error, utc_str)
 
 GRAPH = "https://graph.microsoft.com/v1.0"

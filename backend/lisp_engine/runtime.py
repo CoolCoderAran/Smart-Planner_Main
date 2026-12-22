@@ -160,8 +160,6 @@ def apply_fn(f, args, ctx):
 # Value helpers used by builtins and domain primitives
 # ---------------------------------------------------------------------------
 
-NUMBER_TYPES = (int, float, Fraction)
-
 
 def lisp_bool(x):
     return True if x else None
@@ -178,13 +176,6 @@ def as_list(x, who):
     if type(x) is tuple:
         return x
     raise LispRuntimeError(f"{who}: {brief(x)} is not a list")
-
-
-def as_number(x, who):
-    t = type(x)
-    if t is int or t is float or t is Fraction:
-        return x
-    raise LispRuntimeError(f"{who}: {brief(x)} is not a number")
 
 
 def as_string(x, who):

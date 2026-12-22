@@ -10,13 +10,13 @@ they are imported read-only with a '#<instance>' suffix: edits to those stay on 
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 import icalendar
 
 from . import ics as ics_module
-from .base import (Connection, Provider, ProviderError, PullResult, PushResult, RemoteConflict,
-                   RemoteEvent, RemoteGone, Window, all_day_bounds, naive_utc, parse_dt, utc_str)
+from .base import (Connection, Provider, ProviderError, PullResult, PushResult, RemoteGone, Window,
+                   all_day_bounds, naive_utc)
 from .caldav_client import CalDAVClient
 
 
@@ -81,7 +81,6 @@ class AppleProvider(Provider):
             for remote in parsed:
                 remote.external_id = resource_url if single else f"{resource_url}#{remote.external_id}"
                 remote.etag = etag or remote.etag
-                remote.read_only = not single
                 remote.category = "iCloud"
                 events.append(remote)
         return PullResult(events=events, next_sync_token=None, full=True)

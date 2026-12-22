@@ -246,7 +246,7 @@ def _read_events(text, user_tz, window):
                 external_id=key[:500], title=summary, description=description, location=location,
                 start_time=start_text, end_time=end_text, is_all_day=1 if all_day else 0,
                 etag=fingerprint, modified_at=modified_at, deleted=(status == "CANCELLED"),
-                category="Calendar", read_only=True, transparency=transparency,
+                category="Calendar", transparency=transparency,
             ))
         except Exception:  # noqa: BLE001 - one malformed VEVENT must not sink the whole import
             skipped += 1

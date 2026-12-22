@@ -181,24 +181,24 @@ def block(start="09:00", end="10:30", **kw):
 def test_applying_an_ai_schedule_adds_undoable_events_in_the_students_timezone(make_client, seed, sql):
     c = make_client(tz="America/New_York")
     task_id = seed.task(c.user_id, "Essay")
-    r = c.post("/api/ai/apply_schedule", json={"proposed_schedule": [block(task_id=task_id), block("13:00", "14:00")]})
+    r = c.post("/api/calendar/apply-schedule", json={"blocks": [block(task_id=task_id), block("13:00", "14:00", task_id="the essay")]})
     body = r.get_json()
-    assert r.status_code == 200 and body["created_events_count"] == 2
+    assert r.status_code == 201 and len(body["event_ids"]) == 2
     rows = sql("SELECT start_time, end_time, planner_task_id, source, is_deleted FROM events WHERE id = ANY(%s) ORDER BY id",
                body["event_ids"])
     assert rows[0] == {"start_time": "2030-01-07 14:00:00", "end_time": "2030-01-07 15:30:00", "planner_task_id": task_id,
                        "source": "ai", "is_deleted": 0}                                       # EST is UTC-5
+    assert rows[1]["planner_task_id"] is None                                                  # no such task: a block of its own
     assert c.post(f"/api/intelligence/revisions/{body['revision_id']}/undo", json={}).status_code == 200
     assert sql.scalar("SELECT COUNT(*) FROM events WHERE user_id = %s AND is_deleted = 0", c.user_id) == 0
 
 
 @pytest.mark.parametrize("blocks, code", [
-    ([], "SCHEDULE_REQUIRED"), (None, "SCHEDULE_REQUIRED"), ("09:00-10:00", "VALIDATION_ERROR"),
+    ([], "EMPTY_SCHEDULE"), (None, "EMPTY_SCHEDULE"), ("09:00-10:00", "VALIDATION_ERROR"),
     ([block(), block("10:00", "11:00")], "VALIDATION_ERROR"),                                 # overlap
     ([block("11:00", "10:00")], "VALIDATION_ERROR"), ([block(date="2030-02-30")], "VALIDATION_ERROR"),
-    ([block(), block("12:00", "13:00", task_id="the essay")], "INVALID_TASK_ID"),
 ])
 def test_an_unusable_ai_schedule_adds_nothing(client, written, blocks, code):
-    r = client.post("/api/ai/apply_schedule", json={"proposed_schedule": blocks})
+    r = client.post("/api/calendar/apply-schedule", json={"blocks": blocks})
     assert r.status_code == 400 and r.get_json()["code"] == code
     assert not any(written(client.user_id).values())

@@ -189,7 +189,7 @@ class SymbolicPolicy:
         prev = self._prev_in(state.placements, start) if self.soft_prev else None
         return self._soft(tid, start, end, load, prev)
 
-    def best_slot(self, problem, state, tid, length, ready, first_day, last_day, deadline):
+    def best_slot(self, state, tid, length, ready, first_day, last_day, deadline):
         """The ``rules`` strategy: highest soft score (ties -> earliest) among allowed slots."""
         cfg = self.cfg
         best = None

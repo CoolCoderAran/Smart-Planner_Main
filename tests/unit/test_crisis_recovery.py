@@ -9,6 +9,7 @@ import pytest
 import crisis_recovery as cr
 import mcts_scheduler as m
 from lisp_engine import RuleBinding, validate_program
+from support.plans import validate_plan
 from support.samples import MONDAY_8AM as NOW, NEW_YORK as TZ, crunch_week
 
 
@@ -106,7 +107,7 @@ def test_three_plans_side_by_side(plans):
 def test_plans_are_valid_and_prerequisite_safe(plans):
     tasks, events, _b, _x, result = plans
     for p in result:
-        assert cr.validate_plan(p["option"], tasks, events, cfg()) == [], p["key"]
+        assert validate_plan(p["option"], tasks, events, cfg()) == [], p["key"]
 
 
 def test_calendar_events_are_never_dropped_or_moved(plans):
@@ -158,7 +159,7 @@ def test_validate_plan_catches_every_kind_of_broken_plan():
                          _block(2, "Results section", tomorrow),                                 # before its prerequisite ends
                          _block(1, "Data cleaning", tomorrow + timedelta(hours=2)),
                          _block(4, "Reading", (NOW + timedelta(days=1)).replace(hour=14))]}      # inside the 13-17 lab
-    problems = cr.validate_plan(broken, tasks, events, cfg())
+    problems = validate_plan(broken, tasks, events, cfg())
     assert any("starts in the past" in p for p in problems)
     assert any("before its prerequisite finishes" in p for p in problems)
     assert any("overlaps the calendar event Lab" in p for p in problems)
@@ -170,7 +171,7 @@ def test_validate_plan_ignores_free_hidden_and_all_day_events():
     events = [m.CalendarEvent(1, start=slot, end=slot + timedelta(hours=1), transparency="transparent", title="Free"),
               m.CalendarEvent(2, start=slot, end=slot + timedelta(hours=1), calendar_hidden=True, title="Hidden"),
               m.CalendarEvent(3, start=slot.replace(hour=0), end=slot.replace(hour=0) + timedelta(days=1), is_all_day=True)]
-    assert cr.validate_plan({"blocks": [_block(4, "Reading", slot)]}, tasks, events, cfg()) == []
+    assert validate_plan({"blocks": [_block(4, "Reading", slot)]}, tasks, events, cfg()) == []
 
 
 def test_empty_week_forecast_is_calm():

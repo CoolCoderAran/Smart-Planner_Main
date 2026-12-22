@@ -340,6 +340,3 @@ _pref("prefs-work-start", "work_start", True)
 _pref("prefs-work-end", "work_end", True)
 _pref("prefs-max-daily-minutes", "max_daily", False)
 _pref("prefs-block-minutes", "block_minutes", False)
-
-TYPE_CLASSES = {"task": Task, "slot": Slot, "state": State, "prefs": Prefs, "now": Now, "event": Event,
-                "profile": UserProfile}

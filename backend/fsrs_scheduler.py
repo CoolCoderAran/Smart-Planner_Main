@@ -133,12 +133,6 @@ def preview_intervals(state: MemoryState, now: datetime, desired_retention=DEFAU
     return out
 
 
-def due_at(state: MemoryState, desired_retention=DEFAULT_RETENTION):
-    if state.stability is None or state.last_review is None:
-        return None
-    return state.last_review + timedelta(days=interval_days(state.stability, desired_retention))
-
-
 def looks_like_memory_unit(title, subject=""):
     text = f"{title} {subject}".lower()
     return any(word in text for word in MEMORY_HINT)

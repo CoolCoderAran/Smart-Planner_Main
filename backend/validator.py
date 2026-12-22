@@ -6,7 +6,7 @@ MAX_SCHEDULE_BLOCKS = 50
 MAX_TITLE_LENGTH = 255
 
 
-def validate_schedule(proposed_schedule, existing_tasks=None):
+def validate_schedule(proposed_schedule):
     """Validate and sanitize an AI-generated schedule."""
     if not proposed_schedule:
         return True, None, None

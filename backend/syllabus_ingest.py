@@ -15,7 +15,6 @@ Pipeline
 """
 
 import io
-import json
 import logging
 from datetime import date, datetime
 from enum import Enum
@@ -378,7 +377,3 @@ def apply_ingest(conn, user_id, preview, selected_refs=None, subject=None):
     revision_id = recorder.finish(summary)
     return {"revision_id": revision_id, "created_tasks": created_tasks,
             "dependencies": len(edges), "task_ids": ref_to_id, "summary": summary}
-
-
-def preview_json(preview):
-    return json.dumps(preview, sort_keys=True)

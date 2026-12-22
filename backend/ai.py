@@ -15,7 +15,6 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated, List, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from dotenv import load_dotenv
 from flask import (
     Blueprint,
     Response,
@@ -31,7 +30,6 @@ from openai import OpenAI
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 import achievements
-import calendar_engine
 import db
 import planner
 import settings_store
@@ -41,10 +39,8 @@ from db import get_db
 import openai_client
 from openai_client import AIError, AIRefusal
 from ai_metrics import Timer, log_request
-from revisions import RevisionRecorder, jsonb, reconcile_event, to_jsonable
+from revisions import RevisionRecorder, jsonb, to_jsonable
 from validator import validate_schedule
-
-load_dotenv()
 
 ai_bp = Blueprint("ai", __name__)
 
@@ -739,135 +735,6 @@ def accept_proposed_task():
     }), 201
 
 
-@ai_bp.route("/api/ai/apply_schedule", methods=["POST"])
-def apply_proposed_schedule():
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
-
-    data = request.get_json(silent=True) or {}
-    schedule = data.get("proposed_schedule") or data.get("blocks") or []
-
-    valid, sanitized, error = validate_schedule(schedule)
-    if not valid:
-        return _json_error(error, "VALIDATION_ERROR", 400)
-
-    if not sanitized:
-        return _json_error(
-            "Valid schedule blocks are required.",
-            "SCHEDULE_REQUIRED",
-            400,
-        )
-
-    conn = db.get_db()
-    user_tz = _get_user_timezone(conn, user_id)
-    created_events = []
-    db.lock_user_schedule(conn, user_id)
-    recorder = RevisionRecorder(conn, user_id, "chat_apply", f"Syllabix AI added {len(sanitized)} study block(s)")
-    needs_push = False
-
-    for block in sanitized:
-        task_id = block.get("task_id")
-
-        if task_id is not None:
-            try:
-                task_id = int(task_id)
-            except (TypeError, ValueError):
-                return _json_error(
-                    "Invalid task ID in schedule.",
-                    "INVALID_TASK_ID",
-                    400,
-                )
-
-            owned_task = conn.execute(
-                """SELECT 1
-                     FROM planner_tasks
-                    WHERE id = %s AND user_id = %s AND is_deleted = 0""",
-                (task_id, user_id),
-            ).fetchone()
-
-            if not owned_task:
-                return _json_error(
-                    "A scheduled task was not found.",
-                    "TASK_NOT_FOUND",
-                    404,
-                )
-
-        title = str(
-            block.get("title", block.get("activity", "Focus Block"))
-        ).strip()
-
-        date_str = str(block.get("date", "")).strip()
-        raw_start = str(block.get("start_time", "")).strip()
-        raw_end = str(block.get("end_time", "")).strip()
-
-        try:
-            if len(raw_start) == 5 and date_str:
-                start_local = datetime.strptime(
-                    f"{date_str} {raw_start}", "%Y-%m-%d %H:%M"
-                ).replace(tzinfo=user_tz)
-            else:
-                start_local = datetime.fromisoformat(
-                    raw_start.replace("Z", "+00:00")
-                )
-                if start_local.tzinfo is None:
-                    start_local = start_local.replace(tzinfo=user_tz)
-
-            if len(raw_end) == 5 and date_str:
-                end_local = datetime.strptime(
-                    f"{date_str} {raw_end}", "%Y-%m-%d %H:%M"
-                ).replace(tzinfo=user_tz)
-            else:
-                end_local = datetime.fromisoformat(
-                    raw_end.replace("Z", "+00:00")
-                )
-                if end_local.tzinfo is None:
-                    end_local = end_local.replace(tzinfo=user_tz)
-        except ValueError:
-            return _json_error(
-                "Invalid date or time in schedule block.",
-                "INVALID_DATETIME",
-                400,
-            )
-
-        if end_local <= start_local:
-            return _json_error(
-                "End time must be after start time.",
-                "INVALID_RANGE",
-                400,
-            )
-
-        start_time = start_local.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-        end_time = end_local.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-
-        cursor = conn.execute(
-            """INSERT INTO events (
-                   user_id, title, category, start_time, end_time,
-                   planner_task_id, source
-               )
-               VALUES (%s, %s, 'AI Schedule', %s, %s, %s, 'ai')
-               RETURNING id""",
-            (user_id, title, start_time, end_time, task_id),
-        )
-        event_id = cursor.fetchone()["id"]
-        created_events.append(event_id)
-        recorder.created("event", event_id)
-        # Same outbox as the calendar page: goes to the default target calendar, if any.
-        needs_push = reconcile_event(conn, user_id, event_id, "create") or needs_push
-
-    revision_id = recorder.finish()
-    conn.commit()
-    if needs_push:
-        calendar_engine.schedule_push(user_id)
-
-    return jsonify({
-        "success": True,
-        "created_events_count": len(created_events),
-        "event_ids": created_events,
-        "revision_id": revision_id,
-    })
-
-
 def _validate_ai_payload(payload, user_id=None):
     """Sanitize a TerraReply (Pydantic model) or dict into the response payload. With
     ``user_id`` set, schedule blocks that reference tasks the student doesn't own are dropped."""
@@ -1006,18 +873,6 @@ def build_terra_messages(user_query, task_context, user_tz=timezone.utc, tone="b
         *trim_history(history, history_budget),
         {"role": "user", "content": user_query},
     ]
-
-
-def query_terra_ai(user_query, task_context, user_tz=timezone.utc, tone="balanced", profile=None,
-                   live_context=None, history=None):
-    """One Structured Outputs call (``chat.completions.parse`` + strict TerraReply).
-
-    Raises AIRefusal / AIError (see openai_client.py); returns the sanitized payload.
-    """
-    messages = build_terra_messages(user_query, task_context, user_tz=user_tz, tone=tone,
-                                    profile=profile, live_context=live_context, history=history)
-    result = openai_client.parse_structured(messages, TerraReply, client=_client())
-    return _validate_ai_payload(result.parsed)
 
 
 def check_rate_limit(user_id):

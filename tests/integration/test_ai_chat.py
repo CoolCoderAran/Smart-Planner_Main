@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 import ai
 import ai_metrics
-from support.fakes import FakeOpenAI, completion, delta, openai_error, parse_sse, refusal_delta
+from support.fakes import completion, delta, openai_error, parse_sse, refusal_delta
 
 
 def reply(message="Block 2 hours Thursday for the essay.", task_id=None, tasks=None):

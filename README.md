@@ -48,7 +48,7 @@ Managing academic deadlines, extra-curriculars, and study schedules can quickly 
 syllabix/
 ├── backend/
 │   ├── ai.py               # Syllabix Intelligence AI route handlers & prompt logic
-│   ├── intelligence.py     # /api/intelligence: rebalance, syllabus import, revisions, metrics
+│   ├── intelligence.py     # /api/intelligence: rebalance, syllabus import, revisions
 │   ├── mcts_scheduler.py   # MCTS (UCT) study-block optimizer (pure, no I/O)
 │   ├── scheduling_data.py  # Loads optimizer inputs from PostgreSQL; scheduling preferences
 │   ├── rebalance.py        # Applies a plan as one revision through the calendar outbox

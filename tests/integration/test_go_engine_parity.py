@@ -8,7 +8,6 @@ import json
 import random
 import socket
 import threading
-from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -22,6 +21,7 @@ import symbolic_policy
 from lisp_engine import (LispError, Now, Prefs, Slot, State, Task, UserProfile, compile_program, to_str, validate_program)
 from lisp_engine import Event as RuleEvent
 from support.lisp_programs import programs, random_rule
+from support.plans import validate_plan
 from support.samples import MONDAY_8AM, binding, crunch_week, scheduler_config
 from support.samples import RULES as SAMPLE_RULES
 from support.sidecar import Sidecar, request
@@ -258,7 +258,7 @@ def plain(result):
 def check_plan(option, week):
     """No overlaps, nothing in busy or past time, prerequisites first, hard rules kept."""
     tasks, events, cfg, _existing, rules = week
-    assert crisis_recovery.validate_plan(option, tasks, events, cfg) == []
+    assert validate_plan(option, tasks, events, cfg) == []
     by_time = sorted(option["blocks"], key=lambda b: b["start_utc"])
     assert all(a["end_utc"] < b["start_utc"] for a, b in zip(by_time, by_time[1:]))         # with a break in between
     problem, *_rest = mcts_scheduler.build_problem(tasks, events, cfg, rules)

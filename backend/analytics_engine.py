@@ -25,7 +25,7 @@ import io
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Dict, List, Optional, Sequence
+from typing import Optional
 
 GRACE_WINDOW_DAYS = 7
 HEATMAP_WEEKS = 12

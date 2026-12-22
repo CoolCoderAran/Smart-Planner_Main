@@ -14,7 +14,6 @@ THROWAWAY one, as before).
 """
 import os
 import sys
-import time
 import uuid
 from types import SimpleNamespace
 

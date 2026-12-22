@@ -10,6 +10,7 @@ from hypothesis import strategies as st
 
 import crisis_recovery as cr
 import mcts_scheduler as m
+from support.plans import validate_plan
 from support.samples import NEW_YORK, RULES, binding
 
 NOW = datetime(2027, 1, 4, 8, 0, tzinfo=NEW_YORK)
@@ -60,7 +61,7 @@ def test_all_three_plans_are_valid_rule_safe_and_consistent(world):
     assert any(p["pareto_optimal"] for p in plans)
     by_id = {t.id: t for t in tasks}
     for p in plans:
-        assert cr.validate_plan(p["option"], tasks, events, cfg) == [], p["key"]
+        assert validate_plan(p["option"], tasks, events, cfg) == [], p["key"]
         blocks = sorted(p["option"]["blocks"], key=lambda b: b["start"])
         spans = [(datetime.fromisoformat(b["start"]), datetime.fromisoformat(b["end"])) for b in blocks]
         assert all(e > s for s, e in spans)

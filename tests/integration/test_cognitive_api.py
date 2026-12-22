@@ -9,7 +9,6 @@ import pytest
 
 import cognitive_api
 import revisions
-from crisis_recovery import validate_plan  # noqa: F401  (documents the invariant the plans obey)
 
 NOW = datetime.now(timezone.utc)
 

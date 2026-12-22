@@ -1,10 +1,6 @@
-import os
-import secrets
 from datetime import datetime, timedelta, timezone
-from urllib.parse import quote, urlencode
 
-import requests
-from flask import Blueprint, render_template, request, jsonify, redirect, url_for, session, current_app
+from flask import Blueprint, jsonify, request
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from auth import require_auth
@@ -166,13 +162,6 @@ def validate_event_input(data, *, user_tz=timezone.utc):
 # ---------------------------------------------------------------------------
 # Calendar page + feed
 # ---------------------------------------------------------------------------
-
-@calendar_bp.route("/calendar", methods=["GET"])
-@require_auth
-def calendar_view(user_id):
-    # The real calendar page (with task data) lives at /calendar.
-    return redirect(url_for("calendar_page", **request.args))
-
 
 @calendar_bp.route("/feed", methods=["GET"])
 @require_auth
@@ -645,13 +634,6 @@ def apply_schedule(user_id):
             f"{block['date']} {block['end_time']}",
             "%Y-%m-%d %H:%M",
         ).replace(tzinfo=user_tz)
-
-        if end_dt <= start_dt:
-            return api_error(
-                "Schedule block end time must be after start time.",
-                "INVALID_BLOCK_TIME",
-                400,
-            )
 
         start_time = _format_utc(start_dt)
         end_time = _format_utc(end_dt)

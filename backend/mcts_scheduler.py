@@ -429,7 +429,7 @@ class _Problem:
         choice = None
         if strategy == RULES_STRATEGY and self.policy is not None:
             last_day = deadline_day if deadline_day >= first_day else n_days - 1
-            choice = self.policy.best_slot(self, state, tid, length, ready, first_day, last_day, t.deadline)
+            choice = self.policy.best_slot(state, tid, length, ready, first_day, last_day, t.deadline)
         elif strategy == "peak" and deadline_day >= first_day:
             for day in range(first_day, deadline_day + 1):
                 fit = self._fit_in_day(state, day, length, ready, peak=True, tid=tid)

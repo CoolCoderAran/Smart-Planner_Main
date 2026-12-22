@@ -321,8 +321,6 @@ ATTACKS = [
     ("POST", "/planner/quick-add", {"title": "pwned", "depends_on": ["{task}"]}),
     ("GET", "/api/intelligence/tasks/{task}/dependencies", None),
     ("GET", "/api/telemetry/profile?task_id={task}", None),
-    ("POST", "/api/ai/apply_schedule", {"proposed_schedule": [{"task_id": "{task}", "title": "pwned", "date": "2030-01-05",
-                                                               "start_time": "09:00", "end_time": "10:00"}]}),
     ("POST", "/api/intelligence/tasks/{task}/dependencies", {"depends_on": []}),
     ("POST", "/api/telemetry/override", {"task_id": "{task}", "use_my_estimate": True}),
     ("POST", "/api/fsrs/review", {"task_id": "{task}", "rating": "good"}), ("POST", "/api/fsrs/units", {"task_id": "{task}", "enabled": False}),

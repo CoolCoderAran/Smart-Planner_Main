@@ -3,7 +3,7 @@
 Providers (backend/calendar_providers) only talk to remote services. This module owns every
 database write and every rule about WHEN something moves, so the invariants live in one place.
 
-INVARIANTS (each is covered by tests/mc1_*.py)
+INVARIANTS (each is covered by tests/integration/calendar/)
   1. Pulls never mark anything pending. Only a student's own edit does (after_local_change).
      That is what makes an infinite push<->pull ping-pong impossible.
   2. An incoming change whose etag equals the one we already hold is our own push echoing back

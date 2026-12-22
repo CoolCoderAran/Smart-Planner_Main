@@ -78,14 +78,13 @@ def test_accepting_tasks_adds_none_of_them_when_postgres_rejects_one(client, rej
 
 
 @pytest.mark.allows_500
-def test_a_chat_schedule_adds_no_blocks_when_a_later_one_fails(client, make_client, reject_rows, stored):
-    theirs = make_client().post("/planner/add", json={"title": "Not yours"}).get_json()["task"]["id"]
-    r = client.post("/api/ai/apply_schedule", json={"proposed_schedule": [block("Essay", 9), block("Lab", 11, theirs)]})
-    assert r.status_code == 404 and r.get_json()["code"] == "TASK_NOT_FOUND"
-    assert stored(client.user_id) == NOTHING                                            # not even the valid first block
-    reject_rows("events")
-    r = client.post("/api/ai/apply_schedule", json={"proposed_schedule": [block("Essay", 9), block(MARK, 11)]})
-    assert r.status_code == 500 and stored(client.user_id) == NOTHING
+def test_a_chat_schedule_adds_no_blocks_when_a_later_one_fails(client, reject_rows, stored):
+    lift = reject_rows("events")
+    r = client.post("/api/calendar/apply-schedule", json={"blocks": [block("Essay", 9), block(MARK, 11)]})
+    assert r.status_code == 500 and stored(client.user_id) == NOTHING                   # not even the valid first block
+    lift()
+    r = client.post("/api/calendar/apply-schedule", json={"blocks": [block("Essay", 9), block(MARK, 11)]})
+    assert r.status_code == 201 and stored(client.user_id) == NOTHING | {"events": 2, "ai_revisions": 1}
 
 
 @pytest.mark.allows_500

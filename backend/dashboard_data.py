@@ -81,7 +81,7 @@ def _due_dt(task, tz):
         return None
 
 
-def _due_label(task, due, today, use_24h):
+def _due_label(due, today, use_24h):
     if due is None:
         return "No date"
     when = clock(due.hour * 60 + due.minute, use_24h)
@@ -106,7 +106,7 @@ def _task_view(task, tz, today, use_24h):
         "priority_label": PRIORITY_LABELS.get(task.get("priority"), "medium"),
         "completed": bool(task.get("completed")),
         "due_date": task.get("due_date"),
-        "due_label": _due_label(task, due, today, use_24h),
+        "due_label": _due_label(due, today, use_24h),
         "due_at": due,
     }
 

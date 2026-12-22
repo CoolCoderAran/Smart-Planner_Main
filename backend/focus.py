@@ -147,8 +147,7 @@ def study():
     if user_id is None:
         return _auth_redirect()
 
-    user = _user_row(user_id)
-    if user is None:
+    if _user_row(user_id) is None:
         session.clear()
         return _auth_redirect()
 
@@ -168,16 +167,6 @@ def study():
         "study.html",
         planner_tasks=[dict(row) for row in rows],
         selected_task_id=request.args.get("task_id", type=int),
-        default_focus_mins=(
-            user["default_focus_mins"]
-            if user["default_focus_mins"] is not None
-            else 25
-        ),
-        break_mins=(
-            user["break_mins"]
-            if user["break_mins"] is not None
-            else 5
-        ),
     )
 
 

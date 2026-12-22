@@ -17,7 +17,6 @@ app.protect_state_changes).
     GET  /api/intelligence/revisions/<id>/check?direction=undo|restore
     POST /api/intelligence/revisions/<id>/undo     {resolutions: {item_id: keep_manual|overwrite}}
     POST /api/intelligence/revisions/<id>/restore  {resolutions: {...}}
-    GET  /api/intelligence/metrics
 
 "Calendars" are this repo's calendar_connections; hiding one flips is_visible, the same flag
 the calendar page uses, and hidden calendars are ignored by the scheduler.
@@ -524,15 +523,3 @@ def restore_revision(user_id, revision_id):
 # ---------------------------------------------------------------------------
 # Metrics
 # ---------------------------------------------------------------------------
-
-@intelligence_bp.route("/metrics", methods=["GET"])
-@require_auth
-def metrics(user_id):
-    rows = db.get_db().execute(
-        """SELECT endpoint, model, status, error_code, latency_ms, total_tokens,
-                  mcts_iterations, reward_score, created_at
-             FROM ai_request_metrics WHERE user_id = %s
-            ORDER BY id DESC LIMIT 50""",
-        (user_id,),
-    ).fetchall()
-    return jsonify({"metrics": revisions.to_jsonable([dict(r) for r in rows])})

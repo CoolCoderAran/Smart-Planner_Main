@@ -42,10 +42,7 @@ def api_error(message, code, status):
 def _check_achievements_safely(user_id):
     """Evaluate achievements without failing an already-committed task action."""
     try:
-        if hasattr(achievements, "check_achievements"):
-            achievements.check_achievements(user_id)
-        elif hasattr(achievements, "check_and_award"):
-            achievements.check_and_award(user_id)
+        achievements.check_achievements(user_id)
     except Exception:
         current_app.logger.exception(
             "Achievement evaluation failed after planner action; user_id=%s",
@@ -239,20 +236,11 @@ def load_index_tasks(conn, user_id):
 def planner_index(user_id):
     conn = get_db()
     tasks = load_index_tasks(conn, user_id)
-    today = _utc_today(user_id)
     if request.headers.get("X-Requested-With") == "XMLHttpRequest" or request.args.get("json") == "1":
         return jsonify({"tasks": tasks})
 
-    username_row = conn.execute("SELECT username FROM users WHERE id = %s", (user_id,)).fetchone()
-    username = username_row["username"] if username_row else ""
     import planner_view  # local import: planner_view builds on this module
-    return render_template(
-        "planner.html",
-        tasks=tasks,
-        username=username,
-        today_date=today,
-        view=planner_view.build_view(conn, user_id, tasks),
-    )
+    return render_template("planner.html", view=planner_view.build_view(conn, user_id, tasks))
 
 
 @planner_bp.route("/add", methods=["POST"])
