@@ -3,6 +3,9 @@ __pycache__/
 *.pyc
 .env
 
+# the built Go sidecar
+/bin/
+
 # test artifacts
 node_modules/
 .pytest_cache/

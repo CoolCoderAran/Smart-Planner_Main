@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import atexit
 import os
 import threading
 
@@ -986,5 +987,4 @@ def close_pool() -> None:
         pool.close()
 
 
-
-
+atexit.register(close_pool)     # or every worker that stops waits 20 seconds for the pool's threads

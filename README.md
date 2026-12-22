@@ -56,7 +56,8 @@ syllabix/
 │   ├── syllabus_ingest.py  # Syllabus PDF/text -> tasks + prerequisite DAG
 │   ├── relative_dates.py   # Deterministic "due Friday" / "Week 3" resolver
 │   ├── task_dag.py         # DAG validation and cycle breaking
-│   ├── openai_client.py    # Structured Outputs wrapper and error mapping
+│   ├── openai_client.py    # Structured Outputs wrapper, streaming and error mapping
+│   ├── engine_client.py    # Client of the Go sidecar, with Python as the fallback
 │   ├── ai_metrics.py       # ai_request_metrics logging
 │   ├── app.py              # Flask app factory & core blueprint registration
 │   ├── auth.py             # User authentication & session management
@@ -73,6 +74,8 @@ syllabix/
 │   ├── hub.css             # Main stylesheet & theme definitions
 │   └── planner.js          # Task manager frontend controller
 ├── templates/              # Jinja2 HTML layout templates
+├── engine-go/              # Optional Go sidecar: schedule search, rule checks, AI streaming
+├── tests/                  # pytest suite: unit, property, integration, e2e
 ├── .env.example            # Environment setup template
 ├── .gitignore              # Repository exclusions
 ├── build.sh                # Production build pipeline (compiles Tailwind)
@@ -115,7 +118,7 @@ syllabix/
 
 5. **Create a PostgreSQL database** and set `DATABASE_URL` to its connection URL. Then apply versioned schema migrations:
    ```bash
-   flask init-db
+   flask --app backend/app.py init-db
    ```
    The application requires PostgreSQL; there is no SQLite fallback. Back up and migrate any existing SQLite data before switching production traffic.
 
@@ -128,15 +131,17 @@ syllabix/
 
 7. **Run the development server:**
    ```bash
-   python app.py
+   python backend/app.py
    ```
    Navigate to `http://127.0.0.1:5000` in your web browser.
 
-8. **Run the tests** against a THROWAWAY PostgreSQL database:
+8. **Run the tests.** They create a database of their own on this server and drop it afterwards (see `tests/README.md`):
    ```bash
-   DATABASE_URL=postgresql://user:pw@localhost/syllabix_test bash tests/run_intelligence.sh # Intelligence v2 suites
-   DATABASE_URL=postgresql://user:pw@localhost/syllabix_test bash tests/run_megacycle1.sh   # calendar sync suites
+   pip install -r requirements-dev.txt
+   TEST_DATABASE_URL=postgresql://user:pw@localhost/postgres pytest
    ```
+
+9. **Optional: the Go sidecar.** On a small server it makes Rebalance and Rescue 5 to 20 times faster and keeps every other page responsive meanwhile. Without it everything runs in Python. See [`engine-go/README.md`](engine-go/README.md).
 
 ---
 

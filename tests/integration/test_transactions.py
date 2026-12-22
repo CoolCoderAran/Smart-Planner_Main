@@ -5,6 +5,9 @@ or during a lazy migration never leaves the process in a broken state.
 The failures are real: a trigger makes PostgreSQL itself reject one row in the middle of the
 transaction (no mocked connections)."""
 import copy
+import os
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 
 import psycopg
@@ -16,6 +19,7 @@ import ai
 import ai_metrics
 import db
 import syllabus_ingest
+from engine_client import _UnixConnection
 from support.fakes import completion
 from support.samples import SYLLABUS_EXTRACTION
 
@@ -170,6 +174,23 @@ def test_a_database_that_is_down_at_start_up_leaves_no_half_open_pool(monkeypatc
     monkeypatch.setattr(Pool, "down", False)                                            # PostgreSQL is back
     pool = db.get_pool()
     assert db.get_pool() is pool and closed == [closed[0]] and pool is not closed[0]
+
+
+def test_a_stopping_worker_does_not_wait_for_the_pools_threads(app, tmp_path):
+    """They can't be joined at the very end of a process, so with every deploy each worker used to hang for 20 seconds."""
+    server = subprocess.Popen([sys.executable, "-m", "gunicorn", "-k", "gthread", "--threads", "2", "-b", f"unix:{tmp_path}/web.sock", "app:app"],
+                              cwd=os.path.dirname(db.__file__), stderr=subprocess.PIPE, text=True)
+    try:
+        assert any("Listening at" in line for line in server.stderr)
+        browser = _UnixConnection(f"{tmp_path}/web.sock", timeout=60)
+        browser.request("POST", "/login", "identifier=nobody&password=wrong", {"Content-Type": "application/x-www-form-urlencoded"})
+        assert browser.getresponse().status == 302                         # it asked the database
+        browser.close()
+        server.terminate()
+        log = server.communicate(timeout=60)[1]
+        assert server.returncode == 0 and "Worker exiting" in log and "couldn't stop thread" not in log, log
+    finally:
+        server.kill()
 
 
 @pytest.mark.parametrize("sizes", [{"min_size": 0}, {"min_size": 5, "max_size": 2}])
