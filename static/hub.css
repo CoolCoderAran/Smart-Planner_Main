@@ -49,9 +49,8 @@
     --scrim: rgba(0, 0, 0, 0.6);
 
     --priority-high: #F87171;   --priority-high-bg: rgba(248, 113, 113, 0.16); --priority-high-text: #F87171;
-    --priority-medium: #FBBF24; --priority-med: #FBBF24; --priority-med-bg: rgba(251, 191, 36, 0.16); --priority-med-text: #FBBF24;
+    --priority-medium: #FBBF24; --priority-med-bg: rgba(251, 191, 36, 0.16); --priority-med-text: #FBBF24;
     --priority-low: #34D399;    --priority-low-bg: rgba(52, 211, 153, 0.16);  --priority-low-text: #34D399;
-    --completed: rgba(255, 255, 255, 0.08);
     --ai-card-bg: rgba(99, 102, 241, 0.08);
     --ai-card-border: rgba(129, 140, 248, 0.28);
 }
@@ -83,9 +82,8 @@
     --scrim: rgba(15, 23, 42, 0.38);
 
     --priority-high: #DC2626;   --priority-high-bg: #FEE2E2; --priority-high-text: #B91C1C;
-    --priority-medium: #D97706; --priority-med: #D97706; --priority-med-bg: #FEF3C7; --priority-med-text: #92400E;
+    --priority-medium: #D97706; --priority-med-bg: #FEF3C7; --priority-med-text: #92400E;
     --priority-low: #2563EB;    --priority-low-bg: #E0E7FF;  --priority-low-text: #1D4ED8;
-    --completed: rgba(100, 116, 139, 0.15);
     --ai-card-bg: linear-gradient(135deg, rgba(79, 70, 229, 0.04) 0%, rgba(129, 140, 248, 0.08) 100%);
     --ai-card-border: rgba(79, 70, 229, 0.2);
 }
@@ -117,9 +115,8 @@
     --scrim: rgba(2, 6, 23, 0.62);
 
     --priority-high: #FF4D6D;   --priority-high-bg: rgba(255, 77, 109, 0.2);  --priority-high-text: #FF8FA3;
-    --priority-medium: #FFB703; --priority-med: #FFB703; --priority-med-bg: rgba(255, 183, 3, 0.2); --priority-med-text: #FFB703;
+    --priority-medium: #FFB703; --priority-med-bg: rgba(255, 183, 3, 0.2); --priority-med-text: #FFB703;
     --priority-low: #06D6A0;    --priority-low-bg: rgba(6, 214, 160, 0.2);    --priority-low-text: #06D6A0;
-    --completed: rgba(255, 255, 255, 0.1);
     --ai-card-bg: rgba(192, 132, 252, 0.08);
     --ai-card-border: rgba(192, 132, 252, 0.25);
 }
@@ -151,9 +148,8 @@
     --scrim: rgba(0, 0, 0, 0.72);
 
     --priority-high: #F87171;   --priority-high-bg: rgba(239, 68, 68, 0.2);  --priority-high-text: #F87171;
-    --priority-medium: #FBBF24; --priority-med: #FBBF24; --priority-med-bg: rgba(245, 158, 11, 0.2); --priority-med-text: #FBBF24;
+    --priority-medium: #FBBF24; --priority-med-bg: rgba(245, 158, 11, 0.2); --priority-med-text: #FBBF24;
     --priority-low: #34D399;    --priority-low-bg: rgba(16, 185, 129, 0.2);  --priority-low-text: #34D399;
-    --completed: rgba(255, 255, 255, 0.1);
     --ai-card-bg: rgba(6, 182, 212, 0.08);
     --ai-card-border: rgba(6, 182, 212, 0.25);
 }
@@ -173,25 +169,12 @@
     --card-border-light: var(--border-strong);
     --card-shadow: var(--shadow-card);
 
-    --glass-bg: var(--bg-surface);
-    --glass-bg-hover: var(--bg-elevated);
-    --glass-border: var(--border-hairline);
-    --glass-border-light: var(--border-strong);
-    --glass-shadow: var(--shadow-card);
-
     --text-main: var(--text-primary);
     --text-title: var(--text-primary);
     --text-body: var(--text-secondary);
-    --text-sub: var(--text-muted);
 
     --accent: var(--accent-primary);
-    --accent-blue: var(--accent-primary);
-    --accent-blue-hover: var(--accent-hover);
-    --accent-color: var(--accent-primary);
     --accent-glow: var(--accent-soft);
-
-    --alert-color: var(--danger);
-    --danger-red: var(--danger);
 }
 
 /* ==========================================================================
@@ -217,7 +200,7 @@ body {
 /* ==========================================================================
    UI COMPONENTS & GLASS PRIMITIVES
    ========================================================================== */
-.glass-card, .app-card, .dash-card {
+.glass-card {
     background: var(--card-bg);
     backdrop-filter: var(--backdrop-blur);
     -webkit-backdrop-filter: var(--backdrop-blur);
@@ -228,7 +211,7 @@ body {
     transition: border-color 0.2s ease, background 0.2s ease;
 }
 
-.glass-input, .form-input, .form-group input, .form-group select {
+.glass-input {
     width: 100%;
     padding: 10px 14px;
     background: var(--card-bg-hover);
@@ -241,12 +224,12 @@ body {
     transition: all 0.2s ease;
 }
 
-.glass-input:focus, .form-input:focus, .form-group input:focus, .form-group select:focus {
+.glass-input:focus {
     border-color: var(--accent);
     box-shadow: 0 0 0 3px var(--accent-glow);
 }
 
-.glass-btn, .btn, .nav-btn, .today-btn, .view-btn, .btn-submit, .btn-cancel {
+.glass-btn {
     background: var(--card-bg);
     border: 1px solid var(--card-border);
     color: var(--text-main);
@@ -258,144 +241,33 @@ body {
     transition: all 0.2s ease;
 }
 
-.glass-btn:hover, .btn:hover, .nav-btn:hover, .today-btn:hover, .view-btn:hover {
+.glass-btn:hover {
     background: var(--card-bg-hover);
     border-color: var(--card-border-light);
     transform: translateY(-1px);
 }
 
-.glass-btn.primary, .btn-primary, .btn-submit {
+.glass-btn.primary {
     background: var(--accent);
     border-color: var(--accent);
-    color: #ffffff;
+    color: var(--on-accent);
 }
 
-.glass-btn.primary:hover, .btn-primary:hover, .btn-submit:hover {
+.glass-btn.primary:hover {
     background: var(--accent-hover);
     border-color: var(--accent-hover);
 }
 
-.glass-btn.danger, .btn-danger {
+.glass-btn.danger {
     background: var(--priority-high-bg);
     border-color: var(--priority-high);
     color: var(--priority-high-text);
 }
 
-.glass-btn.danger:hover, .btn-danger:hover {
+.glass-btn.danger:hover {
     background: var(--danger);
     color: var(--bg-canvas);
 }
-
-/* Modal Windows */
-.modal-overlay {
-    display: none;
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100vw;
-    height: 100vh;
-    background: var(--scrim);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-    z-index: 1000;
-    justify-content: center;
-    align-items: center;
-}
-
-.modal-content {
-    background: var(--card-bg);
-    backdrop-filter: var(--backdrop-blur);
-    -webkit-backdrop-filter: var(--backdrop-blur);
-    border: 1px solid var(--card-border-light);
-    border-radius: 20px;
-    padding: 32px;
-    width: 90%;
-    max-width: 480px;
-    box-shadow: var(--card-shadow);
-    position: relative;
-    color: var(--text-main);
-}
-/* Container Fix for Chart Heights */
-.chart-card {
-    position: relative;
-    height: 320px; /* Fixed height stops canvas distortion */
-    padding: 1.25rem;
-}
-
-/* Metric Cards Enhancement */
-.metric-card {
-    background: var(--bg-surface);
-    border: 1px solid var(--border-hairline);
-    border-radius: 16px;
-    padding: 1.25rem 1.5rem;
-    backdrop-filter: blur(12px);
-    transition: transform 0.2s ease, border-color 0.2s ease;
-}
-
-.metric-card:hover {
-    transform: translateY(-2px);
-    border-color: var(--accent-primary);
-}
-
-.metric-card .metric-value {
-    font-size: 1.85rem;
-    font-weight: 700;
-    margin-top: 0.5rem;
-}
-
-/* Achievement Grid Improvements */
-.achievements-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-    gap: 1rem;
-    max-height: 480px;
-    overflow-y: auto;
-    padding-right: 0.5rem;
-}
-
-.achievement-card.locked {
-    background: var(--bg-surface);
-    border: 1px solid var(--border-hairline);
-    opacity: 0.55;
-}
-
-.achievement-card.locked:hover {
-    opacity: 0.7;
-}
-
-/* Smooth Checkmark Micro-Interaction */
-.task-checkbox {
-    width: 20px;
-    height: 20px;
-    border-radius: 6px;
-    border: 2px solid var(--accent-primary);
-    cursor: pointer;
-    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.task-checkbox:checked {
-    background-color: var(--accent-primary);
-    transform: scale(1.1);
-}
-
-/* Glass Modal Entrance Animation */
-.modal.open .modal-content {
-    animation: modalSlideUp 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-@keyframes modalSlideUp {
-    from {
-        opacity: 0;
-        transform: translateY(20px) scale(0.97);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0) scale(1);
-    }
-}
-
-
-
 
 /* ==========================================================================
    USER PREFERENCES (Settings -> Appearance), applied by prefs.js
@@ -411,11 +283,6 @@ html[data-reduce-motion="true"] *::after {
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
 }
-
-
-
-
-
 
 /* ------------------------------------------------------------------ brand */
 .sx-x {

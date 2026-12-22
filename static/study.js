@@ -10,7 +10,7 @@ const MODES = {
     examcrunch: { focus: 50, break: 10 }
 };
 
-// Preferences saved in Settings (injected on every page by navbar.html / prefs.js).
+// Preferences saved in Settings (window.APP_PREFS, see prefs.js).
 const PREFS = window.APP_PREFS || {};
 
 // "Pomodoro" follows the user's default focus/break lengths from Settings.

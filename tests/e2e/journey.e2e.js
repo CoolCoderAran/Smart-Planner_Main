@@ -106,6 +106,45 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     check("a click outside closes it", (await ws.getAttribute("data-inspector")) !== "open");
     clean("views, filters + inspector");
 
+    /* ---- several tasks at once ---- */
+    check("the planner shows today's date", /^\w+day, \w+ \d{1,2}, \d{4}$/.test(await page.locator("#current-date").innerText()));
+    check("two tasks for the batch bar", await quickAdd("Old worksheet in 5 days 20m p3") === 201 && await quickAdd("Spare reading in 5 days 20m p3") === 201);
+    const bar = page.locator("#batchBar"), selected = () => page.locator("#selectedCount").innerText();
+    const tick = async title => { await rowFor(title).hover(); await rowFor(title).locator(".pl-select").check(); };
+    let said = null, reply = "accept";
+    page.removeAllListeners("dialog");
+    page.on("dialog", dialog => { said = dialog.message(); return dialog[reply](); });
+    const press = label => bar.getByRole("button", { name: label }).click();
+    const pressAndReload = label => Promise.all([page.waitForEvent("load"), press(label)]);
+    check("nothing selected, no batch bar", !(await bar.isVisible()));
+    await tick("Old worksheet");
+    check("ticking a row shows the batch bar", await bar.isVisible() && (await selected()) === "1 task selected", await selected());
+    await tick("Spare reading");
+    check("...which counts", (await selected()) === "2 tasks selected", await selected());
+
+    await page.route("**/planner/batch", route => route.fulfill({ status: 409, contentType: "application/json", body: '{"error": "Try that again."}' }));
+    await Promise.all([page.waitForEvent("dialog"), press("Shift to Today")]);
+    check("a refusal is shown and the selection stays", said === "Try that again." && (await selected()) === "2 tasks selected", said);
+    await page.unroute("**/planner/batch");
+    drain(problems);                                                            // the browser logs the 409 I made up
+
+    await pressAndReload("Shift to Today");
+    check("shift to today moves both", /Today/.test(await rowFor("Old worksheet").innerText()) && /Today/.test(await rowFor("Spare reading").innerText()));
+    await tick("Old worksheet");
+    reply = "dismiss";
+    await press("Delete Selected");
+    check("deleting asks first", said === "Delete all selected tasks?" && await rowFor("Old worksheet").isVisible(), said);
+    reply = "accept";
+    await pressAndReload("Delete Selected");
+    check("...and then deletes only what was ticked", (await rowFor("Old worksheet").count()) === 0 && await rowFor("Spare reading").isVisible());
+    await tick("Spare reading");
+    await pressAndReload("Mark Completed");
+    check("mark completed takes the task off the list", (await rowFor("Spare reading").count()) === 0);
+    await page.click('.pl-view[data-view="completed"]');
+    check("...and into Completed", await rowFor("Spare reading").isVisible());
+    await page.click('.pl-view[data-view="active"]');
+    clean("several tasks at once");
+
     /* ---- hover Start Focus -> Focus session + FSRS check-in ---- */
     const quiz = rowFor("Bio quiz flashcards");
     await quiz.hover();

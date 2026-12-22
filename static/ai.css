@@ -30,10 +30,6 @@
     height: 100%;
     padding: 0;
     overflow: hidden;
-    background: var(--card-bg);
-    border: 1px solid var(--card-border);
-    backdrop-filter: var(--backdrop-blur);
-    border-radius: 20px;
 }
 
 .chat-header {
@@ -41,8 +37,6 @@
     align-items: center;
     justify-content: space-between;
     padding: 16px 24px;
-    background: var(--header-bg);
-    border-bottom: 1px solid var(--card-border);
 }
 
 .terra-identity {
@@ -59,7 +53,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #ffffff;
+    color: var(--on-accent);
     box-shadow: 0 0 12px var(--accent-glow);
 }
 
@@ -82,8 +76,8 @@
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background-color: #10b981;
-    box-shadow: 0 0 8px #10b981;
+    background-color: var(--success);
+    box-shadow: 0 0 8px var(--success);
 }
 
 .glass-icon-btn {
@@ -145,7 +139,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #ffffff;
+    color: var(--on-accent);
     flex-shrink: 0;
 }
 
@@ -166,7 +160,7 @@
 
 .user-message .msg-bubble {
     background: var(--accent);
-    color: #ffffff;
+    color: var(--on-accent);
     border-color: var(--accent);
 }
 
@@ -192,7 +186,7 @@
 
 .chip:hover {
     background: var(--accent);
-    color: #ffffff;
+    color: var(--on-accent);
     transform: translateY(-1px);
 }
 
@@ -236,7 +230,7 @@
 .send-btn {
     background: var(--accent);
     border: none;
-    color: #ffffff;
+    color: var(--on-accent);
     width: 36px;
     height: 36px;
     border-radius: 8px;
@@ -260,25 +254,6 @@
     flex-direction: column;
     height: 100%;
     padding: 20px;
-    background: var(--card-bg);
-    border: 1px solid var(--card-border);
-    backdrop-filter: var(--backdrop-blur);
-    border-radius: 20px;
-}
-
-.proposal-header {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    color: var(--accent);
-    margin-bottom: 8px;
-}
-
-.proposal-header h3 {
-    font-size: 1rem;
-    font-weight: 700;
-    color: var(--text-main);
-    margin: 0;
 }
 
 .proposal-intro {
@@ -347,16 +322,7 @@
     padding: 10px 16px;
     font-size: 0.88rem;
     border-radius: 10px;
-    background: var(--accent);
-    border-color: var(--accent);
-    color: #ffffff;
     box-shadow: 0 4px 12px var(--accent-glow);
-}
-
-.proposal-actions .glass-btn.primary:hover {
-    background: var(--accent-hover);
-    border-color: var(--accent-hover);
-    transform: translateY(-1px);
 }
 
 /* ==========================================================================
@@ -398,13 +364,6 @@
     }
 }
 
-
-
-
-
-
-
-
 /* ==========================================================================
    SYLLABIX POLISH — fit the chat inside the shared workspace shell
    ========================================================================== */
@@ -443,8 +402,8 @@
     margin: 0 0 12px;
     padding: 10px 14px;
     border-radius: 12px;
-    border: 1px solid rgba(234, 179, 8, 0.45);
-    background: rgba(234, 179, 8, 0.12);
+    border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+    background: var(--warning-soft);
     color: var(--text-main);
     font-size: 0.85rem;
     line-height: 1.4;
@@ -469,9 +428,9 @@
     border-radius: 10px;
 }
 
-.terra-status.offline .status-dot { background: #9ca3af !important; box-shadow: none !important; }
+.terra-status.offline .status-dot { background: var(--text-muted); box-shadow: none; }
 
-.message.is-error .msg-bubble { border: 1px solid rgba(239, 68, 68, 0.55); }
+.message.is-error .msg-bubble { border: 1px solid color-mix(in srgb, var(--danger) 55%, transparent); }
 .message.is-refusal .msg-bubble { border: 1px dashed var(--card-border); opacity: 0.9; }
 .message.is-partial .msg-bubble::after { content: " (interrupted)"; font-size: 0.75rem; color: var(--text-muted); }
 .message.is-streaming .msg-bubble::after { content: "▍"; animation: intel-blink 1s steps(2) infinite; margin-left: 2px; }
@@ -502,7 +461,7 @@
     cursor: pointer;
 }
 .intel-tab svg { width: 16px; height: 16px; }
-.intel-tab.active { background: var(--accent); color: #fff; box-shadow: 0 2px 8px var(--accent-glow); }
+.intel-tab.active { background: var(--accent); color: var(--on-accent); box-shadow: 0 2px 8px var(--accent-glow); }
 .intel-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .intel-panel { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
@@ -521,9 +480,9 @@
     background: var(--card-bg-hover);
     color: var(--text-main);
 }
-.intel-notice.success { border-color: rgba(34, 197, 94, 0.5); background: rgba(34, 197, 94, 0.1); }
-.intel-notice.warn { border-color: rgba(234, 179, 8, 0.5); background: rgba(234, 179, 8, 0.1); }
-.intel-notice.error { border-color: rgba(239, 68, 68, 0.5); background: rgba(239, 68, 68, 0.1); }
+.intel-notice.success { border-color: color-mix(in srgb, var(--success) 50%, transparent); background: var(--success-soft); }
+.intel-notice.warn { border-color: color-mix(in srgb, var(--warning) 50%, transparent); background: var(--warning-soft); }
+.intel-notice.error { border-color: color-mix(in srgb, var(--danger) 50%, transparent); background: var(--danger-soft); }
 
 .intel-prefs { border: 1px solid var(--card-border); border-radius: 12px; padding: 8px 12px; }
 .intel-prefs summary { cursor: pointer; font-size: 0.84rem; font-weight: 600; color: var(--text-main); }
@@ -565,14 +524,14 @@
 .day-metrics { display: flex; gap: 3px; align-items: flex-end; height: 56px; padding-top: 4px; }
 .day-metrics .day { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; height: 100%; }
 .day-metrics .bar { flex: 1; width: 100%; display: flex; align-items: flex-end; background: var(--card-bg); border-radius: 4px; overflow: hidden; }
-.day-metrics .bar span { display: block; width: 100%; min-height: 2px; background: #22c55e; }
-.day-metrics .risk-medium .bar span { background: #eab308; }
-.day-metrics .risk-high .bar span { background: #ef4444; }
+.day-metrics .bar span { display: block; width: 100%; min-height: 2px; background: var(--success); }
+.day-metrics .risk-medium .bar span { background: var(--warning); }
+.day-metrics .risk-high .bar span { background: var(--danger); }
 .day-metrics small { font-size: 0.62rem; color: var(--text-muted); }
 
 .plan-blocks { margin: 0; padding-left: 18px; font-size: 0.76rem; color: var(--text-main); display: flex; flex-direction: column; gap: 2px; }
 .plan-blocks li span { color: var(--text-muted); }
-.plan-blocks li.late { color: #ef4444; }
+.plan-blocks li.late { color: var(--danger); }
 .plan-blocks li.more { list-style: none; color: var(--text-muted); }
 .full-width { width: 100%; justify-content: center; }
 
@@ -612,7 +571,7 @@
 .revision.status-undone { opacity: 0.75; }
 .revision-actions { display: flex; gap: 6px; margin-top: 6px; }
 .revision-actions .glass-btn { padding: 5px 10px; font-size: 0.76rem; }
-.conflict-box { margin-top: 8px; padding: 10px; border-radius: 10px; border: 1px solid rgba(234, 179, 8, 0.5); background: rgba(234, 179, 8, 0.08); font-size: 0.8rem; color: var(--text-main); display: flex; flex-direction: column; gap: 8px; }
+.conflict-box { margin-top: 8px; padding: 10px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--warning) 50%, transparent); background: var(--warning-soft); font-size: 0.8rem; color: var(--text-main); display: flex; flex-direction: column; gap: 8px; }
 .conflict-box p { margin: 0; }
 .conflict { display: flex; flex-direction: column; gap: 3px; }
 .conflict label { display: flex; gap: 6px; align-items: center; font-size: 0.78rem; }

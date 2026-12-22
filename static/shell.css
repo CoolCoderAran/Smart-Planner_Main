@@ -120,11 +120,13 @@
 
 .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 38px; padding: 0 16px;
-    border-radius: 10px; font-weight: 600; font-size: 13.5px; border: 1px solid transparent; white-space: nowrap;
+    border-radius: 10px; font-weight: 600; font-size: 13.5px; border: 1px solid transparent; white-space: nowrap; cursor: pointer;
+    background: var(--bg-surface); color: var(--text-primary); backdrop-filter: var(--backdrop-blur);
     transition: box-shadow 0.15s, background-color 0.15s, border-color 0.15s, transform 0.15s;
 }
+.btn:hover { background: var(--bg-elevated); border-color: var(--border-strong); transform: translateY(-1px); }
 .btn-primary { background: var(--accent-primary); color: var(--on-accent); }
-.btn-primary:hover { box-shadow: 0 0 0 4px var(--accent-soft); }
+.btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); box-shadow: 0 0 0 4px var(--accent-soft); }
 .btn-primary:active { transform: translateY(1px); }
 .btn-ghost { background: transparent; color: var(--text-primary); border-color: var(--border-strong); }
 .btn-ghost:hover { background: var(--bg-elevated); }

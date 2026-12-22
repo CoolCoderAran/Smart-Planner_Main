@@ -43,12 +43,12 @@ def prereq(client):
 # --------------------------------------------------------------------------- page + view model
 def test_the_page_renders_the_3_pane_workspace(client):
     html = client.raw.get("/planner").get_data(as_text=True)
-    for marker in ('id="planner-data"', 'id="inspector"', 'id="plInput"', 'data-view="blocked"', 'id="taskModal"',
+    for marker in ('id="planner-data"', 'id="inspector"', 'id="plInput"', 'data-view="blocked"', 'id="batchBar"',
                    'role="tablist"', 'id="plSort"', 'id="plFilterMenu"', 'data-inspector-default="closed"'):
         assert marker in html, marker
     assert all(f'data-mod="{m}"' in html for m in ("pulse", "courses", "rules"))
     assert html.index('id="plBar"') < html.index('role="tablist"') < html.index('id="plRescue"')
-    assert ">New task<" not in html.split('id="taskModal"')[0]
+    assert ">New task<" not in html
 
 
 def test_the_legacy_json_route_and_the_view_model(client):

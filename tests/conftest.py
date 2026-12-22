@@ -71,20 +71,6 @@ def pytest_collection_modifyitems(config, items):
 # ---------------------------------------------------------------------------
 
 @pytest.fixture(scope="session")
-def lisp_rules():
-    """Named Lisp rule sources: no_late_math, afternoon_history, exam_recovery, ..."""
-    from support.samples import RULES
-    return dict(RULES)
-
-
-@pytest.fixture(scope="session")
-def bind_rule():
-    """``bind_rule(src, priority=0, rid=1)`` -> a compiled lisp_engine.RuleBinding."""
-    from support.samples import binding
-    return binding
-
-
-@pytest.fixture(scope="session")
 def scheduler_config():
     """``scheduler_config(now, tz=New York, **overrides)`` -> mcts_scheduler.SchedulerConfig."""
     from support.samples import scheduler_config as make

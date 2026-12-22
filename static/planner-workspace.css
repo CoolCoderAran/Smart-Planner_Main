@@ -1,8 +1,7 @@
 /* ===========================================================================
    Planner workspace (3-pane): rail views + filters, unified bar, one-line task rows,
    slide-over inspector. Built on shell.css; uses ONLY the semantic tokens from hub.css,
-   so Obsidian, Modern, Glass and Midnight all look native. planner.css still styles the
-   classic modal, batch bar and form controls this page reuses.
+   so Obsidian, Modern, Glass and Midnight all look native.
    =========================================================================== */
 .pl-body { --row-h: 44px; }
 .pl-ws { min-height: 100vh; }
@@ -143,7 +142,13 @@
            white-space: pre-wrap; overflow-x: auto; border: 1px solid var(--border-hairline); }
 .btn-sm { height: 30px; padding: 0 12px; font-size: 12.5px; gap: 6px; }
 
-.pl-batch { margin: 0; }
+.pl-batch { position: sticky; top: 86px; z-index: 20; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+            padding: 10px 14px; border-radius: 12px; background: var(--bg-elevated); border: 1px solid var(--border-strong);
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25); backdrop-filter: blur(10px); }
+.pl-batch span { font-size: 0.9rem; font-weight: 600; color: var(--text-primary); }
+.pl-batch button { padding: 0.45rem 0.85rem; font-size: 0.82rem; border-radius: 8px; }
+@media (max-width: 768px) { .pl-batch { flex-direction: column; } .pl-batch span { text-align: center; } }
+
 .pl-viewhead { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; padding: 6px 2px 0; }
 .pl-viewhead h2 { font-size: 19px; font-weight: 700; letter-spacing: -0.02em; color: var(--text-primary); }
 .pl-viewmeta { flex: 1; font-size: 12.5px; color: var(--text-muted); }
@@ -251,6 +256,8 @@
 .pl-field-label { font-size: 11.5px; font-weight: 600; color: var(--text-muted); }
 .pl-insp .glass-input { width: 100%; height: 36px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--border-hairline); background: var(--bg-elevated); color: var(--text-primary); font: inherit; font-size: 13.5px; }
 .pl-insp textarea.glass-input { height: auto; padding: 8px 10px; resize: vertical; }
+.pl-insp .glass-input:focus { outline: none; }
+.pl-insp select.glass-input:focus, .pl-insp textarea.glass-input:focus { border-color: var(--accent-primary); }
 .pl-estimate { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 12px; background: var(--bg-surface); border: 1px solid var(--border-hairline); }
 .pl-estimate-row { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; font-weight: 600; color: var(--text-secondary); }
 .pl-insp-save { display: flex; align-items: center; gap: 10px; }

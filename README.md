@@ -70,9 +70,9 @@ syllabix/
 │   ├── shell.css           # Shared workspace shell (rail, topbar, drawers)
 │   ├── ai.js               # Syllabix Intelligence AI frontend chat controller (threads + SSE)
 │   ├── intelligence.js     # Rebalance / Syllabus / History panels
-│   ├── focus.js            # Focus session timer & audio controls
+│   ├── study.js            # Focus session timer & audio controls
 │   ├── hub.css             # Main stylesheet & theme definitions
-│   └── planner.js          # Task manager frontend controller
+│   └── planner_app.js      # Planner: task list, inspector, batch bar, quick add
 ├── templates/              # Jinja2 HTML layout templates
 ├── engine-go/              # Optional Go sidecar: schedule search, rule checks, AI streaming
 ├── tests/                  # pytest suite: unit, property, integration, e2e
