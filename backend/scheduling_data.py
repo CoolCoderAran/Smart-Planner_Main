@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import settings_store
 from mcts_scheduler import CalendarEvent, SchedulerConfig, TaskSpec
+from timezones import parse_day
 
 # Event sources that are Syllabix-owned study blocks ('ai' is what this repo's AI schedule
 # writes). Only these are ever moved or deleted by the optimizer; every other event is the user's.
@@ -124,7 +125,7 @@ def validate_prefs(data, current=None):
             prefs["semester_start_date"] = None
         else:
             try:
-                prefs["semester_start_date"] = date.fromisoformat(str(raw)).isoformat()
+                prefs["semester_start_date"] = parse_day(raw).isoformat()
             except ValueError:
                 return None, "semester_start_date must be YYYY-MM-DD."
     return prefs, None

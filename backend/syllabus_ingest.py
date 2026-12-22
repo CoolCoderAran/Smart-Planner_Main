@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import relative_dates
 from task_dag import break_cycles, validate_dag
+from timezones import parse_day, plausible
 
 MAX_SOURCE_CHARS = 60_000
 MAX_PDF_BYTES = 10 * 1024 * 1024
@@ -182,7 +183,7 @@ _PRIORITY = {"high": 1, "medium": 2, "low": 3}
 
 def _valid_iso(value):
     try:
-        return date.fromisoformat(str(value)).isoformat() if value else None
+        return parse_day(value).isoformat() if value else None
     except ValueError:
         return None
 
@@ -197,7 +198,7 @@ def _valid_time(value):
 def _resolve(expression, model_iso, anchor, semester_start):
     """Deterministic resolution first; model ISO as fallback. Returns (iso, time, source)."""
     resolved = relative_dates.resolve_relative_date(expression, anchor, semester_start) if expression else None
-    if resolved:
+    if resolved and plausible(resolved.date):
         t = resolved.time.strftime("%H:%M") if resolved.time else None
         return resolved.date.isoformat(), t, f"rule:{resolved.rule}"
     iso = _valid_iso(model_iso)

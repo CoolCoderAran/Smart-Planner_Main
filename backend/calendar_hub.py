@@ -21,7 +21,7 @@ import calendar_engine as engine
 import calendar_stats
 import db
 import throttle
-from auth import require_auth
+from auth import require_auth, same_secret
 from calendar_providers import PROVIDER_LABELS, apple, google, microsoft
 from calendar_providers import ics as ics_module
 from calendar_providers.base import ProviderError, sanitize_error
@@ -85,7 +85,7 @@ def update_connection(user_id, connection_id):
 def default_target(user_id):
     value = _json().get("connection_id")
     conn = db.get_db()
-    if value is not None and not isinstance(value, int):
+    if value is not None and (not isinstance(value, int) or isinstance(value, bool)):
         return _error("Choose a calendar.", "BAD_REQUEST", 400)
     if not engine.set_default_target(conn, user_id, value):
         return _error("That calendar is read-only, so new events can't be sent to it.", "NOT_WRITABLE", 400)
@@ -106,10 +106,9 @@ def delete_connection(user_id, connection_id):
 @require_auth
 def sync_everything(user_id):
     conn = db.get_db()
-    wait = throttle.check("cal_sync_user", str(user_id), 20, 600)
+    wait = throttle.acquire(("cal_sync_user", user_id, 20, 600))
     if wait:
         return _error(throttle.retry_message(wait), "RATE_LIMITED", 429, retry_after=wait)
-    throttle.record("cal_sync_user", str(user_id))
     results = engine.sync_all(conn, user_id, "manual")
     return jsonify({"results": results, **_connections_payload(conn, user_id)})
 
@@ -118,10 +117,9 @@ def sync_everything(user_id):
 @require_auth
 def sync_one(user_id, connection_id):
     conn = db.get_db()
-    wait = throttle.check("cal_sync_user", str(user_id), 20, 600)
+    wait = throttle.acquire(("cal_sync_user", user_id, 20, 600))
     if wait:
         return _error(throttle.retry_message(wait), "RATE_LIMITED", 429, retry_after=wait)
-    throttle.record("cal_sync_user", str(user_id))
     try:
         result = engine.sync_connection(conn, user_id, connection_id, "manual")
     except LookupError:
@@ -170,7 +168,7 @@ def google_callback(user_id):
     expected = session.pop("google_oauth_state", None)
     started = session.pop("google_oauth_ts", 0)
     state = request.args.get("state", "")
-    if not expected or not secrets.compare_digest(state, expected) or time.time() - started > OAUTH_MAX_AGE:
+    if not expected or not same_secret(state, expected) or time.time() - started > OAUTH_MAX_AGE:
         return _error("That Google sign-in expired. Please try connecting again.", "OAUTH_STATE_MISMATCH", 400)
     code = request.args.get("code")
     if not code:
@@ -254,7 +252,7 @@ def microsoft_callback(user_id):
     pending = session.pop("ms_oauth", None)
     if request.args.get("error"):
         return redirect(url_for("calendar_page", outlook_error=request.args["error"][:40]))
-    if (not pending or not secrets.compare_digest(request.args.get("state", ""), pending["state"])
+    if (not pending or not same_secret(request.args.get("state"), pending["state"])
             or time.time() - pending["ts"] > OAUTH_MAX_AGE or not request.args.get("code")):
         return _error("That Microsoft sign-in expired. Please try connecting again.", "OAUTH_STATE_MISMATCH", 400)
     conn = db.get_db()
@@ -287,10 +285,9 @@ def apple_connect(user_id):
     if "@" not in apple_id or len(apple_id) > 254 or not (8 <= len(password) <= 64):
         return _error("Enter your Apple ID email and an app-specific password (it looks like xxxx-xxxx-xxxx-xxxx).",
                       "VALIDATION_ERROR", 400)
-    wait = throttle.check("apple_connect", str(user_id), 8, 900)
+    wait = throttle.acquire(("apple_connect", user_id, 8, 900))
     if wait:
         return _error(throttle.retry_message(wait), "RATE_LIMITED", 429, retry_after=wait)
-    throttle.record("apple_connect", str(user_id))
     try:
         calendars = apple.discover(apple_id, password)
     except ProviderError as exc:
@@ -314,10 +311,10 @@ def apple_connect(user_id):
 @require_auth
 def ics_import(user_id):
     conn = db.get_db()
-    wait = throttle.check("ics_import", str(user_id), 20, 600)
+    wait = throttle.acquire(("ics_import", user_id, 20, 600))
     if wait:
         return _error(throttle.retry_message(wait), "RATE_LIMITED", 429, retry_after=wait)
-    throttle.record("ics_import", str(user_id))
+    request.max_content_length = MAX_UPLOAD                    # a pasted calendar may be longer than other JSON
     if request.content_length and request.content_length > MAX_UPLOAD:
         return _error("That file is too large (5 MB limit).", "TOO_LARGE", 413)
     try:

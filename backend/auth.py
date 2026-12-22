@@ -1,9 +1,15 @@
+import secrets
 from functools import wraps
 from flask import g, jsonify, redirect, request, session, url_for
 
 import db
 
 _UNSET = object()
+
+
+def same_secret(a, b):
+    """Compare two texts without telling, by the time it takes, how much of them is right."""
+    return secrets.compare_digest(str(a or "").encode(), str(b or "").encode())
 
 
 def get_authenticated_user_id():

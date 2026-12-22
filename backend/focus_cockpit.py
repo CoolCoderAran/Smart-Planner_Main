@@ -37,8 +37,8 @@ REVIEW_WORDS = ("review", "revise", "revision")
 OUTCOMES = ("done", "progress", "followup")
 
 
-def api_error(message, code, status, **extra):
-    return jsonify({"error": message, "code": code, **extra}), status
+def api_error(message, code, http_status, **extra):
+    return jsonify({"error": message, "code": code, **extra}), http_status
 
 
 def _json():
@@ -400,14 +400,14 @@ def drift_shift(user_id):
     row, err = _active_row(conn, user_id, data)
     if err:
         return err
-    rate = intelligence._rebalance_rate_error(conn, user_id)
-    if rate:
-        return api_error(rate, "RATE_LIMITED", 429)
     now = datetime.now(timezone.utc)
     elapsed, _planned_end, projected = timing(row, now)
     tasks, events, existing, cfg, meta = scheduling_data.load_inputs(conn, user_id, now=now)
     if not existing:
         return api_error("There are no study blocks to shift.", "NOTHING_TO_SHIFT", 409)
+    rate = intelligence.rebalance_rate_error(user_id)
+    if rate:
+        return api_error(rate, "RATE_LIMITED", 429)
     rules, rule_warnings = rules_api.active_rules(conn, user_id)
     session_minutes = int(round((elapsed + max(0.0, (projected - now).total_seconds())) / 60))
     try:

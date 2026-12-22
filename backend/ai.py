@@ -1024,6 +1024,7 @@ def check_rate_limit(user_id):
         return False, "Authenticated user was not found."
 
     conn = get_db()
+    db.lock(conn, "ai-quota", user_id)      # questions sent together are counted one after the other
     # ai_request_log.requested_at is TIMESTAMP WITHOUT TIME ZONE holding UTC.
     now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
     day_start = now.replace(hour=0, minute=0, second=0)

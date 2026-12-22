@@ -43,6 +43,7 @@ NUMBER_WORDS = {
     "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
     "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "a": 1, "an": 1,
 }
+MAX_OFFSET_DAYS = 3660          # "in 99999999 weeks" is not a due date
 
 _WD = r"(monday|mon|tuesday|tues|tue|wednesday|weds|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)"
 _MON = r"(january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec)"
@@ -153,6 +154,8 @@ def resolve_relative_date(expression, anchor, semester_start=None):
     if m and (text.startswith("in ") or "from now" in text or "later" in text):
         n = int(m.group(1)) if m.group(1).isdigit() else NUMBER_WORDS[m.group(1)]
         days = n * (7 if m.group(2).startswith("week") else 1)
+        if days > MAX_OFFSET_DAYS:
+            return None
         return done(anchor + timedelta(days=days), "offset")
 
     # end of (this|next) month / week

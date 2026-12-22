@@ -38,6 +38,7 @@ def test_titles_are_capped_and_defaulted():
     ([block(), "not a block"], "Block #2 has an invalid format."),
     ([block(date="2030-02-30")], "Block #1 has malformed date/time formats."),        # no Feb 30
     ([block(date="04/03/2030")], "Block #1 has malformed date/time formats."),
+    ([block(date="9999-12-31")], "Block #1 has malformed date/time formats."),        # overflows in another time zone
     ([block(start="9am")], "Block #1 has malformed date/time formats."),
     ([block(start="24:00")], "Block #1 has malformed date/time formats."),
     ([block(end="")], "Block #1 has malformed date/time formats."),

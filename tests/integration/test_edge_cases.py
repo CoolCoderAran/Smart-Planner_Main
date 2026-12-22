@@ -146,6 +146,25 @@ def test_a_leap_day_is_a_normal_day_in_analytics_and_export(make_client, seed, a
     assert len(rows) == 30 and {"date": "2028-02-29", "focus_minutes": 45, "sessions": 1, "tasks_completed": 0} in rows
 
 
+def test_the_edges_of_the_calendar_are_refused_and_an_old_row_there_does_not_break_the_page(make_client, seed):
+    """9999-12-31 in New York is already the year 10000 in UTC, which no date can hold."""
+    c = make_client("America/New_York")
+    for start, end in (("9999-12-31T22:00", "9999-12-31T23:00"), ("0001-01-01T00:00", "0001-01-01T01:00")):
+        r = c.post("/api/calendar/events/add", json={"title": "Far away", "start_time": start, "end_time": end})
+        assert r.status_code == 400 and "year" in r.get_json()["error"]
+    seed.task(c.user_id, "Saved before the check existed", due_date="9999-12-31", due_time="23:59")
+    seed.task(c.user_id, "Essay", due_date="2030-01-10", due_time="17:00")
+    feed = c.get("/api/calendar/feed?start=2030-01-01T00:00:00Z&end=2030-02-01T00:00:00Z").get_json()["feed"]
+    assert [item["title"] for item in feed] == ["Essay"]
+
+
+def test_event_details_are_stored_up_to_a_limit(client, sql):
+    r = client.post("/api/calendar/events/add", json={"title": "Lab", "start_time": "2030-01-05T10:00", "end_time": "2030-01-05T11:00",
+                                                      "description": "d" * 9000, "location": "l" * 900, "category": "c" * 900})
+    row = sql.one("SELECT description, location, category FROM events WHERE id = %s", r.get_json()["event_id"])
+    assert [len(row[k]) for k in ("description", "location", "category")] == [5000, 255, 100]
+
+
 def test_a_recurring_task_steps_over_feb_29(client, sql):
     r = client.post("/planner/quick-add", json={"title": "Daily flashcards", "recurrence": "daily", "due_date": "2028-02-28"})
     task = r.get_json()["task"]

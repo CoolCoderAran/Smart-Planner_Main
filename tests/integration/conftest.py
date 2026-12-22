@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+import throttle
 from support.dbtools import pool_in_use, wait_for_idle_pool
 from support.sidecar import binary
 
@@ -36,6 +37,18 @@ def _no_hidden_500s(request, caplog):
 def engine_binary(tmp_path_factory):
     """The Go sidecar, built once (or named by GO_ENGINE_BIN)."""
     return binary(str(tmp_path_factory.mktemp("engine") / "engine"))
+
+
+@pytest.fixture
+def quota_used(app, sql):
+    """``quota_used(user_id, "rebalances", 6, "2 hours")``: the student asked for six of them two hours ago."""
+    def use(user_id, what, n, age="0 seconds"):
+        with app.app_context():
+            key = throttle._digest(user_id)
+        sql("""INSERT INTO auth_throttle (bucket, key, created_at)
+               SELECT bucket, %s, (now() AT TIME ZONE 'UTC') - %s::interval
+                 FROM unnest(%s::text[]) AS bucket, generate_series(1, %s)""", key, age, [f"{what}/minute", f"{what}/day"], n)
+    return use
 
 
 @pytest.fixture

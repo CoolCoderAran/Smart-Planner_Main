@@ -153,13 +153,14 @@ def test_no_open_tasks_is_a_friendly_empty_plan(client):
     assert r.status_code == 200 and r.get_json()["empty"] is True and r.get_json()["message"]
 
 
-def test_rebalance_is_rate_limited_and_old_previews_are_pruned(client, sql):
+def test_rebalance_is_rate_limited_and_old_previews_are_pruned(client, sql, quota_used):
     client.post("/planner/add", json={"title": "Essay", "estimated_minutes": 60, "due_date": soon(3)})
-    sql("INSERT INTO ai_proposals (user_id, kind, payload) SELECT %s, 'rebalance', '{}'::jsonb FROM generate_series(1, %s)",
-        client.user_id, intelligence.REBALANCE_PER_MINUTE)
+    quota_used(client.user_id, "rebalances", intelligence.REBALANCE_PER_MINUTE)
     r = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250})
     assert r.status_code == 429 and r.get_json()["code"] == "RATE_LIMITED"
-    sql("UPDATE ai_proposals SET created_at = now() - interval '3 days' WHERE user_id = %s", client.user_id)
+    sql("DELETE FROM auth_throttle")
+    sql("""INSERT INTO ai_proposals (user_id, kind, payload, created_at)
+           SELECT %s, 'rebalance', '{}'::jsonb, now() - interval '3 days' FROM generate_series(1, 5)""", client.user_id)
     r = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250})
     assert r.status_code == 200
     assert sql.scalar("SELECT COUNT(*) FROM ai_proposals WHERE user_id = %s", client.user_id) == 1
@@ -251,6 +252,7 @@ def test_a_drag_that_lands_mid_apply_is_never_overwritten(client, sql, monkeypat
     ({"work_days": [0, 7]}, "at least one working day"), ({"work_days": "mon,tue"}, "weekday numbers"),
     ({"horizon_days": 0}, "between 1 and 60"), ({"horizon_days": 9999}, "between 1 and 60"), ({"max_daily_minutes": 5}, "between 30 and 960"),
     ({"block_minutes": "long"}, "whole number"), ({"semester_start_date": "2026-02-30"}, "YYYY-MM-DD"),
+    ({"semester_start_date": "9999-12-31"}, "YYYY-MM-DD"),
 ])
 def test_preferences_that_would_break_the_optimizer_are_refused_and_nothing_changes(client, bad, message):
     good = {"work_start": "08:00", "work_end": "20:00", "work_days": "0,2,4", "horizon_days": 10, "semester_start_date": "2026-01-12"}

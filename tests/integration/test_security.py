@@ -12,12 +12,17 @@ covered the day it is added:
 * security headers on every response.
 """
 import json
+import os
 import re
+import subprocess
+import sys
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
+import safe_json
 from support.fakes import completion
 
 PUBLIC = {"home", "about", "login", "signup", "forgot_password", "reset_password", "verify_email", "terms", "privacy",
@@ -197,6 +202,82 @@ def test_injection_in_stored_text_is_stored_verbatim(client, sql, payload):
     assert all(t["title"] for t in search["tasks"])
 
 
+# --------------------------------------------------------------------------- hostile values
+SOURCES = "".join(path.read_text(encoding="utf-8") for path in (Path(__file__).parents[2] / "backend").rglob("*.py"))
+FIELDS = sorted(set(re.findall(r"""(?:\.get\(|\[)["']([a-z]\w*)["']""", SOURCES)))        # every field any view reads, and more
+ODD_ITEM = {"id": 10**30, "task_id": "x\0", "title": 5, "start_time": 7, "end_time": None}
+HOSTILE = {
+    "not an object": None, "NUL and half an emoji": "a\0b\ud83d", "a huge number": 10**30, "a huge number as text": "9" * 40,
+    "infinity": float("inf"), "true": True, "a fraction": 1.5, "a list": [1, [2]], "a list of odd objects": [ODD_ITEM], "an object": {"a": 1},
+    "the first day": "0001-01-01", "the last day": "9999-12-31", "the last hour": "9999-12-31T23:59",
+}
+
+
+@pytest.mark.parametrize("value", HOSTILE.values(), ids=HOSTILE)
+def test_no_write_crashes_whatever_its_fields_contain(owned, app, quota_used, monkeypatch, value):
+    """Every write in the app, every field, one kind of nonsense at a time. (503 is the honest answer of a service
+    that isn't configured here, such as e-mail.)"""
+    a, ids, _snapshot = owned
+    monkeypatch.delenv("OPENAI_API_KEY")
+    for what in ("rebalances", "rescue plans", "rule previews"):                       # stops before the search, after the parsing
+        quota_used(a.user_id, what, 50)
+    body = json.dumps({field: value for field in FIELDS} if value is not None else [1])
+    crashed = []
+    for rule in app.url_map.iter_rules():
+        if rule.endpoint in PUBLIC or "revoke" in rule.rule:                           # those would end the session
+            continue
+        url = re.sub(r"<(?:\w+:)?(\w+?)(?:_id)?>", lambda m: str(ids.get(m.group(1), "tasks" if m.group(1) == "target" else 1)), rule.rule)
+        for method in sorted(rule.methods & {"POST", "PUT", "PATCH", "DELETE"}):
+            r = a.raw.open(url, method=method, data=body, content_type="application/json",
+                           headers={"X-CSRF-Token": a.csrf, "X-Requested-With": "XMLHttpRequest"})
+            assert r.status_code != 401, url
+            if r.status_code >= 500 and r.status_code != 503:
+                crashed.append((method, rule.rule, r.status_code))
+    assert crashed == []
+
+
+@pytest.mark.parametrize("value", ["a%00b", "%ff%fe", "9" * 40, "0001-01-01T00:00:00%2B14:00", "9999-12-31T23:59:59-12:00", "%C2%B2"])
+def test_no_page_crashes_whatever_its_address_contains(owned, app, value):
+    a, _ids, _snapshot = owned
+    query = "&".join(f"{field}={value}" for field in FIELDS if len(field) < 20)
+    crashed = []
+    for rule in app.url_map.iter_rules():
+        if "GET" not in rule.methods or rule.endpoint in PUBLIC:
+            continue
+        for path in {re.sub(r"<int:\w+>", "9" * 40, re.sub(r"<\w+>", value, rule.rule)), re.sub(r"<[^>]+>", "1", rule.rule)}:
+            r = a.raw.get(f"{path}?{query}", headers={"X-Requested-With": "XMLHttpRequest"})
+            if r.status_code >= 500 and r.status_code != 503:
+                crashed.append((rule.rule, r.status_code))
+    assert crashed == []
+
+
+def test_a_json_body_is_refused_before_it_can_fill_the_memory(client, app):
+    """Parsed, a body takes up to 30 times its size, and nobody has to be signed in to send one."""
+    body = b'{"title": "' + b"x" * safe_json.MAX_BYTES + b'"}'
+    for c, csrf in ((client.raw, client.csrf), (app.test_client(), "none")):
+        r = c.post("/planner/add", data=body, content_type="application/json", headers={"X-CSRF-Token": csrf})
+        assert r.status_code == (413 if csrf != "none" else 403)
+    r = app.test_client().post("/login", data=body, content_type="application/json")             # looks for the token in the body
+    assert r.status_code == 413
+
+
+@pytest.mark.parametrize("token", ["é", "\0", "x" * 10_000])
+def test_an_odd_csrf_token_is_simply_wrong(client, token):
+    assert client.raw.post("/planner/add", data={"csrf_token": token}, headers={"X-Requested-With": "XMLHttpRequest"}).status_code == 403
+
+
+@pytest.mark.parametrize("url", ["/api/calendar/google/callback", "/api/calendar/microsoft/callback", "/auth/google/callback"])
+def test_an_odd_oauth_state_is_simply_wrong(client, app, monkeypatch, url):
+    for name in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "MS_CLIENT_ID", "MS_CLIENT_SECRET"):
+        monkeypatch.setenv(name, "configured")
+    c = app.test_client() if url.startswith("/auth") else client.raw
+    with c.session_transaction() as s:
+        s["google_oauth_state"], s["google_oauth_ts"] = "abc", time.time()
+        s["ms_oauth"] = s["google_signin"] = {"state": "abc", "verifier": "v", "nonce": "n", "tz": "UTC", "ts": time.time()}
+    r = c.get(url + "?code=x&state=%C3%A9")
+    assert r.status_code == 400 or r.headers["Location"].endswith("/login")
+
+
 # --------------------------------------------------------------------------- isolation
 @pytest.fixture
 def owned(make_client, seed, sql, use_ai):
@@ -363,6 +444,19 @@ def test_security_headers_on_every_response(client, path):
     assert r.headers["X-Content-Type-Options"] == "nosniff" and r.headers["X-Frame-Options"] == "DENY"
     assert "frame-ancestors 'none'" in r.headers["Content-Security-Policy"]
     assert r.headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
+    assert "Strict-Transport-Security" not in r.headers                                      # http://localhost must keep working
+
+
+@pytest.mark.parametrize("where, secure", [({"RENDER": "true"}, True), ({"FLASK_ENV": "production"}, True), ({"FLASK_ENV": "development"}, False)],
+                         ids=["on Render", "production", "development"])
+def test_in_production_the_session_never_travels_unencrypted(where, secure):
+    """In a process of its own: the cookie settings are read once, when the app starts."""
+    code = ("import app; r = app.app.test_client().get('/login', base_url='https://x.example');"
+            "print('Secure' in r.headers['Set-Cookie'], 'max-age' in r.headers.get('Strict-Transport-Security', ''))")
+    env = {k: v for k, v in os.environ.items() if k not in ("RENDER", "FLASK_ENV")}
+    out = subprocess.run([sys.executable, "-c", code], env=dict(env, **where), cwd=os.path.dirname(safe_json.__file__),
+                         capture_output=True, text=True, timeout=60)
+    assert out.stdout.split()[-2:] == [str(secure)] * 2, out.stderr[-2000:]
 
 
 @pytest.mark.parametrize("page", ["/dashboard", "/planner", "/focus", "/analytics", "/calendar"])

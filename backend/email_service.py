@@ -23,8 +23,8 @@ RESEND_API_KEY       Resend API key.
 RESEND_FROM_EMAIL    Sender, e.g. "Syllabix <hello@yourdomain.com>".
                      (``RESEND_FROM`` is accepted as a legacy alias.)
 RESEND_AUDIENCE_ID   Optional Resend audience for newsletter contacts.
-APP_BASE_URL         Public origin used in emailed links, e.g.
-                     "https://your-app.onrender.com".
+APP_BASE_URL         Public origin used in emailed links, e.g. "https://your-app.com".
+                     Needed in production (on Render, RENDER_EXTERNAL_URL is enough).
 EMAIL_SEND_SYNC=1    Run sends inline (tests only).
 """
 from __future__ import annotations
@@ -37,6 +37,9 @@ from typing import Callable, Optional, Tuple
 
 from flask import current_app, has_request_context, render_template, request
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+
+import config
+import throttle
 
 logger = logging.getLogger("syllabix.email")
 
@@ -71,17 +74,15 @@ def is_configured() -> bool:
     return bool(_api_key() and _from_address())
 
 
-def _is_production() -> bool:
-    return os.environ.get("FLASK_ENV") == "production" or bool(os.environ.get("RENDER"))
-
-
 def _base_url() -> str:
-    configured = os.environ.get("APP_BASE_URL", "").strip().rstrip("/")
-    if configured:
-        return configured
-    if has_request_context():
-        return request.url_root.rstrip("/")
-    return ""
+    """What every emailed link starts with. In production never the request's Host header: whoever asks for
+    a password reset chooses that, and the link goes to the owner of the account."""
+    base = config.base_url()
+    if not base and config.is_production():
+        raise RuntimeError("Set APP_BASE_URL: emails need links to this site.")
+    if not base and has_request_context():
+        base = request.url_root.rstrip("/")
+    return base
 
 
 def _resend():
@@ -147,7 +148,7 @@ def _log_unconfigured(kind: str, to: str, link: Optional[str]) -> None:
         logger.warning("Email is not configured (missing %s); messages are not sent.",
                        ", ".join(missing))
         _warned_unconfigured = True
-    if link and not _is_production():
+    if link and not config.is_production():
         # WARNING level on purpose: the default logging config hides INFO.
         logger.warning("DEV EMAIL (not sent) [%s] to=%s link=%s", kind, to, link)
 
@@ -221,22 +222,28 @@ def read_verification_token(token: str) -> Tuple[str, Optional[str]]:
     return "ok", email.strip().lower()
 
 
+def verification_wait(user_id: int) -> int:
+    """0 if this account may be sent a verification email now (which takes the slot), else the seconds to wait:
+    one a minute and five an hour."""
+    return throttle.acquire(("verify_resend_min", user_id, 1, 60), ("verify_resend", user_id, 5, 60 * 60))
+
+
 def verification_url(email: str) -> str:
     return f"{_base_url()}/verify-email/{make_verification_token(email)}"
 
 
 # -- password reset (1h, single use)
 
-def password_fingerprint(password_hash: str) -> str:
-    """Short keyed digest of the current hash: once the password changes, every
-    outstanding reset link stops matching, which makes links single-use."""
-    material = f"{current_app.secret_key}|pwreset|{password_hash}"
+def password_fingerprint(password_hash: str, email: str = "") -> str:
+    """Short keyed digest of the current hash and address: once either changes, every outstanding reset link
+    stops matching. That makes links single-use, and proof of control over exactly this address."""
+    material = f"{current_app.secret_key}|pwreset|{password_hash}|{(email or '').strip().lower()}"
     return hashlib.sha256(material.encode("utf-8")).hexdigest()[:20]
 
 
-def make_reset_token(user_id: int, password_hash: str) -> str:
+def make_reset_token(user_id: int, password_hash: str, email: str = "") -> str:
     return _serializer(RESET_SALT).dumps({"uid": int(user_id),
-                                          "fp": password_fingerprint(password_hash)})
+                                          "fp": password_fingerprint(password_hash, email)})
 
 
 def read_reset_token(token: str) -> Tuple[str, Optional[int], Optional[str]]:
@@ -252,8 +259,8 @@ def read_reset_token(token: str) -> Tuple[str, Optional[int], Optional[str]]:
         return "invalid", None, None
 
 
-def reset_url(user_id: int, password_hash: str) -> str:
-    return f"{_base_url()}/reset-password/{make_reset_token(user_id, password_hash)}"
+def reset_url(user_id: int, password_hash: str, email: str) -> str:
+    return f"{_base_url()}/reset-password/{make_reset_token(user_id, password_hash, email)}"
 
 
 # -- newsletter unsubscribe (no expiry: an old email must still opt out)
@@ -311,7 +318,7 @@ def send_password_reset_email(user_email: str, user_id: int, password_hash: str)
         email = (user_email or "").strip().lower()
         if not email:
             return False
-        link = reset_url(user_id, password_hash)
+        link = reset_url(user_id, password_hash, email)
         html, text = _render("password_reset", cta_url=link)
         return _queue_email("password-reset", email,
                             "Reset your Syllabix password",

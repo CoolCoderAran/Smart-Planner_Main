@@ -90,6 +90,7 @@ def test_deleting_a_parent_deletes_its_subtasks(client, sql):
     ({"title": "   "}, "VALIDATION_ERROR"), ({"title": "x" * 256}, "VALIDATION_ERROR"),
     ({"title": "x", "estimated_minutes": 0}, "VALIDATION_ERROR"), ({"title": "x", "estimated_minutes": 1441}, "VALIDATION_ERROR"),
     ({"title": "x", "estimated_minutes": "abc"}, "VALIDATION_ERROR"), ({"title": "x", "due_date": "2027-13-40"}, "VALIDATION_ERROR"),
+    ({"title": "x", "due_date": "9999-12-31"}, "VALIDATION_ERROR"), ({"title": "x", "due_date": "0001-01-01"}, "VALIDATION_ERROR"),
     ({"title": "x", "due_date": "2027-02-30"}, "VALIDATION_ERROR"), ({"title": "x", "due_time": "25:61", "due_date": "2030-01-01"}, "VALIDATION_ERROR"),
     ({"title": "p1"}, "VALIDATION_ERROR"),                                              # only a shortcut, no title left
 ])

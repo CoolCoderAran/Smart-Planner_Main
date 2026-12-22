@@ -24,7 +24,7 @@ the calendar page uses, and hidden calendars are ignored by the scheduler.
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, current_app, jsonify, request
 
@@ -38,8 +38,10 @@ import revisions
 import rules_api
 import scheduling_data
 import syllabus_ingest
+import throttle
 from task_dag import CycleError, validate_dag
 from ai_metrics import Timer, log_request
+from timezones import parse_day
 
 intelligence_bp = Blueprint("intelligence", __name__, url_prefix="/api/intelligence")
 
@@ -85,20 +87,10 @@ def _store_proposal(conn, user_id, kind, payload):
     ).fetchone()["id"]
 
 
-def _rebalance_rate_error(conn, user_id):
+def rebalance_rate_error(user_id):
     """The optimizer is CPU-bound (up to ~0.5 s a run), so previews get their own quota. AI
     quotas (ai_request_log) are untouched: a rebalance makes no model call."""
-    now = _now()
-    counts = conn.execute(
-        """SELECT COUNT(*) FILTER (WHERE created_at >= %s) AS recent, COUNT(*) AS daily
-             FROM ai_proposals WHERE user_id = %s AND kind = 'rebalance' AND created_at >= %s""",
-        (now - timedelta(minutes=1), user_id, now - timedelta(days=1)),
-    ).fetchone()
-    if counts["daily"] >= REBALANCE_PER_DAY:
-        return "You've rebalanced a lot today. Try again tomorrow."
-    if counts["recent"] >= REBALANCE_PER_MINUTE:
-        return "Too many rebalances in a short period. Please wait a moment and try again."
-    return None
+    return throttle.quota_error("rebalances", user_id, REBALANCE_PER_MINUTE, REBALANCE_PER_DAY)
 
 
 def _load_proposal(conn, user_id, proposal_id, kind):
@@ -291,9 +283,6 @@ def rebalance_preview(user_id):
                                        scheduling_data.MAX_BUDGET_MS),
     }
     conn = db.get_db()
-    rate_error = _rebalance_rate_error(conn, user_id)
-    if rate_error:
-        return api_error(rate_error, "RATE_LIMITED", 429)
     timer = Timer()
     now = _now()
     tasks, events, existing, cfg, meta = scheduling_data.load_inputs(conn, user_id, now=now, overrides=overrides)
@@ -303,6 +292,9 @@ def rebalance_preview(user_id):
         return jsonify({"success": True, "empty": True,
                         "message": "No open tasks need study time right now.",
                         "velocity": meta["velocity"], "preferences": meta["prefs"]})
+    rate_error = rebalance_rate_error(user_id)
+    if rate_error:
+        return api_error(rate_error, "RATE_LIMITED", 429)
     try:
         result = mcts_scheduler.optimize(tasks, events, cfg, existing_blocks=existing, rules=rules)
     except Exception:  # noqa: BLE001
@@ -395,7 +387,7 @@ def ingest_preview(user_id):
     prefs = scheduling_data.get_prefs(conn, user_id)
     semester_raw = data.get("semester_start_date") or prefs.get("semester_start_date")
     try:
-        semester_start = date.fromisoformat(str(semester_raw)) if semester_raw else None
+        semester_start = parse_day(semester_raw) if semester_raw else None
     except ValueError:
         return api_error("semester_start_date must be YYYY-MM-DD.", "VALIDATION_ERROR", 400)
     # A semester start typed here becomes the saved default, but only once the import worked.

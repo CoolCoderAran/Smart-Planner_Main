@@ -12,9 +12,11 @@ from validator import validate_schedule
 import calendar_engine
 from revisions import RevisionRecorder
 import db
+from timezones import plausible
 
 
 calendar_bp = Blueprint("calendar", __name__, url_prefix="/api/calendar")
+MAX_DESCRIPTION_LENGTH = 5000
 
 
 def api_error(message, code, status):
@@ -73,7 +75,7 @@ def _request_boundary(value):
 
         return _format_utc(parsed)
 
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return str(value)[:19].replace("T", " ")
 
 
@@ -86,9 +88,9 @@ def validate_event_input(data, *, user_tz=timezone.utc):
     if len(title) > 255:
         return None, "Event title exceeds 255 characters."
 
-    description = str(data.get("description", "")).strip()
-    location = str(data.get("location", "")).strip()
-    category = str(data.get("category", "General")).strip() or "General"
+    description = str(data.get("description") or "").strip()[:MAX_DESCRIPTION_LENGTH]
+    location = str(data.get("location") or "").strip()[:255]
+    category = str(data.get("category") or "General").strip()[:100] or "General"
 
     is_all_day = (
         1
@@ -133,6 +135,9 @@ def validate_event_input(data, *, user_tz=timezone.utc):
 
             if end_dt <= start_dt:
                 return None, "End time must be after start time."
+
+        if not (plausible(start_dt) and plausible(end_dt)):
+            return None, "Check the year: events must lie between 1900 and 2199."
 
     except (TypeError, ValueError):
         return None, (
@@ -275,15 +280,13 @@ def get_feed(user_id):
                 f"{due_date} {due_time}",
                 "%Y-%m-%d %H:%M",
             ).replace(tzinfo=user_tz)
-        except ValueError:
+            end_local = start_local + timedelta(
+                minutes=task["estimated_minutes"] or 30
+            )
+            start_iso = _format_utc(start_local)
+            end_iso = _format_utc(end_local)
+        except (ValueError, OverflowError):
             continue
-
-        end_local = start_local + timedelta(
-            minutes=task["estimated_minutes"] or 30
-        )
-
-        start_iso = _format_utc(start_local)
-        end_iso = _format_utc(end_local)
 
         if not (
             start_iso < end_bound

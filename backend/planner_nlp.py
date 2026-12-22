@@ -31,6 +31,8 @@ import math
 import re
 from datetime import date, timedelta
 
+from relative_dates import MAX_OFFSET_DAYS
+
 WEEKDAYS = {
     "monday": 0, "mon": 0, "tuesday": 1, "tues": 1, "tue": 1, "wednesday": 2, "weds": 2, "wed": 2,
     "thursday": 3, "thurs": 3, "thur": 3, "thu": 3, "friday": 4, "fri": 4, "saturday": 5, "sat": 5,
@@ -159,8 +161,8 @@ def _resolve_date(m, today, semester_start):
         return today + timedelta(days=1), None
     mm = re.fullmatch(r"in\s+" + NUMW + r"\s+(days?|weeks?)", body)
     if mm:
-        n = _num(mm.group(1))
-        return today + timedelta(days=n * (7 if mm.group(2).startswith("week") else 1)), None
+        days = _num(mm.group(1)) * (7 if mm.group(2).startswith("week") else 1)
+        return (today + timedelta(days=days) if days <= MAX_OFFSET_DAYS else None), None
     mm = re.fullmatch(r"end of (this |next |current )?(month|week)|(eow|eom)", body)
     if mm:
         which = (mm.group(1) or "").strip()

@@ -29,6 +29,7 @@ import planner_nlp
 import scheduling_data
 from ai_metrics import Timer, log_request
 from auth import require_auth
+from timezones import parse_day
 
 planner_view_bp = Blueprint("planner_view", __name__, url_prefix="/planner")
 
@@ -456,7 +457,7 @@ def reorder(user_id):
             raw = str(data["due_date"] or "").strip()
             if raw:
                 try:
-                    raw = date.fromisoformat(raw).isoformat()
+                    raw = parse_day(raw).isoformat()
                 except ValueError:
                     return api_error("due_date must be YYYY-MM-DD.", "VALIDATION_ERROR", 400)
             changes["due_date"] = raw or None

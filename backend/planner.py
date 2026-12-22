@@ -7,6 +7,7 @@ import achievements
 import settings_store
 from auth import require_auth, require_owned_row
 from db import get_db
+from timezones import parse_day
 
 planner_bp = Blueprint("planner", __name__, url_prefix="/planner")
 MAX_BATCH_TASKS = 100
@@ -103,12 +104,12 @@ def validate_task_input(data, user_id=None):
     )
 
     # An explicit p1/p2/p3 shortcut typed in the title wins over the form default.
-    priority_map = {"1": 1, "2": 2, "3": 3, 1: 1, 2: 2, 3: 3}
+    priority_map = {"1": 1, "2": 2, "3": 3}
     if re.search(r'\b[pP][1-3]\b', raw_title):
         priority = parsed_prio
     else:
         fallback_priority = parsed_prio if "priority" in data else task_defaults["default_priority"]
-        priority = priority_map.get(data.get("priority", fallback_priority), fallback_priority)
+        priority = priority_map.get(str(data.get("priority", fallback_priority)), fallback_priority)
 
     raw_minutes = data.get("estimated_minutes", task_defaults["default_task_minutes"])
     try:
@@ -123,7 +124,7 @@ def validate_task_input(data, user_id=None):
         due_date = None
     else:
         try:
-            due_date = datetime.strptime(raw_date, "%Y-%m-%d").date().isoformat()
+            due_date = parse_day(raw_date).isoformat()
         except ValueError:
             return None, "Invalid due date format. Expected YYYY-MM-DD."
 

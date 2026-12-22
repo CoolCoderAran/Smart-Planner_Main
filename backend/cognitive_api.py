@@ -25,6 +25,7 @@ import revisions
 import rules_api
 import scheduling_data
 import telemetry_engine
+import throttle
 from ai_metrics import Timer, log_request
 from auth import require_auth
 
@@ -222,32 +223,19 @@ def risk_summary(user_id):
 # Rescue
 # ---------------------------------------------------------------------------
 
-def _rescue_rate_error(conn, user_id):
-    counts = conn.execute(
-        """SELECT COUNT(*) FILTER (WHERE created_at >= now() - interval '1 minute') AS recent, COUNT(*) AS daily
-             FROM rescue_proposals WHERE user_id = %s AND created_at >= now() - interval '1 day'""",
-        (user_id,),
-    ).fetchone()
-    if counts["daily"] >= RESCUE_PER_DAY:
-        return "You've asked for a lot of rescue plans today. Try again tomorrow."
-    if counts["recent"] >= RESCUE_PER_MINUTE:
-        return "Too many rescue plans in a short period. Please wait a moment."
-    return None
-
-
 @cognitive_bp.route("/rescue/propose", methods=["POST"])
 @require_auth
 def rescue_propose(user_id):
     import fsrs_scheduler as fsrs
     conn = db.get_db()
-    rate = _rescue_rate_error(conn, user_id)
-    if rate:
-        return api_error(rate, "RATE_LIMITED", 429)
     timer = Timer()
     now = datetime.now(timezone.utc)
     tasks, events, existing, cfg, meta = _inputs(conn, user_id, horizon=7)
     if not tasks:
         return jsonify({"success": True, "empty": True, "message": "Nothing to rescue: no open tasks need study time."})
+    rate_error = throttle.quota_error("rescue plans", user_id, RESCUE_PER_MINUTE, RESCUE_PER_DAY)
+    if rate_error:
+        return api_error(rate_error, "RATE_LIMITED", 429)
     bindings, rule_warnings = rules_api.active_rules(conn, user_id)
     risk = risk_summary_for(conn, user_id)
     try:

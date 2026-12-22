@@ -9,8 +9,8 @@ import time
 from pathlib import Path
 import sys
 from urllib.parse import urlencode
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import psycopg
 import requests
 from dotenv import load_dotenv
 from flask import (
@@ -40,6 +40,7 @@ import ai
 import ai_metrics
 import calendar_hub
 import calendar_sync
+import config
 import dashboard_data
 import db
 import email_service
@@ -52,13 +53,15 @@ import onboarding
 import planner
 import planner_view
 import cognitive_api
+import safe_json
 import sample_seeder
 import terra_context
 import settings_store
 import streaks
 import throttle
+from timezones import zone
 
-from auth import get_authenticated_user_id, require_auth
+from auth import get_authenticated_user_id, require_auth, same_secret
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -81,7 +84,7 @@ app.permanent_session_lifetime = timedelta(days=30)
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
-    SESSION_COOKIE_SECURE=os.environ.get("FLASK_ENV") == "production",
+    SESSION_COOKIE_SECURE=config.is_production(),
 )
 
 # Register request cleanup. Database schema setup is an explicit deployment
@@ -112,7 +115,7 @@ app.register_blueprint(rules_api.rules_bp)
 app.register_blueprint(planner_view.planner_view_bp)
 app.register_blueprint(cognitive_api.cognitive_bp)
 
-# 25 MB cap for syllabus PDF uploads (the ingest service enforces 10 MB per PDF).
+# 25 MB cap for syllabus PDF uploads (the ingest service enforces 10 MB per PDF); JSON gets less (below).
 app.config.setdefault("MAX_CONTENT_LENGTH", 25 * 1024 * 1024)
 
 
@@ -195,6 +198,8 @@ def apply_onboarding_schema_once():
 
 @app.before_request
 def protect_state_changes():
+    if request.is_json:
+        request.json_module, request.max_content_length = safe_json, safe_json.MAX_BYTES
     if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
         return None
 
@@ -211,7 +216,7 @@ def protect_state_changes():
         json_data = request.get_json(silent=True) or {}
         supplied = json_data.get("csrf_token")
 
-    if not secrets.compare_digest(str(supplied or ""), str(expected or "")):
+    if not same_secret(supplied, expected):
         if request.path.startswith("/api/") or request.is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
             return jsonify({"error": "CSRF validation failed.", "code": "CSRF_FAILED"}), 403
         flash("Your form expired. Please try again.")
@@ -229,6 +234,8 @@ def add_security_headers(response):
         "Content-Security-Policy",
         "frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
     )
+    if config.is_production():
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
     return response
 
 
@@ -237,6 +244,7 @@ def add_security_headers(response):
 # ---------------------------------------------------------------------------
 
 _ERROR_COPY = {
+    400: ("That didn't work", "Something in this request isn't valid. Head back and try again."),
     404: ("Page not found", "That page doesn't exist or has moved. Check the address, or head back and pick up where you left off."),
     403: ("Access denied", "You don't have permission to open this page."),
     405: ("That didn't work", "This page can't be used that way. Head back and try again."),
@@ -286,6 +294,13 @@ def handle_unexpected_error(e):
                 "code": e.name.upper().replace(" ", "_"),
             }), e.code
         return _error_page(e.code or 500, e.name), (e.code or 500)
+
+    if isinstance(e, psycopg.DataError):
+        # A value PostgreSQL can't hold: a number or a date out of range, a NUL character in a form or an address.
+        app.logger.warning("Refused a value that can't be stored", exc_info=True)
+        if _wants_json():
+            return jsonify({"error": "One of the values isn't valid.", "code": "INVALID_VALUE"}), 400
+        return _error_page(400), 400
 
     app.logger.exception("Unexpected error")
     if _wants_json():
@@ -345,21 +360,11 @@ def _get_user_timezone(user_id=None):
     """Resolve user timezone from explicit ID, request header, or fallback to UTC."""
     if user_id:
         user = _user_row(user_id)
-        if user and user["timezone"]:
-            try:
-                return ZoneInfo(user["timezone"])
-            except ZoneInfoNotFoundError:
-                pass
+        if user and zone(user["timezone"]):
+            return zone(user["timezone"])
 
     # Client-supplied timezone header support (e.g. 'America/New_York')
-    header_tz = request.headers.get("X-Timezone")
-    if header_tz:
-        try:
-            return ZoneInfo(header_tz)
-        except ZoneInfoNotFoundError:
-            pass
-
-    return timezone.utc
+    return zone(request.headers.get("X-Timezone"), timezone.utc)
 
 
 def _user_now(user_id=None):
@@ -460,8 +465,6 @@ LOGIN_ID_FAILURES = (8, 15 * 60)       # failed logins per email/username
 LOGIN_IP_FAILURES = (25, 15 * 60)      # failed logins per client IP
 SIGNUP_ATTEMPTS = (15, 60 * 60)        # sign-up attempts per client IP
 NEWSLETTER_ATTEMPTS = (10, 60 * 60)    # newsletter sign-ups per client IP
-VERIFY_RESEND_MINUTE = (1, 60)         # verification emails per user: 1 per 60 s
-VERIFY_RESEND_HOURLY = (5, 60 * 60)      # ...and 5 per hour
 
 # Burned on unknown accounts so response time doesn't reveal which emails exist.
 _DUMMY_PASSWORD_HASH = generate_password_hash("syllabix-dummy-password")
@@ -579,23 +582,16 @@ def signup():
     email = str(data.get("email", "")).strip().lower()
     password = str(data.get("password", ""))
     newsletter = _truthy(data.get("newsletter"))
-    tz_name = str(data.get("timezone", "UTC")).strip()
+    tz_name = str(zone(str(data.get("timezone", "UTC")).strip(), "UTC"))
     # Legacy API clients may still send a username; the web form does not.
     legacy_username = str(data.get("username", "")).strip()
     ctx = {"email": email, "newsletter": newsletter,
            "google_signin_url": _google_signin_url()}
 
-    try:
-        ZoneInfo(tz_name)
-    except (ZoneInfoNotFoundError, ValueError):
-        tz_name = "UTC"
-
-    ip = throttle.client_ip()
-    wait = throttle.check("signup_ip", ip, *SIGNUP_ATTEMPTS)
+    wait = throttle.acquire(("signup_ip", throttle.client_ip(), *SIGNUP_ATTEMPTS))
     if wait:
         return _auth_failure("signup.html", throttle.retry_message(wait),
                              "RATE_LIMITED", 429, retry_after=wait, **ctx)
-    throttle.record("signup_ip", ip)
 
     if not email or not password:
         error = ("Please fill in all fields.", "VALIDATION_FAILED")
@@ -685,11 +681,12 @@ def login():
     password = str(data.get("password", ""))
     ctx = {"email": identifier, "google_signin_url": _google_signin_url()}
 
+    # Only failures count, but the account's slot is taken before the password is checked: guesses that arrive
+    # together must not all pass.
     ip = throttle.client_ip()
-    wait = max(
-        throttle.check("login_id", identifier, *LOGIN_ID_FAILURES) if identifier else 0,
-        throttle.check("login_ip", ip, *LOGIN_IP_FAILURES),
-    )
+    wait = throttle.check("login_ip", ip, *LOGIN_IP_FAILURES)
+    if identifier and not wait:
+        wait = throttle.acquire(("login_id", identifier, *LOGIN_ID_FAILURES))
     if wait:
         return _auth_failure("login.html", throttle.retry_message(wait),
                              "RATE_LIMITED", 429, retry_after=wait, **ctx)
@@ -711,12 +708,11 @@ def login():
 
     password_ok = check_password_hash(row["password_hash"] if row else _DUMMY_PASSWORD_HASH, password)
     if not identifier or not password or not row or not password_ok:
-        if identifier:
-            throttle.record("login_id", identifier)
         throttle.record("login_ip", ip)
         return _auth_failure("login.html", "Invalid email or password.",
                              "INVALID_CREDENTIALS", 401, **ctx)
 
+    throttle.release("login_id", identifier)
     _start_session(row["id"], row["username"], row["session_version"])
 
     if _is_ajax():
@@ -777,18 +773,12 @@ def google_signin():
     if not _google_signin_configured():
         return _google_fail("Google sign-in isn't available right now. Please use your email and password.")
 
-    tz_name = str(request.args.get("tz", "UTC")).strip()
-    try:
-        ZoneInfo(tz_name)
-    except (ZoneInfoNotFoundError, ValueError):
-        tz_name = "UTC"
-
     state = secrets.token_urlsafe(24)
     nonce = secrets.token_urlsafe(24)
     verifier = secrets.token_urlsafe(64)
     session["google_signin"] = {
         "state": state, "nonce": nonce, "verifier": verifier,
-        "tz": tz_name, "ts": int(time.time()),
+        "tz": str(zone(request.args.get("tz", "UTC").strip(), "UTC")), "ts": int(time.time()),
     }
 
     params = {
@@ -840,7 +830,7 @@ def _google_claims(code, pending):
     audience_ok = aud == client_id or (isinstance(aud, list) and client_id in aud)
     if (claims.get("iss") not in GOOGLE_ISSUERS or not audience_ok
             or int(claims.get("exp", 0)) < time.time()
-            or not secrets.compare_digest(str(claims.get("nonce", "")), pending["nonce"])
+            or not same_secret(claims.get("nonce"), pending["nonce"])
             or not claims.get("sub")):
         app.logger.warning("Google sign-in rejected: ID token failed validation.")
         return None
@@ -886,17 +876,15 @@ def google_signin_callback():
     state = request.args.get("state", "")
     code = request.args.get("code", "")
     if (not pending or not code
-            or not secrets.compare_digest(state, pending.get("state", ""))
+            or not same_secret(state, pending.get("state"))
             or time.time() - pending.get("ts", 0) > GOOGLE_FLOW_MAX_AGE):
         return _google_fail("That Google sign-in link expired. Please try again.")
     if not _google_signin_configured():
         return _google_fail("Google sign-in isn't available right now. Please use your email and password.")
 
-    ip = throttle.client_ip()
-    wait = throttle.check("google_ip", ip, *GOOGLE_SIGNIN_ATTEMPTS)
+    wait = throttle.acquire(("google_ip", throttle.client_ip(), *GOOGLE_SIGNIN_ATTEMPTS))
     if wait:
         return _google_fail(throttle.retry_message(wait))
-    throttle.record("google_ip", ip)
 
     claims = _google_claims(code, pending)
     if claims is None:
@@ -1018,10 +1006,7 @@ def resend_verification():
                             "message": "Your email is already verified."})
         return _verify_page("ok")
 
-    wait = max(
-        throttle.check("verify_resend_min", str(user_id), *VERIFY_RESEND_MINUTE),
-        throttle.check("verify_resend", str(user_id), *VERIFY_RESEND_HOURLY),
-    )
+    wait = email_service.verification_wait(user_id)
     if wait:
         if _is_ajax():
             return _auth_failure("verify_email.html", throttle.retry_message(wait),
@@ -1029,8 +1014,6 @@ def resend_verification():
         response = _verify_page("rate_limited", 429)
         response.headers["Retry-After"] = str(wait)
         return response
-    throttle.record("verify_resend_min", str(user_id))
-    throttle.record("verify_resend", str(user_id))
 
     sent = email_service.send_welcome_and_verification_email(row["email"])
     if _is_ajax():
@@ -1086,17 +1069,13 @@ def forgot_password():
     email = str(data.get("email", "")).strip().lower()
     ctx = {"email": email}
 
-    ip = throttle.client_ip()
-    wait = max(
-        throttle.check("forgot_ip", ip, *FORGOT_IP_ATTEMPTS),
-        throttle.check("forgot_email", email, *FORGOT_EMAIL_ATTEMPTS) if email else 0,
-    )
+    limits = [("forgot_ip", throttle.client_ip(), *FORGOT_IP_ATTEMPTS)]
+    if email:
+        limits.append(("forgot_email", email, *FORGOT_EMAIL_ATTEMPTS))  # whether or not the account exists
+    wait = throttle.acquire(*limits)
     if wait:
         return _auth_failure("forgot_password.html", throttle.retry_message(wait),
                              "RATE_LIMITED", 429, retry_after=wait, **ctx)
-    throttle.record("forgot_ip", ip)
-    if email:
-        throttle.record("forgot_email", email)  # counted whether or not the account exists
 
     if not _email_is_plausible(email):
         return _auth_failure("forgot_password.html", "Enter a valid email address.",
@@ -1117,14 +1096,14 @@ def forgot_password():
 
 def _reset_target(token):
     """Validate a reset token. Returns (status, user_row) with status in
-    ok | expired | invalid. A link stops working once the password changes."""
+    ok | expired | invalid. A link stops working once the password or the email changes."""
     status, user_id, fingerprint = email_service.read_reset_token(token)
     if status != "ok":
         return status, None
     row = db.get_db().execute(
-        "SELECT id, password_hash FROM users WHERE id = %s", (user_id,)
+        "SELECT id, email, password_hash FROM users WHERE id = %s", (user_id,)
     ).fetchone()
-    if row is None or email_service.password_fingerprint(row["password_hash"]) != fingerprint:
+    if row is None or email_service.password_fingerprint(row["password_hash"], row["email"]) != fingerprint:
         return "invalid", None
     return "ok", row
 
@@ -1147,12 +1126,10 @@ def reset_password(token):
     data = (request.get_json(silent=True) if request.is_json else request.form) or {}
     password = str(data.get("password", ""))
 
-    ip = throttle.client_ip()
-    wait = throttle.check("reset_ip", ip, *RESET_IP_ATTEMPTS)
+    wait = throttle.acquire(("reset_ip", throttle.client_ip(), *RESET_IP_ATTEMPTS))
     if wait:
         return _auth_failure("reset_password.html", throttle.retry_message(wait),
                              "RATE_LIMITED", 429, retry_after=wait, state="form")
-    throttle.record("reset_ip", ip)
 
     if "confirm_password" in data and str(data.get("confirm_password")) != password:
         return _auth_failure("reset_password.html", "Passwords do not match.",
@@ -1435,12 +1412,10 @@ def subscribe():
     email = str(request.form.get("email", "")).strip().lower()
     target = url_for("home") + "#updates"
 
-    ip = throttle.client_ip()
-    wait = throttle.check("newsletter_ip", ip, *NEWSLETTER_ATTEMPTS)
+    wait = throttle.acquire(("newsletter_ip", throttle.client_ip(), *NEWSLETTER_ATTEMPTS))
     if wait:
         flash(throttle.retry_message(wait), "error")
         return redirect(target)
-    throttle.record("newsletter_ip", ip)
 
     if not _email_is_plausible(email):
         flash("Please enter a valid email address.", "error")
@@ -1459,15 +1434,13 @@ def api_newsletter():
     data = (request.get_json(silent=True) if request.is_json else request.form) or {}
     email = str(data.get("email", "")).strip().lower()
 
-    ip = throttle.client_ip()
-    wait = throttle.check("newsletter_ip", ip, *NEWSLETTER_ATTEMPTS)
+    wait = throttle.acquire(("newsletter_ip", throttle.client_ip(), *NEWSLETTER_ATTEMPTS))
     if wait:
         response = jsonify({"error": throttle.retry_message(wait), "code": "RATE_LIMITED",
                             "retry_after": wait})
         response.status_code = 429
         response.headers["Retry-After"] = str(wait)
         return response
-    throttle.record("newsletter_ip", ip)
 
     if not _email_is_plausible(email):
         return _json_error("Please enter a valid email address.", "VALIDATION_FAILED", 400)

@@ -118,18 +118,18 @@ def test_a_crash_in_the_optimizer_is_a_clean_error_that_saves_nothing(student, s
 
 
 # --------------------------------------------------------------------------- quotas for the CPU-heavy endpoints
-@pytest.mark.parametrize("url, body, row, per_minute, per_day", [
-    ("/api/intelligence/rebalance", {}, "INSERT INTO ai_proposals (user_id, kind, payload, created_at) SELECT %s, 'rebalance', '{}',",
-     intelligence.REBALANCE_PER_MINUTE, intelligence.REBALANCE_PER_DAY),
-    ("/api/rescue/propose", {}, "INSERT INTO rescue_proposals (user_id, payload, created_at) SELECT %s, '{}',",
-     cognitive_api.RESCUE_PER_MINUTE, cognitive_api.RESCUE_PER_DAY),
-    ("/api/rules/dry-run", {"lisp_code": "(defrule ok :hard (task) t)"},
-     "INSERT INTO ai_request_metrics (user_id, endpoint, status, created_at) SELECT %s, 'rules_dry_run', 'ok',",
+HEAVY = pytest.mark.parametrize("url, body, what, per_minute, per_day", [
+    ("/api/intelligence/rebalance", {}, "rebalances", intelligence.REBALANCE_PER_MINUTE, intelligence.REBALANCE_PER_DAY),
+    ("/api/rescue/propose", {}, "rescue plans", cognitive_api.RESCUE_PER_MINUTE, cognitive_api.RESCUE_PER_DAY),
+    ("/api/rules/dry-run", {"lisp_code": "(defrule ok :hard (task) t)"}, "rule previews",
      rules_api.DRY_RUN_PER_MINUTE, rules_api.DRY_RUN_PER_DAY),
 ], ids=["rebalance", "rescue", "rule preview"])
-def test_cpu_heavy_previews_are_limited_per_minute_and_per_day(student, sql, url, body, row, per_minute, per_day):
+
+
+@HEAVY
+def test_cpu_heavy_previews_are_limited_per_minute_and_per_day(student, quota_used, url, body, what, per_minute, per_day):
     def earlier(age, n):
-        sql(f"{row} now() - interval '{age}' FROM generate_series(1, %s)", student.user_id, n)
+        quota_used(student.user_id, what, n, age)
     earlier("2 minutes", per_minute)                                                    # an older burst doesn't count
     assert student.post(url, json=body).status_code == 200
     earlier("10 seconds", per_minute)

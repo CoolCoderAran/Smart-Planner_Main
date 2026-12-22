@@ -14,6 +14,8 @@
     {"text": "Essay in 3 days", "expect": {"title": "Essay", "due_date": "2027-01-09"}},
     {"text": "Flashcards in a week", "expect": {"title": "Flashcards", "due_date": "2027-01-13"}},
     {"text": "Revise in two weeks", "expect": {"title": "Revise", "due_date": "2027-01-20"}},
+    {"text": "Revise in 520 weeks", "expect": {"title": "Revise", "due_date": "2036-12-24"}},
+    {"text": "Revise in 99999999999 days", "expect": {"title": "Revise in 99999999999 days"}},
     {"text": "Quiz end of week", "expect": {"title": "Quiz", "due_date": "2027-01-08"}},
     {"text": "Lab end of next week", "expect": {"title": "Lab", "due_date": "2027-01-15"}},
     {"text": "Project eom", "expect": {"title": "Project", "due_date": "2027-01-31"}},

@@ -17,6 +17,7 @@ from werkzeug.security import generate_password_hash
 
 import app as appmod
 import email_service
+import throttle
 
 PW = "Str0ng-Passw0rd!"
 BASE = "https://sp.example.com"
@@ -344,6 +345,16 @@ def test_successful_logins_are_never_throttled(app):
     assert [post(fresh(app), "/login", {"email": email, "password": PW}, ip="6.6.6.6").status_code for _ in range(10)] == [200] * 10
 
 
+def test_guesses_sent_together_do_not_all_pass_the_last_free_slot(app, sql, meet, at_once):
+    """Counting after the password check let every request through that started before the first one was counted."""
+    email = unique("together")
+    a, b = fresh(app), fresh(app)
+    assert [post(a, "/login", {"email": email, "password": "bad"}, ip=f"10.1.0.{i}").status_code for i in range(7)] == [401] * 7
+    meet(throttle, "_wait", patience=0.5)                           # with the lock, the second one can't look yet
+    codes = at_once(*(lambda c=c: post(c, "/login", {"email": email, "password": "bad"}, ip="10.1.1.1").status_code for c in (a, b)))
+    assert sorted(codes) == [401, 429]
+
+
 def test_signups_are_capped_per_ip_per_hour(app):
     c = fresh(app)
     codes = [post(c, "/signup", {"email": unique(f"bulk{i}"), "password": "weak"}, ip="11.11.11.11").status_code for i in range(16)]
@@ -397,6 +408,57 @@ def test_reset_tokens_expire_and_garbage_is_rejected(app, sql, monkeypatch):
     assert r.status_code == 410 and "expired" in r.get_data(as_text=True)
     assert app.test_client().get("/reset-password/garbage").status_code == 400
     assert app.test_client().get("/reset-password/" + "x" * 30).status_code == 400
+
+
+@pytest.mark.parametrize("deployment, link", [
+    ({"APP_BASE_URL": BASE + "/"}, BASE), ({"APP_BASE_URL": "", "RENDER_EXTERNAL_URL": "https://planner.onrender.com"}, "https://planner.onrender.com"),
+    ({"APP_BASE_URL": "", "FLASK_ENV": "production"}, None),
+], ids=["configured", "on Render", "nothing configured"])
+def test_links_in_mails_never_point_to_the_host_the_request_names(app, monkeypatch, mail_configured, caplog, deployment, link):
+    """Otherwise anyone could have a reset mail sent to you whose link leads to their site."""
+    email = unique("target")
+    signup(app, email)
+    mail_configured.clear()
+    for name, value in deployment.items():
+        monkeypatch.setenv(name, value)
+    c, evil = app.test_client(), "http://evil.example"
+    c.get("/signup", base_url=evil)
+    with c.session_transaction(base_url=evil) as s:
+        headers = {"X-CSRF-Token": s["csrf_token"], "X-Forwarded-Host": "evil.example"}
+    r = c.post("/forgot-password", base_url=evil, data={"email": email}, headers=headers)
+    assert r.status_code == 200
+    if link:
+        assert f"{link}/reset-password/" in mail_configured.emails[0]["text"] and "evil" not in str(mail_configured.emails)
+    else:
+        assert mail_configured.emails == [] and "Set APP_BASE_URL" in caplog.text
+
+
+def test_a_new_address_has_to_be_proven_again(app, sql, mail_configured):
+    """A verified mark that survived the change would vouch for an address the student can't read."""
+    c = signup(app, unique("first"))
+    uid = sql.scalar("SELECT max(id) FROM users")
+    sql("UPDATE users SET email_verified = TRUE WHERE id = %s", uid)
+    hash_ = sql.scalar("SELECT password_hash FROM users WHERE id = %s", uid)
+    with app.app_context():
+        old_link = email_service.make_reset_token(uid, hash_, sql.scalar("SELECT email FROM users WHERE id = %s", uid))
+    assert app.test_client().get(f"/reset-password/{old_link}").status_code == 200
+
+    def change(email):
+        mail_configured.clear()
+        r = c.post("/api/settings", json={"changes": {"email": email}}, headers={"X-CSRF-Token": token(c)})
+        assert r.status_code == 200 and r.get_json()["settings"]["email"] == email
+        return sql.scalar("SELECT email_verified FROM users WHERE id = %s", uid)
+    sql("DELETE FROM auth_throttle")
+    second = unique("second")
+    assert change(second) is False
+    assert [m["to"] for m in mail_configured.emails] == [[second]]
+    # A reset link proves its address, so one that went to the old address must not vouch for the new one.
+    assert app.test_client().get(f"/reset-password/{old_link}").status_code == 400
+    link = link_in(mail_configured.emails[0], "verify-email")
+    assert app.test_client().get(urllib.parse.urlparse(link).path).status_code == 200
+    assert sql.scalar("SELECT email_verified FROM users WHERE id = %s", uid) is True
+    assert change(second) is True and mail_configured.emails == []                         # saved again unchanged
+    assert change(unique("third")) is False and mail_configured.emails == []               # one mail a minute, as elsewhere
 
 
 def test_reset_requests_are_rate_limited_per_email_and_per_ip(app, sql):
@@ -487,6 +549,20 @@ def test_the_pre_hijack_guard_never_merges_an_unverified_password_account(app, g
     assert r2.headers["Location"].endswith("/login")                                    # can't take over a linked email
 
 
+def test_putting_a_strangers_address_on_my_account_does_not_get_me_their_google_sign_in(app, google, sql):
+    """The attack: verify my own address, change it to yours, wait until you sign in with Google. You would then
+    work in my account, and I would keep the password."""
+    attacker = signup(app, unique("attacker"))
+    mine = sql.scalar("SELECT max(id) FROM users")
+    sql("UPDATE users SET email_verified = TRUE WHERE id = %s", mine)
+    victim = unique("stranger")
+    r = attacker.post("/api/settings", json={"changes": {"email": victim}}, headers={"X-CSRF-Token": token(attacker)})
+    assert r.status_code == 200
+    _, _, _, r2 = google(victim, "sub-stranger")
+    assert r2.headers["Location"].endswith("/login")
+    assert sql.scalar("SELECT google_sub FROM users WHERE id = %s", mine) is None
+
+
 def test_a_google_account_that_another_tab_created_meanwhile_is_signed_into_not_duplicated(app, google, sql, monkeypatch):
     email, sub, real = unique("hopper"), f"sub-{uuid.uuid4().hex}", appmod.generate_password_hash
 
@@ -507,6 +583,14 @@ def test_tampered_google_responses_are_rejected(google, sql, kw):
     email = unique("x")
     _, _, _, r2 = google(email, f"sub-{uuid.uuid4().hex}", **kw)
     assert r2.headers["Location"].endswith("/login") and sql.one("SELECT 1 AS x FROM users WHERE email = %s", email) is None
+
+
+def test_a_timezone_nobody_could_have_picked_is_utc(app, google, sql):
+    email = unique("tz")
+    _, _, _, r2 = google(email, f"sub-{uuid.uuid4().hex}", tz="x" * 5000)                   # longer than a file name can be
+    assert r2.headers["Location"].endswith("/dashboard") and sql.scalar("SELECT timezone FROM users WHERE email = %s", email) == "UTC"
+    signup(app, "2" + email, timezone="Europe/" + "x" * 5000)
+    assert sql.scalar("SELECT timezone FROM users WHERE email = %s", "2" + email) == "UTC"
 
 
 def test_a_callback_without_a_flow_is_rejected(app, google):
@@ -580,7 +664,6 @@ def test_a_mail_outage_during_deletion_is_swallowed(app, sql, mail_configured):
 
 # --------------------------------------------------------------------------- the throttle itself
 def test_the_throttle_reports_when_the_blocking_hit_expires_per_bucket_and_normalised_key(app):
-    import throttle
     bucket = f"t-{uuid.uuid4().hex[:8]}"
     with app.test_request_context():
         for _ in range(3):
@@ -592,20 +675,39 @@ def test_the_throttle_reports_when_the_blocking_hit_expires_per_bucket_and_norma
 
 
 def test_the_throttle_fails_open_rather_than_locking_everyone_out(app, monkeypatch, caplog):
-    import db
-    import throttle
-
     def down():
         raise RuntimeError("database down")
     with app.test_request_context():
-        monkeypatch.setattr(db, "get_db", down)
+        monkeypatch.setattr(throttle.db, "get_db", down)
         assert throttle.check("login", "a@b.co", 1, 60) == 0
         throttle.record("login", "a@b.co")                                                     # never raises
     assert "Throttle check failed; allowing request." in caplog.text and "Throttle record failed." in caplog.text
 
 
+def test_a_slot_is_taken_from_every_limit_or_from_none(app, sql):
+    def used():
+        return sql.scalar("SELECT COUNT(*) FROM auth_throttle")
+    minute, hour = ("minute", "k", 1, 60), ("hour", "k", 3, 3600)
+    with app.test_request_context():
+        assert throttle.acquire(minute, hour) == 0 and used() == 2
+        assert 55 <= throttle.acquire(minute, hour) <= 61 and used() == 2                     # refused: nothing counted
+        throttle.release("minute", " K ")
+        assert used() == 1 and throttle.acquire(minute, hour) == 0
+        sql("UPDATE auth_throttle SET created_at = created_at - interval '2 minutes'")
+        assert throttle.acquire(minute, hour) == 0
+        assert 3400 <= throttle.acquire(minute, hour) <= 3601                                 # the longer of the two waits
+
+
+def test_acquire_and_release_fail_open_too(app, monkeypatch, caplog):
+    with app.test_request_context():
+        monkeypatch.setattr(throttle.db, "lock", lambda *a: 1 / 0)
+        assert throttle.acquire(("login", "a@b.co", 1, 60)) == 0
+        monkeypatch.setattr(throttle, "_digest", lambda key: 1 / 0)
+        throttle.release("login", "a@b.co")
+    assert "Throttle acquire failed; allowing request." in caplog.text and "Throttle release failed." in caplog.text
+
+
 def test_recording_a_hit_sometimes_purges_day_old_rows(app, sql, monkeypatch):
-    import throttle
     sql("INSERT INTO auth_throttle (bucket, key, created_at) VALUES ('old', 'k', now() - interval '2 days')")
     monkeypatch.setattr(throttle.random, "random", lambda: 0.0)
     with app.test_request_context():

@@ -15,20 +15,24 @@ import io
 import json
 import re
 from datetime import datetime, timezone
-from zoneinfo import ZoneInfo
 
 from flask import Blueprint, Response, current_app, g, jsonify, request, session
+from psycopg.errors import UniqueViolation
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import db
 import email_service
+import throttle
 from auth import get_authenticated_user_id, require_auth
+from timezones import zone
 
 settings_bp = Blueprint("settings_api", __name__)
 
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+EMAIL_TAKEN = "That email is already used by another account."
+PASSWORD_FAILURES = (8, 15 * 60)        # wrong current passwords per account
 
 # "obsidian" (Calm Obsidian) is the default. "nordic" (Nordic Forest) was retired:
 # anyone who had it saved is moved to the default (see LEGACY_THEMES).
@@ -161,7 +165,7 @@ def _coerce(key, value):
             number = float(str(value).strip())
         except (TypeError, ValueError):
             return None, "Enter a whole number."
-        if number != int(number):
+        if not number.is_integer():                 # nor are nan and inf
             return None, "Enter a whole number."
         number = int(number)
         if not spec["min"] <= number <= spec["max"]:
@@ -182,9 +186,7 @@ def _coerce(key, value):
 
     if kind == "timezone":
         text = str(value).strip()
-        try:
-            ZoneInfo(text)
-        except Exception:
+        if zone(text) is None:
             return None, "That timezone isn't recognised. Try a name like America/New_York."
         return text, None
 
@@ -344,6 +346,7 @@ def apply_changes(conn, user_id, changes):
     current = get_settings(conn, user_id)
     if current is None:
         return None, {"_form": "Account not found."}
+    new_email = False
 
     errors = {}
     core_updates = {}
@@ -361,13 +364,14 @@ def apply_changes(conn, user_id, changes):
         else:
             pref_updates[key] = value
 
-    if "email" in core_updates and "email" not in errors:
+    if "email" in core_updates:
+        new_email = core_updates["email"] != current["email"].strip().lower()
         taken = conn.execute(
             "SELECT 1 FROM users WHERE lower(email) = %s AND id <> %s",
             (core_updates["email"], user_id),
         ).fetchone()
         if taken:
-            errors["email"] = "That email is already used by another account."
+            errors["email"] = EMAIL_TAKEN
 
     merged = {**current, **core_updates, **pref_updates}
     if "work_start" not in errors and "work_end" not in errors:
@@ -380,14 +384,23 @@ def apply_changes(conn, user_id, changes):
     if core_updates:
         # Column names come from the CORE_FIELDS whitelist, never from the request.
         assignments = ", ".join(f"{column} = %s" for column in core_updates)
+        if new_email:
+            # Nobody has shown yet that they can read mail there. Without this, whoever puts a stranger's address
+            # on their account gets the stranger's Google sign-in merged into it.
+            db.ensure_auth_schema()
+            assignments += ", email_verified = FALSE"
         values = [
             (core_updates[column] or None) if column == "display_name" else core_updates[column]
             for column in core_updates
         ]
-        conn.execute(
-            f"UPDATE users SET {assignments} WHERE id = %s",
-            (*values, user_id),
-        )
+        try:
+            conn.execute(
+                f"UPDATE users SET {assignments} WHERE id = %s",
+                (*values, user_id),
+            )
+        except UniqueViolation:             # someone else took the address since we looked
+            conn.rollback()
+            return None, {"email": EMAIL_TAKEN}
 
     if pref_updates:
         conn.execute(
@@ -398,6 +411,8 @@ def apply_changes(conn, user_id, changes):
         )
 
     conn.commit()
+    if new_email and not email_service.verification_wait(user_id):
+        email_service.send_welcome_and_verification_email(core_updates["email"])
     return get_settings(conn, user_id), {}
 
 
@@ -558,6 +573,18 @@ def usage_summary(user_id):
 # Routes: security
 # ---------------------------------------------------------------------------
 
+def _wrong_password(user_id, stored_hash, password, field, message):
+    """The answer when ``password`` isn't this account's, else None. Wrong ones are limited as on the login page:
+    a browser left open must not be a way to find the password out."""
+    wait = throttle.acquire(("password_check", user_id, *PASSWORD_FAILURES))
+    if wait:
+        return _error(throttle.retry_message(wait), "RATE_LIMITED", 429, retry_after=wait)
+    if not stored_hash or not check_password_hash(stored_hash, password):
+        return _error(message, "WRONG_PASSWORD", 403, fields={field: message})
+    throttle.release("password_check", user_id)
+    return None
+
+
 @settings_bp.route("/api/settings/password", methods=["POST"])
 @require_auth
 def change_password(user_id):
@@ -572,9 +599,10 @@ def change_password(user_id):
             "Your account uses Google sign-in and has no password yet. Use “Forgot password” "
             "on the login page to set one.", "NO_PASSWORD_SET", 400)
     stored_hash = _user_password_hash(conn, user_id)
-    if not stored_hash or not check_password_hash(stored_hash, current_password):
-        return _error("Your current password is incorrect.", "WRONG_PASSWORD", 403,
-                      fields={"current_password": "Your current password is incorrect."})
+    refusal = _wrong_password(user_id, stored_hash, current_password, "current_password",
+                              "Your current password is incorrect.")
+    if refusal:
+        return refusal
 
     if new_password != confirm_password:
         return _error("The new passwords don't match.", "PASSWORD_MISMATCH", 400,
@@ -666,11 +694,11 @@ def delete_account(user_id):
         "SELECT password_hash, email FROM users WHERE id = %s", (user_id,)
     ).fetchone()
     # Google-created accounts have no password to check; typing DELETE still applies.
-    needs_password = has_password(conn, user_id)
-    if not row or (needs_password and not check_password_hash(
-            row["password_hash"], str(data.get("password", "")))):
-        return _error("Your password is incorrect.", "WRONG_PASSWORD", 403,
-                      fields={"password": "Your password is incorrect."})
+    if has_password(conn, user_id):
+        refusal = _wrong_password(user_id, row and row["password_hash"], str(data.get("password", "")), "password",
+                                  "Your password is incorrect.")
+        if refusal:
+            return refusal
 
     email = (row["email"] or "").strip().lower()
 

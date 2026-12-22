@@ -66,14 +66,16 @@ def get_db():
     return g.db
 
 
+def lock(connection, what, key) -> None:
+    """Until the end of the transaction, make everyone else who locks the same thing wait."""
+    connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"{what}:{key}",))
+
+
 def lock_user_schedule(connection, user_id) -> None:
     """Serialize writers of one student's AI-managed schedule (rebalance apply, syllabus import,
     undo/restore) for the rest of the transaction. Two tabs applying two plans at once would
     otherwise both read the same blocks and both create replacements."""
-    connection.execute(
-        "SELECT pg_advisory_xact_lock(hashtextextended('syllabix-schedule:' || %s::text, 0))",
-        (user_id,),
-    )
+    lock(connection, "syllabix-schedule", user_id)
 
 
 def release_db() -> None:

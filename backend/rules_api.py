@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import db
 import openai_client
+import throttle
 from ai_metrics import Timer, log_request
 from auth import require_auth
 from lisp_engine import LispError, RuleBinding, compile_cached, rule_for, validate_program
@@ -414,21 +415,6 @@ def compile_rules(user_id):
 # Dry run: how would this rule change my next 14 days?
 # ---------------------------------------------------------------------------
 
-def _dry_run_rate_error(conn, user_id):
-    counts = conn.execute(
-        """SELECT COUNT(*) FILTER (WHERE created_at >= now() - interval '1 minute') AS recent,
-                  COUNT(*) AS daily
-             FROM ai_request_metrics
-            WHERE user_id = %s AND endpoint = 'rules_dry_run' AND created_at >= now() - interval '1 day'""",
-        (user_id,),
-    ).fetchone()
-    if counts["daily"] >= DRY_RUN_PER_DAY:
-        return "You've previewed a lot of rules today. Try again tomorrow."
-    if counts["recent"] >= DRY_RUN_PER_MINUTE:
-        return "Too many previews in a short period. Please wait a moment and try again."
-    return None
-
-
 def _summary(result):
     opt = result.options[0]
     return {
@@ -498,18 +484,18 @@ def dry_run(user_id):
     else:
         return api_error("Send a rule_id or lisp_code to preview.", "VALIDATION_ERROR", 400)
 
-    rate_error = _dry_run_rate_error(conn, user_id)
-    if rate_error:
-        return api_error(rate_error, "RATE_LIMITED", 429)
     timer = Timer()
     tasks, events, existing, cfg, _meta = scheduling_data.load_inputs(
         conn, user_id, overrides={"horizon_days": DRY_RUN_HORIZON_DAYS})
-    db.release_db()   # CPU-bound from here on
     rule_info = candidate.rule.describe() | {"id": candidate.id, "priority": candidate.priority}
     if not tasks:
         log_request(user_id, "rules_dry_run", "empty", latency_ms=timer.ms)
         return jsonify({"success": True, "empty": True, "rule": rule_info,
                         "message": "No open tasks need study time, so there is nothing to preview."})
+    rate_error = throttle.quota_error("rule previews", user_id, DRY_RUN_PER_MINUTE, DRY_RUN_PER_DAY)
+    if rate_error:
+        return api_error(rate_error, "RATE_LIMITED", 429)
+    db.release_db()   # CPU-bound from here on
     # Fixed seed and an iteration (not wall-clock) bound, so both runs see the same search.
     cfg = dataclasses.replace(cfg, profiles=("recommended",), iterations=DRY_RUN_ITERATIONS,
                               time_budget_ms=DRY_RUN_BUDGET_MS)

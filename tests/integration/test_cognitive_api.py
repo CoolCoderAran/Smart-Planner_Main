@@ -241,9 +241,8 @@ def test_bad_proposal_ids_and_other_students_proposals(crunch, make_client):
     assert crunch.post("/api/rescue/apply", json={"proposal_id": "x", "plan": "sprint"}).status_code == 400
 
 
-def test_rescue_is_rate_limited_and_an_empty_week_needs_no_rescue(crunch, sql, client):
-    sql("INSERT INTO rescue_proposals (user_id, payload) SELECT %s, '{}'::jsonb FROM generate_series(1, %s)",
-        crunch.user_id, cognitive_api.RESCUE_PER_MINUTE)
+def test_rescue_is_rate_limited_and_an_empty_week_needs_no_rescue(crunch, quota_used):
+    quota_used(crunch.user_id, "rescue plans", cognitive_api.RESCUE_PER_MINUTE)
     r = crunch.post("/api/rescue/propose", json={})
     assert r.status_code == 429 and r.get_json()["code"] == "RATE_LIMITED"
 

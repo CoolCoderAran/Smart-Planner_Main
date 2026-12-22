@@ -28,6 +28,7 @@
 
     var WD = "(monday|mon|tuesday|tues|tue|wednesday|weds|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)";
     var MON = "(january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec)";
+    var MAX_OFFSET_DAYS = 3660;                  // "in 99999999 weeks" is not a due date
     var NUMW = "(\\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)";
     var PRE = "(?:(?:due|by|on|before)\\s+)?";
     var END = "(?![\\w])";
@@ -108,7 +109,8 @@
         if (body === "today" || body === "tonight") return [today, null];
         if (body === "tomorrow" || body === "tmrw" || body === "tmr") return [add(today, 1), null];
         if ((mm = full("in\\s+" + NUMW + "\\s+(days?|weeks?)", body))) {
-            return [add(today, num(mm[1]) * (/^week/.test(mm[2].toLowerCase()) ? 7 : 1)), null];
+            var days = num(mm[1]) * (/^week/.test(mm[2].toLowerCase()) ? 7 : 1);
+            return [days <= MAX_OFFSET_DAYS ? add(today, days) : null, null];
         }
         if ((mm = full("end of (this |next |current )?(month|week)|(eow|eom)", body))) {
             var which = (mm[1] || "").trim(), unit = mm[2] || (mm[3] === "eow" ? "week" : "month");
