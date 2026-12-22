@@ -24,7 +24,7 @@ npm ci && npm ci --prefix tests/e2e          # tailwind (built CSS) + jsdom/alpi
 
 ```bash
 pytest -n 4 --dist loadfile                  # everything, in four processes: ~2,800 tests in ~1.5 min
-pytest                                       # the same, one after the other: ~5 min
+pytest                                       # the same, one after the other: ~4 min
 pytest -m unit                               # pure logic, seconds, no database
 pytest -m "unit or property"                 # + property tests
 pytest -m integration                        # needs PostgreSQL
