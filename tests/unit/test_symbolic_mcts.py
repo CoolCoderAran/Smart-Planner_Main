@@ -1,5 +1,6 @@
 """Symbolic rules inside the MCTS scheduler: hard pruning, soft scoring, traces, robustness."""
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -175,3 +176,26 @@ def test_policy_primitives_match_scheduler_state():
 def test_every_profile_respects_hard_rules(profile):
     res = m.optimize(TASKS, EVENINGS, cfg(profiles=(profile,)), rules=[binding(NO_LATE_MATH)])
     assert all(not (b["task_id"] == 1 and hours(b) >= 19) for b in all_blocks(res))
+
+
+def test_a_slow_rule_is_dropped_before_it_can_hold_the_server(monkeypatch):
+    """Every evaluation stays within its own limits, but a plan needs thousands: one such rule used to
+    turn a 0.4 s rebalance into 45 s."""
+    clock = [0.0]
+    monkeypatch.setattr("symbolic_policy.perf_counter", lambda: clock[0])
+
+    def rule(seconds, verdict):
+        def allows(_values):
+            clock[0] += seconds
+            return verdict
+        return SimpleNamespace(allows=allows, explain=lambda _values: {"message": ""}, uses_state=False, uses_prev=False)
+
+    slow, cheap = rule(0.004, False), rule(0.00001, True)
+    for budget_ms, limit in ((400, 2.0), (2000, 6.0)):
+        clock[0] = 0.0
+        rules = [RuleBinding(1, "slow", "hard", 0, slow), RuleBinding(2, "cheap", "hard", 0, cheap)]
+        res = m.optimize(TASKS, [], cfg(horizon_days=14, slot_minutes=5, iterations=2, time_budget_ms=budget_ms), rules=rules)
+        assert limit < clock[0] < limit + 0.1
+        assert res.symbolic["errors"] == [{"rule": "slow", "error": "EvalTimeout: rule is too slow to check for every possible time"}]
+        assert {r["name"]: r["disabled"] for r in res.symbolic["rules"]} == {"slow": True, "cheap": False}
+        assert any("'slow' was skipped" in w for w in res.warnings) and not res.options[0]["unscheduled"]

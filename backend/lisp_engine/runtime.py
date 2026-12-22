@@ -116,10 +116,9 @@ class Closure:
             if n < self.nreq:
                 raise LispRuntimeError(f"{self.name}: expected at least {self.nreq} arguments, got {n}")
             frame = list(args[:self.nreq])
-            extra = args[self.nreq:]
-            if extra:
-                ctx.alloc(len(extra))
-            frame.append(tuple(extra) if extra else None)
+            extra = list(args[self.nreq:])      # a copy: never the very list given to apply
+            ctx.alloc(len(extra))
+            frame.append(mk_list(extra))
         else:
             if n != self.nreq:
                 raise LispRuntimeError(f"{self.name}: expected {self.nreq} arguments, got {n}")

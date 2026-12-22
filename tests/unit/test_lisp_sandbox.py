@@ -94,6 +94,8 @@ def test_deeply_nested_scopes_read_and_write_the_right_variable(src, expected):
     ("(funcall 'no-such-thing 1)", "undefined function no-such-thing"), ("(apply #'car '(1 2 3))", "wrong number of arguments"),
     ("(funcall :task 1)", "undefined function|not a function"), ("(funcall nil 1)", "not a function"),
     ("(reduce \"max\" '(1 2))", "not a function"), ("(expt 0 -1)", "division by zero"), ("(subseq '(1 2) 1.5)", "must be integers"),
+    ("(floor 1e999)", "floor: the result is not a finite number"), ("(ceiling (- 1e999 1e999))", "not a finite number"),
+    ("(truncate -1e999 2)", "not a finite number"), ("(round 1e308 1e-9)", "not a finite number"), ("(rem 1e999 2)", "not a finite number"),
 ])
 def test_bad_calls_through_function_values_are_lisp_errors(src, message):
     with pytest.raises(LispRuntimeError, match=message):
@@ -278,6 +280,9 @@ def test_a_busy_server_does_not_switch_harmless_rules_off():
     ("(sort '((1 a) (0 b) (1 c) (0 d)) #'<= :key #'car)", "((0 d) (0 b) (1 c) (1 a))"),                         # sloppy, but always the same
     ("(let ((calls 0)) (sort '(4 3 2 1) (lambda (a b) (setq calls (+ calls 1)) (< a b))) calls)", "5"),
     ("(+ 1 ٣)", None), ("(let ((ß 1)) ß)", None),                                                              # ASCII digits and names only
+    # floats without a value to round, and NaN, which equals nothing
+    ("(signum (- 1e999 1e999))", "nan"), ("(/= (- 1e999 1e999) 1 2)", "t"), ("(let ((x (- 1e999 1e999))) (/= x x 1))", "t"),
+    ("(let ((l '(1 2))) (eq l (apply (lambda (&rest xs) xs) l)))", "nil"),
 ])
 def test_results_are_defined_by_the_language_not_by_object_identity_or_the_sort_in_use(src, expected):
     if expected is None:

@@ -83,7 +83,10 @@ def _int_div(name, fn):
         a, b = _n(a, name), _n(b, name)
         if b == 0:
             raise LispRuntimeError(f"{name}: division by zero")
-        return exact(int(fn(a / b if (type(a) is float or type(b) is float) else Fraction(a) / Fraction(b))), name)
+        q = a / b if (type(a) is float or type(b) is float) else Fraction(a) / Fraction(b)
+        if type(q) is float and not math.isfinite(q):
+            raise LispRuntimeError(f"{name}: the result is not a finite number")
+        return exact(int(fn(q)), name)
     impl.__name__ = name
     builtin(name, 1, 2)(impl)
 
@@ -91,15 +94,7 @@ def _int_div(name, fn):
 _int_div("floor", math.floor)
 _int_div("ceiling", math.ceil)
 _int_div("truncate", math.trunc)
-
-
-@builtin("round", 1, 2)
-def _round(a, b=1):
-    a, b = _n(a, "round"), _n(b, "round")
-    if b == 0:
-        raise LispRuntimeError("round: division by zero")
-    q = a / b if (type(a) is float or type(b) is float) else Fraction(a) / Fraction(b)
-    return exact(int(round(q)), "round")  # Python rounds half to even, exactly like CL ROUND
+_int_div("round", round)        # Python rounds half to even, exactly like CL ROUND
 
 
 @builtin("mod", 2)
@@ -115,8 +110,11 @@ def _rem(a, b):
     a, b = _n(a, "rem"), _n(b, "rem")
     if b == 0:
         raise LispRuntimeError("rem: division by zero")
-    return exact(math.fmod(a, b) if (type(a) is float or type(b) is float) else a - b * int(Fraction(a) / Fraction(b)),
-                 "rem")
+    if type(a) is not float and type(b) is not float:
+        return exact(a - b * int(Fraction(a) / Fraction(b)), "rem")
+    if math.isinf(a):
+        raise LispRuntimeError("rem: the result is not a finite number")
+    return math.fmod(a, b)
 
 
 @builtin("abs", 1)
@@ -180,7 +178,10 @@ def _float(a):
 @builtin("signum", 1)
 def _signum(a):
     a = _n(a, "signum")
-    return (a > 0) - (a < 0) if type(a) is not float else math.copysign(1.0, a) if a else 0.0
+    sign = (a > 0) - (a < 0)
+    if type(a) is not float:
+        return sign
+    return float(sign) if a == a else a
 
 
 # ---------------------------------------------------------------------------
@@ -211,7 +212,7 @@ _chain(">=", lambda a, b: a >= b)
 
 @builtin("/=", 1, None, trace=True)
 def _neq(*args):
-    vals = [_n(a, "/=") for a in args]
+    vals = [a for a in args if _n(a, "/=") == a]        # NaN differs from everything, even itself
     return lisp_bool(len(set(vals)) == len(vals))
 
 
