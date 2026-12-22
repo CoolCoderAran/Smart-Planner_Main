@@ -8,10 +8,11 @@ by app.protect_state_changes). The original GET /api/analytics stays unchanged.
 """
 from __future__ import annotations
 
+import io
 import json
 from datetime import datetime, timezone
 
-from flask import Blueprint, Response, current_app, jsonify, request
+from flask import Blueprint, current_app, jsonify, request, send_file
 
 import achievements
 import analytics_engine
@@ -71,8 +72,9 @@ def export(user_id):
         mimetype = "application/json"
     conn.commit()
     safe = "".join(c if c.isalnum() or c in "-_" else "-" for c in name)
-    return Response(body, mimetype=mimetype,
-                    headers={"Content-Disposition": f'attachment; filename="{safe}.{fmt}"', "Cache-Control": "no-store"})
+    response = send_file(io.BytesIO(body.encode()), mimetype, as_attachment=True, download_name=f"{safe}.{fmt}")
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @analytics_bp.route("/achievements", methods=["GET"])

@@ -8,8 +8,10 @@ no token, password or feed token appears in ANY response body.
 The sections share one student and run in order (TestCalendarRoutes)."""
 import io
 import json
+import random
 import re
 from datetime import datetime, timedelta, timezone
+from itertools import combinations
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
@@ -326,3 +328,22 @@ class TestCalendarRoutes:
         token, new_token = w.state["tokens"]
         assert token not in blob and new_token not in blob                                 # only in the owner's subscription replies
         assert not re.search(r"v1:gAAAA", blob)                                            # no ciphertext either
+
+
+def test_overlaps_of_the_week_match_a_check_of_every_pair(app, make_user, sql):
+    """Counted by sorting: the pairwise join took 21 seconds for 5,000 overlapping events."""
+    rng, week = random.Random(3), datetime(2030, 6, 3, tzinfo=timezone.utc)
+    after, half_hour, total = week + timedelta(days=7), timedelta(minutes=30), 0
+    for _ in range(40):
+        user_id, events = make_user(), []
+        for _ in range(rng.randrange(14)):
+            start = week + half_hour * rng.randrange(-96, 7 * 48 + 96)
+            events.append((start, start + half_hour * rng.choice((0, 0, 1, 2, 3, 6, 60, 400))))
+            sql.insert("events", user_id=user_id, title="x", start_time=base.utc_str(start), end_time=base.utc_str(events[-1][1]),
+                       is_all_day=0)
+        expected = sum(1 for (a, b), (c, d) in combinations(events, 2)
+                       if a < d and c < b and (week <= a < after or week <= c < after))
+        with app.app_context():
+            assert calendar_stats._overlaps(db.get_db(), user_id, week, after) == expected, events
+        total += expected
+    assert total > 50

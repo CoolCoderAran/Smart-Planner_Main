@@ -20,6 +20,7 @@ INVARIANTS (each is covered by tests/mc1_*.py)
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -44,6 +45,9 @@ logger = logging.getLogger("syllabix.calendar")
 STALE_AFTER = timedelta(minutes=5)       # opportunistic sync threshold
 HISTORY_KEEP = 40
 PUSH_BATCH = 100
+MAX_LINKS = 20                           # subscribed .ics links per student
+MANUAL_SYNC_SECONDS = 30                 # after this the rest goes on in the background
+BACKGROUND_SYNCS = 4                     # at a time; each keeps one of the 10 database connections
 FEED_PAST_DAYS = 120
 COMPARE_FIELDS = ("title", "description", "location", "start_time", "end_time", "is_all_day", "transparency")
 LOCAL_ORIGIN_SOURCES = ("calendar", "ai")     # events Syllabix itself created
@@ -672,7 +676,11 @@ def sync_all(conn, user_id, trigger="manual"):
     adopt_legacy_google(conn, user_id)
     ids = [r["id"] for r in conn.execute(
         "SELECT id FROM calendar_connections WHERE user_id = %s ORDER BY id", (user_id,)).fetchall()]
-    return [sync_connection(conn, user_id, cid, trigger) for cid in ids]
+    until, results = time.monotonic() + MANUAL_SYNC_SECONDS, []
+    while ids and time.monotonic() < until:
+        results.append(sync_connection(conn, user_id, ids.pop(0), trigger))
+    sync_in_background(user_id, ids)
+    return results
 
 
 # ===========================================================================
@@ -681,6 +689,28 @@ def sync_all(conn, user_id, trigger="manual"):
 
 _state_lock = threading.Lock()
 _running, _dirty, _threads, _last_auto = set(), set(), [], {}
+_waiting_students = set()
+_background = threading.BoundedSemaphore(BACKGROUND_SYNCS)
+
+
+class AlreadySyncing(ProviderError):
+    def __init__(self):
+        super().__init__("Your calendars are syncing already. Give it a moment.", "busy")
+
+
+@contextlib.contextmanager
+def syncing(user_id):
+    """Around a sync that the student waits for. One at a time: until somebody else's server has
+    answered, it keeps a request thread and a database connection."""
+    with _state_lock:
+        if user_id in _waiting_students:
+            raise AlreadySyncing
+        _waiting_students.add(user_id)
+    try:
+        yield
+    finally:
+        with _state_lock:
+            _waiting_students.discard(user_id)
 
 
 def _spawn(target, *args):
@@ -710,7 +740,7 @@ def _push_worker(user_id):
     try:
         while True:
             try:
-                with db.get_pool().connection() as conn:
+                with _background, db.get_pool().connection() as conn:
                     push_pending(conn, user_id, trigger="push")
             except Exception:  # noqa: BLE001
                 logger.exception("Background calendar push failed (user %s)", user_id)
@@ -734,7 +764,7 @@ def schedule_push(user_id):
 def _auto_sync_worker(user_id, connection_ids):
     for cid in connection_ids:
         try:
-            with db.get_pool().connection() as conn:
+            with _background, db.get_pool().connection() as conn:
                 sync_connection(conn, user_id, cid, "auto")
         except Exception:  # noqa: BLE001
             logger.exception("Background calendar refresh failed (connection %s)", cid)
@@ -787,6 +817,10 @@ def subscribe_ics_url(conn, user_id, url, name=None):
     refreshed on every sync."""
     url = ics_module.validate_public_url(url)
     key = hashlib.sha256(url.encode()).hexdigest()[:16]
+    links = conn.execute("SELECT external_calendar_id AS key FROM calendar_connections "
+                         "WHERE user_id = %s AND source_url_enc IS NOT NULL", (user_id,)).fetchall()
+    if len(links) >= MAX_LINKS and key not in {r["key"] for r in links}:
+        raise ProviderError(f"You can follow up to {MAX_LINKS} calendar links. Remove one first.", "too_many")
     c_id = _ics_connection(conn, user_id, key, (name or "Calendar subscription")[:200], source_url=url)
     return sync_connection(conn, user_id, c_id, "manual")
 

@@ -1,7 +1,8 @@
 """Calendar providers without a network or database: free/busy mapping from Google, Outlook and
 ICS, the Outlook OAuth URL (PKCE, scopes) and setup hints, the SSRF guard for ICS URLs, ICS
 parsing of hostile files, feed generation, and encryption at rest (secret_box)."""
-from datetime import datetime, timezone
+import random
+from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
 
 import icalendar
@@ -77,12 +78,23 @@ def test_providers_list_offers_four_sources_with_setup_hints(monkeypatch):
 # --------------------------------------------------------------------------- SSRF guard
 @pytest.mark.parametrize("url", ["http://127.0.0.1/a.ics", "http://169.254.169.254/latest", "https://user:pw@x.example/a.ics",
                                  "file:///etc/passwd", "https://x.example:22/a.ics", "gopher://x.example/a.ics",
-                                 "http://[::1]/a.ics", "http://0.0.0.0/a.ics", "https://10.1.2.3/feed.ics", ""])
+                                 "http://[::1]/a.ics", "http://0.0.0.0/a.ics", "https://10.1.2.3/feed.ics", "",
+                                 "http://100.64.0.1/a.ics", "http://[::ffff:10.0.0.5]/a.ics", "http://[::ffff:169.254.169.254]/a.ics",
+                                 "http://[2002:a9fe:a9fe::1]/a.ics", "http://[64:ff9b::a9fe:a9fe]/a.ics", "http://[fec0::1]/a.ics",
+                                 "http://224.0.0.1/a.ics", "http://x.example:99999/a.ics", "http://[::1", "https://\u2100.com/"])
 def test_the_ssrf_guard_blocks_private_odd_and_credentialed_urls(url, monkeypatch):
     monkeypatch.delenv("ICS_ALLOW_PRIVATE_HOSTS", raising=False)
     monkeypatch.setattr(ics.socket, "getaddrinfo", lambda host, port, **kw: [(2, 1, 6, "", ("93.184.216.34", port))])
-    with pytest.raises(ProviderError):
+    with pytest.raises(ProviderError) as info:
         ics.validate_public_url(url)
+    assert info.value.code == "bad_url"
+
+
+def test_a_name_that_cannot_be_looked_up_at_all_is_a_bad_link(monkeypatch):
+    monkeypatch.delenv("ICS_ALLOW_PRIVATE_HOSTS", raising=False)
+    with pytest.raises(ProviderError) as info:
+        ics.validate_public_url(f"https://{'a' * 71}.example/feed.ics")
+    assert info.value.code == "bad_url"
 
 
 def test_a_public_looking_name_that_resolves_to_a_private_ip_is_blocked(monkeypatch):
@@ -120,6 +132,79 @@ def test_one_malformed_vevent_does_not_sink_the_file():
     parsed, skipped = ics.parse_ics(vcal(vevent("ok@x", "Good one", "20300603T100000Z", "20300603T110000Z"),
                                          "BEGIN:VEVENT\r\nSUMMARY:no start\r\nEND:VEVENT\r\n"), timezone.utc, JUNE)
     assert [e.title for e in parsed] == ["Good one"] and skipped >= 1
+
+
+def every(rule, start="20300601T100000Z"):
+    return f"BEGIN:VEVENT\r\nUID:{rule}\r\nDTSTART:{start}\r\nDURATION:PT30M\r\nSUMMARY:x\r\nRRULE:{rule}\r\nEND:VEVENT\r\n"
+
+
+def zone(rule):
+    halves = "".join(f"BEGIN:{half}\r\nDTSTART:19700101T000000\r\nTZOFFSETFROM:+0137\r\nTZOFFSETTO:+0137\r\nRRULE:{rule}\r\n"
+                     f"END:{half}\r\n" for half in ("STANDARD", "DAYLIGHT"))
+    return f"BEGIN:VTIMEZONE\r\nTZID:Odd Zone\r\n{halves}END:VTIMEZONE\r\n"
+
+
+ALL_DAY_LONG = "BYHOUR={};BYMINUTE={};BYSECOND={}".format(*(",".join(map(str, range(n))) for n in (24, 60, 60)))
+
+
+@pytest.mark.parametrize("bomb", [
+    every("FREQ=SECONDLY"), every("FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30"), every("FREQ=HOURLY;BYMONTH=2;BYMONTHDAY=30"),
+    every("FREQ=HOURLY", start="10000101T000000Z"), every(f"FREQ=DAILY;{ALL_DAY_LONG}"), every(f"FREQ=YEARLY;{ALL_DAY_LONG}"),
+    zone("FREQ=SECONDLY") + vevent("z", "x", "", "20300603T110000Z").replace("DTSTART:", "DTSTART;TZID=Odd Zone:20300603T100000"),
+], ids=["every-second", "30-feb-daily", "30-feb-hourly", "since-1000", "each-second-of-the-day", "each-second-of-the-year", "time-zone"])
+def test_a_tiny_file_cannot_keep_the_server_busy(bomb, monkeypatch):
+    """178 bytes used to occupy a worker for minutes: the library follows a rule to the year 9999."""
+    monkeypatch.setattr(ics, "READ_SECONDS", 0.2)
+    with pytest.raises(ProviderError) as info:
+        ics.parse_ics(vcal(bomb), timezone.utc, JUNE)
+    assert info.value.code == "too_complex"
+
+
+def test_a_file_of_a_million_lines_is_refused_before_it_is_parsed(monkeypatch):
+    monkeypatch.setattr(ics, "_read_events", lambda *a: pytest.fail("parsed"))
+    with pytest.raises(ProviderError) as info:
+        ics.parse_ics(vcal("X:1\r\n" * (ics.MAX_LINES + 1)), timezone.utc, JUNE)
+    assert info.value.code == "too_large"
+
+
+def test_reading_stops_at_the_event_limit_and_counts_what_it_left_out(monkeypatch):
+    monkeypatch.setattr(ics, "MAX_EVENTS", 5)
+    parsed, skipped = ics.parse_ics(vcal(*(every(f"FREQ=DAILY;COUNT={n}") for n in (3, 4, 5, 6))), timezone.utc, JUNE)
+    assert len(parsed) == 5 and skipped == 3            # the rest of the second series, and two unopened ones
+
+
+def test_one_series_that_cannot_be_worked_out_does_not_sink_the_file():
+    endless = vevent("e", "From year 1 to 9999", "00010101T000000Z", "99991231T000000Z", "RRULE:FREQ=DAILY\r\n")
+    parsed, skipped = ics.parse_ics(vcal(endless, vevent("ok@x", "Good one", "20300603T100000Z", "20300603T110000Z")),
+                                    timezone.utc, JUNE)
+    assert [e.title for e in parsed] == ["Good one"] and skipped == 1
+
+
+def test_years_of_past_events_are_left_out_before_parsing_without_changing_the_result(monkeypatch):
+    rng, day = random.Random(7), timedelta(days=1)
+
+    def stamp(moment, whole_day):
+        return f";VALUE=DATE:{moment:%Y%m%d}" if whole_day else rng.choice((":{:%Y%m%dT%H%M%S}Z", ";TZID=America/New_York:{:%Y%m%dT%H%M%S}")).format(moment)
+
+    def one(number):
+        start = JUNE.start + timedelta(hours=rng.randrange(-24 * 400, 24 * 400))
+        whole_day, length = rng.random() < 0.3, rng.choice((day / 24, day, 5 * day, 60 * day))
+        end = rng.choice((f"DTEND{stamp(start + max(length, day) if whole_day else start + length, whole_day)}\r\n", "DURATION:P3D\r\n", ""))
+        extra = rng.choice(("", "", "", "RRULE:FREQ=WEEKLY;COUNT=30\r\n", "RDATE:20300610T100000Z\r\n", "DESCRIPTION:DTSTART:19990101\r\n"))
+        return f"BEGIN:VEVENT\r\nUID:{number}\r\nDTSTART{stamp(start, whole_day)}\r\n{end}{extra}SUMMARY:{number}\r\nEND:VEVENT\r\n"
+
+    shorter = 0
+    for _ in range(40):
+        text = vcal(*(one(n) for n in range(25)))
+        kept = ics._drop_far_events(text, JUNE)
+        shorter += len(text) - len(kept)
+        with monkeypatch.context() as unfiltered:
+            unfiltered.setattr(ics, "_drop_far_events", lambda whole, _window: whole)
+            everything = ics.parse_ics(text, timezone.utc, JUNE)
+        assert ics.parse_ics(text, timezone.utc, JUNE) == everything
+    assert shorter > 0
+    cut_off = vcal(vevent("old", "x", "20100603T100000Z", "20100603T110000Z")).split("END:VEVENT")[0]
+    assert ics._drop_far_events(cut_off, JUNE) == cut_off           # half a file must not turn into a whole one
 
 
 def test_control_characters_are_stripped_and_long_fields_capped():

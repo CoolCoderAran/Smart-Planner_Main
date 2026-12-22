@@ -8,6 +8,7 @@ drawer is alive during onboarding.
 """
 from __future__ import annotations
 
+from bisect import bisect_left
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -43,6 +44,28 @@ def _scheduled_hours(conn, user_id, start_dt, end_dt):
     return float(row["hours"]), int(row["events"])
 
 
+def _pairs(events):
+    """How many pairs of (start, end) overlap. Sorted: each one overlaps the later ones that start before it ends."""
+    starts = [start for start, _end in events]
+    return sum(max(0, bisect_left(starts, end) - position) for position, (_start, end) in enumerate(events, 1))
+
+
+def _overlaps(conn, user_id, week_start, week_end):
+    """Pairs of overlapping events of which at least one starts this week."""
+    rows = conn.execute(
+        f"""WITH timed AS (
+                SELECT e.start_time::timestamp AS starts, e.end_time::timestamp AS ends,
+                       e.start_time >= %(from)s AND e.start_time < %(to)s AS this_week
+                  {FROM_VISIBLE}
+                 WHERE e.user_id = %(user)s AND e.is_deleted = 0 AND e.is_all_day = 0 AND {VISIBLE}
+                   AND e.end_time >= %(from)s)
+            SELECT * FROM timed WHERE starts <= (SELECT MAX(ends) FROM timed WHERE this_week)
+             ORDER BY starts, ends""",
+        {"user": user_id, "from": utc_str(week_start), "to": utc_str(week_end)}).fetchall()
+    return (_pairs([(r["starts"], r["ends"]) for r in rows])
+            - _pairs([(r["starts"], r["ends"]) for r in rows if not r["this_week"]]))
+
+
 def compute(conn, user_id, now=None):
     user = conn.execute("SELECT timezone FROM users WHERE id = %s", (user_id,)).fetchone()
     try:
@@ -72,18 +95,7 @@ def compute(conn, user_id, now=None):
         (getattr(tz, "key", "UTC"), user_id, utc_str(this_start), utc_str(this_end))).fetchone()
 
     # ---- overlapping (conflicting) events this week -----------------------------------------------------
-    overlaps = conn.execute(
-        f"""SELECT COUNT(*) AS n
-              FROM events a LEFT JOIN calendar_connections ca ON ca.id = a.connection_id
-              JOIN events b ON b.user_id = a.user_id AND b.id > a.id
-              LEFT JOIN calendar_connections cb ON cb.id = b.connection_id
-             WHERE a.user_id = %s AND a.is_deleted = 0 AND b.is_deleted = 0
-               AND a.is_all_day = 0 AND b.is_all_day = 0
-               AND (a.connection_id IS NULL OR ca.is_visible) AND (b.connection_id IS NULL OR cb.is_visible)
-               AND a.start_time >= %s AND a.start_time < %s
-               AND a.start_time::timestamp < b.end_time::timestamp
-               AND b.start_time::timestamp < a.end_time::timestamp""",
-        (user_id, utc_str(this_start), utc_str(this_end))).fetchone()["n"]
+    overlaps = _overlaps(conn, user_id, this_start, this_end)
 
     # ---- free focus windows (next 3 days, inside working hours) --------------------------------------------
     work_start = dashboard_data._minutes(prefs.get("work_start"), 8 * 60)

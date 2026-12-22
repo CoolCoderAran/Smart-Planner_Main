@@ -14,8 +14,9 @@ import hashlib
 import os
 import secrets
 import time
+from functools import wraps
 
-from flask import (Blueprint, Response, current_app, jsonify, redirect, request, session, url_for)
+from flask import (Blueprint, Response, jsonify, redirect, request, session, url_for)
 
 import calendar_engine as engine
 import calendar_stats
@@ -48,6 +49,20 @@ def _json():
 
 def _connections_payload(conn, user_id):
     return {"connections": engine.list_connections(conn, user_id), "providers": engine.provider_availability()}
+
+
+def manual_sync(view):
+    @wraps(view)
+    def limited(user_id, *args, **kwargs):
+        wait = throttle.acquire(("cal_sync_user", user_id, 20, 600))
+        if wait:
+            return _error(throttle.retry_message(wait), "RATE_LIMITED", 429, retry_after=wait)
+        try:
+            with engine.syncing(user_id):
+                return view(user_id, *args, **kwargs)
+        except engine.AlreadySyncing as exc:
+            return _error(exc.message, "SYNC_RUNNING", 409)
+    return limited
 
 
 # ===========================================================================
@@ -104,22 +119,18 @@ def delete_connection(user_id, connection_id):
 
 @calendar_hub_bp.route("/sync", methods=["POST"])
 @require_auth
+@manual_sync
 def sync_everything(user_id):
     conn = db.get_db()
-    wait = throttle.acquire(("cal_sync_user", user_id, 20, 600))
-    if wait:
-        return _error(throttle.retry_message(wait), "RATE_LIMITED", 429, retry_after=wait)
     results = engine.sync_all(conn, user_id, "manual")
     return jsonify({"results": results, **_connections_payload(conn, user_id)})
 
 
 @calendar_hub_bp.route("/connections/<int:connection_id>/sync", methods=["POST"])
 @require_auth
+@manual_sync
 def sync_one(user_id, connection_id):
     conn = db.get_db()
-    wait = throttle.acquire(("cal_sync_user", user_id, 20, 600))
-    if wait:
-        return _error(throttle.retry_message(wait), "RATE_LIMITED", 429, retry_after=wait)
     try:
         result = engine.sync_connection(conn, user_id, connection_id, "manual")
     except LookupError:
@@ -211,6 +222,7 @@ def google_disconnect(user_id):
 
 @calendar_hub_bp.route("/google/sync", methods=["POST"])
 @require_auth
+@manual_sync
 def google_sync(user_id):
     conn = db.get_db()
     ids = [c["id"] for c in engine.list_connections(conn, user_id) if c["provider"] == "google"]
@@ -336,19 +348,23 @@ def ics_import(user_id):
         elif str(data.get("url", "")).strip():
             url, name = str(data["url"]).strip(), str(data.get("name", "")).strip() or None
             if str(data.get("subscribe", "")).lower() in ("1", "true", "yes", "on"):
-                sync = engine.subscribe_ics_url(conn, user_id, url, name)
+                with engine.syncing(user_id):
+                    sync = engine.subscribe_ics_url(conn, user_id, url, name)
                 if sync["status"] != "ok":
                     return _error(sync["error"] or "We couldn't read that calendar link.", "ICS_FETCH_FAILED", 400)
                 result = {"subscribed": True, "total": sync["pulled"], "created": sync["pulled"], "updated": 0,
                           "unchanged": 0, "removed": sync["deleted"], "skipped": 0}
             else:
-                result = engine.import_ics_text(conn, user_id, ics_module.safe_fetch(ics_module.validate_public_url(url)),
-                                                name or "Imported link")
+                db.release_db()     # nothing pending; don't pin a connection while their server answers
+                with engine.syncing(user_id):
+                    text = ics_module.safe_fetch(url)
+                conn = db.get_db()
+                result = engine.import_ics_text(conn, user_id, text, name or "Imported link")
                 conn.commit()
         else:
             return _error("Upload a .ics file, paste calendar text, or enter a calendar link.", "VALIDATION_ERROR", 400)
     except ProviderError as exc:
-        conn.rollback()
+        db.release_db()             # rolls back
         return _error(sanitize_error(exc.message), "ICS_" + exc.code.upper(), 502 if exc.retryable else 400)
     return jsonify({"result": result, **_connections_payload(conn, user_id)}), 201
 

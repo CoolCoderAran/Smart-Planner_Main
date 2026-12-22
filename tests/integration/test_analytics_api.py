@@ -3,6 +3,7 @@ filter, heatmap, calibration, energy, wins, empty account), Mastery badges unloc
 telemetry (every tier exactly at its threshold, persisted, sample rows ignored, the unlock toast
 acknowledged once), CSV/JSON export, and the unchanged legacy /api/analytics."""
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote, unquote
 
 import pytest
 
@@ -206,6 +207,15 @@ def test_csv_and_json_export(history):
                         headers={"X-Requested-With": "XMLHttpRequest"}).get_json()
     assert j["course"] == "calc" and len(j["daily"]) == 30 and "kpis" in j
     assert history.get("/api/analytics/export?format=xml").status_code == 400
+
+
+def test_the_download_of_a_course_with_accents_has_a_header_every_server_can_send(client, sql):
+    """HTTP headers are Latin-1 at best: the export of "Квантовая физика" was cut off by the web server."""
+    add_task(sql, client.user_id, "Problem set", "Квантовая физика", 60, days_ago=1, completed=True)
+    r = client.get("/api/analytics/export?format=csv&range=7d&course=" + quote("квантовая физика"))
+    header = r.headers["Content-Disposition"]
+    assert r.status_code == 200 and header.isascii() and header.startswith("attachment;")
+    assert "квантовая-физика" in unquote(header)
 
 
 def test_the_legacy_api_is_unchanged_and_the_page_renders_the_hub(history, anon):

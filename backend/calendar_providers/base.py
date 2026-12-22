@@ -154,9 +154,13 @@ class Provider:
 # ---------------------------------------------------------------------------
 
 class _Transport:
-    def request(self, method, url, **kwargs):
+    def request(self, method, url, adapter=None, **kwargs):
         kwargs.setdefault("timeout", HTTP_TIMEOUT)
-        return requests.request(method, url, **kwargs)
+        with requests.Session() as session:
+            if adapter is not None:
+                session.mount("https://", adapter)
+                session.mount("http://", adapter)
+            return session.request(method, url, **kwargs)
 
 
 http = _Transport()
