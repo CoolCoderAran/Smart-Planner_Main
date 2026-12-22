@@ -475,12 +475,18 @@ def _remove(ctx, *args):
 
 @builtin("remove-duplicates", 1, None, ctx=True)
 def _remove_duplicates(ctx, *args):
+    """As in CL: ``:key`` applies to both elements of every comparison, ``:test`` is called as
+    (test earlier later), and of two matching elements the earlier one is dropped."""
     (lst,), opts = _kwargs(args, 1, {":test", ":key"}, "remove-duplicates")
-    match = _tester(ctx, opts)
-    out = []
-    for x in as_list(lst, "remove-duplicates"):
-        if not any(match(y, x) for y in out):
-            out.append(x)
+    test, key = opts.get(":test"), opts.get(":key")
+    items = as_list(lst, "remove-duplicates")
+    keys = [apply_fn(key, (x,), ctx) if key is not None else x for x in items]
+    if test is None:
+        same = eql
+    else:
+        def same(a, b):
+            return apply_fn(test, (a, b), ctx) is not None
+    out = [x for i, x in enumerate(items) if not any(same(keys[i], later) for later in keys[i + 1:])]
     ctx.alloc(len(out))
     return mk_list(out)
 

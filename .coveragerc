@@ -1,0 +1,16 @@
+# Coverage of the application code (backend/). `pytest --cov` picks this up; so does
+# `pytest --cov=. --cov-report=term-missing`, which then still excludes the tests themselves.
+[run]
+source = backend
+omit =
+    tests/*
+    */site-packages/*
+parallel = false
+
+[report]
+show_missing = true
+skip_empty = true
+precision = 1
+exclude_lines =
+    pragma: no cover
+    if __name__ == .__main__.:

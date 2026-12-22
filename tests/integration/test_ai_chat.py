@@ -1,0 +1,285 @@
+"""Syllabix AI chat over HTTP + PostgreSQL with a mocked OpenAI boundary.
+
+Not-configured state, persistence across devices (refresh-safe threads), privacy, every SDK
+failure mode (refusal, timeout, rate limit, auth, malformed JSON, empty reply), SSE streaming
+(empty chunks, streamed refusals, mid-stream errors, client disconnects), legacy import, the
+single-system-message history budget on long threads, 1-5 task proposals and accepting them as
+one undoable revision, and metrics written at teardown on the request's own connection.
+"""
+import json
+
+import pytest
+from flask import g
+from pydantic import ValidationError
+
+import ai
+import ai_metrics
+from support.fakes import FakeOpenAI, completion, delta, openai_error, parse_sse, refusal_delta
+
+
+def reply(message="Block 2 hours Thursday for the essay.", task_id=None, tasks=None):
+    return ai.TerraReply(message=message, suggested_actions=["Break the essay into steps"], proposed_tasks=tasks,
+                         proposed_schedule=[ai.ScheduleBlock(task_id=task_id, title="Essay", date="2030-01-03",
+                                                             start_time="16:00", end_time="18:00")])
+
+
+def messages(c, thread_id):
+    return c.get(f"/api/ai/threads/{thread_id}/messages").get_json()["messages"]
+
+
+def task(title, **kw):
+    base = dict(title=title, subject=None, due_date=None, due_time=None, estimated_minutes=None, priority=None)
+    base.update(kw)
+    return base
+
+
+# --------------------------------------------------------------------------- not configured
+def test_without_a_key_chat_is_a_clear_503_and_spends_nothing(client, sql):
+    status = client.get("/api/ai/status").get_json()
+    assert status["configured"] is False and "OPENAI_API_KEY" in status["message"]
+    before = sql.scalar("SELECT COUNT(*) FROM ai_request_log WHERE user_id = %s", client.user_id)
+    r = client.post("/api/ai/chat", json={"query": "Plan my week"})
+    assert r.status_code == 503 and r.get_json()["code"] == "AI_NOT_CONFIGURED" and r.get_json()["ai_configured"] is False
+    assert client.post("/api/ai/chat/stream", json={"query": "Plan my week"}).status_code == 503
+    assert client.get("/api/intelligence/status").get_json()["ai_configured"] is False
+    assert sql.scalar("SELECT COUNT(*) FROM ai_request_log WHERE user_id = %s", client.user_id) == before
+    assert client.get("/api/ai/threads").get_json()["threads"] == []
+
+
+# --------------------------------------------------------------------------- persistence + privacy
+def test_history_persists_and_follows_the_student_across_devices(client, use_ai, sql):
+    task_id = client.post("/planner/add", json={"title": "Essay", "estimated_minutes": 120}).get_json()["task"]["id"]
+    held_during_call = []
+    fake = use_ai(completion(parsed=reply(task_id=task_id)), on_call=lambda: held_during_call.append("db" in g))
+    r = client.post("/api/ai/chat", json={"query": "When should I write my essay?"})
+    body = r.get_json()
+    assert r.status_code == 200 and body["proposed_schedule"][0]["task_id"] == task_id
+    thread_id = body["thread_id"]
+    call = fake.calls[0]
+    assert call["response_format"] is ai.TerraReply
+    assert [m["role"] for m in call["messages"]].count("system") == 1
+    assert "CURRENT DATE & TIME ANCHOR" in call["messages"][0]["content"]
+    assert "USER_TASKS_CONTEXT" in call["messages"][0]["content"] and "Essay" in call["messages"][0]["content"]
+    client.post("/api/ai/chat", json={"query": "And the reading?", "thread_id": thread_id})
+    assert [m["role"] for m in fake.calls[1]["messages"]] == ["system", "user", "assistant", "user"]
+    assert held_during_call == [False, False]            # no pooled connection held while the model works
+
+    other = client.other_device()                         # a refresh / second browser
+    threads = other.get("/api/ai/threads").get_json()["threads"]
+    msgs = messages(other, thread_id)
+    assert threads[0]["id"] == thread_id and threads[0]["message_count"] == 4
+    assert [m["role"] for m in msgs] == ["user", "assistant", "user", "assistant"]
+    assert msgs[1]["payload"]["proposed_schedule"][0]["title"] == "Essay"
+    usage = sql("SELECT endpoint, status, total_tokens FROM ai_request_metrics WHERE user_id = %s ORDER BY id", client.user_id)
+    assert [u["endpoint"] for u in usage] == ["chat", "chat"] and usage[0] == {"endpoint": "chat", "status": "ok",
+                                                                                "total_tokens": 200}
+
+
+def test_threads_are_private(make_client, use_ai):
+    alice, bob = make_client(), make_client()
+    use_ai(completion(parsed=reply()))
+    tid = alice.post("/api/ai/chat", json={"query": "Plan my day"}).get_json()["thread_id"]
+    assert bob.get(f"/api/ai/threads/{tid}/messages").status_code == 404
+    assert bob.post("/api/ai/chat", json={"query": "hi", "thread_id": tid}).status_code == 404
+    assert bob.post(f"/api/ai/threads/{tid}/delete").status_code == 404
+    assert bob.delete(f"/api/ai/threads/{tid}").status_code == 404
+    assert alice.get(f"/api/ai/threads/{tid}/messages").status_code == 200
+
+
+def test_another_users_task_id_is_stripped_from_a_proposed_schedule(make_client, use_ai):
+    alice, bob = make_client(), make_client()
+    alice_task = alice.post("/planner/add", json={"title": "Secret"}).get_json()["task"]["id"]
+    use_ai(completion(parsed=reply(task_id=alice_task)))
+    assert bob.post("/api/ai/chat", json={"query": "Schedule it"}).get_json()["proposed_schedule"] == []
+
+
+def test_deleting_a_thread_removes_it_for_every_device(client, use_ai):
+    use_ai(completion(parsed=reply()))
+    tid = client.post("/api/ai/chat", json={"query": "Plan"}).get_json()["thread_id"]
+    assert client.post(f"/api/ai/threads/{tid}/delete").status_code == 200
+    assert client.other_device().get(f"/api/ai/threads/{tid}/messages").status_code == 404
+
+
+# --------------------------------------------------------------------------- failure modes at the boundary
+def test_a_refusal_is_returned_and_stored_as_refused(client, use_ai):
+    use_ai(completion(refusal="I can't help with that."))
+    body = client.post("/api/ai/chat", json={"query": "Plan a heist"}).get_json()
+    assert body["refused"] is True and body["message"] == "I can't help with that."
+    assert messages(client, body["thread_id"])[-1]["status"] == "refused"
+
+
+def test_a_timeout_is_a_retryable_504_stored_and_logged(client, use_ai, sql):
+    use_ai(openai_error("timeout"))
+    r = client.post("/api/ai/chat", json={"query": "Plan my week"})
+    assert r.status_code == 504 and r.get_json()["code"] == "AI_TIMEOUT" and r.get_json()["retryable"] is True
+    assert messages(client, r.get_json()["thread_id"])[-1]["status"] == "error"
+    assert sql("SELECT status, error_code FROM ai_request_metrics WHERE user_id = %s ORDER BY id",
+               client.user_id)[-1] == {"status": "error", "error_code": "AI_TIMEOUT"}
+
+
+@pytest.mark.parametrize("kind, status, code", [
+    ("rate_limit", 429, "AI_RATE_LIMITED"), ("auth", 503, "AI_AUTH"), ("permission", 503, "AI_FORBIDDEN"),
+    ("not_found", 503, "AI_MODEL_NOT_FOUND"), ("connection", 502, "AI_UNREACHABLE"), ("server", 502, "AI_ERROR"),
+    ("bad_request", 502, "AI_BAD_REQUEST"), ("content_filter", 400, "AI_CONTENT_FILTERED"),
+    ("invalid_json", 502, "AI_ERROR"),
+])
+def test_every_sdk_failure_maps_to_a_clean_ui_safe_error(client, use_ai, kind, status, code):
+    use_ai(openai_error(kind))
+    r = client.post("/api/ai/chat", json={"query": "Plan my week"})
+    body = r.get_json()
+    assert r.status_code == status and body["code"] == code
+    assert "Traceback" not in json.dumps(body) and "sk-" not in json.dumps(body)
+    assert messages(client, body["thread_id"])[-1]["status"] == "error"       # the thread never ends on a question
+
+
+def test_malformed_structured_output_is_rejected_not_rendered(client, use_ai):
+    def bad_json(**_kw):
+        ai.TerraReply.model_validate({"message": 42, "suggested_actions": "x"})     # raises ValidationError
+    use_ai(parse_fn=bad_json)
+    r = client.post("/api/ai/chat", json={"query": "Plan"})
+    assert r.status_code == 502 and r.get_json()["code"] == "AI_ERROR"
+    with pytest.raises(ValidationError):
+        bad_json()
+
+
+@pytest.mark.parametrize("empty", [completion(parsed=None), completion(parsed=None, usage=None),
+                                   type("NoChoices", (), {"choices": [], "usage": None, "model": "gpt-test"})()])
+def test_an_empty_reply_is_a_retryable_error(client, use_ai, empty):
+    use_ai(empty)
+    r = client.post("/api/ai/chat", json={"query": "Plan"})
+    assert r.status_code == 502 and r.get_json()["code"] == "AI_EMPTY" and r.get_json()["retryable"] is True
+
+
+# --------------------------------------------------------------------------- SSE streaming
+STREAM = [delta("", None), delta('{"message":"Stu', {"message": "Stu"}), delta("", {"message": "Stu"}),
+          delta("dy Thu", {"message": "Study Thu"}), delta('rsday 4-6pm."', {"message": "Study Thursday 4-6pm."}),
+          delta(',"suggested_actions":[]', {"message": "Study Thursday 4-6pm.", "suggested_actions": []})]
+
+
+def test_streaming_skips_empty_chunks_and_stores_the_complete_reply(client, use_ai, sql):
+    held = []
+    use_ai(stream_events=STREAM, stream_final=completion(parsed=reply("Study Thursday 4-6pm.")),
+           on_call=lambda: held.append("db" in g))
+    r = client.post("/api/ai/chat/stream", json={"query": "When do I study?"})
+    sse = parse_sse(r.get_data(as_text=True))
+    kinds = [k for k, _ in sse]
+    deltas = [d["text"] for k, d in sse if k == "delta"]
+    assert r.status_code == 200 and r.mimetype == "text/event-stream" and kinds[0] == "meta" and kinds[-1] == "final"
+    assert all(deltas) and "".join(deltas) == "Study Thursday 4-6pm."
+    assert sse[-1][1]["proposed_schedule"][0]["start_time"] == "16:00"
+    assert held == [False]
+    last = messages(client, sse[-1][1]["thread_id"])[-1]
+    assert last["content"] == "Study Thursday 4-6pm." and last["status"] == "complete"
+    assert sql("SELECT endpoint, status FROM ai_request_metrics WHERE user_id = %s", client.user_id) == [
+        {"endpoint": "chat_stream", "status": "ok"}]
+
+
+def test_a_streamed_refusal(client, use_ai):
+    use_ai(stream_events=[refusal_delta("I can't "), refusal_delta("help.")], stream_final=completion(refusal="I can't help."))
+    sse = parse_sse(client.post("/api/ai/chat/stream", json={"query": "x y z"}).get_data(as_text=True))
+    assert [k for k, _ in sse] == ["meta", "refusal", "refusal", "final"] and sse[-1][1]["refused"] is True
+
+
+def test_a_mid_stream_error_carries_and_stores_the_partial_text(client, use_ai):
+    use_ai(stream_events=[delta('{"message":"Half', {"message": "Half"}), openai_error("connection")], stream_final=None)
+    sse = parse_sse(client.post("/api/ai/chat/stream", json={"query": "plan"}).get_data(as_text=True))
+    assert sse[-1][0] == "error" and sse[-1][1]["code"] == "AI_UNREACHABLE" and sse[-1][1]["partial_text"] == "Half"
+    last = messages(client, sse[0][1]["thread_id"])[-1]
+    assert last["status"] == "partial" and last["content"] == "Half"
+
+
+def test_a_client_that_hangs_up_before_any_text_never_leaves_an_unanswered_question(client, use_ai):
+    use_ai(stream_events=[delta("", None)] * 3, stream_final=completion(parsed=reply()))
+    resp = client.post("/api/ai/chat/stream", json={"query": "Plan my week"}, buffered=False)
+    meta = next(iter(resp.response))                    # read only the meta event, then hang up
+    tid = json.loads(meta.decode().split("data: ", 1)[1])["thread_id"]
+    resp.close()
+    last = messages(client, tid)[-1]
+    assert last["role"] == "assistant" and last["status"] == "error", last
+
+
+# --------------------------------------------------------------------------- legacy import
+def test_legacy_local_storage_import_is_capped_and_validated(client, sql):
+    legacy = {"messages": [{"sender": "user", "text": "Old question"},
+                           {"sender": "terra", "data": {"message": "Old answer", "suggested_actions": []}},
+                           {"sender": "bogus"}]}
+    r = client.post("/api/ai/threads/import", json=legacy)
+    assert r.status_code == 200 and r.get_json()["imported"] == 2
+    for _ in range(2):
+        client.post("/api/ai/threads/import", json=legacy)
+    r = client.post("/api/ai/threads/import", json=legacy)
+    assert r.status_code == 429 and r.get_json()["code"] == "ALREADY_IMPORTED"
+    assert sql.scalar("SELECT COUNT(*) FROM chat_threads WHERE user_id = %s", client.user_id) == 3
+    assert client.post("/api/ai/threads/import", json={"messages": []}).status_code == 400
+
+
+# --------------------------------------------------------------------------- prompts, budgets, metrics
+def test_the_system_prompt_keeps_branding_tone_and_live_context(client, use_ai):
+    fake = use_ai(completion(parsed=reply()))
+    client.post("/planner/add", json={"title": "Chem lab writeup tomorrow"})
+    assert client.post("/api/ai/chat", json={"query": "What next?"}).status_code == 200
+    system = fake.calls[0]["messages"][0]["content"]
+    assert "Syllabix Intelligence" in system and "COACHING TONE" in system
+    assert "LIVE STUDENT CONTEXT" in system and "Chem lab writeup" in system
+
+
+def test_a_long_stored_thread_still_sends_one_system_message_within_budget(client, use_ai, sql):
+    fake = use_ai(completion(parsed=ai.TerraReply(message="ok", suggested_actions=[], proposed_schedule=[],
+                                                  proposed_tasks=None)))
+    thread_id = client.post("/api/ai/chat", json={"query": "start"}).get_json()["thread_id"]
+    for i in range(12):
+        sql("DELETE FROM ai_request_log WHERE user_id = %s", client.user_id)       # stay under the 10/min chat limit
+        client.post("/api/ai/chat", json={"query": f"q{i:02d} " + "z" * 480, "thread_id": thread_id})
+    sent = fake.calls[-1]["messages"]
+    tokens = sum(ai.estimate_tokens(m["content"]) + ai.MESSAGE_TOKEN_OVERHEAD for m in sent[1:-1])
+    assert [m["role"] for m in sent].count("system") == 1 and sent[0]["role"] == "system"
+    assert tokens <= ai.HISTORY_TOKEN_BUDGET and not any(m["content"] == "start" for m in sent[1:])
+    assert sent[-1]["content"].startswith("q11") and sent[-2]["role"] == "assistant" and sent[-3]["content"].startswith("q10")
+
+
+def test_chat_is_rate_limited_to_ten_requests_a_minute(client, use_ai, sql):
+    use_ai(completion(parsed=reply()))
+    codes = [client.post("/api/ai/chat", json={"query": f"q{i}"}).status_code for i in range(12)]
+    assert codes[:10] == [200] * 10 and set(codes[10:]) == {429}
+
+
+def test_metrics_are_pruned_to_the_latest_rows_per_user(client, use_ai, sql):
+    sql("""INSERT INTO ai_request_metrics (user_id, endpoint, status)
+           SELECT %s, 'chat', 'ok' FROM generate_series(1, %s)""", client.user_id, ai_metrics.METRICS_KEEP + 5)
+    use_ai(completion(parsed=reply()))
+    client.post("/api/ai/chat", json={"query": "What next?"})
+    assert sql.scalar("SELECT COUNT(*) FROM ai_request_metrics WHERE user_id = %s", client.user_id) == ai_metrics.METRICS_KEEP
+
+
+# --------------------------------------------------------------------------- 1-5 task proposals
+def test_multi_task_proposals_come_back_persist_and_are_accepted_together(client, use_ai, sql):
+    three = [task("Read ch. 4", due_date="2030-02-01", estimated_minutes=45, priority=1),
+             task("Lab report", subject="Chem", estimated_minutes=90), task("Flashcards")]
+    use_ai(completion(parsed=ai.TerraReply(message="Here are three tasks.", suggested_actions=[], proposed_schedule=[],
+                                           proposed_tasks=three)))
+    body = client.post("/api/ai/chat", json={"query": "Break down my week"}).get_json()
+    assert [t["title"] for t in body["proposed_tasks"]] == ["Read ch. 4", "Lab report", "Flashcards"]
+    stored = sql("SELECT payload FROM chat_messages WHERE thread_id = %s AND role = 'assistant'", body["thread_id"])
+    assert len(stored[0]["payload"]["proposed_tasks"]) == 3
+    r = client.post("/planner/accept-proposal", json={"proposed_tasks": body["proposed_tasks"]})
+    rows = sql("SELECT title, origin FROM planner_tasks WHERE user_id = %s ORDER BY id", client.user_id)
+    assert r.status_code == 201 and len(r.get_json()["task_ids"]) == 3
+    assert [x["title"] for x in rows] == ["Read ch. 4", "Lab report", "Flashcards"] and all(x["origin"] == "ai" for x in rows)
+    assert sql.scalar("SELECT COUNT(*) FROM ai_revision_items WHERE revision_id = %s", r.get_json()["revision_id"]) == 3
+
+
+def test_accepting_proposals_is_all_or_nothing_and_bounded(client, sql):
+    r = client.post("/planner/accept-proposal", json={"proposed_tasks": [task("Solo")]})
+    assert r.status_code == 201 and len(r.get_json()["task_ids"]) == 1
+    r = client.post("/planner/accept-proposal", json={"proposed_tasks": [task(f"X{i}") for i in range(6)]})
+    assert r.status_code == 400 and r.get_json()["code"] == "TOO_MANY_TASKS"
+    assert sql.scalar("SELECT COUNT(*) FROM planner_tasks WHERE user_id = %s AND title LIKE 'X%%'", client.user_id) == 0
+    r = client.post("/planner/accept-proposal", json={"proposed_tasks": [task("Good"), task("   ")]})
+    assert r.status_code == 400 and r.get_json()["index"] == 1
+    assert sql.scalar("SELECT COUNT(*) FROM planner_tasks WHERE user_id = %s AND title = 'Good'", client.user_id) == 0
+    assert client.post("/planner/accept-proposal", json={"proposed_tasks": []}).status_code == 400
+
+
+def test_the_legacy_single_task_body_still_works(client):
+    r = client.post("/api/ai/accept_task", json={"proposed_task": task("Legacy shape")})
+    assert r.status_code == 201 and r.get_json()["task_id"] == r.get_json()["task_ids"][0]

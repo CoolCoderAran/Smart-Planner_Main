@@ -43,6 +43,8 @@
         ["duration", "\\b(?:for\\s+)?(\\d+)\\s*(m|min|mins|minute|minutes)" + END],
         ["duration", "\\b(?:for\\s+)?(a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\\s+(hours?|minutes?|mins?)" + END],
         ["time", "\\b(?:at\\s+)?(\\d{1,2})(?::([0-5]\\d))?\\s*(a\\.?m\\.?|p\\.?m\\.?)(?=$|[\\s,.;!?])"],
+        ["time", "\\b(?:at\\s+)?(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)" +
+            "(?:\\s+(o'?clock|fifteen|thirty|forty[\\s-]five))?\\s*(a\\.?m\\.?|p\\.?m\\.?)(?=$|[\\s,.;!?])"],
         ["time", "\\b(?:at\\s+)?([01]?\\d|2[0-3]):([0-5]\\d)" + END],
         ["time", "\\b(?:at\\s+)?(noon|midnight)" + END],
         ["date", "\\b" + PRE + "(\\d{4})-(\\d{1,2})-(\\d{1,2})" + END],
@@ -64,6 +66,10 @@
         ["tag", "(?:^|(?<=[\\s(]))([#!@])([A-Za-z][\\w-]*)"]
     ].map(function (p) { return [p[0], new RegExp(p[1], "gi")]; });
 
+    /* Dictation disfluencies at the start of a transcript ("um, add a lab report ..."). */
+    var LEAD_FILLERS = /^(?:(?:u+m+|u+h+m*|e+r+m+|h+m+)\b[\s,.;:-]*)+/i;
+    /* Spoken minutes after a spelled-out hour ("five thirty pm"). */
+    var MINUTE_WORDS = { "oclock": 0, "o'clock": 0, fifteen: 15, thirty: 30, "forty five": 45 };
     var LEAD_IMPERATIVE = /^(?:please\s+)?(?:add|create|make|new task)(?:\s+(?:a|an|the))?(?:\s+(?:new\s+)?task)?(?:\s+|$)/i;
     var LEAD = /^(?:due|by|on|at|for|before|and|every|of|to)\s+/i;
     var TRAIL = /\s+(?:due|by|on|at|for|before|and|every)$/i;
@@ -144,7 +150,8 @@
         var g = lowerGroups(m);
         if (g[0] === "noon") return "12:00";
         if (g[0] === "midnight") return "23:59";
-        var hour = parseInt(g[0], 10), minute = parseInt(g[1] || "0", 10);
+        var hour = /^\d+$/.test(g[0]) ? parseInt(g[0], 10) : NUMBER_WORDS[g[0]];
+        var minute = /^\d+$/.test(g[1] || "0") ? parseInt(g[1] || "0", 10) : MINUTE_WORDS[g[1].replace(/[\s-]+/g, " ")];
         if (g.length > 2 && g[2]) {
             var mer = g[2].replace(/\./g, "");
             if (hour < 1 || hour > 12) return null;
@@ -279,7 +286,7 @@
         out.due_time = timeValue;
 
         var title = masked.join("").replace(/\s+/g, " ").trim();
-        title = title.replace(LEAD_IMPERATIVE, "");
+        title = title.replace(LEAD_FILLERS, "").replace(LEAD_IMPERATIVE, "");
         for (var i = 0; i < 3; i++) {
             title = title.replace(LEAD, "").replace(TRAIL, "").replace(ONLY, "").trim().replace(/^[\s,;:-]+|[\s,;:-]+$/g, "");
         }

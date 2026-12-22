@@ -2,3 +2,13 @@
 __pycache__/
 *.pyc
 .env
+
+# test artifacts
+node_modules/
+.pytest_cache/
+.hypothesis/
+.coverage
+.coverage.*
+htmlcov/
+tests/e2e/.out/
+static/landing-tailwind.css

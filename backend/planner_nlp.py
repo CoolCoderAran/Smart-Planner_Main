@@ -63,6 +63,8 @@ PATTERNS = [
     ("duration", r"\b(?:for\s+)?(\d+)\s*(m|min|mins|minute|minutes)" + END),
     ("duration", r"\b(?:for\s+)?(a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(hours?|minutes?|mins?)" + END),
     ("time", r"\b(?:at\s+)?(\d{1,2})(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)(?=$|[\s,.;!?])"),
+    ("time", r"\b(?:at\s+)?(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
+             r"(?:\s+(o'?clock|fifteen|thirty|forty[\s-]five))?\s*(a\.?m\.?|p\.?m\.?)(?=$|[\s,.;!?])"),
     ("time", r"\b(?:at\s+)?([01]?\d|2[0-3]):([0-5]\d)" + END),
     ("time", r"\b(?:at\s+)?(noon|midnight)" + END),
     ("date", r"\b" + PRE + r"(\d{4})-(\d{1,2})-(\d{1,2})" + END),
@@ -90,6 +92,10 @@ PRIORITY_WORDS = {"urgent": 1, "critical": 2, "important": 2, "nonessential": 3,
 # Spoken / typed lead-ins that aren't part of the task ("Add a physics lab draft").
 LEAD_IMPERATIVE = re.compile(r"^(?:please\s+)?(?:add|create|make|new task)(?:\s+(?:a|an|the))?(?:\s+(?:new\s+)?task)?(?:\s+|$)",
                              re.IGNORECASE)
+# Dictation disfluencies at the start of a transcript ("um, add a lab report ...").
+LEAD_FILLERS = re.compile(r"^(?:(?:u+m+|u+h+m*|e+r+m+|h+m+)\b[\s,.;:-]*)+", re.IGNORECASE)
+# Spoken minutes after a spelled-out hour ("five thirty pm").
+MINUTE_WORDS = {"oclock": 0, "o'clock": 0, "fifteen": 15, "thirty": 30, "forty five": 45}
 # Words left dangling once dates/durations are cut out ("Lab report due", "two hours of reading").
 CONNECTORS = re.compile(
     r"^(?:due|by|on|at|for|before|and|every|of|to)\s+|\s+(?:due|by|on|at|for|before|and|every)$"
@@ -208,7 +214,9 @@ def _resolve_time(m):
     g = [x.lower() if isinstance(x, str) else x for x in m.groups()]
     if g[0] in ("noon", "midnight"):
         return "12:00" if g[0] == "noon" else "23:59"
-    hour, minute = int(g[0]), int(g[1] or 0)
+    hour = int(g[0]) if g[0].isdigit() else NUMBER_WORDS[g[0]]
+    raw_minute = g[1] or "0"
+    minute = int(raw_minute) if raw_minute.isdigit() else MINUTE_WORDS[re.sub(r"[\s-]+", " ", raw_minute)]
     if len(g) > 2 and g[2]:
         mer = g[2].replace(".", "")
         if not 1 <= hour <= 12:
@@ -374,7 +382,7 @@ def parse(text, today, now_minutes=0, semester_start=None, courses=(), tasks=())
     out["due_time"] = time_value
 
     title = re.sub(r"\s+", " ", "".join(masked)).strip()
-    title = LEAD_IMPERATIVE.sub("", title)
+    title = LEAD_IMPERATIVE.sub("", LEAD_FILLERS.sub("", title))
     for _ in range(3):
         title = CONNECTORS.sub("", title).strip(" ,;:-")
     out["title"] = title

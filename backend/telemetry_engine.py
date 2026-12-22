@@ -244,7 +244,7 @@ def credited_minutes(elapsed_minutes, planned_minutes=None, calibrated_minutes=N
         cap = int(planned_minutes)
     else:
         cap = max(FLOW_CAP_FLOOR, int(round(FLOW_CAP_FACTOR * (calibrated_minutes or 0))))
-    return min(elapsed, cap, SESSION_CAP_MINUTES)
+    return max(1, min(elapsed, cap, SESSION_CAP_MINUTES))     # a bad (<= 0) plan still credits 1 minute
 
 
 def to_rule_profile(profile: Profile):

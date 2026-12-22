@@ -1,0 +1,6 @@
+# Test-only dependencies (production installs requirements.txt only).
+#   pip install -r requirements-dev.txt
+-r requirements.txt
+hypothesis==6.177.1           # property-based and fuzz tests (tests/property)
+pytest-cov==7.1.0             # pytest --cov
+coverage==7.18.0

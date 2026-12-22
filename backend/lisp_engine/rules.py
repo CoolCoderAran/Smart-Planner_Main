@@ -141,6 +141,23 @@ def code_hash(source):
 # Compilation
 # ---------------------------------------------------------------------------
 
+def check_defuns(defuns, arity):
+    """Validate top-level ``(defun name (params) body...)`` forms (shape, name, no redefined
+    built-ins, no duplicates) and record each one's arity in ``arity``. Shared by rule programs
+    and :func:`lisp_engine.evaluate`, so a malformed defun is always a LispCompileError."""
+    probe = Compiler({}, arity)
+    for f in defuns:
+        if len(f) < 3:
+            raise LispCompileError("defun needs a name, a parameter list and a body")
+        name = _check_name(f[1], "function name")
+        if name in BUILTINS or name in SPECIAL_FORMS or name.name in STANDARD_PARAMS:
+            raise LispCompileError(f"defun {name.name}: redefining a built-in is not allowed")
+        if name in arity:
+            raise LispCompileError(f"defun {name.name} is defined twice")
+        _names, nreq, rest = probe._params(f[2], f)
+        arity[name] = (nreq, rest)
+
+
 def compile_program(source):
     """Read + compile ``source``; raises a LispError subclass on any problem."""
     forms = read_all(source)
@@ -158,17 +175,7 @@ def compile_program(source):
         raise LispCompileError(f"a rule program must contain exactly one defrule (found {len(rules)})")
 
     fns, arity = {}, {}
-    probe = Compiler(fns, arity)
-    for f in defuns:
-        if len(f) < 3:
-            raise LispCompileError("defun needs a name, a parameter list and a body")
-        name = _check_name(f[1], "function name")
-        if name in BUILTINS or name in SPECIAL_FORMS or name.name in STANDARD_PARAMS:
-            raise LispCompileError(f"defun {name.name}: redefining a built-in is not allowed")
-        if name in arity:
-            raise LispCompileError(f"defun {name.name} is defined twice")
-        _names, nreq, rest = probe._params(f[2], f)
-        arity[name] = (nreq, rest)
+    check_defuns(defuns, arity)
     compiler = Compiler(fns, arity)
     for f in defuns:
         compiler.compile_defun(f)
