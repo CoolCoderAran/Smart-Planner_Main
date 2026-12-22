@@ -257,7 +257,7 @@ ANY_TASK = (Task(1, "Essay", "English"), Slot(600, 650, 1, 0, "2027-01-05"), Sta
 def test_waiting_for_the_processor_does_not_count_against_a_rule():
     """The time budget is CPU time. In wall time a rule that needs a fraction of a millisecond took several
     times its 5 ms whenever the server was busy, and the scheduler switched it off."""
-    rule = compile_program(THOUSAND)
+    rule = compile_program("(defrule tiny :hard (task) (= 1 (task-id task)))")
     body = rule.body
 
     def other_work_comes_first(frame, ctx):
