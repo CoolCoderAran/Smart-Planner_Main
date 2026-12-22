@@ -8,10 +8,10 @@ import io
 import json
 from datetime import datetime, timedelta, timezone
 
+import psycopg
 import pytest
 from werkzeug.security import generate_password_hash
 
-import db
 import settings_store
 
 PW = "0ld-Passw0rd-Here!"
@@ -107,7 +107,7 @@ def test_email_changes_are_normalised_and_must_be_unique(user, make_user, sql):
 def test_two_students_taking_one_address_at_the_same_moment_do_not_both_get_it(make_client, sql, meet, at_once):
     a, b = make_client(), make_client()
     a.get("/api/settings"), b.get("/api/settings")
-    meet(db, "ensure_auth_schema")                                    # both have already seen that it is free
+    meet(psycopg.Cursor, "execute", when=lambda _cursor, query, *_: "WHERE lower(email)" in str(query))     # both have seen that it is free
     answers = at_once(*(lambda c=c: save(c, email="wanted@syllabix.test") for c in (a, b)))
     assert sorted(r.status_code for r in answers) == [200, 400]
     refused = next(r for r in answers if r.status_code == 400)

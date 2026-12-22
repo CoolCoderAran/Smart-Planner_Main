@@ -154,11 +154,7 @@ def app(database):
     appmod.app.config.update(TESTING=True)
     with appmod.app.app_context():
         db.init_db()
-        db.ensure_auth_schema()
-        db.ensure_onboarding_schema()
-        db.ensure_calendar_schema()
-        db.ensure_intelligence_schema()
-        db.ensure_sql_migrations()
+        db.ensure_schema()
     assert db._sql_migrations_ready, "versioned SQL migrations failed to apply"
     return appmod.app
 

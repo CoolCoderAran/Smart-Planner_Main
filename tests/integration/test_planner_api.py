@@ -301,6 +301,22 @@ def test_details_explain_block_placement_and_rule_traces(inspected):
     assert any(f.get("blocked") and f["message"].startswith("Blocked by rule `no-late-math`") for f in det["rules"])
 
 
+def test_a_block_is_judged_without_its_own_minutes_in_the_load_of_its_day(inspected):
+    inspected.post("/api/rules", json={"lisp_code": "(defrule empty-day :soft (state slot) (if (= (slot-load-today state slot) 0) 7 0))"})
+    block = inspected.get(f"/planner/task/{inspected.ids['main']}/details").get_json()["blocks"][0]
+    assert any("Rule `empty-day` +7" in x for x in block["reasons"])
+
+
+def test_a_block_of_a_task_that_the_scheduler_does_not_plan_now_is_judged_by_the_tasks_own_fields(inspected, seed):
+    """The parent has an open subtask, so only the subtask is planned. An older block of the parent is still there."""
+    main, day = inspected.ids["main"], d(1)
+    seed.event(inspected.user_id, "Study", f"{day} 20:00:00", f"{day} 21:00:00", source="ai", planner_task_id=main)
+    inspected.post("/api/rules", json={"lisp_code": '(defrule big-and-soon :soft (task now) (if (and (= (task-duration task) 100) '
+                                                    '(= (task-priority-level task) 2) (< 0 (task-due-in-hours task now) 96)) 9 0))'})
+    blocks = inspected.get(f"/planner/task/{main}/details").get_json()["blocks"]
+    assert {b["task_id"]: any("Rule `big-and-soon` +9" in x for x in b["reasons"]) for b in blocks} == {main: True, inspected.ids["sub"]: False}
+
+
 def test_rule_insights_roll_subtask_findings_up_to_their_row(inspected):
     ins = inspected.get("/planner/insights/rules").get_json()
     assert {r["name"] for r in ins["rules"]} == {"no-late-math", "early-math"}
@@ -330,6 +346,13 @@ def family(client, seed):
     detail = seed.task(client.user_id, "Detail", parent_id=step)
     old = seed.task(client.user_id, "Outline", parent_id=step, completed=1, completed_at="2026-01-05 10:00:00")
     return {"Project": top, "Step": step, "Detail": detail, "Outline": old, "Other": seed.task(client.user_id, "Other")}
+
+
+def test_rule_insights_of_a_detail_show_on_the_row_of_its_project(client, family):
+    client.post("/api/rules", json={"lisp_code": "(defrule early :soft (slot) (if (< (slot-hour slot) 12) 5 0))"})
+    found = client.get("/planner/insights/rules").get_json()["tasks"]
+    assert {row: [f["task_id"] for f in findings] for row, findings in found.items()} == \
+        {str(family["Project"]): [family["Detail"]], str(family["Other"]): [family["Other"]]}
 
 
 def rows(sql, family, column):

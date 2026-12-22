@@ -278,6 +278,15 @@ def logged_minutes(conn, user_id):
     ).fetchall()}
 
 
+def top_level(parents, task_id):
+    """The outermost task that this one belongs to. ``parents``: {task id: id of its parent or None}"""
+    seen = set()
+    while parents.get(task_id) is not None and task_id not in seen:
+        seen.add(task_id)
+        task_id = parents[task_id]
+    return task_id
+
+
 def dependency_edges(conn, user_id):
     """Pairs of a task and the task that has to be done before it (either may be deleted by now)."""
     return [(r["task_id"], r["depends_on_task_id"]) for r in conn.execute(

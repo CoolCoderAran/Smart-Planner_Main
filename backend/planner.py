@@ -6,7 +6,7 @@ from psycopg import sql
 import achievements
 import settings_store
 from api import api_error, json_body, wants_json, whole_number
-from auth import require_auth, require_owned_row
+from auth import require_auth
 from db import get_db
 from timezones import parse_day, user_zone, utc_text
 
@@ -149,6 +149,12 @@ def add_prerequisites(conn, user_id, edges):
         [(user_id, task_id, needed_id) for task_id, needed_id in edges])
 
 
+def owned_task(conn, user_id, task_id):
+    """This student's task, or None."""
+    return conn.execute("SELECT * FROM planner_tasks WHERE id = %s AND user_id = %s AND is_deleted = 0",
+                        (task_id, user_id)).fetchone()
+
+
 def owned_ids(conn, user_id, task_ids):
     """Which of these tasks exist and belong to this student."""
     if not task_ids:
@@ -281,8 +287,8 @@ def update_task(user_id, task_id):
     payload = json_body()
     conn = get_db()
 
-    row = require_owned_row(conn, "planner_tasks", task_id, user_id)
-    if not row or row["is_deleted"]:
+    row = owned_task(conn, user_id, task_id)
+    if row is None:
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
 
     validated, error = validate_task_input(payload, user_id=user_id)
@@ -317,8 +323,8 @@ def update_task(user_id, task_id):
 @require_auth
 def toggle_task(user_id, task_id):
     conn = get_db()
-    row = require_owned_row(conn, "planner_tasks", task_id, user_id)
-    if not row or row["is_deleted"]:
+    row = owned_task(conn, user_id, task_id)
+    if row is None:
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
 
     done = not row["completed"]
@@ -364,8 +370,8 @@ def _spawn_next_occurrence(conn, user_id, row):
 @require_auth
 def delete_task(user_id, task_id):
     conn = get_db()
-    row = require_owned_row(conn, "planner_tasks", task_id, user_id)
-    if not row or row["is_deleted"]:
+    row = owned_task(conn, user_id, task_id)
+    if row is None:
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
 
     _delete(conn, user_id, [task_id])
@@ -399,12 +405,8 @@ def add_subtask(user_id):
         return api_error("Subtask title is required.", "TITLE_REQUIRED", 400)
 
     conn = get_db()
-    parent = conn.execute(
-        "SELECT id, subject, due_date, due_time, priority FROM planner_tasks WHERE id = %s AND user_id = %s AND is_deleted = 0",
-        (parent_id, user_id),
-    ).fetchone()
-
-    if not parent:
+    parent = owned_task(conn, user_id, parent_id)
+    if parent is None:
         return api_error("Parent task not found.", "PARENT_TASK_NOT_FOUND", 404)
     if _level(conn, user_id, parent_id) >= MAX_SUBTASK_LEVELS:
         return api_error(f"Subtasks can be nested {MAX_SUBTASK_LEVELS} levels deep.", "TOO_DEEP", 400)

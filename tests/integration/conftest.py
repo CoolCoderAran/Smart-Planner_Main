@@ -64,16 +64,17 @@ def at_once():
 @pytest.fixture
 def meet(monkeypatch):
     """``meet(module, "name")`` makes a race certain instead of likely: two threads that call the
-    function leave it together, so both have finished that step before either goes on.
+    function leave it together, so both have finished that step before either goes on. ``when`` picks
+    the call if the function is used for other things too.
 
     Where the fix for the race is a lock, the second thread can't get there. ``patience`` then says
     how long the first one waits before it goes on alone (its only effect on correct code)."""
-    def install(module, name, patience=None):
+    def install(module, name, patience=None, when=lambda *args: True):
         real, barrier, seen = getattr(module, name), threading.Barrier(2), threading.local()
 
         def together(*args, **kw):
             result = real(*args, **kw)
-            if not getattr(seen, "done", False):
+            if when(*args) and not getattr(seen, "done", False):
                 seen.done = True
                 try:
                     barrier.wait(patience or 20)

@@ -20,8 +20,6 @@ def unlock(conn, user_id, achievement_ids):
 def _collect_stats(conn, user_id, tz):
     """Gather every metric the achievement rules need with a handful of queries."""
     # Sample-week rows (Cycle 4 onboarding) must never earn permanent badges.
-    db.ensure_onboarding_schema()
-
     sessions = conn.execute(
         """SELECT completed_at, duration_minutes, mode
              FROM focus_sessions

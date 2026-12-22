@@ -141,7 +141,6 @@ def build_terra_context(user_id, conn=None, now=None, *, workspace=None, active_
     ``settings`` let a caller that already computed them (the dashboard route) avoid doing
     the work twice; leave them out everywhere else.
     """
-    db.ensure_onboarding_schema()
     conn = conn or db.get_db()
 
     user = conn.execute(

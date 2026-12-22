@@ -1,8 +1,10 @@
 """Calendar providers without a network or database: free/busy mapping from Google, Outlook and
-ICS, the Outlook OAuth URL (PKCE, scopes) and setup hints, the SSRF guard for ICS URLs, ICS
-parsing of hostile files, feed generation, and encryption at rest (secret_box)."""
+ICS, the Outlook OAuth URL (PKCE, scopes) and setup hints, renewing the sign-in at Google and
+Outlook, the SSRF guard for ICS URLs, ICS parsing of hostile files, feed generation, and
+encryption at rest (secret_box)."""
 import random
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import icalendar
@@ -10,10 +12,12 @@ import pytest
 from cryptography.fernet import Fernet
 
 import calendar_engine as eng
+import calendar_providers
 import secret_box
 from calendar_providers import google, ics, microsoft
-from calendar_providers.base import ProviderError, Window
+from calendar_providers.base import Connection, ProviderError, Window, http
 from support.calendar_fakes import vcal, vevent
+from support.fakes import FakeResp
 
 JUNE = Window(datetime(2030, 6, 1, tzinfo=timezone.utc), datetime(2030, 6, 30, tzinfo=timezone.utc))
 
@@ -65,6 +69,61 @@ def test_outlook_auth_url_uses_pkce_state_and_the_needed_scopes(monkeypatch):
     assert qs["code_challenge_method"] == ["S256"] and qs["state"] == ["STATE123"]
     assert "Calendars.ReadWrite" in qs["scope"][0] and "offline_access" in qs["scope"][0]
     assert "client_secret" not in url and verifier not in url
+
+
+# --------------------------------------------------------------------------- renewing the sign-in (Google, Outlook)
+@pytest.fixture(params=["google", "microsoft"])
+def oauth(request, monkeypatch):
+    """``oauth.ask(minutes)`` sends one request with an access token that runs out in so many minutes.
+    ``oauth.sent``: what arrived at the server, which answers a renewal with ``oauth.renewal``."""
+    for name in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "MS_CLIENT_ID", "MS_CLIENT_SECRET"):
+        monkeypatch.setenv(name, "x")
+    o = SimpleNamespace(name=request.param, sent=[], saved=[],
+                        renewal=FakeResp(200, {"access_token": "new", "expires_in": 3600}))
+
+    def server(method, url, headers=None, data=None, **_kw):
+        o.sent.append(headers["Authorization"] if headers else f"renew with {data['refresh_token']}")
+        return FakeResp(200, {}) if headers else o.renewal
+
+    def ask(minutes, refresh_token="refresh"):
+        expiry = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=minutes)
+        calendar_providers.get_provider(o.name)._request(
+            Connection(1, 1, o.name, "primary", access_token="old", refresh_token=refresh_token, token_expiry=expiry,
+                       save_tokens=lambda *tokens: o.saved.append(tokens)), "GET", "https://calendar.test/events")
+    monkeypatch.setattr(http, "request", server)
+    o.ask = ask
+    return o
+
+
+def test_an_access_token_is_renewed_shortly_before_it_runs_out(oauth):
+    oauth.ask(minutes=5)
+    assert oauth.sent == ["Bearer old"] and not oauth.saved
+    for minutes in (1, -30):
+        oauth.sent.clear()
+        oauth.ask(minutes)
+        assert oauth.sent == ["renew with refresh", "Bearer new"]
+        access, refresh, _expiry, _scope = oauth.saved.pop()
+        assert (access, refresh) == ("new", "refresh")                      # the server sent no other refresh token
+
+
+@pytest.mark.parametrize("status, reason, connect_again, try_later", [
+    (400, "invalid_grant", True, False), (401, "invalid_client", True, False), (400, "own reason", True, False),
+    (400, "invalid_request", False, False), (429, "invalid_grant", False, True), (503, None, False, True)])
+def test_only_a_sign_in_that_was_withdrawn_asks_the_student_to_connect_again(oauth, status, reason, connect_again, try_later):
+    if reason == "own reason":
+        reason = {"google": "unauthorized_client", "microsoft": "interaction_required"}[oauth.name]
+    oauth.renewal = FakeResp(status, reason and {"error": reason})
+    with pytest.raises(ProviderError) as e:
+        oauth.ask(minutes=-30)
+    assert (e.value.needs_reauth, e.value.retryable, e.value.status) == (connect_again, try_later, status)
+    assert oauth.name in str(e.value).lower() and ("reconnect" in str(e.value)) == connect_again
+    assert oauth.sent == ["renew with refresh"] and not oauth.saved
+
+
+def test_without_a_refresh_token_nothing_is_sent_and_the_student_connects_again(oauth):
+    with pytest.raises(ProviderError) as e:
+        oauth.ask(minutes=-30, refresh_token=None)
+    assert e.value.needs_reauth and oauth.name in str(e.value).lower() and not oauth.sent
 
 
 def test_providers_list_offers_four_sources_with_setup_hints(monkeypatch):

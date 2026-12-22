@@ -32,6 +32,8 @@ import scheduling_data
 from ai_metrics import Timer, log_request
 from api import api_error, json_body, whole_number
 from auth import require_auth
+from lisp_engine import LispError, Now, Prefs, Slot, State, UserProfile
+from lisp_engine import Task as RuleTask
 from timezones import clock, parse_day, user_zone, utc_text
 
 planner_view_bp = Blueprint("planner_view", __name__, url_prefix="/planner")
@@ -475,8 +477,6 @@ class _RuleContext:
     def __init__(self, conn, user_id):
         import mcts_scheduler
         import rules_api
-        from lisp_engine import Now, Prefs, State
-        from lisp_engine import Task as RuleTask
         from symbolic_policy import by_day, rule_events
 
         self.bindings, self.warnings = rules_api.active_rules(conn, user_id)
@@ -493,7 +493,6 @@ class _RuleContext:
         self.prefs = Prefs(cfg.work_start, cfg.work_end, cfg.peak_start, cfg.peak_end, cfg.max_daily_minutes,
                            cfg.block_minutes)
         self.now = Now(self.now_abs)
-        from lisp_engine import UserProfile
         self.profile = cfg.user_profile if isinstance(cfg.user_profile, UserProfile) else UserProfile()
         self.load = {}
         for _tid, s, e in existing:
@@ -507,12 +506,26 @@ class _RuleContext:
     def values(self, task, start, end, own_block=False):
         """Rule inputs for ``task`` in [start, end). ``own_block``: the block is already scheduled,
         so it is not counted in its own day's load."""
-        from lisp_engine import Slot
         day = start // 1440
         load = self.load.get(day, 0) - ((end - start) if own_block else 0)
         slot = Slot(start, end, (self.day0.weekday() + day) % 7, max(0, load),
                     (self.day0 + timedelta(days=day)).isoformat())
         return (task, slot, self.state, None, self.prefs, self.now, self.profile)
+
+    def explain(self, row, start, end):
+        """``(rule, what it says)`` about a scheduled block of the planner row; without rules that fail on it."""
+        task = self.tasks.get(row["id"])
+        if task is None:        # not one that the scheduler plans now (a parent, say): the row's own fields count
+            due = scheduling_data.task_deadline(row.get("due_date"), row.get("due_time"), self.cfg.tz)
+            task = RuleTask(row["id"], row["title"], row.get("subject") or "", row.get("priority") or 2,
+                            2, row.get("estimated_minutes") or 0, self.to_abs(due) if due else None, ())
+        values = self.values(task, self.to_abs(start), self.to_abs(end), own_block=True)
+        for b in self.bindings:
+            try:
+                info = b.rule.explain(values)
+            except LispError:
+                continue
+            yield b, info
 
     def grid(self):
         cfg, out = self.cfg, []
@@ -558,7 +571,6 @@ def _rule_findings(rc, tasks):
 def _task_rule_findings(rc, task, grid, budget):
     """[{rule, kind, blocked | delta_min/delta_max, checked, message}] for one task. ``budget`` caps the
     evaluations of all tasks together."""
-    from lisp_engine import LispError
     findings = []
     for b in rc.bindings:
         blocked, deltas, example, best = 0, [], None, 0.0
@@ -592,19 +604,6 @@ def _task_rule_findings(rc, task, grid, budget):
     return findings
 
 
-def _top_level_map(conn, user_id):
-    parent = {r["id"]: r["parent_id"] for r in conn.execute(
-        "SELECT id, parent_id FROM planner_tasks WHERE user_id = %s AND is_deleted = 0", (user_id,)).fetchall()}
-
-    def top(tid):
-        seen = set()
-        while parent.get(tid) is not None and tid not in seen:
-            seen.add(tid)
-            tid = parent[tid]
-        return tid
-    return top
-
-
 @planner_view_bp.route("/insights/rules", methods=["GET"])
 @require_auth
 def rules_insight(user_id):
@@ -613,13 +612,14 @@ def rules_insight(user_id):
     rules = [{"id": b.id, "name": b.name, "kind": b.kind, "doc": b.rule.doc} for b in rc.bindings]
     if not rc.bindings:
         return jsonify({"rules": [], "tasks": {}, "warnings": rc.warnings})
-    top = _top_level_map(conn, user_id)
+    parents = {r["id"]: r["parent_id"] for r in conn.execute(
+        "SELECT id, parent_id FROM planner_tasks WHERE user_id = %s AND is_deleted = 0", (user_id,)).fetchall()}
     findings, slots, partial = _rule_findings(rc, list(rc.tasks.values()))
     by_row = {}
     for tid, found in findings.items():
         for f in found:
             f["task_id"], f["task_title"] = tid, rc.tasks[tid].title
-            by_row.setdefault(str(top(tid)), []).append(f)
+            by_row.setdefault(str(scheduling_data.top_level(parents, tid)), []).append(f)
     return jsonify({"rules": rules, "tasks": by_row, "slots_checked": slots, "partial": partial, "warnings": rc.warnings})
 
 
@@ -638,29 +638,15 @@ def _placement_reasons(rc, prefs, task_row, start, end, tz, constraining=None):
         reasons.append(f"Late: ends {_human_span(slack)} after the deadline." if slack < 0
                        else f"Finishes {_human_span(slack)} before the deadline.")
     if rc is not None and rc.bindings:
-        rt = rc.tasks.get(task_row["id"])
-        if rt is None:      # a parent task's block: evaluate with the parent's own fields
-            from lisp_engine import Task as RuleTask
-            dl = scheduling_data.task_deadline(task_row.get("due_date"), task_row.get("due_time"), tz)
-            rt = RuleTask(task_row["id"], task_row["title"], task_row.get("subject") or "", task_row.get("priority") or 2,
-                          2, task_row.get("estimated_minutes") or 0, rc.to_abs(dl) if dl else None, ())
-        if rt is not None:
-            from lisp_engine import LispError
-            s_abs, e_abs = rc.to_abs(start), rc.to_abs(end)
-            values = rc.values(rt, s_abs, e_abs, own_block=True)
-            for b in rc.bindings:
-                try:
-                    info = b.rule.explain(values)
-                except LispError:
-                    continue
-                if b.kind == "soft" and info.get("delta"):
-                    reasons.append(info["message"])
-                elif b.kind == "hard" and not info.get("allowed"):
-                    reasons.append(info["message"] + " (placed before this rule existed: rebalance to fix)")
-                elif b.kind == "hard" and b.name in constraining:
-                    f = constraining[b.name]
-                    reasons.append(f"Respects rule `{b.name}`, which rules out {f['blocked']} of {f['checked']} "
-                                   "candidate slots for this task.")
+        for b, info in rc.explain(task_row, start, end):
+            if b.kind == "soft" and info.get("delta"):
+                reasons.append(info["message"])
+            elif b.kind == "hard" and not info.get("allowed"):
+                reasons.append(info["message"] + " (placed before this rule existed: rebalance to fix)")
+            elif b.kind == "hard" and b.name in constraining:
+                f = constraining[b.name]
+                reasons.append(f"Respects rule `{b.name}`, which rules out {f['blocked']} of {f['checked']} "
+                               "candidate slots for this task.")
     return reasons
 
 

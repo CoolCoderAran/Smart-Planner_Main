@@ -80,6 +80,15 @@ def test_courses_calibration_energy_and_wins(history):
     assert not s["wins"]["starter"] and any("best focus day" in w for w in s["wins"]["items"])
 
 
+def test_minutes_on_a_step_of_a_step_count_for_the_project(client, sql):
+    top = add_task(sql, client.user_id, "Project", "Art", 60, days_ago=1, completed=True)
+    step = sql.insert("planner_tasks", user_id=client.user_id, title="Step", subject="Art", parent_id=top)
+    detail = sql.insert("planner_tasks", user_id=client.user_id, title="Detail", subject="Art", parent_id=step)
+    add_session(sql, client.user_id, detail, 1, 45)
+    s = client.get("/api/analytics/summary?range=7d").get_json()
+    assert [(c["course"], c["estimate_minutes"], c["actual_minutes"]) for c in s["calibration"]["courses"]] == [("art", 60, 45)]
+
+
 def test_the_course_filter_applies_to_every_metric_but_the_streak_stays_global(history):
     k = history.get("/api/analytics/summary?range=7d").get_json()["kpis"]
     bio = history.get("/api/analytics/summary?range=7d&course=Biology").get_json()

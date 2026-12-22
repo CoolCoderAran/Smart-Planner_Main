@@ -64,14 +64,3 @@ def _refuse_or_login_page():
 require_auth = _signed_in(_refuse_or_login_page)
 require_auth_json = _signed_in(_refuse)             # data that a page gets with a plain fetch()
 require_auth_page = _signed_in(_login_page)         # a page, also when a script refreshes it
-
-
-def require_owned_row(conn, table, row_id, user_id, *, include_deleted=False):
-    """Return an owned row using canonical user_id ownership."""
-    if table not in {"planner_tasks", "events", "focus_sessions"}:
-        raise ValueError("Unsupported ownership table")
-    deleted_clause = "" if include_deleted else " AND is_deleted = 0"
-    return conn.execute(
-        f"SELECT * FROM {table} WHERE id = %s AND user_id = %s{deleted_clause}",
-        (row_id, user_id),
-    ).fetchone()

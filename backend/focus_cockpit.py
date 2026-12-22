@@ -128,20 +128,8 @@ def _rule_chips(conn, user_id, task_row, start, end):
         return [], None
     if not rc.bindings:
         return [], rc
-    from lisp_engine import LispError
-    from lisp_engine import Task as RuleTask
-    rt = rc.tasks.get(task_row["id"])
-    if rt is None:
-        dl = scheduling_data.task_deadline(task_row.get("due_date"), task_row.get("due_time"), rc.cfg.tz)
-        rt = RuleTask(task_row["id"], task_row["title"], task_row.get("subject") or "", task_row.get("priority") or 2,
-                      2, task_row.get("estimated_minutes") or 0, rc.to_abs(dl) if dl else None, ())
-    values = rc.values(rt, rc.to_abs(start), rc.to_abs(end), own_block=True)
     chips = []
-    for b in rc.bindings:
-        try:
-            info = b.rule.explain(values)
-        except LispError:
-            continue
+    for b, info in rc.explain(task_row, start, end):
         if b.kind == "soft" and (info.get("delta") or 0) > 0:
             chips.append(f"Rule {b.name}")
         elif b.kind == "hard" and info.get("allowed"):
@@ -417,8 +405,7 @@ def drift_shift(user_id):
 def _complete_task(conn, user_id, task_id):
     """Mark a task (and its subtasks) done, like the Planner's checkbox; spawns the next
     occurrence of a recurring task."""
-    row = conn.execute("SELECT * FROM planner_tasks WHERE id = %s AND user_id = %s AND is_deleted = 0",
-                       (task_id, user_id)).fetchone()
+    row = planner.owned_task(conn, user_id, task_id)
     if row is None or row["completed"]:
         return False
     planner.set_completed(conn, user_id, [task_id])

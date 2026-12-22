@@ -10,13 +10,12 @@ What changed from the old inline implementation (and why exports "never pushed")
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode
 
 import config
 from timezones import parse_utc, utc_text
 
-from .base import (Connection, Provider, ProviderError, PullResult, PushResult, RemoteConflict,
+from .base import (Connection, OAuthProvider, ProviderError, PullResult, PushResult, RemoteConflict,
                    RemoteEvent, RemoteGone, SyncTokenExpired, Window, all_day_bounds, guarded,
                    http, naive_utc, rfc3339, sanitize_error)
 
@@ -26,7 +25,6 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 SCOPE_READ = "https://www.googleapis.com/auth/calendar.readonly"
 SCOPE_WRITE = "https://www.googleapis.com/auth/calendar.events"
 SCOPES = f"{SCOPE_READ} {SCOPE_WRITE}"
-REFRESH_SKEW = timedelta(seconds=120)
 RATE_LIMIT_REASONS = {"rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded", "backendError"}
 
 
@@ -110,52 +108,16 @@ def _body(event: dict) -> dict:
     return body
 
 
-class GoogleProvider(Provider):
+class GoogleProvider(OAuthProvider):
     name = "google"
     label = "Google Calendar"
     supports_push = True
+    company = "Google"
+    revoked = ("invalid_grant", "invalid_client", "unauthorized_client")
+    revoked_message = "Google access was revoked or expired. Please reconnect your calendar."
 
-    # -- auth ---------------------------------------------------------------
-    def _refresh(self, conn: Connection) -> None:
-        if not conn.refresh_token:
-            raise ProviderError("Google needs you to reconnect your calendar.", "reauth", needs_reauth=True)
-        resp = guarded(lambda: http.request("POST", TOKEN_URL, data={
-            **config.google_client()._asdict(), "refresh_token": conn.refresh_token, "grant_type": "refresh_token"}))
-        if resp.status_code == 200:
-            data = resp.json()
-            conn.access_token = data["access_token"]
-            conn.token_expiry = naive_utc(datetime.now(timezone.utc) + timedelta(seconds=int(data.get("expires_in", 3600))))
-            conn.refresh_token = data.get("refresh_token") or conn.refresh_token    # Google may rotate it
-            conn.granted_scope = data.get("scope") or conn.granted_scope
-            if conn.save_tokens:
-                conn.save_tokens(conn.access_token, conn.refresh_token, conn.token_expiry, conn.granted_scope)
-            return
-        try:
-            reason = resp.json().get("error", "")
-        except ValueError:
-            reason = ""
-        if resp.status_code in (400, 401) and reason in ("invalid_grant", "invalid_client", "unauthorized_client"):
-            raise ProviderError("Google access was revoked or expired. Please reconnect your calendar.",
-                                "reauth", needs_reauth=True, status=resp.status_code)
-        raise ProviderError("Couldn't refresh the Google sign-in right now.", "refresh_failed",
-                            retryable=resp.status_code >= 500 or resp.status_code == 429, status=resp.status_code)
-
-    def _ensure_token(self, conn: Connection) -> None:
-        soon = datetime.now(timezone.utc).replace(tzinfo=None) + REFRESH_SKEW
-        if not conn.access_token or (conn.token_expiry and conn.token_expiry <= soon):
-            self._refresh(conn)
-
-    def _request(self, conn: Connection, method: str, url: str, *, params=None, json=None, headers=None):
-        """Authenticated call with silent refresh-on-401 and classified failures."""
-        self._ensure_token(conn)
-        for attempt in (1, 2):
-            merged = {"Authorization": f"Bearer {conn.access_token}", **(headers or {})}
-            resp = guarded(lambda: http.request(method, url, params=params, json=json, headers=merged))
-            if resp.status_code == 401 and attempt == 1:
-                self._refresh(conn)            # silent refresh, then retry once
-                continue
-            break
-        return self._classify(resp, conn)
+    def _renewal(self):
+        return TOKEN_URL, config.google_client()._asdict()
 
     @staticmethod
     def _error_detail(resp):

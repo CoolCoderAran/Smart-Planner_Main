@@ -20,6 +20,7 @@ import calendar_engine
 import crisis_recovery
 import db
 import fsrs_scheduler
+import planner
 import rebalance
 import revisions
 import rules_api
@@ -38,13 +39,6 @@ RISK_KEEP = 20
 RESCUE_TTL = timedelta(hours=6)
 RESCUE_PER_MINUTE = 4
 RESCUE_PER_DAY = 60
-
-
-def _owned_task(conn, user_id, task_id):
-    return conn.execute(
-        "SELECT id, title, subject, estimated_minutes, calibration_opt_out, completed FROM planner_tasks "
-        "WHERE id = %s AND user_id = %s AND is_deleted = 0", (whole_number(task_id), user_id),
-    ).fetchone()
 
 
 def calibration_for(profile, row):
@@ -71,7 +65,7 @@ def telemetry_profile(user_id):
     conn.commit()
     out = telemetry_engine.profile_to_dict(profile)
     task_id = request.args.get("task_id")
-    rows = [_owned_task(conn, user_id, task_id)] if task_id else conn.execute(
+    rows = [planner.owned_task(conn, user_id, whole_number(task_id))] if task_id else conn.execute(
         """SELECT id, title, subject, estimated_minutes, calibration_opt_out, completed FROM planner_tasks
             WHERE user_id = %s AND is_deleted = 0 AND completed = 0 ORDER BY id DESC LIMIT 200""",
         (user_id,),
@@ -87,7 +81,7 @@ def telemetry_profile(user_id):
 def telemetry_override(user_id):
     data = json_body()
     conn = db.get_db()
-    row = _owned_task(conn, user_id, data.get("task_id"))
+    row = planner.owned_task(conn, user_id, whole_number(data.get("task_id")))
     if row is None:
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
     opt_out = data.get("use_my_estimate") in (True, 1, "1", "true")
@@ -110,7 +104,7 @@ def fsrs_units(user_id):
     if request.method == "GET":
         return jsonify({"units": [fsrs_scheduler.state_to_dict(r) for r in fsrs_scheduler.list_states(conn, user_id)]})
     data = json_body()
-    row = _owned_task(conn, user_id, data.get("task_id"))
+    row = planner.owned_task(conn, user_id, whole_number(data.get("task_id")))
     if row is None:
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
     if data.get("enabled", True) in (False, 0, "0", "false"):
@@ -133,7 +127,7 @@ def fsrs_units(user_id):
 def fsrs_review(user_id):
     data = json_body()
     conn = db.get_db()
-    row = _owned_task(conn, user_id, data.get("task_id"))
+    row = planner.owned_task(conn, user_id, whole_number(data.get("task_id")))
     if row is None:
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
     if fsrs_scheduler.parse_rating(data.get("rating")) is None:

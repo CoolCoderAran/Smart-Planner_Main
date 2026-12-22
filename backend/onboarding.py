@@ -29,7 +29,6 @@ def complete_onboarding(user_id):
         return api_error("Choose one of the three options to continue.", "INVALID_STUDY_MODE", 400)
     skip_sample = data.get("skip_sample") is True
 
-    db.ensure_onboarding_schema()
     conn = db.get_db()
     row = conn.execute(
         "SELECT onboarding_completed FROM users WHERE id = %s", (user_id,)

@@ -388,7 +388,6 @@ def apply_changes(conn, user_id, changes):
         if new_email:
             # Nobody has shown yet that they can read mail there. Without this, whoever puts a stranger's address
             # on their account gets the stranger's Google sign-in merged into it.
-            db.ensure_auth_schema()
             assignments += ", email_verified = FALSE"
         values = [
             (core_updates[column] or None) if column == "display_name" else core_updates[column]
@@ -439,7 +438,6 @@ def has_password(conn, user_id):
     way to skip the password check because of a transient error.
     """
     try:
-        db.ensure_auth_schema()
         row = conn.execute("SELECT password_set FROM users WHERE id = %s", (user_id,)).fetchone()
         return True if row is None else bool(row["password_set"])
     except Exception:  # noqa: BLE001

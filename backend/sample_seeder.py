@@ -230,7 +230,6 @@ def _build_sessions(mode, today, now, tz):
 def seed_sample_week(user_id, study_mode, conn=None, now=None):
     """Insert a sample week tagged ``is_sample``. Idempotent: a user who already has a
     sample week (``has_sample_data``) is left alone. Returns a summary dict."""
-    db.ensure_onboarding_schema()
     mode = _normalise_mode(study_mode)
 
     with _connection(conn) as (c, owned):
@@ -295,7 +294,6 @@ def seed_sample_week(user_id, study_mode, conn=None, now=None):
 
 def clear_sample_data(user_id, conn=None):
     """Delete this user's sample rows and nothing else; reset ``has_sample_data``."""
-    db.ensure_onboarding_schema()
     with _connection(conn) as (c, owned):
         with c.transaction():
             user = c.execute("SELECT id FROM users WHERE id = %s FOR UPDATE", (user_id,)).fetchone()
@@ -333,7 +331,6 @@ def clear_sample_data(user_id, conn=None):
 def has_sample_data(conn, user_id):
     """True only while sample rows actually exist. If the student already deleted them by
     hand, the stale flag is reset so the dashboard never offers to clear nothing."""
-    db.ensure_onboarding_schema()
     row = conn.execute("SELECT has_sample_data FROM users WHERE id = %s", (user_id,)).fetchone()
     if not row or not row["has_sample_data"]:
         return False

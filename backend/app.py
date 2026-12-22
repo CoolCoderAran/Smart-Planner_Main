@@ -172,22 +172,11 @@ def csrf_token():
 
 
 @app.before_request
-def apply_onboarding_schema_once():
-    """Lazy Cycle 4 migration, once per process, BEFORE this request opens its own DB
-    connection (see db.ensure_onboarding_schema for why the order matters). After the
-    first success this is a single boolean check."""
-    if request.endpoint == "static":
-        return
-    if not db._auth_schema_ready:
-        db.ensure_auth_schema()          # Cycle 3 migration: same deadlock class, same fix
-    if not db._onboarding_schema_ready:
-        db.ensure_onboarding_schema()
-    if not db._calendar_schema_ready:
-        db.ensure_calendar_schema()      # MegaCycle 1: needs is_sample from the line above
-    if not db._intelligence_schema_ready:
-        db.ensure_intelligence_schema()  # Syllabix Intelligence v2
-    if not db._sql_migrations_ready:
-        db.ensure_sql_migrations()       # versioned backend/migrations/*.sql (symbolic rules)
+def bring_schema_up_to_date():
+    """Lazy migrations, once per process, BEFORE this request opens its own DB connection
+    (see db._bring_up for why the order matters)."""
+    if request.endpoint != "static":
+        db.ensure_schema()
 
 
 @app.before_request
@@ -334,10 +323,6 @@ def _email_is_plausible(email):
     )
 
 
-def _password_is_secure(password):
-    return settings_store.password_is_secure(password)
-
-
 # ---------------------------------------------------------------------------
 # Auth helpers (rate limits, error responses, generated usernames)
 # ---------------------------------------------------------------------------
@@ -400,7 +385,6 @@ def _subscribe_email(email, *, welcome=True):
     queue the confirmation email. Never raises; all email work is backgrounded."""
     conn = None
     try:
-        db.ensure_auth_schema()
         conn = db.get_db()
         inserted = conn.execute(
             """INSERT INTO newsletter_subscribers (email)
@@ -427,7 +411,6 @@ def _unsubscribe_email(email):
     """Opt an address out everywhere we keep it. Never raises."""
     conn = None
     try:
-        db.ensure_auth_schema()
         conn = db.get_db()
         conn.execute(
             "UPDATE users SET newsletter_subscribed = FALSE WHERE lower(email) = %s",
@@ -452,7 +435,6 @@ def signup():
     if request.method == "GET":
         return render_template("signup.html", google_signin_url=_google_signin_url())
 
-    db.ensure_auth_schema()
     data = sent_fields()
     email = str(data.get("email", "")).strip().lower()
     password = str(data.get("password", ""))
@@ -476,7 +458,7 @@ def signup():
         error = ("Username must be 50 characters or fewer.", "VALIDATION_FAILED")
     elif "confirm_password" in data and str(data.get("confirm_password")) != password:
         error = ("Passwords do not match.", "VALIDATION_FAILED")
-    elif not _password_is_secure(password):
+    elif not settings_store.password_is_secure(password):
         error = ("Password must contain 12+ characters, uppercase, lowercase, number, and symbol.",
                  "VALIDATION_FAILED")
     else:
@@ -549,7 +531,6 @@ def login():
     if request.method == "GET":
         return render_template("login.html", google_signin_url=_google_signin_url())
 
-    db.ensure_auth_schema()
     data = sent_fields()
     # The form sends "email". Legacy clients send "username"; both still work.
     identifier = str(data.get("email") or data.get("username") or "").strip()
@@ -762,7 +743,6 @@ def google_signin_callback():
         return _google_fail("Google didn't confirm that email address, so we can't use it to sign you in.")
     sub = str(claims["sub"])
 
-    db.ensure_auth_schema()
     conn = db.get_db()
     user_id = username = None
     session_version = 0
@@ -836,7 +816,6 @@ def verify_email(token):
     if status != "ok":
         return _verify_page("invalid", 400)
 
-    db.ensure_auth_schema()
     conn = db.get_db()
     row = conn.execute(
         "UPDATE users SET email_verified = TRUE WHERE lower(email) = %s RETURNING id",
@@ -857,7 +836,6 @@ def resend_verification():
             return api_error("Please log in first.", "UNAUTHENTICATED", 401)
         return redirect(url_for("login"))
 
-    db.ensure_auth_schema()
     conn = db.get_db()
     row = conn.execute(
         "SELECT email, email_verified FROM users WHERE id = %s", (user_id,)
@@ -901,7 +879,6 @@ def inject_email_state():
         if user_id is None:
             return False
         try:
-            db.ensure_auth_schema()
             row = db.get_db().execute(
                 "SELECT email, email_verified FROM users WHERE id = %s", (user_id,)
             ).fetchone()
@@ -930,7 +907,6 @@ def forgot_password():
     if request.method == "GET":
         return render_template("forgot_password.html")
 
-    db.ensure_auth_schema()
     data = sent_fields()
     email = str(data.get("email", "")).strip().lower()
     ctx = {"email": email}
@@ -976,7 +952,6 @@ def _reset_target(token):
 
 @app.route("/reset-password/<token>", methods=["GET", "POST"])
 def reset_password(token):
-    db.ensure_auth_schema()
     status, row = _reset_target(token)
     if status != "ok":
         code = 410 if status == "expired" else 400
@@ -1000,7 +975,7 @@ def reset_password(token):
     if "confirm_password" in data and str(data.get("confirm_password")) != password:
         return _auth_failure("reset_password.html", "Passwords do not match.",
                              "VALIDATION_FAILED", 400, state="form")
-    if not _password_is_secure(password):
+    if not settings_store.password_is_secure(password):
         return _auth_failure(
             "reset_password.html",
             "Password must contain 12+ characters, uppercase, lowercase, number, and symbol.",
@@ -1148,7 +1123,6 @@ def dashboard(user_id):
     # Each piece degrades on its own: a failure here must never take the dashboard down.
     show_onboarding, has_sample, study_mode, terra = False, False, None, None
     try:
-        db.ensure_onboarding_schema()
         onb = conn.execute(
             "SELECT onboarding_completed, study_mode FROM users WHERE id = %s", (user_id,)
         ).fetchone()

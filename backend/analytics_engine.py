@@ -467,14 +467,7 @@ def load(conn, user_id, tz):
         (user_id,),
     ).fetchall()
     rows = [r for r in rows if r["subject"] not in scheduling_data.EXCLUDED_TASK_SUBJECTS and r["origin"] != "google"]
-    parent = {r["id"]: r["parent_id"] for r in rows}
-
-    def top(tid):
-        seen = set()
-        while parent.get(tid) is not None and tid not in seen:
-            seen.add(tid)
-            tid = parent[tid]
-        return tid
+    parents = {r["id"]: r["parent_id"] for r in rows}
     subject_of = {r["id"]: r["subject"] for r in rows}
     names = {}
     for r in rows:
@@ -499,7 +492,7 @@ def load(conn, user_id, tz):
         sessions.append(Session(start, end, min(minutes, 720.0), done, course, task_id, paused,
                                 r["pause_count"] or 0, r["calibrated_minutes"]))
         if done and task_id:
-            actual[top(task_id)] += minutes
+            actual[scheduling_data.top_level(parents, task_id)] += minutes
 
     profile = telemetry_engine.get_profile(conn, user_id, tz=tz)
     tasks = []

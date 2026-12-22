@@ -196,6 +196,17 @@ def _load(salt: str, token: str, max_age: Optional[int]):
         return "invalid", None
 
 
+def _read_address(salt: str, token: str, max_age: Optional[int]) -> Tuple[str, Optional[str]]:
+    """Return ``(status, email)``; status is "ok", "expired" or "invalid"."""
+    status, payload = _load(salt, token, max_age)
+    if status != "ok":
+        return status, None
+    email = payload.get("email") if isinstance(payload, dict) else None
+    if not isinstance(email, str) or not email:
+        return "invalid", None
+    return "ok", email.strip().lower()
+
+
 # -- email verification (48h)
 
 def make_verification_token(email: str) -> str:
@@ -203,14 +214,7 @@ def make_verification_token(email: str) -> str:
 
 
 def read_verification_token(token: str) -> Tuple[str, Optional[str]]:
-    """Return ``(status, email)``; status is "ok", "expired" or "invalid"."""
-    status, payload = _load(VERIFY_SALT, token, VERIFY_MAX_AGE_SECONDS)
-    if status != "ok":
-        return status, None
-    email = payload.get("email") if isinstance(payload, dict) else None
-    if not isinstance(email, str) or not email:
-        return "invalid", None
-    return "ok", email.strip().lower()
+    return _read_address(VERIFY_SALT, token, VERIFY_MAX_AGE_SECONDS)
 
 
 def verification_wait(user_id: int) -> int:
@@ -261,13 +265,7 @@ def make_unsubscribe_token(email: str) -> str:
 
 
 def read_unsubscribe_token(token: str) -> Tuple[str, Optional[str]]:
-    status, payload = _load(UNSUBSCRIBE_SALT, token, None)
-    if status != "ok":
-        return status, None
-    email = payload.get("email") if isinstance(payload, dict) else None
-    if not isinstance(email, str) or not email:
-        return "invalid", None
-    return "ok", email.strip().lower()
+    return _read_address(UNSUBSCRIBE_SALT, token, None)
 
 
 def unsubscribe_url(email: str) -> str:
