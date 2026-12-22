@@ -14,10 +14,12 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"syllabix/engine/internal/api"
+	"syllabix/engine/internal/proxy"
 )
 
 func main() {
@@ -38,13 +40,40 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := serve(ctx, network, address, api.New(options())); err != nil {
+	opts, err := options()
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := serve(ctx, network, address, api.New(opts)); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func options() api.Options {
-	return api.Options{Token: os.Getenv("GO_ENGINE_TOKEN")}
+// options come from the environment, which the engine shares with the Flask app.
+func options() (api.Options, error) {
+	opts := api.Options{Token: strings.TrimSpace(os.Getenv("GO_ENGINE_TOKEN"))}
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("USE_GO_AI_STREAM"))) {
+	case "1", "true", "yes", "on":
+	default:
+		return opts, nil
+	}
+	key := strings.TrimSpace(os.Getenv("OPENAI_API_KEY"))
+	if key == "" {
+		log.Print("the AI gateway stays off: OPENAI_API_KEY is not set")
+		return opts, nil
+	}
+	header := http.Header{"Authorization": {"Bearer " + key}}
+	for name, variable := range map[string]string{"OpenAI-Organization": "OPENAI_ORG_ID", "OpenAI-Project": "OPENAI_PROJECT_ID"} {
+		if value := os.Getenv(variable); value != "" { // the OpenAI SDK, which this stands in for, sends them, too
+			header.Set(name, value)
+		}
+	}
+	gateway, err := proxy.New(env("OPENAI_BASE_URL", "https://api.openai.com/v1"), header)
+	if err != nil {
+		return opts, err
+	}
+	opts.Stream = gateway
+	return opts, nil
 }
 
 func env(name, fallback string) string {

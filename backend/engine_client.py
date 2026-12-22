@@ -8,10 +8,12 @@ caller computes the same answer itself.
 Environment:
 
 * ``USE_GO_ENGINE``: 1 to ask the sidecar (default 0)
+* ``USE_GO_AI_STREAM``: 1 to stream chat replies through it (default 0; needs the same setting there)
 * ``GO_ENGINE_URL``: ``http://127.0.0.1:8088`` (default) or ``unix:///path/to/engine.sock``
 * ``GO_ENGINE_TIMEOUT_MS``: how long a request may take altogether (default 200)
 * ``GO_ENGINE_TOKEN``: the shared secret, when the sidecar was started with one
 """
+import functools
 import json
 import logging
 import os
@@ -30,12 +32,21 @@ DEFAULT_TIMEOUT_MS = 200
 SEARCH_SHARE = 0.6         # of the timeout; the rest is for the way there and back
 MAX_SEARCH_MS = 10_000     # the sidecar accepts no more
 PAUSE_SECONDS = 5.0        # after a failure, don't make every request wait for the next one
+SILENCE_SECONDS = 30.0     # a stream has an event every five seconds, or its sidecar is dead
 _local = threading.local()
 _paused_until = 0.0
 
 
+def _switched_on(name):
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def enabled():
-    return os.environ.get("USE_GO_ENGINE", "").strip().lower() in {"1", "true", "yes", "on"}
+    return _switched_on("USE_GO_ENGINE")
+
+
+def ai_stream_enabled():
+    return _switched_on("USE_GO_AI_STREAM")
 
 
 def _timeout_ms():
@@ -93,17 +104,21 @@ def _exchange(url, path, body, headers, deadline):
         return response.status, data
 
 
+def _target():
+    headers = {"Content-Type": "application/json"}
+    token = os.environ.get("GO_ENGINE_TOKEN", "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return (os.environ.get("GO_ENGINE_URL") or DEFAULT_URL).strip(), headers
+
+
 def _post(path, payload):
     """The sidecar's reply as a dict, or None (logged) when there is none to rely on."""
     global _paused_until
     if monotonic() < _paused_until:
         return None
-    url = (os.environ.get("GO_ENGINE_URL") or DEFAULT_URL).strip()
-    headers = {"Content-Type": "application/json"}
-    token = os.environ.get("GO_ENGINE_TOKEN", "").strip()
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
     try:
+        url, headers = _target()
         body = json.dumps(payload, allow_nan=False, separators=(",", ":"))
         status, data = _exchange(url, path, body, headers, monotonic() + _timeout_ms() / 1000)
         reply = json.loads(data)
@@ -117,6 +132,65 @@ def _post(path, payload):
         _paused_until = monotonic() + PAUSE_SECONDS
         logger.warning("Go engine failed on %s (%s: %s); using Python", path, type(exc).__name__, exc)
         return None
+
+
+class _Stream:
+    """The events of a streamed reply, as ``(name, data)``. Closing it hangs up."""
+
+    def __init__(self, conn, response):
+        self.conn, self.response = conn, response
+
+    def close(self):
+        self.response.close()
+        self.conn.close()
+
+    def __iter__(self):
+        name = None
+        try:
+            for line in self.response:
+                field, _, value = line.decode().rstrip("\n").partition(": ")
+                if field == "event":
+                    name = value
+                elif field == "data":
+                    yield name, json.loads(value)
+        except (OSError, HTTPException, ValueError) as exc:
+            logger.warning("Go engine broke off a stream (%s: %s)", type(exc).__name__, exc)
+
+
+def open_stream(path, payload):
+    """Start a request whose reply is a stream of events. Returns a :class:`_Stream`, or None."""
+    global _paused_until
+    if monotonic() < _paused_until:
+        return None
+    conn = None
+    try:
+        url, headers = _target()
+        conn = _open(url, _timeout_ms() / 1000)
+        conn.request("POST", path, json.dumps(payload), headers)
+        sock = conn.sock
+        response = conn.getresponse()
+        if response.status == 200:
+            sock.settimeout(SILENCE_SECONDS)
+            return _Stream(conn, response)
+        logger.warning("Go engine refused %s (%s); using Python", path, response.status)
+    except (OSError, HTTPException, ValueError) as exc:
+        _paused_until = monotonic() + PAUSE_SECONDS
+        logger.warning("Go engine failed on %s (%s: %s); using Python", path, type(exc).__name__, exc)
+    if conn is not None:
+        conn.close()
+    return None
+
+
+def _or_python(ask):
+    """Whatever goes wrong in here, the caller can still compute the answer itself."""
+    @functools.wraps(ask)
+    def run(*args):
+        try:
+            return ask(*args)
+        except Exception:  # noqa: BLE001 - see above
+            logger.exception("Go engine client failed; using Python")
+            return None
+    return run
 
 
 # ---------------------------------------------------------------------------
@@ -214,6 +288,7 @@ def accept(problem, reply):
     return results()
 
 
+@_or_python
 def search(problem, existing):
     """Search a plan for every profile of ``problem.cfg``; see :func:`accept` for the result."""
     if not enabled():
@@ -221,16 +296,18 @@ def search(problem, existing):
     return accept(problem, _post("/v1/schedule/mcts", _problem_request(problem, existing)))
 
 
+@_or_python
 def rescue(problem, existing, sustainable_minutes):
     """The three Rescue plans in one go: a reply for :func:`accept` under each plan's key."""
     reply = _post("/v1/schedule/rescue", dict(_problem_request(problem, existing), sustainable_minutes=sustainable_minutes))
-    return {plan["key"]: {"plans": [plan], "rules": plan.get("rules")} for plan in reply["plans"]} if reply else {}
+    return {plan["key"]: {"plans": [plan], "rules": plan.get("rules")} for plan in reply["plans"]} if reply else None
 
 
 # ---------------------------------------------------------------------------
 # Rules
 # ---------------------------------------------------------------------------
 
+@_or_python
 def check_rules(bindings, tasks, values, events, horizon_days, limit):
     """Every rule against every task at every slot. ``values`` holds the rule inputs of each slot (their
     task is ignored). Returns the sidecar's reply, with one finding per task and rule in that order, or None."""

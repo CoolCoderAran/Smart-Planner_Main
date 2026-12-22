@@ -288,7 +288,7 @@ def propose(tasks, events, cfg, existing=(), rules=(), sustainable_minutes=None)
     if engine_client.enabled():
         problem, day0, _now, _warnings = mcts.build_problem(tasks, events, base, rules)
         blocks = [(tid, mcts._to_abs(s, cfg, day0), mcts._to_abs(e, cfg, day0)) for tid, s, e in existing]
-        solutions = engine_client.rescue(problem, blocks, sustainable)
+        solutions = engine_client.rescue(problem, blocks, sustainable) or {}
     plans = []
     for key, run_cfg, run_rules, overridden, note in runs:
         result = mcts.optimize(tasks, events, run_cfg, existing_blocks=existing, rules=run_rules, solution=solutions.get(key))

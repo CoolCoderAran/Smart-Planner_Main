@@ -576,29 +576,26 @@ def ai_chat_stream():
         try:
             # Inside the try: a client that hangs up right after "meta" is still recorded.
             yield _sse("meta", {"thread_id": ctx["thread_id"], "user_message_id": ctx["user_message_id"]})
-            client = _client()
-            with client.chat.completions.stream(
+            completion = None
+            with openai_client.chat_stream(
+                _client(),
+                "message",
                 model=openai_client.model_name(),
                 messages=ctx["messages"],
                 response_format=TerraReply,
                 stream_options={"include_usage": True},
             ) as stream:
-                for event in stream:
-                    etype = getattr(event, "type", None)
-                    if etype == "content.delta":
-                        if not getattr(event, "delta", None):
-                            continue  # empty / keep-alive delta: nothing to render
-                        parsed = getattr(event, "parsed", None)
-                        text = parsed.get("message") if isinstance(parsed, dict) else None
-                        if isinstance(text, str) and len(text) > len(sent_text) and text.startswith(sent_text):
-                            yield _sse("delta", {"text": text[len(sent_text):]})
-                            sent_text = text
-                    elif etype == "refusal.delta":
-                        delta = getattr(event, "delta", None)
-                        if delta:
-                            refusal_text += delta
-                            yield _sse("refusal", {"text": delta})
-                completion = stream.get_final_completion()
+                for kind, value in stream:
+                    if kind == "delta":
+                        sent_text += value      # first: the student may press Stop while this is sent
+                        yield _sse("delta", {"text": value})
+                    elif kind == "refusal":
+                        refusal_text += value
+                        yield _sse("refusal", {"text": value})
+                    elif kind == "completion":
+                        completion = value
+                    else:
+                        yield ": waiting\n\n"   # a comment; sending it reveals a student who left
 
             usage = openai_client.usage_dict(getattr(completion, "usage", None))
             choices = getattr(completion, "choices", None) or []

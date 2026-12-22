@@ -219,6 +219,7 @@ def test_deterministic_for_a_fixed_seed_and_iteration_budget():
 
 def test_the_starting_schedules_are_built_once_not_once_per_alternative(monkeypatch):
     """With 60 tasks they took three quarters of the time budget, so the search itself barely ran."""
+    monkeypatch.setenv("USE_GO_ENGINE", "0")
     built = []
     greedy = mcts_scheduler._greedy
     monkeypatch.setattr(mcts_scheduler, "_greedy", lambda problem, strategy, *a: built.append(strategy) or greedy(problem, strategy, *a))

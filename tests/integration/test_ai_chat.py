@@ -151,9 +151,7 @@ def test_an_empty_reply_is_a_retryable_error(client, use_ai, empty):
 
 
 # --------------------------------------------------------------------------- SSE streaming
-STREAM = [delta("", None), delta('{"message":"Stu', {"message": "Stu"}), delta("", {"message": "Stu"}),
-          delta("dy Thu", {"message": "Study Thu"}), delta('rsday 4-6pm."', {"message": "Study Thursday 4-6pm."}),
-          delta(',"suggested_actions":[]', {"message": "Study Thursday 4-6pm.", "suggested_actions": []})]
+STREAM = [delta(""), delta('{"message":"Stu'), delta(""), delta("dy Thu"), delta('rsday 4-6pm."'), delta(',"suggested_actions":[]')]
 
 
 def test_streaming_skips_empty_chunks_and_stores_the_complete_reply(client, use_ai, sql):
@@ -165,7 +163,7 @@ def test_streaming_skips_empty_chunks_and_stores_the_complete_reply(client, use_
     kinds = [k for k, _ in sse]
     deltas = [d["text"] for k, d in sse if k == "delta"]
     assert r.status_code == 200 and r.mimetype == "text/event-stream" and kinds[0] == "meta" and kinds[-1] == "final"
-    assert all(deltas) and "".join(deltas) == "Study Thursday 4-6pm."
+    assert deltas == ["Stu", "dy Thu", "rsday 4-6pm."]             # as it is written, not all at once at the end
     assert sse[-1][1]["proposed_schedule"][0]["start_time"] == "16:00"
     assert held == [False]
     last = messages(client, sse[-1][1]["thread_id"])[-1]
@@ -180,16 +178,17 @@ def test_a_streamed_refusal(client, use_ai):
     assert [k for k, _ in sse] == ["meta", "refusal", "refusal", "final"] and sse[-1][1]["refused"] is True
 
 
-def test_a_mid_stream_error_carries_and_stores_the_partial_text(client, use_ai):
-    use_ai(stream_events=[delta('{"message":"Half', {"message": "Half"}), openai_error("connection")], stream_final=None)
+@pytest.mark.parametrize("kind, code", [("connection", "AI_UNREACHABLE"), ("cut off", "AI_UNREACHABLE"), ("stalled", "AI_TIMEOUT")])
+def test_a_mid_stream_error_carries_and_stores_the_partial_text(client, use_ai, kind, code):
+    use_ai(stream_events=[delta('{"message":"Half'), openai_error(kind)], stream_final=None)
     sse = parse_sse(client.post("/api/ai/chat/stream", json={"query": "plan"}).get_data(as_text=True))
-    assert sse[-1][0] == "error" and sse[-1][1]["code"] == "AI_UNREACHABLE" and sse[-1][1]["partial_text"] == "Half"
+    assert sse[-1][0] == "error" and sse[-1][1]["code"] == code and sse[-1][1]["partial_text"] == "Half"
     last = messages(client, sse[0][1]["thread_id"])[-1]
     assert last["status"] == "partial" and last["content"] == "Half"
 
 
 def test_a_client_that_hangs_up_before_any_text_never_leaves_an_unanswered_question(client, use_ai):
-    use_ai(stream_events=[delta("", None)] * 3, stream_final=completion(parsed=reply()))
+    use_ai(stream_events=[delta("")] * 3, stream_final=completion(parsed=reply()))
     resp = client.post("/api/ai/chat/stream", json={"query": "Plan my week"}, buffered=False)
     meta = next(iter(resp.response))                    # read only the meta event, then hang up
     tid = json.loads(meta.decode().split("data: ", 1)[1])["thread_id"]

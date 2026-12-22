@@ -1,6 +1,7 @@
 """Fuzzing the text front doors: the quick-add parser (Python, and differentially against its
-JavaScript twin), the relative-date resolver, and the Lisp reader. None of them may ever raise
-on arbitrary input, and every value they return must be well-formed."""
+JavaScript twin), the relative-date resolver, the Lisp reader, and the reader of half-finished AI
+replies. None of them may ever raise on arbitrary input, and every value they return must be
+well-formed."""
 import json
 import os
 import random
@@ -15,6 +16,7 @@ from hypothesis import strategies as st
 
 import planner_nlp
 from lisp_engine import LispError, read_all
+from openai_client import partial_text
 from relative_dates import resolve_relative_date
 
 TODAY = date(2027, 1, 6)
@@ -108,3 +110,20 @@ def test_python_and_javascript_parsers_agree_on_random_input(tmp_path):
         if diff:
             disagreements.append((text, diff))
     assert not disagreements, "\n".join(f"{t!r}: {d}" for t, d in disagreements[:10])
+
+
+# --------------------------------------------------------------------------- replies that are still arriving
+@given(st.text(max_size=40), st.text(max_size=80), st.booleans(), st.integers(0, 3))
+def test_a_reply_only_ever_grows_while_it_arrives(before, message, ascii_only, indent):
+    content = json.dumps({"before": [{"message": before}], "message": message, "after": before}, ensure_ascii=ascii_only, indent=indent or None)
+    seen = ""
+    for cut in range(len(content) + 1):
+        now = partial_text(content[:cut], "message")
+        assert now.startswith(seen), (seen, now)          # what is on the student's screen never changes
+        seen = now
+    assert seen == message
+
+
+@given(st.text(max_size=60))
+def test_a_reply_that_is_no_json_object_has_no_text(content):
+    assert partial_text(content, "message") == "" and partial_text(f"[{content}", "message") == ""

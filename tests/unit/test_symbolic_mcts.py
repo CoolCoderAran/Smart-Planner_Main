@@ -147,8 +147,9 @@ def test_rules_keep_the_scheduler_within_its_time_budget(monkeypatch):
         assert not (b["title"] in {"T4", "T8", "T12", "T16", "T20"} and hours(b) >= 19)  # Math tasks
 
 
-def test_policy_primitives_match_scheduler_state():
+def test_policy_primitives_match_scheduler_state(monkeypatch):
     # The Slot/Task objects the policy builds expose the same facts the scheduler uses.
+    monkeypatch.setenv("USE_GO_ENGINE", "0")
     seen = []
     probe = validate_program("""(defrule probe :hard (task slot state prefs now)
        (and (task-course task) (slot-day-of-week slot) (slot-load-today state slot)
@@ -181,6 +182,7 @@ def test_every_profile_respects_hard_rules(profile):
 def test_a_slow_rule_is_dropped_before_it_can_hold_the_server(monkeypatch):
     """Every evaluation stays within its own limits, but a plan needs thousands: one such rule used to
     turn a 0.4 s rebalance into 45 s."""
+    monkeypatch.setenv("USE_GO_ENGINE", "0")
     clock = [0.0]
     monkeypatch.setattr("symbolic_policy.perf_counter", lambda: clock[0])
 

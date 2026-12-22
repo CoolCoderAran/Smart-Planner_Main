@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from support.dbtools import pool_in_use, wait_for_idle_pool
+from support.sidecar import binary
 
 
 @pytest.fixture(autouse=True)
@@ -29,6 +30,12 @@ def _no_hidden_500s(request, caplog):
     crashes = [r for r in caplog.get_records("call") if r.name == "app" and r.getMessage() == "Unexpected error"]
     assert not crashes, "the app answered 500 UNEXPECTED_ERROR:\n" + "\n\n".join(
         (r.exc_text or "") for r in crashes)
+
+
+@pytest.fixture(scope="session")
+def engine_binary(tmp_path_factory):
+    """The Go sidecar, built once (or named by GO_ENGINE_BIN)."""
+    return binary(str(tmp_path_factory.mktemp("engine") / "engine"))
 
 
 @pytest.fixture

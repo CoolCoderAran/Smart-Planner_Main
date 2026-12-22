@@ -24,15 +24,10 @@ from lisp_engine import Event as RuleEvent
 from support.lisp_programs import programs, random_rule
 from support.samples import MONDAY_8AM, binding, crunch_week, scheduler_config
 from support.samples import RULES as SAMPLE_RULES
-from support.sidecar import Sidecar, binary, request
+from support.sidecar import Sidecar, request
 from support.weeks import COURSES, RULES, TITLES, random_week
 
 DAY = 1440
-
-
-@pytest.fixture(scope="session")
-def engine_binary(tmp_path_factory):
-    return binary(str(tmp_path_factory.mktemp("engine") / "engine"))
 
 
 @pytest.fixture(scope="session")
@@ -507,6 +502,25 @@ def test_a_plan_that_breaks_a_constraint_is_never_shown(fallback, blocks):
         assert "invalid plan" in message
     finally:
         server.stop()
+
+
+def test_a_bug_in_the_client_does_not_reach_the_student(fallback, sidecar, client, monkeypatch, caplog):
+    monkeypatch.setattr(engine_client, "_problem_request", None)      # "NoneType" object is not callable
+    assert fallback(sidecar.url) == ["Go engine client failed; using Python"]
+    tasks, events = crunch_week(MONDAY_8AM)
+    assert len(crisis_recovery.propose(tasks, events, scheduler_config(MONDAY_8AM, horizon_days=7, iterations=20))) == 3
+    client.post("/planner/add", json={"title": "Problem set", "subject": "Math"})
+    client.post("/api/rules", json={"lisp_code": SAMPLE_RULES["no_late_math"], "is_active": True})
+    caplog.clear()
+    monkeypatch.setattr(engine_client, "check_rules", engine_client._or_python(lambda *_args: 1 / 0))
+    assert len(client.get("/planner/insights/rules").get_json()["tasks"]) == 1
+    assert [r.getMessage() for r in caplog.records if r.name == "syllabix.engine_client"] == ["Go engine client failed; using Python"]
+
+
+@pytest.mark.parametrize("setting, milliseconds", [("", 200), ("350", 350), ("soon", 200), ("0", 10), ("-5", 10)])
+def test_a_senseless_timeout_is_not_taken_literally(monkeypatch, setting, milliseconds):
+    monkeypatch.setenv("GO_ENGINE_TIMEOUT_MS", setting)
+    assert engine_client._timeout_ms() == milliseconds
 
 
 def test_a_slow_sidecar_is_given_up_after_the_timeout(fallback):

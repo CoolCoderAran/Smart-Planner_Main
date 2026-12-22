@@ -105,7 +105,7 @@ def last_message(c, thread_id):
 @pytest.mark.parametrize("events, final, code", [
     ([openai_error("timeout")], None, "AI_TIMEOUT"), ([openai_error("truncated")], None, "AI_TRUNCATED"),
     ([openai_error("rate_limit")], None, "AI_RATE_LIMITED"), ([openai_error("invalid_json")], None, "AI_ERROR"),
-    ([delta("", None)], completion(parsed=None), "AI_EMPTY"), ([], None, "AI_EMPTY"),
+    ([delta("")], completion(parsed=None), "AI_EMPTY"), ([], None, "AI_EMPTY"),
 ], ids=["timeout", "truncated", "busy", "invalid-json", "empty-final", "nothing-at-all"])
 def test_a_stream_that_fails_before_any_text_ends_with_a_stored_error(client, use_ai, sql, events, final, code):
     use_ai(stream_events=events, stream_final=final)
@@ -118,15 +118,14 @@ def test_a_stream_that_fails_before_any_text_ends_with_a_stored_error(client, us
 
 
 def test_stopping_a_reply_half_way_keeps_the_text_that_had_arrived(client, use_ai):
-    use_ai(stream_events=[delta("x", {"message": "Start with"}), delta("y", {"message": "Start with the essay."})],
-           stream_final=completion(parsed=None))
+    use_ai(stream_events=[delta('{"message": "Start with'), delta(" the essay."), delta(" Then")], stream_final=completion(parsed=None))
     response = client.post("/api/ai/chat/stream", json={"query": "Plan my week"}, buffered=False)
     chunks = iter(response.response)
     thread_id = json.loads(next(chunks).decode().split("data: ", 1)[1])["thread_id"]
     next(chunks), next(chunks)                                   # both deltas reach the page ...
     response.close()                                             # ... and the student presses Stop
     last = last_message(client, thread_id)
-    assert last["status"] == "partial" and last["content"].startswith("Start with")
+    assert last["status"] == "partial" and last["content"] == "Start with the essay."
     fake = use_ai(stream_events=[], stream_final=completion(refusal="no"))
     stream(client, thread_id=thread_id)
     assert {"role": "assistant", "content": last["content"]} in fake.calls[0]["messages"]     # the next turn builds on it
