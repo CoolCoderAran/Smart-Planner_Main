@@ -8,6 +8,7 @@ from urllib.parse import quote, unquote
 import pytest
 
 import achievements as ach
+import db
 
 NOW = datetime.now(timezone.utc).replace(second=0, microsecond=0)
 
@@ -228,3 +229,36 @@ def test_the_legacy_api_is_unchanged_and_the_page_renders_the_hub(history, anon)
     xhr = {"X-Requested-With": "XMLHttpRequest"}
     assert anon.get("/api/analytics/summary", headers=xhr).status_code == 401
     assert anon.get("/api/achievements", headers=xhr).status_code == 401
+
+
+def test_badge_definitions_that_were_rolled_back_are_written_again(app, sql, monkeypatch):
+    """They used to count as stored right away, so after one failed request no badge could be unlocked."""
+    badge, title = ach.MASTERY[0][:2]
+    with app.app_context():
+        conn = db.get_db()
+        ach.sync_catalog(conn)
+        conn.commit()
+        sql("UPDATE achievements SET title = 'Old name' WHERE id = %s", badge)
+        monkeypatch.setattr(ach, "_catalog_synced", False)              # a new version of the app starts
+        ach.sync_catalog(conn)
+        conn.rollback()
+        ach.sync_catalog(conn)
+        conn.commit()
+    assert sql.scalar("SELECT title FROM achievements WHERE id = %s", badge) == title
+
+
+def test_saving_the_profile_and_the_badges_takes_a_handful_of_statements(client, sql, statements):
+    for n in range(12):
+        task = add_task(sql, client.user_id, f"Problem set {n}", f"Course {n % 4}", 60, days_ago=n, completed=True)
+        add_session(sql, client.user_id, task, n, 50)
+    client.get("/api/achievements")                                 # writes the badge definitions once per process
+    sql("DELETE FROM user_velocity_profiles WHERE user_id = %s", client.user_id)
+    sql("DELETE FROM user_achievements WHERE user_id = %s", client.user_id)
+    statements.clear()
+    client.get("/api/telemetry/profile")
+    client.post("/planner/add", json={"title": "One more"})
+    written = [s for s in statements if "INSERT INTO user_" in s]
+    assert len(written) <= 4, written
+    assert sql.scalar("SELECT COUNT(*) FROM user_energy_curves WHERE user_id = %s", client.user_id) == 24
+    assert sql.scalar("SELECT COUNT(*) FROM user_velocity_profiles WHERE user_id = %s AND scope_type = 'course'", client.user_id) == 4
+    assert sql.scalar("SELECT COUNT(*) FROM user_achievements WHERE user_id = %s", client.user_id) > 3

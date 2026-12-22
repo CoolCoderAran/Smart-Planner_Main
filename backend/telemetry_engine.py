@@ -342,28 +342,28 @@ def _persist(conn, user_id, profile, fingerprint):
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('syllabix-telemetry:' || %s::text, 0))", (user_id,))
     rows = [("global", "*", profile.global_)] + [("course", k, v) for k, v in profile.course.items()] \
         + [("size", k, v) for k, v in profile.size.items()]
-    for scope, key, seg in rows:
-        conn.execute(
-            """INSERT INTO user_velocity_profiles (user_id, scope_type, scope_key, multiplier, sample_count, log_std,
-                                                   fingerprint, updated_at)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, now())
-               ON CONFLICT (user_id, scope_type, scope_key) DO UPDATE
-                  SET multiplier = EXCLUDED.multiplier, sample_count = EXCLUDED.sample_count,
-                      log_std = EXCLUDED.log_std, fingerprint = EXCLUDED.fingerprint, updated_at = now()""",
-            (user_id, scope, key, round(math.exp(seg.log_mean), 6), seg.sample_count, seg.log_std,
-             fingerprint if scope == "global" else None),
-        )
+    conn.execute(
+        """INSERT INTO user_velocity_profiles (user_id, scope_type, scope_key, multiplier, sample_count, log_std,
+                                               fingerprint, updated_at)
+           SELECT %s, p.*, now()
+             FROM unnest(%s::text[], %s::text[], %s::float8[], %s::int[], %s::float8[], %s::text[]) AS p
+           ON CONFLICT (user_id, scope_type, scope_key) DO UPDATE
+              SET multiplier = EXCLUDED.multiplier, sample_count = EXCLUDED.sample_count,
+                  log_std = EXCLUDED.log_std, fingerprint = EXCLUDED.fingerprint, updated_at = now()""",
+        (user_id, *(list(column) for column in zip(*(
+            (scope, key, round(math.exp(seg.log_mean), 6), seg.sample_count, seg.log_std,
+             fingerprint if scope == "global" else None) for scope, key, seg in rows)))),
+    )
     keep = [f"{scope}|{key}" for scope, key, _seg in rows]
     conn.execute("DELETE FROM user_velocity_profiles WHERE user_id = %s AND NOT (scope_type || '|' || scope_key = ANY(%s))",
                  (user_id, keep))
-    for h in range(24):
-        conn.execute(
-            """INSERT INTO user_energy_curves (user_id, hour_bucket, efficiency_score, sample_count, updated_at)
-               VALUES (%s, %s, %s, %s, now())
-               ON CONFLICT (user_id, hour_bucket) DO UPDATE
-                  SET efficiency_score = EXCLUDED.efficiency_score, sample_count = EXCLUDED.sample_count, updated_at = now()""",
-            (user_id, h, profile.energy[h], profile.energy_samples[h]),
-        )
+    conn.execute(
+        """INSERT INTO user_energy_curves (user_id, hour_bucket, efficiency_score, sample_count, updated_at)
+           SELECT %s, e.*, now() FROM unnest(%s::int[], %s::float8[], %s::int[]) AS e
+           ON CONFLICT (user_id, hour_bucket) DO UPDATE
+              SET efficiency_score = EXCLUDED.efficiency_score, sample_count = EXCLUDED.sample_count, updated_at = now()""",
+        (user_id, list(range(24)), list(profile.energy), list(profile.energy_samples)),
+    )
 
 
 def _from_rows(vel_rows, energy_rows, sustainable):
@@ -385,7 +385,7 @@ def _from_rows(vel_rows, energy_rows, sustainable):
     return profile
 
 
-_SUSTAINABLE_CACHE = {}
+_SUSTAINABLE_CACHE = {}        # user id -> (fingerprint, sustainable daily minutes)
 
 
 def get_profile(conn, user_id, tz=timezone.utc, refresh=False):
@@ -397,12 +397,13 @@ def get_profile(conn, user_id, tz=timezone.utc, refresh=False):
         "WHERE user_id = %s", (user_id,),
     ).fetchall()
     stored = next((r["fingerprint"] for r in vel if r["scope_type"] == "global"), None)
-    if not refresh and stored == fp and (user_id, fp) in _SUSTAINABLE_CACHE:
+    cached_fp, sustainable = _SUSTAINABLE_CACHE.get(user_id, (None, None))
+    if not refresh and stored == fp == cached_fp:
         energy = conn.execute(
             "SELECT hour_bucket, efficiency_score, sample_count FROM user_energy_curves WHERE user_id = %s",
             (user_id,),
         ).fetchall()
-        return _from_rows(vel, energy, _SUSTAINABLE_CACHE[(user_id, fp)])
+        return _from_rows(vel, energy, sustainable)
     obs, sessions = load_inputs(conn, user_id, tz=tz)
     profile = build_profile(obs, sessions)
     try:
@@ -411,5 +412,5 @@ def get_profile(conn, user_id, tz=timezone.utc, refresh=False):
     except Exception:  # noqa: BLE001
         import logging
         logging.getLogger("syllabix.telemetry").warning("Could not persist the velocity profile", exc_info=True)
-    _SUSTAINABLE_CACHE[(user_id, fp)] = profile.sustainable_daily_minutes
+    _SUSTAINABLE_CACHE[user_id] = (fp, profile.sustainable_daily_minutes)
     return profile

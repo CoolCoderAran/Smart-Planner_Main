@@ -16,19 +16,26 @@ Pipeline
 
 import io
 import json
+import logging
 from datetime import date, datetime
 from enum import Enum
 from typing import List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+import cpu_limit
 import relative_dates
 from task_dag import break_cycles, validate_dag
 from timezones import parse_day, plausible
 
+log = logging.getLogger("syllabix.ingest")
+
 MAX_SOURCE_CHARS = 60_000
 MAX_PDF_BYTES = 10 * 1024 * 1024
 MAX_PDF_PAGES = 60
+MAX_PDF_STREAM = 5_000_000      # bytes of one page, unpacked, and
+MAX_PDF_OPERATIONS = 500_000    # drawing operations on it (a page of text has a few thousand of either)
+PDF_SECONDS = 8                 # processor time
 MAX_ITEMS = 80
 
 
@@ -113,6 +120,22 @@ class IngestInputError(ValueError):
     pass
 
 
+def _read_pdf(data):
+    from pypdf import PdfReader
+    reader = PdfReader(io.BytesIO(data))
+    if reader.is_encrypted:
+        try:
+            reader.decrypt("")
+        except Exception as exc:  # noqa: BLE001
+            raise IngestInputError("This PDF is password-protected.") from exc
+    parts = []
+    for page in reader.pages[:MAX_PDF_PAGES]:
+        parts.append(page.extract_text() or "")
+        if sum(len(p) for p in parts) > MAX_SOURCE_CHARS:
+            break
+    return "\n".join(parts).strip()
+
+
 def extract_pdf_text(data: bytes) -> str:
     if not data:
         raise IngestInputError("The uploaded PDF is empty.")
@@ -121,27 +144,19 @@ def extract_pdf_text(data: bytes) -> str:
     if not data.lstrip()[:5] == b"%PDF-":
         raise IngestInputError("That file doesn't look like a PDF.")
     try:
-        from pypdf import PdfReader
-        from pypdf.errors import PdfReadError
+        import pypdf
     except ImportError as exc:  # pragma: no cover
         raise IngestInputError("PDF support is not installed on this server (pypdf).") from exc
     try:
-        reader = PdfReader(io.BytesIO(data))
-        if reader.is_encrypted:
-            try:
-                reader.decrypt("")
-            except Exception as exc:  # noqa: BLE001
-                raise IngestInputError("This PDF is password-protected.") from exc
-        parts = []
-        for page in reader.pages[:MAX_PDF_PAGES]:
-            parts.append(page.extract_text() or "")
-            if sum(len(p) for p in parts) > MAX_SOURCE_CHARS:
-                break
+        with pypdf.apply_configuration(stream_parsing_work_maximum_count=MAX_PDF_OPERATIONS, **{
+                f"{kind}_maximum_output_length": MAX_PDF_STREAM
+                for kind in ("zlib", "lzw", "run_length", "ascii85", "brotli", "array_based_stream")}):
+            text = cpu_limit.run(PDF_SECONDS, _read_pdf, data)
     except IngestInputError:
         raise
-    except (PdfReadError, ValueError, KeyError, TypeError) as exc:
+    except Exception as exc:  # noqa: BLE001 - a damaged or hostile file can fail anywhere in the library
+        log.warning("Unreadable PDF: %s: %s", type(exc).__name__, exc)
         raise IngestInputError("Couldn't read that PDF. Try pasting the text instead.") from exc
-    text = "\n".join(parts).strip()
     if not text:
         raise IngestInputError("No selectable text found in the PDF (it may be scanned). Paste the text instead.")
     return text[:MAX_SOURCE_CHARS]

@@ -3,6 +3,7 @@ fully-migrated PostgreSQL database (see tests/conftest.py)."""
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
+import psycopg
 import pytest
 
 import throttle
@@ -82,3 +83,15 @@ def meet(monkeypatch):
             return result
         monkeypatch.setattr(module, name, together)
     return install
+
+
+@pytest.fixture
+def statements(monkeypatch):
+    """Every SQL statement sent since the test asked for this (clear the list to start again)."""
+    sent = []
+    for name in ("execute", "executemany"):
+        def record(self, query, *args, real=getattr(psycopg.Cursor, name), **kw):
+            sent.append(str(query))
+            return real(self, query, *args, **kw)
+        monkeypatch.setattr(psycopg.Cursor, name, record)
+    return sent

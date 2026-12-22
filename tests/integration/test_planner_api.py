@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+import planner
 import planner_view
 from support.clock import noon_zone
 from support.fakes import completion
@@ -318,3 +319,87 @@ def test_view_model_ring_slot_chip_lock_and_daily_load(inspected):
 def test_no_rules_means_empty_insights_and_details_are_private(client, inspected):
     assert client.get("/planner/insights/rules").get_json() == {"rules": [], "tasks": {}, "warnings": []}
     assert client.get(f"/planner/task/{inspected.ids['main']}/details").status_code == 404
+
+
+# --------------------------------------------------------------------------- subtasks of subtasks, long lists
+@pytest.fixture
+def family(client, seed):
+    """A project with a step that has a step of its own, one more that was finished last week, and a neighbour."""
+    top = seed.task(client.user_id, "Project")
+    step = seed.task(client.user_id, "Step", parent_id=top)
+    detail = seed.task(client.user_id, "Detail", parent_id=step)
+    old = seed.task(client.user_id, "Outline", parent_id=step, completed=1, completed_at="2026-01-05 10:00:00")
+    return {"Project": top, "Step": step, "Detail": detail, "Outline": old, "Other": seed.task(client.user_id, "Other")}
+
+
+def rows(sql, family, column):
+    return {name: sql.scalar(f"SELECT {column} FROM planner_tasks WHERE id = %s", tid) for name, tid in family.items()}
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_ticking_a_task_ticks_everything_below_it_and_keeps_old_dates(client, sql, family, batch):
+    url, body = ("/planner/batch", {"action": "complete", "task_ids": [family["Project"]]}) if batch else \
+        (f"/planner/toggle/{family['Project']}", {})
+    assert client.post(url, json=body).status_code == 200
+    assert rows(sql, family, "completed") == {"Project": 1, "Step": 1, "Detail": 1, "Outline": 1, "Other": 0}
+    assert str(sql.scalar("SELECT completed_at FROM planner_tasks WHERE id = %s", family["Outline"])) == "2026-01-05 10:00:00"
+    client.post(f"/planner/toggle/{family['Project']}")
+    assert rows(sql, family, "completed") == dict.fromkeys(family, 0)
+    assert set(rows(sql, family, "completed_at").values()) == {None}
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_deleting_a_task_deletes_everything_below_it(client, sql, family, batch):
+    url, body = ("/planner/batch", {"action": "delete", "task_ids": [family["Project"]]}) if batch else \
+        (f"/planner/delete/{family['Project']}", {})
+    assert client.post(url, json=body).status_code == 200
+    assert rows(sql, family, "is_deleted") == {"Project": 1, "Step": 1, "Detail": 1, "Outline": 1, "Other": 0}
+
+
+def test_ticking_several_tasks_at_once_keeps_the_repeating_ones_going(client, sql):
+    _r, weekly = add(client, title="Reading", recurrence="weekly:mon", due_date=d(0))
+    other = client.post("/planner/add", json={"title": "Once"}).get_json()["task"]
+    for _ in range(2):                                              # the second time nothing is left to do
+        client.post("/planner/batch", json={"action": "complete", "task_ids": [weekly["id"], other["id"]]})
+    left = sql("SELECT title, completed FROM planner_tasks WHERE user_id = %s AND completed = 0", client.user_id)
+    assert left == [{"title": "Reading", "completed": 0}]
+
+
+def test_subtasks_have_a_deepest_level(client):
+    parent = client.post("/planner/add", json={"title": "Level 0"}).get_json()["task"]["id"]
+    for level in range(1, planner.MAX_SUBTASK_LEVELS + 1):
+        r = client.post("/planner/subtask/add", json={"parent_id": parent, "title": f"Level {level}"})
+        assert r.status_code == 201
+        parent = r.get_json()["task"]["id"]
+    r = client.post("/planner/subtask/add", json={"parent_id": parent, "title": "One too many"})
+    assert (r.status_code, r.get_json()["code"]) == (400, "TOO_DEEP")
+
+
+def test_a_very_deep_task_from_before_the_limit_still_opens(client, sql):
+    """1,200 levels used to end in a RecursionError on every Planner page."""
+    top = sql.insert("planner_tasks", user_id=client.user_id, title="Top")
+    sql("""INSERT INTO planner_tasks (id, user_id, title, parent_id)
+           SELECT %s + n, %s, 'Level ' || n, %s + n - 1 FROM generate_series(1, 1200) n""", top, client.user_id, top)
+    sql("SELECT setval(pg_get_serial_sequence('planner_tasks', 'id'), %s)", top + 1200)
+    task, depth = client.get("/planner").get_json()["tasks"][0], 0
+    while task["subtasks"]:
+        task, depth = task["subtasks"][0], depth + 1
+    assert depth == 1200 and client.raw.get("/planner").status_code == 200
+    assert client.get(f"/planner/task/{top}/details").status_code == 200
+    assert client.post(f"/planner/toggle/{top}").status_code == 200
+
+
+def test_the_number_of_queries_does_not_grow_with_the_number_of_tasks(client, sql, statements):
+    ids, sent = [], []
+    for total in (3, 40):
+        while len(ids) < total:
+            ids.append(sql.insert("planner_tasks", user_id=client.user_id, title=f"Task {len(ids)}"))
+            sql.insert("planner_tasks", user_id=client.user_id, title="Step", parent_id=ids[-1])
+        statements.clear()
+        assert len(client.get("/planner").get_json()["tasks"]) == total
+        page = len(statements)
+        assert client.post("/planner/reorder", json={"ordered_ids": ids[::-1]}).status_code == 200
+        sent.append((page, len(statements) - page))
+    assert sent[0] == sent[1]
+    order = [r["id"] for r in sql("SELECT id FROM planner_tasks WHERE user_id = %s AND parent_id IS NULL ORDER BY sort_order", client.user_id)]
+    assert order == ids[::-1]

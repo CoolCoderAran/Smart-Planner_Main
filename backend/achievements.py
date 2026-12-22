@@ -5,13 +5,13 @@ import db
 import streaks
 
 
-def unlock(conn, user_id, achievement_id):
-    """Grant an achievement idempotently using PostgreSQL ON CONFLICT."""
+def unlock(conn, user_id, achievement_ids):
+    """Grant achievements idempotently using PostgreSQL ON CONFLICT."""
     conn.execute(
         """INSERT INTO user_achievements (user_id, achievement_id, earned_at)
-           VALUES (%s, %s, %s)
+           SELECT %s, id, %s FROM unnest(%s::text[]) AS id
            ON CONFLICT (user_id, achievement_id) DO NOTHING""",
-        (user_id, achievement_id, datetime.now(timezone.utc).replace(tzinfo=None)),
+        (user_id, datetime.now(timezone.utc).replace(tzinfo=None), achievement_ids),
     )
 
 
@@ -97,11 +97,8 @@ def check_achievements(user_id):
         ).fetchall()
         stats = _collect_stats(conn, user_id)
 
-        for row in definitions:
-            metric = stats.get(row["requirement_type"])
-            if metric is not None and metric >= row["requirement_value"]:
-                unlock(conn, user_id, row["id"])
-
+        unlock(conn, user_id, [row["id"] for row in definitions
+                               if stats.get(row["requirement_type"], -1) >= row["requirement_value"]])
         conn.commit()
     except Exception:
         conn.rollback()
@@ -245,9 +242,18 @@ def evaluate(stats, earned=None, unseen=(), peak_label=None):
 
 
 def sync_catalog(conn):
-    """Upsert the Mastery definitions (needs migration 0005). Once per process."""
+    """Upsert the Mastery definitions (needs migration 0005). The caller's transaction may still be
+    rolled back, so they only count as stored when a later request finds them there."""
     global _catalog_synced
     if _catalog_synced:
+        return
+    definitions = [(bid, title, desc, icon, metric, target, cat, track, tier, i)
+                   for i, (bid, title, cat, track, tier, icon, metric, target, _unit, desc) in enumerate(MASTERY)]
+    stored = conn.execute(
+        """SELECT id, title, description, icon, requirement_type, requirement_value, category, track, tier, sort_order
+             FROM achievements WHERE id = ANY(%s) ORDER BY sort_order""", (list(MASTERY_IDS),)).fetchall()
+    if [tuple(row.values()) for row in stored] == definitions:
+        _catalog_synced = True
         return
     with conn.cursor() as cur:
         cur.executemany(
@@ -258,10 +264,8 @@ def sync_catalog(conn):
                    icon = EXCLUDED.icon, requirement_type = EXCLUDED.requirement_type,
                    requirement_value = EXCLUDED.requirement_value, category = EXCLUDED.category,
                    track = EXCLUDED.track, tier = EXCLUDED.tier, sort_order = EXCLUDED.sort_order""",
-            [(bid, title, desc, icon, metric, target, cat, track, tier, i)
-             for i, (bid, title, cat, track, tier, icon, metric, target, _unit, desc) in enumerate(MASTERY)],
+            definitions,
         )
-    _catalog_synced = True
 
 
 def collect_mastery_stats(conn, user_id, now=None):
@@ -321,8 +325,9 @@ def check_mastery(conn, user_id, stats=None):
     for bid, *_rest in MASTERY:
         metric, target = _rest[5], _rest[6]
         if bid not in earned and int(stats.get(metric) or 0) >= target:
-            unlock(conn, user_id, bid)
             new.append(bid)
+    if new:
+        unlock(conn, user_id, new)
     return new
 
 

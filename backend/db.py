@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import atexit
+import logging
 import os
 import threading
 
+import psycopg
 from flask import g
 from psycopg.pq import TransactionStatus
 from psycopg.rows import dict_row
@@ -40,6 +42,7 @@ def init_pool(*, min_size: int = 1, max_size: int = 10) -> ConnectionPool:
                 min_size=min_size,
                 max_size=max_size,
                 kwargs={"row_factory": dict_row},
+                check=ConnectionPool.check_connection,      # never hand out one that the server has closed
                 open=False,
                 name="syllabix-postgres",
             )
@@ -96,6 +99,8 @@ def close_db(exception=None) -> None:
     try:
         if connection.info.transaction_status != TransactionStatus.IDLE:
             connection.rollback()
+    except psycopg.Error:       # the database went away: the pool replaces the connection
+        logging.getLogger("syllabix.db").warning("Lost a database connection", exc_info=True)
     finally:
         if pool is not None:
             pool.putconn(connection)
@@ -175,7 +180,6 @@ def ensure_auth_schema() -> None:
                 connection.execute(statement)
         _auth_schema_ready = True
     except Exception:  # noqa: BLE001 - surface via normal query errors instead
-        import logging
         logging.getLogger("syllabix.db").warning(
             "Could not apply auth schema (will retry); run `flask init-db`.", exc_info=True
         )
@@ -281,7 +285,6 @@ def ensure_onboarding_schema() -> None:
             _apply_onboarding_schema(connection)
         _onboarding_schema_ready = True
     except Exception:  # noqa: BLE001 - surface via normal query errors instead
-        import logging
         logging.getLogger("syllabix.db").warning(
             "Could not apply onboarding schema (will retry); run `flask init-db`.", exc_info=True
         )
@@ -444,7 +447,6 @@ def ensure_calendar_schema() -> None:
             _apply_calendar_schema(connection)
         _calendar_schema_ready = True
     except Exception:  # noqa: BLE001
-        import logging
         logging.getLogger("syllabix.db").warning(
             "Could not apply calendar schema (will retry); run `flask init-db`.", exc_info=True
         )
@@ -652,7 +654,6 @@ def ensure_intelligence_schema() -> None:
             _apply_intelligence_schema(connection)
         _intelligence_schema_ready = True
     except Exception:  # noqa: BLE001
-        import logging
         logging.getLogger("syllabix.db").warning(
             "Could not apply intelligence schema (will retry); run `flask init-db`.", exc_info=True
         )
@@ -720,7 +721,6 @@ def ensure_sql_migrations() -> None:
             apply_sql_migrations(connection)
         _sql_migrations_ready = True
     except Exception:  # noqa: BLE001
-        import logging
         logging.getLogger("syllabix.db").warning(
             "Could not apply SQL migrations (will retry); run `flask init-db`.", exc_info=True
         )

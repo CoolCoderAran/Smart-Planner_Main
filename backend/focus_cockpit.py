@@ -69,11 +69,11 @@ _SESSION_COLS = """id, task_id, started_at, paused_at, total_paused_seconds, pla
                    pause_count, extended_minutes, est_minutes, calibrated_minutes, duration_minutes, outcome"""
 
 
-def _session(conn, user_id, session_id):
+def _session(conn, user_id, session_id, lock=False):
     if session_id is None:
         return None
-    return conn.execute(f"SELECT {_SESSION_COLS} FROM focus_sessions WHERE id = %s AND user_id = %s",
-                        (session_id, user_id)).fetchone()
+    return conn.execute(f"SELECT {_SESSION_COLS} FROM focus_sessions WHERE id = %s AND user_id = %s"
+                        + (" FOR UPDATE" if lock else ""), (session_id, user_id)).fetchone()
 
 
 def timing(row, now):
@@ -334,7 +334,8 @@ def heartbeat(user_id):
     if active is not None:
         active = max(0, min(active, int(elapsed) + 5))
     conn.execute("UPDATE focus_sessions SET last_heartbeat_at = %s, client_active_seconds = COALESCE(%s, client_active_seconds) "
-                 "WHERE id = %s AND user_id = %s", (scheduling_data.utc_text(now), active, row["id"], user_id))
+                 "WHERE id = %s AND user_id = %s AND status = 'active'",
+                 (scheduling_data.utc_text(now), active, row["id"], user_id))
     conn.commit()
     try:
         drift = drift_for(conn, user_id, row, now=now)
@@ -447,10 +448,7 @@ def _complete_task(conn, user_id, task_id):
                        (task_id, user_id)).fetchone()
     if row is None or row["completed"]:
         return False
-    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-    conn.execute("""UPDATE planner_tasks SET completed = 1, completed_at = %s, updated_at = CURRENT_TIMESTAMP
-                     WHERE user_id = %s AND is_deleted = 0 AND (id = %s OR parent_id = %s)""",
-                 (stamp, user_id, task_id, task_id))
+    planner.set_completed(conn, user_id, [task_id])
     planner._spawn_next_occurrence(conn, user_id, row)
     return True
 
@@ -477,7 +475,7 @@ def checkin(user_id):
     if rating not in (None, "") and fsrs_scheduler.parse_rating(rating) is None:
         return api_error("rating must be again, hard, good or easy.", "VALIDATION_ERROR", 400)
     conn = db.get_db()
-    row = _session(conn, user_id, _int(data.get("session_id")))
+    row = _session(conn, user_id, _int(data.get("session_id")), lock=True)      # one check-in at a time
     if row is None:
         return api_error("Focus session not found.", "SESSION_NOT_FOUND", 404)
     if row["status"] != "completed":

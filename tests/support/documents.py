@@ -1,16 +1,21 @@
 """Tiny, valid documents built in memory (no fixture files to rot)."""
 import io
+import zlib
 
 
-def make_pdf(lines):
-    """A single-page PDF whose text layer really contains ``lines`` (pypdf can extract them)."""
+def make_pdf(lines=(), content=None, pages=1):
+    """A PDF whose text layer really contains ``lines`` (pypdf can extract them). ``content``: the
+    drawing instructions themselves, which are then compressed. ``pages``: how often the page is shown."""
     def esc(s):
         return s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
     stream = "BT /F1 12 Tf 72 720 Td 16 TL " + " ".join(f"({esc(line)}) Tj T*" for line in lines) + " ET"
-    objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    extra = ""
+    if content is not None:
+        stream, extra = zlib.compress(content).decode("latin-1"), " /Filter /FlateDecode"
+    objects = ["<< /Type /Catalog /Pages 2 0 R >>", f"<< /Type /Pages /Kids [{'3 0 R ' * pages}] /Count {pages} >>",
                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
                "/Resources << /Font << /F1 5 0 R >> >> >>",
-               f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream",
+               f"<< /Length {len(stream)}{extra} >>\nstream\n{stream}\nendstream",
                "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
     out = io.BytesIO()
     out.write(b"%PDF-1.4\n")

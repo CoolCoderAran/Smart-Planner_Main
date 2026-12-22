@@ -745,17 +745,24 @@ def resume_focus():
             WHERE id = %s
               AND user_id = %s
               AND status = 'active'
+              AND paused_at = %s
         RETURNING total_paused_seconds""",
-        (paused_seconds, session_id, user_id),
+        (paused_seconds, session_id, user_id, row["paused_at"]),
     ).fetchone()
     conn.commit()
+    if updated is None:         # another tab resumed or ended it first: the pause is counted once
+        return _json_error(
+            "Focus session is not paused.",
+            "SESSION_NOT_PAUSED",
+            409,
+        )
 
     return jsonify({
         "success": True,
         "session_id": session_id,
         "resumed_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "paused_seconds": paused_seconds,
-        "total_paused_seconds": updated["total_paused_seconds"] if updated else paused_seconds,
+        "total_paused_seconds": updated["total_paused_seconds"],
     })
 
 

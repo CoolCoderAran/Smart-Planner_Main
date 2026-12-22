@@ -154,7 +154,7 @@ def test_a_database_that_is_down_at_start_up_leaves_no_half_open_pool(monkeypatc
     closed = []
 
     class Pool:
-        down = True
+        down, check_connection = True, None
 
         def __init__(self, **options):
             self.options = options
@@ -261,3 +261,26 @@ def test_chat_still_answers_when_the_live_context_cannot_be_built(client, use_ai
     r = client.post("/api/ai/chat", json={"query": "What first?"})
     assert r.status_code == 200 and r.get_json()["message"] == "Start with the essay."
     assert "LIVE CONTEXT" not in fake.calls[0]["messages"][0]["content"]
+
+
+# --------------------------------------------------------------------------- the database restarts under us
+def hang_up_on(sql, connections):
+    pids = [c.info.backend_pid for c in connections]
+    with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+        conn.execute("SELECT pg_terminate_backend(pid, 5000) FROM unnest(%s::int[]) AS pid", (pids,))
+
+
+def test_nobody_gets_an_error_after_the_database_restarted(client, sql):
+    client.get("/api/settings")
+    idle = list(db.get_pool()._pool)
+    assert idle
+    hang_up_on(sql, idle)
+    assert [client.get("/api/settings").status_code for _ in range(3)] == [200, 200, 200]
+
+
+def test_a_connection_lost_during_a_request_does_not_spoil_the_answer(app, sql, caplog):
+    with app.app_context():
+        db.get_db().execute("SELECT 1")
+        hang_up_on(sql, [db.get_db()])
+    assert "Lost a database connection" in caplog.text
+    assert sql.scalar("SELECT 1") == 1

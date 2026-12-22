@@ -19,3 +19,13 @@ def wait_for_idle_pool(timeout=2.0):
     while pool_in_use() and time.monotonic() < deadline:
         time.sleep(0.02)
     return pool_in_use()
+
+
+def ended_or_waiting(thread, sql, timeout=10.0):
+    """Wait until the thread has ended, or PostgreSQL has it wait for somebody else's lock."""
+    deadline = time.monotonic() + timeout
+    while thread.is_alive() and time.monotonic() < deadline:
+        if sql.scalar("""SELECT COUNT(*) FROM pg_stat_activity
+                          WHERE datname = current_database() AND wait_event_type = 'Lock'"""):
+            return
+        thread.join(0.01)

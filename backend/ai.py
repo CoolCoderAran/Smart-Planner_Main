@@ -386,8 +386,9 @@ def thread_messages(thread_id):
     if not _thread_row(conn, user_id, thread_id):
         return _json_error("Conversation not found.", "THREAD_NOT_FOUND", 404)
     rows = conn.execute(
-        """SELECT id, role, content, payload, status, created_at FROM chat_messages
-            WHERE thread_id = %s AND user_id = %s ORDER BY id ASC LIMIT 500""",
+        """SELECT * FROM (SELECT id, role, content, payload, status, created_at FROM chat_messages
+                           WHERE thread_id = %s AND user_id = %s ORDER BY id DESC LIMIT 500) newest
+            ORDER BY id""",
         (thread_id, user_id),
     ).fetchall()
     return jsonify({"thread_id": thread_id, "messages": to_jsonable([dict(r) for r in rows])})

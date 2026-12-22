@@ -46,6 +46,7 @@ EVENT_FIELDS = (
     "planner_task_id", "source",
 )
 _TABLES = {"task": ("planner_tasks", TASK_FIELDS), "event": ("events", EVENT_FIELDS)}
+_TASK_LINK = {"task": "parent_id", "event": "planner_task_id"}
 
 REVISIONS_KEEP = 100        # per user, newest first (older ones can no longer be undone)
 
@@ -245,24 +246,41 @@ def list_revisions(conn, user_id, limit=20):
             ORDER BY id DESC LIMIT %s""",
         (user_id, limit),
     ).fetchall()]
+    by_id = {rev["id"]: rev for rev in revs}
     for rev in revs:
-        rev["changes"] = [dict(c) for c in conn.execute(
-            """SELECT entity_type, action, COUNT(*) AS n FROM ai_revision_items
-                WHERE revision_id = %s AND NOT is_cascade
-                GROUP BY entity_type, action ORDER BY entity_type, action""",
-            (rev["id"],),
-        ).fetchall()]
-        rev["linked_blocks"] = conn.execute(
-            "SELECT COUNT(*) AS n FROM ai_revision_items WHERE revision_id = %s AND is_cascade",
-            (rev["id"],),
-        ).fetchone()["n"]
+        rev["changes"], rev["linked_blocks"] = [], 0
+    for c in conn.execute(
+        """SELECT revision_id, is_cascade, entity_type, action, COUNT(*) AS n FROM ai_revision_items
+            WHERE revision_id = ANY(%s)
+            GROUP BY revision_id, is_cascade, entity_type, action ORDER BY entity_type, action""",
+        (list(by_id),),
+    ).fetchall():
+        if c["is_cascade"]:
+            by_id[c["revision_id"]]["linked_blocks"] += c["n"]
+        else:
+            by_id[c["revision_id"]]["changes"].append({k: c[k] for k in ("entity_type", "action", "n")})
     return to_jsonable(revs)
 
 
-def _items(conn, revision_id):
-    return [dict(r) for r in conn.execute(
+def _items(conn, user_id, revision_id):
+    """The items with their snapshots loaded. A link to a task that no longer exists at all (it was
+    cleared with the sample data, say) is dropped: it can't be written back, and isn't a conflict."""
+    items = [dict(r) for r in conn.execute(
         "SELECT * FROM ai_revision_items WHERE revision_id = %s ORDER BY id", (revision_id,)
     ).fetchall()]
+    links = []
+    for item in items:
+        for side in ("before", "after"):
+            item[side] = load_json(item[f"{side}_snapshot"])
+            if item[side] and item[side].get(_TASK_LINK[item["entity_type"]]) is not None:
+                links.append((item[side], _TASK_LINK[item["entity_type"]]))
+    exist = {r["id"] for r in conn.execute(
+        "SELECT id FROM planner_tasks WHERE user_id = %s AND id = ANY(%s)",
+        (user_id, [snap[link] for snap, link in links])).fetchall()}
+    for snap, link in links:
+        if snap[link] not in exist:
+            snap[link] = None
+    return items
 
 
 def _label(snap):
@@ -283,11 +301,10 @@ def plan_revert(conn, user_id, revision_id, direction="undo"):
 
     wanted_state = "applied" if direction == "undo" else "reverted"
     steps, conflicts = [], []
-    for item in _items(conn, revision_id):
+    for item in _items(conn, user_id, revision_id):
         if item["state"] != wanted_state:
             continue
-        before = load_json(item["before_snapshot"])
-        after = load_json(item["after_snapshot"])
+        before, after = item["before"], item["after"]
         if item["action"] == "create":
             before = None
         base, target = (after, before) if direction == "undo" else (before, after)
@@ -376,6 +393,11 @@ def revert(conn, user_id, revision_id, direction="undo", resolutions=None):
         resolutions = {int(k): v for k, v in (resolutions or {}).items()}
     except (TypeError, ValueError):
         resolutions = {}
+    for table, entity_type in (("planner_tasks", "task"), ("events", "event")):
+        conn.execute(       # an edit that arrives between our check and our write has to wait
+            f"""SELECT 1 FROM {table} WHERE user_id = %s AND id IN
+                       (SELECT entity_id FROM ai_revision_items WHERE revision_id = %s AND entity_type = %s)
+                 ORDER BY id FOR UPDATE""", (user_id, revision_id, entity_type))
     _rev, steps, conflicts = plan_revert(conn, user_id, revision_id, direction)
 
     unresolved = [c for c in conflicts if resolutions.get(c["item_id"]) not in (KEEP_MANUAL, OVERWRITE)]
@@ -449,7 +471,7 @@ def _cascade_study_blocks(conn, user_id, revision_id, task_ids, state):
         """SELECT id FROM events
             WHERE user_id = %s AND is_deleted = 0 AND source = ANY(%s)
               AND planner_task_id = ANY(%s) AND start_time >= %s
-            ORDER BY id""",
+            ORDER BY id FOR UPDATE""",
         (user_id, list(STUDY_BLOCK_SOURCES), list(task_ids), now_utc),
     ).fetchall()
     ids, needs_push = [], False

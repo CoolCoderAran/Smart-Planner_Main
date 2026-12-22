@@ -10,6 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
+import focus
+import focus_cockpit
 from support.clock import noon_zone
 
 NOW, HERE = datetime.now(timezone.utc), noon_zone()
@@ -320,3 +322,41 @@ def test_a_session_note_is_saved_read_back_and_never_reachable_by_another_studen
         r = getattr(other, method)(f"/focus/session/{sid}/note", **({"json": {"note": "pwned"}} if method == "post" else {}))
         assert (r.status_code, r.get_json()["code"]) == (404, "SESSION_NOT_FOUND")
     assert sql.scalar("SELECT note FROM focus_sessions WHERE id = %s", sid) == "Stuck on Q4"
+
+
+# --------------------------------------------------------------------------- two tabs at the same moment
+def test_two_check_ins_at_once_count_as_one(client, sql, seed, meet, at_once):
+    task = seed.task(client.user_id, "Essay")
+    sid = client.post("/focus/start", json={"task_id": task, "planned_minutes": 25}).get_json()["session_id"]
+    sql("UPDATE focus_sessions SET status = 'completed', completed_at = %s, duration_minutes = 25 WHERE id = %s", utc(NOW), sid)
+    meet(focus_cockpit, "_session", patience=0.4)               # the row lock must keep the second one out
+    body = {"session_id": sid, "outcome": "followup", "rating": "good"}
+    answers = at_once(*[lambda: client.other_device().post("/focus/checkin", json=body) for _ in range(2)])
+    assert sorted(r.status_code for r in answers) == [200, 409]
+    assert sql.scalar("SELECT COUNT(*) FROM planner_tasks WHERE user_id = %s AND title LIKE 'Follow-up%%'", client.user_id) == 1
+    assert sql.scalar("SELECT reps FROM fsrs_states WHERE task_id = %s", task) == 1
+
+
+def test_two_resumes_at_once_count_the_pause_once(client, sql, meet, at_once):
+    sid = client.post("/focus/start", json={"planned_minutes": 25}).get_json()["session_id"]
+    ten_minutes_ago = (datetime.now(timezone.utc) - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    sql("UPDATE focus_sessions SET paused_at = %s WHERE id = %s", ten_minutes_ago, sid)
+    meet(focus, "_parse_utc_timestamp")                         # both have seen the pause
+    answers = at_once(*[lambda: client.other_device().post("/focus/resume", json={"session_id": sid}) for _ in range(2)])
+    assert sorted(r.status_code for r in answers) == [200, 409]
+    row = sql.one("SELECT paused_at, total_paused_seconds FROM focus_sessions WHERE id = %s", sid)
+    assert row["paused_at"] is None and 600 <= row["total_paused_seconds"] < 660
+
+
+def test_a_heartbeat_that_arrives_as_the_session_ends_leaves_it_alone(client, sql, monkeypatch):
+    sid = client.post("/focus/start", json={"planned_minutes": 25}).get_json()["session_id"]
+    before = sql.one("SELECT last_heartbeat_at, client_active_seconds FROM focus_sessions WHERE id = %s", sid)
+    real = focus_cockpit._session
+
+    def session(*args, **kw):
+        row = real(*args, **kw)
+        sql("UPDATE focus_sessions SET status = 'completed', completed_at = %s WHERE id = %s", utc(NOW), sid)
+        return row
+    monkeypatch.setattr(focus_cockpit, "_session", session)
+    client.post("/focus/heartbeat", json={"session_id": sid, "active_seconds": 5})
+    assert sql.one("SELECT last_heartbeat_at, client_active_seconds FROM focus_sessions WHERE id = %s", sid) == before

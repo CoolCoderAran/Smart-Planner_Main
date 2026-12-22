@@ -330,3 +330,20 @@ def test_signup_on_a_database_missing_the_auth_columns_migrates_lazily(lock_db):
         print("status", r.status_code, "verified", row["email_verified"], "news", row["newsletter_subscribed"])
     """)
     assert "status 200 verified False news False" in out
+
+
+def test_every_foreign_key_can_be_checked_without_reading_the_whole_table(sql):
+    """PostgreSQL indexes only the side that is referred to. Deleting a row then reads the whole other
+    table, once per row, unless an index there starts with the referring column."""
+    missing = sql("""SELECT c.conrelid::regclass::text AS table, a.attname AS column
+                       FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+                      WHERE c.contype = 'f' AND c.confrelid <> 'achievements'::regclass     -- nobody deletes those
+                        AND NOT EXISTS (SELECT 1 FROM pg_index i
+                                         WHERE i.indrelid = c.conrelid AND i.indkey[0] = c.conkey[1]
+                                           AND (i.indpred IS NULL OR pg_get_expr(i.indpred, i.indrelid)
+                                                                     = format('(%I IS NOT NULL)', a.attname)))""")
+    assert missing == []
+
+
+def test_signing_in_finds_the_address_by_index(sql):
+    assert sql.scalar("SELECT COUNT(*) FROM pg_indexes WHERE tablename = 'users' AND indexdef LIKE '%(lower(email))'") == 1

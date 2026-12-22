@@ -5,8 +5,11 @@ task, retention, and Undo racing a concurrent manual edit + AI rebalance."""
 import threading
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 import db
 import revisions
+from support.dbtools import ended_or_waiting
 
 
 def ai_task(c, title="Essay draft", due="2030-01-10"):
@@ -272,3 +275,94 @@ def test_malformed_resolutions_never_count_as_consent(client, sql):
         assert r.status_code == 400 and r.get_json()["code"] == "VALIDATION_ERROR", junk
     assert client.get(f"/api/intelligence/revisions/{rev_id}/check?direction=sideways").status_code == 400
     assert deleted(sql, "planner_tasks", task_id) == 0 and status(sql, rev_id) == "applied"
+
+
+def ai_rename(app, user_id, task_id, title):
+    """An AI change of a task's title, as one revision."""
+    with app.app_context():
+        conn = db.get_db()
+        rec = revisions.RevisionRecorder(conn, user_id, "rebalance", "Renamed")
+        before = rec.capture("task", task_id)
+        conn.execute("UPDATE planner_tasks SET title = %s WHERE id = %s", (title, task_id))
+        rec.updated("task", task_id, before)
+        rev_id = rec.finish()
+        conn.commit()
+    return rev_id
+
+
+def test_an_edit_saved_while_undo_is_deciding_is_not_overwritten(client, app, sql, seed, monkeypatch):
+    task_id = seed.task(client.user_id, "Original")
+    rev_id = ai_rename(app, client.user_id, task_id, "Renamed by AI")
+    other, real, threads = client.other_device(), revisions.plan_revert, []
+
+    def plan(*args):
+        found = real(*args)                 # no conflict so far ...
+        threads.append(threading.Thread(target=edit, args=(other, task_id, "Renamed by me")))
+        threads[0].start()                  # ... and now the student presses Save in another tab
+        ended_or_waiting(threads[0], sql)
+        return found
+    monkeypatch.setattr(revisions, "plan_revert", plan)
+    assert undo(client, rev_id).status_code == 200
+    threads[0].join(10)
+    assert sql.scalar("SELECT title FROM planner_tasks WHERE id = %s", task_id) == "Renamed by me"
+
+
+def test_an_edit_of_a_task_that_undo_is_removing_is_not_reported_as_saved(client, sql, monkeypatch):
+    task_id, rev_id = ai_task(client)
+    other, real, answers = client.other_device(), revisions.plan_revert, []
+
+    def plan(*args):
+        found = real(*args)
+        thread = threading.Thread(target=lambda: answers.append(
+            other.post(f"/planner/update/{task_id}", json={"title": "Too late"})))
+        thread.start()
+        ended_or_waiting(thread, sql)
+        answers.append(thread)
+        return found
+    monkeypatch.setattr(revisions, "plan_revert", plan)
+    assert undo(client, rev_id).status_code == 200
+    answers[0].join(10)
+    assert answers[1].status_code == 404 and deleted(sql, "planner_tasks", task_id) == 1
+
+
+@pytest.mark.parametrize("direction", [undo, restore])
+def test_a_parent_that_is_gone_for_good_does_not_stop_undo_or_restore(client, app, sql, seed, direction):
+    """Clearing the sample data deletes a parent task and keeps the student's own subtask."""
+    parent = seed.task(client.user_id, "Sample project")
+    task_id = seed.task(client.user_id, "My step", parent_id=parent)
+    rev_id = ai_rename(app, client.user_id, task_id, "Renamed by AI")
+    if direction is restore:
+        assert undo(client, rev_id).status_code == 200
+    sql("UPDATE planner_tasks SET parent_id = NULL WHERE id = %s", task_id)
+    sql("DELETE FROM planner_tasks WHERE id = %s", parent)
+    r = direction(client, rev_id)
+    assert r.status_code == 200 and r.get_json()["changed"] == 1
+    assert sql.one("SELECT title, parent_id FROM planner_tasks WHERE id = %s", task_id) == {
+        "title": "My step" if direction is undo else "Renamed by AI", "parent_id": None}
+
+
+def test_a_block_whose_task_is_gone_for_good_can_still_be_undone(client, app, sql, seed):
+    task_id = seed.task(client.user_id, "Essay")
+    event = seed.event(client.user_id, "Study: Essay", "2030-01-10 10:00:00", "2030-01-10 11:00:00", planner_task_id=task_id)
+    with app.app_context():
+        conn = db.get_db()
+        rec = revisions.RevisionRecorder(conn, client.user_id, "rebalance", "Moved")
+        before = rec.capture("event", event)
+        conn.execute("UPDATE events SET start_time = '2030-01-11 10:00:00', end_time = '2030-01-11 11:00:00' WHERE id = %s", (event,))
+        rec.updated("event", event, before)
+        rev_id = rec.finish()
+        conn.commit()
+    sql("DELETE FROM planner_tasks WHERE id = %s", task_id)
+    assert undo(client, rev_id).status_code == 200
+    assert sql.one("SELECT start_time, planner_task_id FROM events WHERE id = %s", event) == {
+        "start_time": "2030-01-10 10:00:00", "planner_task_id": None}
+
+
+def test_the_history_takes_two_queries_however_long_it_is(client, statements):
+    for n in range(4):
+        _task, rev_id = ai_task(client, f"Task {n}")
+        undo(client, rev_id)
+    statements.clear()
+    listed = client.get("/api/intelligence/revisions").get_json()["revisions"]
+    assert [r["changes"] for r in listed] == [[{"entity_type": "task", "action": "create", "n": 1}]] * 4
+    assert sum("ai_revision" in s for s in statements) == 2

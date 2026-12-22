@@ -775,7 +775,9 @@ def opportunistic_sync(conn, user_id):
     Returns the connection ids queued (usually empty)."""
     now = time.monotonic()
     with _state_lock:
-        if now - _last_auto.get(user_id, -1e9) < 60:
+        for student in [u for u, at in _last_auto.items() if now - at >= 60]:
+            del _last_auto[student]
+        if user_id in _last_auto:
             return []
         _last_auto[user_id] = now
     cutoff = _now() - STALE_AFTER

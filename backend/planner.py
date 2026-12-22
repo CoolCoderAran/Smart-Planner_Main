@@ -11,6 +11,7 @@ from timezones import parse_day
 
 planner_bp = Blueprint("planner", __name__, url_prefix="/planner")
 MAX_BATCH_TASKS = 100
+MAX_SUBTASK_LEVELS = 20
 MAX_TITLE_LENGTH = 255
 
 
@@ -153,20 +154,43 @@ def validate_task_input(data, user_id=None):
     }, None
 
 
-def _get_subtasks_recursive(conn, parent_id, user_id):
-    rows = conn.execute(
-        """SELECT * FROM planner_tasks
-           WHERE parent_id = %s AND user_id = %s AND is_deleted = 0
-           ORDER BY completed ASC, priority ASC, id ASC""",
-        (parent_id, user_id),
-    ).fetchall()
+def _family(conn, user_id, task_ids):
+    """The ids of these tasks and of every live task below them, however deep."""
+    return [r["id"] for r in conn.execute(
+        """WITH RECURSIVE family AS (
+               SELECT id FROM planner_tasks
+                WHERE user_id = %(user)s AND is_deleted = 0 AND id = ANY(%(ids)s)
+               UNION
+               SELECT t.id FROM planner_tasks t JOIN family f ON t.parent_id = f.id
+                WHERE t.user_id = %(user)s AND t.is_deleted = 0)
+           SELECT id FROM family""",
+        {"user": user_id, "ids": list(task_ids)},
+    ).fetchall()]
 
-    subtasks = []
-    for row in rows:
-        st = dict(row)
-        st["subtasks"] = _get_subtasks_recursive(conn, st["id"], user_id)
-        subtasks.append(st)
-    return subtasks
+
+def _subtasks(conn, user_id, condition="TRUE", params=()):
+    """``{parent id: its subtasks}``, each of them with its own ``subtasks``."""
+    children = {}
+    for row in conn.execute(
+        f"""SELECT * FROM planner_tasks
+             WHERE user_id = %s AND is_deleted = 0 AND parent_id IS NOT NULL AND {condition}
+             ORDER BY completed ASC, priority ASC, id ASC""",
+        (user_id, *params),
+    ).fetchall():
+        task = dict(row, subtasks=children.setdefault(row["id"], []))
+        children.setdefault(row["parent_id"], []).append(task)
+    return children
+
+
+def set_completed(conn, user_id, task_ids, done=True):
+    """Tick (or untick) tasks and everything below them. What was done before keeps its time."""
+    completed_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S") if done else None
+    conn.execute(
+        """UPDATE planner_tasks
+           SET completed = %s, completed_at = %s, updated_at = CURRENT_TIMESTAMP
+           WHERE user_id = %s AND id = ANY(%s) AND completed IS DISTINCT FROM %s""",
+        (int(done), completed_at, user_id, _family(conn, user_id, task_ids), int(done)),
+    )
 
 
 def _task_response(conn, task_id, user_id):
@@ -177,7 +201,8 @@ def _task_response(conn, task_id, user_id):
     if not row:
         return None
     result = dict(row)
-    result["subtasks"] = _get_subtasks_recursive(conn, task_id, user_id)
+    below = _subtasks(conn, user_id, "id = ANY(%s)", (_family(conn, user_id, [task_id]),))
+    result["subtasks"] = below.get(task_id, [])
     return result
 
 
@@ -195,6 +220,7 @@ def load_index_tasks(conn, user_id):
     ).fetchall()
 
     tasks = []
+    subtasks = _subtasks(conn, user_id)
     today = _utc_today(user_id)
     for task in raw_tasks:
         item = dict(task)
@@ -203,7 +229,7 @@ def load_index_tasks(conn, user_id):
             and item.get("due_date")
             and item["due_date"] < today
         )
-        item["subtasks"] = _get_subtasks_recursive(conn, task["id"], user_id)
+        item["subtasks"] = subtasks.get(task["id"], [])
         tasks.append(item)
     return tasks
 
@@ -276,7 +302,7 @@ def update_task(user_id, task_id):
     if error:
         return api_error(error, "VALIDATION_ERROR", 400)
 
-    conn.execute(
+    changed = conn.execute(
         """UPDATE planner_tasks
            SET title = %s, subject = %s, due_date = %s, due_time = %s,
                estimated_minutes = %s, priority = %s, notes = COALESCE(%s, notes),
@@ -293,8 +319,10 @@ def update_task(user_id, task_id):
             task_id,
             user_id,
         ),
-    )
+    ).rowcount
     conn.commit()
+    if not changed:         # deleted in another tab since we looked
+        return api_error("Task not found.", "TASK_NOT_FOUND", 404)
     return jsonify({"success": True, "task": _task_response(conn, task_id, user_id)})
 
 
@@ -306,23 +334,9 @@ def toggle_task(user_id, task_id):
     if not row or row["is_deleted"]:
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
 
-    new_status = 0 if row["completed"] else 1
-    completed_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S") if new_status else None
-
-    conn.execute(
-        """UPDATE planner_tasks
-           SET completed = %s, completed_at = %s, updated_at = CURRENT_TIMESTAMP
-           WHERE id = %s AND user_id = %s AND is_deleted = 0""",
-        (new_status, completed_at, task_id, user_id),
-    )
-
-    conn.execute(
-        """UPDATE planner_tasks
-           SET completed = %s, completed_at = %s, updated_at = CURRENT_TIMESTAMP
-           WHERE parent_id = %s AND user_id = %s AND is_deleted = 0""",
-        (new_status, completed_at, task_id, user_id),
-    )
-    if new_status:
+    done = not row["completed"]
+    set_completed(conn, user_id, [task_id], done)
+    if done:
         _spawn_next_occurrence(conn, user_id, row)
 
     conn.commit()
@@ -373,11 +387,24 @@ def delete_task(user_id, task_id):
     conn.execute(
         """UPDATE planner_tasks
            SET is_deleted = 1, updated_at = CURRENT_TIMESTAMP
-           WHERE user_id = %s AND (id = %s OR parent_id = %s)""",
-        (user_id, task_id, task_id),
+           WHERE user_id = %s AND id = ANY(%s)""",
+        (user_id, _family(conn, user_id, [task_id])),
     )
     conn.commit()
     return jsonify({"success": True, "message": "Task deleted successfully."})
+
+
+def _level(conn, user_id, task_id):
+    """0 for a task of its own, 1 for its subtask, and so on (counted no further than the limit)."""
+    return conn.execute(
+        """WITH RECURSIVE up AS (
+               SELECT parent_id, 0 AS level FROM planner_tasks WHERE id = %(id)s AND user_id = %(user)s
+               UNION ALL
+               SELECT t.parent_id, up.level + 1 FROM planner_tasks t JOIN up ON t.id = up.parent_id
+                WHERE t.user_id = %(user)s AND up.level < %(most)s)
+           SELECT MAX(level) AS level FROM up""",
+        {"id": task_id, "user": user_id, "most": MAX_SUBTASK_LEVELS},
+    ).fetchone()["level"]
 
 
 @planner_bp.route("/subtask/add", methods=["POST"])
@@ -403,6 +430,8 @@ def add_subtask(user_id):
 
     if not parent:
         return api_error("Parent task not found.", "PARENT_TASK_NOT_FOUND", 404)
+    if _level(conn, user_id, parent_id) >= MAX_SUBTASK_LEVELS:
+        return api_error(f"Subtasks can be nested {MAX_SUBTASK_LEVELS} levels deep.", "TOO_DEEP", 400)
 
     clean_title, priority, due_date, due_time = parse_natural_language_input(
         title, user_id=user_id
@@ -461,24 +490,22 @@ def batch_tasks(user_id):
     placeholders = ",".join("%s" for _ in task_ids)
 
     owned_rows = conn.execute(
-        f"SELECT id FROM planner_tasks WHERE user_id = %s AND is_deleted = 0 AND id IN ({placeholders})",
+        f"SELECT * FROM planner_tasks WHERE user_id = %s AND is_deleted = 0 AND id IN ({placeholders})",
         [user_id, *task_ids],
     ).fetchall()
 
     if len(owned_rows) != len(task_ids):
         return api_error("One or more tasks were not found.", "TASK_NOT_FOUND", 404)
 
-    now_utc_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-
     if action == "complete":
-        conn.execute(
-            f"UPDATE planner_tasks SET completed = 1, completed_at = %s, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s AND id IN ({placeholders})",
-            [now_utc_str, user_id, *task_ids],
-        )
+        set_completed(conn, user_id, task_ids)
+        for row in owned_rows:
+            if not row["completed"]:
+                _spawn_next_occurrence(conn, user_id, row)
     elif action == "delete":
         conn.execute(
-            f"UPDATE planner_tasks SET is_deleted = 1, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s AND id IN ({placeholders})",
-            [user_id, *task_ids],
+            "UPDATE planner_tasks SET is_deleted = 1, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s AND id = ANY(%s)",
+            (user_id, _family(conn, user_id, task_ids)),
         )
     elif action == "shift_today":
         conn.execute(

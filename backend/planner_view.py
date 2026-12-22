@@ -26,6 +26,7 @@ import engine_client
 import openai_client
 import planner
 import planner_nlp
+import revisions
 import scheduling_data
 from ai_metrics import Timer, log_request
 from auth import require_auth
@@ -438,8 +439,10 @@ def reorder(user_id):
     conn = db.get_db()
     if len(_owned_ids(conn, user_id, ordered)) != len(ordered):
         return api_error("One or more tasks were not found.", "TASK_NOT_FOUND", 404)
-    for i, tid in enumerate(ordered):
-        conn.execute("UPDATE planner_tasks SET sort_order = %s WHERE id = %s AND user_id = %s", ((i + 1) * 10, tid, user_id))
+    conn.execute(
+        """UPDATE planner_tasks t SET sort_order = o.place * 10
+             FROM unnest(%s::bigint[]) WITH ORDINALITY AS o(id, place)
+            WHERE t.id = o.id AND t.user_id = %s""", (ordered, user_id))
     moved = data.get("moved_id")
     changes = {}
     if moved not in (None, ""):
@@ -734,7 +737,7 @@ def task_details(user_id, task_id):
     ).fetchone()["n"]
     cognitive = _cognitive_details(conn, user_id, task, tz)
     return jsonify({
-        "task": planner_jsonable(task),
+        "task": revisions.to_jsonable(task),
         "row": row,
         "calibration": cognitive["calibration"],
         "memory": cognitive["memory"],
@@ -765,16 +768,4 @@ def _cognitive_details(conn, user_id, task, tz):
     except Exception:  # noqa: BLE001 - optional inspector context
         conn.rollback()
         current_app.logger.exception("Cognitive details failed for task %s", task.get("id"))
-    return out
-
-
-def planner_jsonable(task):
-    out = {}
-    for k, v in task.items():
-        if k == "subtasks":
-            out[k] = [planner_jsonable(s) for s in v]
-        elif isinstance(v, (datetime, date)):
-            out[k] = v.isoformat()
-        else:
-            out[k] = v
     return out

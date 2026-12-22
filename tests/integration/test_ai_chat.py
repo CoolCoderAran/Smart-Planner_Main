@@ -282,3 +282,10 @@ def test_accepting_proposals_is_all_or_nothing_and_bounded(client, sql):
 def test_the_legacy_single_task_body_still_works(client):
     r = client.post("/api/ai/accept_task", json={"proposed_task": task("Legacy shape")})
     assert r.status_code == 201 and r.get_json()["task_id"] == r.get_json()["task_ids"][0]
+
+
+def test_a_very_long_conversation_opens_at_its_newest_messages(client, sql):
+    thread = client.post("/api/ai/threads", json={"title": "Long"}).get_json()["thread"]["id"]
+    sql("""INSERT INTO chat_messages (thread_id, user_id, role, content, status)
+           SELECT %s, %s, 'user', n::text, 'complete' FROM generate_series(1, 510) n""", thread, client.user_id)
+    assert [m["content"] for m in messages(client, thread)] == [str(n) for n in range(11, 511)]
