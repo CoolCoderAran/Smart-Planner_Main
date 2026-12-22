@@ -220,8 +220,10 @@ def _build_sessions(mode, today, now, tz):
             continue
         if day == today:
             # Today: pack sessions backwards from "now" so none are in the future.
+            # In UTC: right after the clocks jump forward, "5 minutes ago" in wall-clock
+            # terms is an hour that never happened, which would land in the future.
             midnight = datetime(day.year, day.month, day.day, tzinfo=tz)
-            end = now - timedelta(minutes=5)
+            end = now.astimezone(timezone.utc) - timedelta(minutes=5)
             for length in reversed(durations):
                 start = end - timedelta(minutes=length)
                 if start < midnight:

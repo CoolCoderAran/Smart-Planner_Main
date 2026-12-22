@@ -6,7 +6,7 @@ summary, compact prompt, prompt-injection flattening, zero-task state) and its w
 import json
 import re
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -163,6 +163,17 @@ def test_every_signup_weekday_gets_an_overlap_and_events_today(mode, weekday):
     events = sorted(sample_seeder._build_events(mode, today, TZ), key=lambda e: e[2])
     overlaps = any(a[3] > b[2] and a[2] < b[3] for i, a in enumerate(events) for b in events[i + 1:])
     assert overlaps and any(e[2].date() == today for e in events)
+
+
+@pytest.mark.parametrize("now", ["2027-03-14T07:01:00+00:00", "2027-11-07T06:01:00+00:00", "2027-11-07T07:20:00+00:00"],
+                         ids=["1 min after spring forward", "1 min after fall back", "the repeated hour is over"])
+@pytest.mark.parametrize("mode", ["finals_crunch", "daily_flow", "balanced"])
+def test_sample_sessions_end_before_now_and_never_overlap_around_a_clock_change(mode, now):
+    now = datetime.fromisoformat(now).astimezone(TZ)
+    sessions = [(s.astimezone(timezone.utc), e.astimezone(timezone.utc), m) for s, e, m in sample_seeder._build_sessions(mode, now.date(), now, TZ)]
+    todays = [x for x in sessions if x[1].astimezone(TZ).date() == now.date()]
+    assert todays and all(e < now and e - s == timedelta(minutes=m) for s, e, m in todays)
+    assert all(a[1] <= b[0] for a, b in zip(sorted(sessions), sorted(sessions)[1:]))
 
 
 def test_seeding_is_atomic(signup, sql, app, monkeypatch):
