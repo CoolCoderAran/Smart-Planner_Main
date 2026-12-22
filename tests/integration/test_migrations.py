@@ -64,7 +64,8 @@ def test_each_migration_file_is_itself_rerunnable(empty_db, version):
 
 
 @pytest.mark.parametrize("table, columns", [
-    ("symbolic_rules", {"id", "user_id", "name", "kind", "source_nl", "lisp_code", "is_active", "priority", "version", "updated_at"}),
+    ("symbolic_rules", {"id", "user_id", "name", "kind", "source_nl", "lisp_code", "is_active", "priority", "version", "updated_at",
+                        "is_sample"}),
     ("planner_tasks", {"recurrence", "sort_order", "calibration_opt_out", "origin", "is_sample"}),
     ("user_velocity_profiles", {"scope_type", "scope_key", "multiplier", "sample_count"}),
     ("user_energy_curves", {"hour_bucket", "efficiency_score", "sample_count"}),

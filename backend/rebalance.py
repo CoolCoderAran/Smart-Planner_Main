@@ -137,15 +137,7 @@ def apply_option(conn, user_id, option, *, fingerprint=None, fingerprint_since=N
              [((b["start_utc"], b["end_utc"], _title(b), o["id"], user_id), o) for o, b in moves])
     _guarded(conn, "UPDATE events SET is_deleted = 1, updated_at = CURRENT_TIMESTAMP "
                    "WHERE id = %s AND user_id = %s", [((o["id"], user_id), o) for o in surplus])
-    new_ids = [row["id"] for row in db.each(
-        conn,
-        """INSERT INTO events
-               (user_id, planner_task_id, title, description, location, category,
-                start_time, end_time, is_all_day, source, transparency)
-           VALUES (%s, %s, %s, %s, '', 'AI Schedule', %s, %s, 0, %s, 'opaque')
-           RETURNING id""",
-        [(user_id, int(b["task_id"]), _title(b), "Scheduled by Syllabix Intelligence",
-          b["start_utc"], b["end_utc"], NEW_BLOCK_SOURCE) for b in missing])]
+    new_ids = add_blocks(conn, user_id, missing)
     queued = [after_local_change(conn, user_id, [o["id"] for o, _b in moves] + new_ids, "update"),
               after_local_change(conn, user_id, [o["id"] for o in surplus], "delete")]
 
@@ -166,6 +158,21 @@ def apply_option(conn, user_id, option, *, fingerprint=None, fingerprint_since=N
         recorder.discard()      # plan identical to the calendar: nothing to undo
     return {"revision_id": recorder.revision_id, "created": created, "moved": moved,
             "removed": removed, "kept": kept, "summary": summary, "needs_push": any(queued)}
+
+
+def add_blocks(conn, user_id, blocks):
+    """Write study blocks and return their ids. A block for a sample task is sample data like the task: it is cleared
+    together with it and never sent to a connected calendar."""
+    return [row["id"] for row in db.each(
+        conn,
+        """INSERT INTO events
+               (user_id, planner_task_id, title, description, location, category,
+                start_time, end_time, is_all_day, source, transparency, is_sample)
+           VALUES (%s, %s, %s, %s, '', 'AI Schedule', %s, %s, 0, %s, 'opaque',
+                   EXISTS (SELECT 1 FROM planner_tasks WHERE id = %s AND is_sample))
+           RETURNING id""",
+        [(user_id, int(b["task_id"]), _title(b), "Scheduled by Syllabix Intelligence",
+          b["start_utc"], b["end_utc"], NEW_BLOCK_SOURCE, int(b["task_id"])) for b in blocks])]
 
 
 def _guarded(conn, sql, changes):

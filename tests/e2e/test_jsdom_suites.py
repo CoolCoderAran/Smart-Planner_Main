@@ -95,7 +95,7 @@ def write_calendar_fixtures(out, app, sql, make_user, monkeypatch):
 
 
 def write_dashboard_pages(out, app, sql):
-    """The dashboard for a brand-new student, with the sample week, and after clearing it."""
+    """The dashboard for a brand-new student, with sample data, and after clearing it."""
     sql("DELETE FROM auth_throttle")
     c = app.test_client()
     c.get("/signup")

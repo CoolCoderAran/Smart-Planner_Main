@@ -1,12 +1,12 @@
-"""Onboarding API (Cycle 4): one-question walk-in calibration + sample-week lifecycle.
+"""Onboarding API (Cycle 4): one-question walk-in calibration + life of the sample data.
 
-    POST /api/onboarding/complete       {study_mode, skip_sample?}
+    POST /api/onboarding/complete       {study_mode, skip_sample?, sample?: "week" (default) | "semester"}
     POST /api/onboarding/clear-sample
 
 The dashboard shows the one-question modal while users.onboarding_completed is FALSE.
-Answering it stores the study mode, seeds the sample week (sample_seeder) and tells the
-browser to start the spotlight tour. Everything here is idempotent, so a double-click or
-a second tab can't seed twice or error.
+Answering it stores the study mode, seeds the sample data (sample_seeder; the page asks for the
+whole semester) and tells the browser to start the spotlight tour. Everything here is idempotent,
+so a double-click or a second tab can't seed twice or error.
 """
 from __future__ import annotations
 
@@ -47,10 +47,11 @@ def complete_onboarding(user_id):
     seeded = {"seeded": False}
     if not already_completed and not skip_sample:
         try:
-            seeded = sample_seeder.seed_sample_week(user_id, study_mode, conn=conn)
+            seeded = sample_seeder.seed_sample_week(user_id, study_mode, conn=conn,
+                                                    semester=data.get("sample") == "semester")
         except Exception:  # noqa: BLE001
             conn.rollback()
-            current_app.logger.exception("Sample week seeding failed; user_id=%s", user_id)
+            current_app.logger.exception("Seeding the sample data failed; user_id=%s", user_id)
             seeded = {"seeded": False, "reason": "error"}
 
     return jsonify({
@@ -58,7 +59,7 @@ def complete_onboarding(user_id):
         "study_mode": study_mode,
         "already_completed": already_completed,
         "has_sample_data": sample_seeder.has_sample_data(conn, user_id),
-        "sample": {k: v for k, v in seeded.items() if k in ("seeded", "tasks", "events", "focus_sessions")},
+        "sample": {k: v for k, v in seeded.items() if k in ("seeded", "tasks", "events", "focus_sessions", "rules")},
         # Re-answering later recalibrates silently; only a first-time answer opens the tour.
         "start_tour": (not already_completed) and not skip_sample,
     })

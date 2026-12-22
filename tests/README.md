@@ -11,7 +11,8 @@ tests/
   unit/                pure logic, no database (Lisp sandbox, MCTS, DAG, telemetry, FSRS, NLP, AI payloads ...)
   property/            Hypothesis property-based + fuzz tests (scheduler/rescue invariants, parsers, Lisp, engines)
   integration/         real Flask + PostgreSQL: every API, migrations, security matrix, calendar sync, edge cases
-  e2e/                 headless Chromium (Playwright) journeys + theme matrix, jsdom browser-logic suites
+  e2e/                 headless Chromium (Playwright): a student's journey, the first visit with the sample semester,
+                       theme matrix, stored XSS; jsdom browser-logic suites
 ```
 
 ## Running
@@ -90,4 +91,4 @@ pytest -m "not e2e" -n 4 --dist loadfile --cov --cov-fail-under=90
 | part2_dashboard.py | integration/test_dashboard.py, unit/test_static_contract.py |
 | part4_onboarding.py | integration/test_onboarding.py, unit/test_static_contract.py |
 | browser/*.test.js + dump_*.py | e2e/jsdom/*.test.js + e2e/test_jsdom_suites.py (fixtures generated per run), unit/js/planner_nlp.test.js |
-| (new) | property/*, unit/test_lisp_builtins.py, unit/test_validator.py, integration/test_security.py, integration/test_edge_cases.py, integration/test_settings_api.py, e2e/journey.e2e.js, e2e/themes.e2e.js |
+| (new) | property/*, unit/test_lisp_builtins.py, unit/test_validator.py, integration/test_security.py, integration/test_edge_cases.py, integration/test_settings_api.py, integration/test_sample_semester.py, e2e/journey.e2e.js, e2e/first_run.e2e.js, e2e/themes.e2e.js |

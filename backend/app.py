@@ -10,6 +10,7 @@ from pathlib import Path
 import sys
 from urllib.parse import urlencode
 
+import click
 import psycopg
 import requests
 from dotenv import load_dotenv
@@ -93,6 +94,44 @@ def init_db_command():
     """Create the PostgreSQL schema and seed canonical achievements."""
     db.init_db()
     print("Syllabix PostgreSQL schema initialized.")
+
+
+@app.cli.command("seed-demo")
+@click.argument("email", default="demo@example.com")
+@click.option("--mode", type=click.Choice(db.STUDY_MODES), default="balanced", show_default=True, help="The study mode.")
+@click.option("--timezone", "tz_name", default="America/New_York", show_default=True, help="For a new account.")
+@click.option("--fresh", is_flag=True, help="Replace the sample data an account has by a semester around today.")
+def seed_demo_command(email, mode, tz_name, fresh):
+    """Fill an account with a sample semester, and create it if there is none with this EMAIL.
+
+    Creates the tables too when the database is empty. A second run changes nothing. An existing
+    account keeps its password and everything that is not sample data.
+    """
+    email = email.strip().lower()
+    if not _email_is_plausible(email):
+        raise click.BadParameter("not an e-mail address", param_hint="EMAIL")
+    if zone(tz_name, None) is None:
+        raise click.BadParameter("not a known time zone", param_hint="--timezone")
+    db.init_db()
+    with db.get_pool().connection() as conn:
+        user = conn.execute("SELECT id FROM users WHERE lower(email) = %s", (email,)).fetchone()
+        if user is None:
+            password = f"Aa1-{secrets.token_urlsafe(12)}"
+            user = conn.execute(
+                """INSERT INTO users (username, email, password_hash, display_name, timezone, email_verified)
+                   VALUES (%s, %s, %s, %s, %s, TRUE) RETURNING id""",
+                (_username_candidate(email, f"-{secrets.token_hex(3)}"), email, generate_password_hash(password),
+                 _display_name_from_email(email), tz_name)).fetchone()
+            conn.commit()
+            click.echo(f"New account {email}, password {password} (shown only this once).")
+        if sample_seeder.has_sample_data(conn, user["id"]) and not fresh:
+            click.echo(f"{email} has sample data already: nothing changed. --fresh replaces it by a semester around today.")
+            return
+        sample_seeder.clear_sample_data(user["id"], conn=conn)
+        done = sample_seeder.seed_sample_week(user["id"], mode, conn=conn, semester=True)
+        conn.execute("UPDATE users SET study_mode = %s, onboarding_completed = TRUE WHERE id = %s", (mode, user["id"]))
+    click.echo(f"Sample semester for {email}: " + ", ".join(
+        f"{done[key]} {key.replace('_', ' ')}" for key in ("tasks", "events", "focus_sessions", "rules")) + ".")
 
 
 app.register_blueprint(planner.planner_bp)

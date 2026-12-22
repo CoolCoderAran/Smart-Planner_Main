@@ -410,15 +410,26 @@ func TestRescueOffersThreePlans(t *testing.T) {
 			}
 			check(t, &own, x.Plan)
 			total += len(x.Blocks)
-			m, late, count := x.Metrics, 0, 0
-			for _, b := range x.Blocks {
-				task := r.Tasks[slices.IndexFunc(r.Tasks, func(t Task) bool { return t.ID == int64(b[0]) })]
-				if count++; task.Deadline != nil && b[2] > *task.Deadline {
-					late += b[2] - b[1]
+			m, missed, open := x.Metrics, 0, map[int64]int{} // open: minutes of the work due in these days without a slot in time
+			for _, task := range r.Tasks {
+				if task.Deadline != nil && *task.Deadline <= own.Config.HorizonDays*day {
+					open[task.ID] = task.Minutes
 				}
 			}
-			if m.Blocks != count || m.MissedMinutes < late || m.PeakDailyMinutes > own.Config.MaxDailyMinutes || m.P1Missed > m.DeadlinesMissed {
-				t.Errorf("%d: %s: %+v", seed, x.Key, m)
+			for _, b := range x.Blocks {
+				task := r.Tasks[slices.IndexFunc(r.Tasks, func(t Task) bool { return t.ID == int64(b[0]) })]
+				if _, due := open[task.ID]; due && b[2] <= *task.Deadline {
+					open[task.ID] -= b[2] - b[1]
+				}
+			}
+			for id, minutes := range open {
+				if missed += minutes; minutes == 0 {
+					delete(open, id)
+				}
+			}
+			if m.Blocks != len(x.Blocks) || m.MissedMinutes != missed || m.DeadlinesMissed != len(open) ||
+				m.PeakDailyMinutes > own.Config.MaxDailyMinutes || m.P1Missed > m.DeadlinesMissed {
+				t.Errorf("%d: %s: %+v, but %d minutes of %d tasks are missed", seed, x.Key, m, missed, len(open))
 			}
 			dominated := false
 			for _, y := range out.Plans {

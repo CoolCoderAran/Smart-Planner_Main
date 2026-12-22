@@ -14,6 +14,7 @@ import re
 from datetime import date, datetime, time, timedelta, timezone
 
 import settings_store
+import telemetry_engine
 from mcts_scheduler import CalendarEvent, SchedulerConfig, TaskSpec
 from timezones import parse_day, user_zone
 
@@ -168,13 +169,13 @@ def focus_velocity(conn, user_id, lookback_days=120):
     # focus_sessions.completed_at is naive UTC (TIMESTAMP WITHOUT TIME ZONE).
     since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=lookback_days)
     rows = conn.execute(
-        """SELECT t.id, t.estimated_minutes AS est, SUM(f.duration_minutes) AS actual
+        f"""SELECT t.id, t.estimated_minutes AS est, SUM(f.duration_minutes) AS actual
              FROM planner_tasks t
              JOIN focus_sessions f ON f.task_id = t.id AND f.status = 'completed'
             WHERE t.user_id = %s AND t.completed = 1 AND t.is_deleted = 0
-              AND f.user_id = %s AND f.completed_at >= %s AND NOT f.is_sample
+              AND f.user_id = %s AND f.completed_at >= %s AND {telemetry_engine.COUNTED_SQL}
             GROUP BY t.id, t.estimated_minutes""",
-        (user_id, user_id, since),
+        (user_id, user_id, since, user_id),
     ).fetchall()
     logs = []
     for row in rows:
@@ -300,7 +301,6 @@ def load_inputs(conn, user_id, now=None, overrides=None):
     now = (now or datetime.now(timezone.utc)).astimezone(tz)
     prefs = get_prefs(conn, user_id)
     velocity = focus_velocity(conn, user_id)
-    import telemetry_engine
     profile = telemetry_engine.get_profile(conn, user_id, tz=tz)
     horizon_days = int(overrides.get("horizon_days") or prefs["horizon_days"])
 

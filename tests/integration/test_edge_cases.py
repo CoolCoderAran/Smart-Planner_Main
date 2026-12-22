@@ -133,6 +133,19 @@ def test_calendar_stats_count_real_hours_across_dst(make_client, seed, app, day,
     assert st["week"]["scheduled_hours"] == real_hours and st["week"]["events"] == 1
 
 
+@pytest.mark.parametrize("old_name", ["Asia/Calcutta", "America/Indianapolis", "Europe/Kiev"])
+def test_calendar_stats_for_a_browser_that_uses_an_old_zone_name(make_client, seed, old_name):
+    """Browsers still report these names; PostgreSQL on current Debian and Ubuntu versions doesn't know them."""
+    c = make_client(old_name)
+    today = datetime.now(ZoneInfo(old_name)).replace(second=0, microsecond=0)
+    for hour in (0, 22):                                                                  # on two different days in UTC
+        start = today.replace(hour=hour, minute=30)
+        seed.event(c.user_id, "Lab", utc(start), utc(start + timedelta(hours=1)))
+    r = c.get("/api/calendar/stats")
+    assert r.status_code == 200, r.get_json()
+    assert r.get_json()["busiest_day"] == {"date": today.date().isoformat(), "weekday": today.strftime("%A"), "hours": 2.0}
+
+
 def test_a_leap_day_is_a_normal_day_in_analytics_and_export(make_client, seed, app):
     c = make_client("UTC")
     seed.focus_session(c.user_id, duration_minutes=45, started_at="2028-02-29 10:00:00", completed_at="2028-02-29 10:45:00")

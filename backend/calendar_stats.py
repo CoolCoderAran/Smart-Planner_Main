@@ -79,15 +79,17 @@ def compute(conn, user_id, now=None):
     last_hours, last_events = _scheduled_hours(conn, user_id, last_start, this_start)
     delta = None if last_hours == 0 else round((this_hours - last_hours) / last_hours * 100)
 
-    # ---- busiest day (PostgreSQL converts to the student's local calendar day) ----------------------
+    # ---- busiest day, counted between local midnights: PostgreSQL may not know the name of the student's zone ----
+    midnights = [this_start + timedelta(days=i) for i in range(7)]
     busiest = conn.execute(
-        f"""SELECT ((e.start_time::timestamp AT TIME ZONE 'UTC') AT TIME ZONE %s)::date AS day,
+        f"""SELECT width_bucket(e.start_time, %s::text[]) - 1 AS day,
                    SUM(EXTRACT(EPOCH FROM (e.end_time::timestamp - e.start_time::timestamp))) / 3600.0 AS hours
               {FROM_VISIBLE}
              WHERE e.user_id = %s AND e.is_deleted = 0 AND e.is_all_day = 0 AND {VISIBLE}
                AND e.start_time >= %s AND e.start_time < %s
              GROUP BY 1 ORDER BY hours DESC, day LIMIT 1""",
-        (getattr(tz, "key", "UTC"), user_id, utc_text(this_start), utc_text(this_end))).fetchone()
+        ([utc_text(m) for m in midnights], user_id, utc_text(this_start), utc_text(this_end))).fetchone()
+    busiest_day = midnights[busiest["day"]] if busiest else None
 
     # ---- overlapping (conflicting) events this week -----------------------------------------------------
     overlaps = _overlaps(conn, user_id, this_start, this_end)
@@ -149,7 +151,7 @@ def compute(conn, user_id, now=None):
             "start": this_start.date().isoformat(), "scheduled_hours": round(this_hours, 1), "events": this_events,
             "last_week_hours": round(last_hours, 1), "last_week_events": last_events, "delta_pct": delta,
         },
-        "busiest_day": ({"date": busiest["day"].isoformat(), "weekday": busiest["day"].strftime("%A"),
+        "busiest_day": ({"date": busiest_day.date().isoformat(), "weekday": busiest_day.strftime("%A"),
                          "hours": round(float(busiest["hours"]), 1)} if busiest else None),
         "overlap_conflicts": int(overlaps),
         "focus_windows": focus_longest,

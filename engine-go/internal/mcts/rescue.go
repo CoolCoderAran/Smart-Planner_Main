@@ -40,7 +40,7 @@ type RescuePlan struct {
 
 // Metrics are what the plans are compared by.
 type Metrics struct {
-	MissedMinutes    int `json:"missed_minutes"` // late or not planned at all
+	MissedMinutes    int `json:"missed_minutes"` // due in the days planned, but late or without a slot
 	DeadlinesMissed  int `json:"deadlines_missed"`
 	P1Missed         int `json:"p1_missed"`
 	MovedBlocks      int `json:"moved_blocks"`
@@ -142,22 +142,27 @@ func Rescue(ctx context.Context, r *RescueRequest) (*RescueReply, error) {
 
 func (p *problem) metrics(plan *Plan, calendar [][3]int64) Metrics {
 	s := plan.state
-	m := Metrics{Blocks: len(s.blocks), MissedMinutes: p.minutes}
+	m := Metrics{Blocks: len(s.blocks)}
 	missed := make([]bool, len(p.tasks))
 	planned := map[[2]int64]bool{}
 	for _, b := range s.blocks {
 		t := &p.tasks[b.task]
 		if int(b.end) > t.deadline {
 			missed[b.task] = true
-		} else {
+		} else if t.deadline <= p.horizonEnd {
 			m.MissedMinutes -= int(b.end - b.start)
 		}
 		planned[[2]int64{t.ID, int64(b.start)}] = true
 	}
 	for i := range p.tasks {
+		t := &p.tasks[i]
+		if t.deadline > p.horizonEnd {
+			continue // nothing is missed when work that is not due yet gets no slot
+		}
+		m.MissedMinutes += t.Minutes
 		if missed[i] || !p.done(s, i) {
 			m.DeadlinesMissed++
-			if p.tasks[i].Priority == 1 {
+			if t.Priority == 1 {
 				m.P1Missed++
 			}
 		}

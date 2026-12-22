@@ -52,6 +52,10 @@ LOOKBACK_DAYS = 180
 SUSTAINABLE_WINDOW_DAYS = 28
 SUSTAINABLE_MIN_DAYS = 5
 MIN_ENERGY_SESSIONS = 8          # below this the scheduler ignores the curve
+# Which focus sessions (f) count: the student's own. Until there are enough of those for an energy curve, the ones of the
+# sample semester stand in, so that a new account shows what the profile is good for. Takes the student's id.
+COUNTED_SQL = f"""(NOT f.is_sample OR (SELECT COUNT(*) FROM focus_sessions
+                                       WHERE user_id = %s AND status <> 'active' AND NOT is_sample) < {MIN_ENERGY_SESSIONS})"""
 SIZE_BUCKETS = (("short", 30), ("medium", 60), ("deep", None))
 
 
@@ -278,7 +282,7 @@ def profile_to_dict(profile: Profile):
 def _fingerprint(conn, user_id):
     s = conn.execute(
         """SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS max_id, MAX(completed_at) AS last
-             FROM focus_sessions WHERE user_id = %s AND status <> 'active' AND NOT is_sample""",
+             FROM focus_sessions WHERE user_id = %s AND status <> 'active'""",
         (user_id,),
     ).fetchone()
     t = conn.execute(
@@ -296,24 +300,24 @@ def load_inputs(conn, user_id, tz=timezone.utc, now=None):
     obs = [
         Observation(int(r["est"]), int(r["actual"]), r["subject"] or "", parse_utc(r["ended"]))
         for r in conn.execute(
-            """SELECT t.id, t.estimated_minutes AS est, t.subject, SUM(f.duration_minutes) AS actual,
+            f"""SELECT t.id, t.estimated_minutes AS est, t.subject, SUM(f.duration_minutes) AS actual,
                       MAX(f.completed_at) AS ended
                  FROM planner_tasks t
                  JOIN focus_sessions f ON f.task_id = t.id AND f.status = 'completed'
                 WHERE t.user_id = %s AND t.completed = 1 AND t.is_deleted = 0
-                  AND f.user_id = %s AND f.completed_at >= %s AND NOT f.is_sample
+                  AND f.user_id = %s AND f.completed_at >= %s AND {COUNTED_SQL}
                 GROUP BY t.id, t.estimated_minutes, t.subject""",
-            (user_id, user_id, since),
+            (user_id, user_id, since, user_id),
         ).fetchall()
         if r["est"] and r["actual"] and r["ended"] is not None
     ]
     sessions = []
     for r in conn.execute(
-        """SELECT started_at, completed_at, status, duration_minutes, total_paused_seconds
-             FROM focus_sessions
-            WHERE user_id = %s AND status IN ('completed', 'abandoned') AND NOT is_sample
+        f"""SELECT started_at, completed_at, status, duration_minutes, total_paused_seconds
+             FROM focus_sessions f
+            WHERE user_id = %s AND status IN ('completed', 'abandoned') AND {COUNTED_SQL}
               AND started_at IS NOT NULL AND completed_at IS NOT NULL AND completed_at >= %s""",
-        (user_id, since),
+        (user_id, user_id, since),
     ).fetchall():
         start, end = parse_utc(r["started_at"]), parse_utc(r["completed_at"])
         paused = (r["total_paused_seconds"] or 0) / 60.0

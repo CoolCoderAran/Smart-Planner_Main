@@ -1149,7 +1149,8 @@
         if (!s.rescue_recommended && !s.bottlenecks) { riskEl.hidden = true; return; }
         var lines = [];
         (r.top_risks || []).filter(function (x) { return x.level !== "low"; }).slice(0, 2).forEach(function (x) {
-            lines.push(x.title + ": " + Math.round(x.probability * 100) + "% risk of missing " + fmtDay(x.due.slice(0, 10)));
+            lines.push(x.title + ": " + (new Date(x.due) < new Date() ? "overdue since " : Math.round(x.probability * 100) + "% risk of missing ") +
+                       fmtDay(x.due.slice(0, 10)));
         });
         if (r.next_spike) lines.push(fmtDay(r.next_spike.date) + " is " + Math.round(r.next_spike.ratio * 100) + "% of your sustainable load (" + fmtMinutes(r.next_spike.sustainable_minutes) + ")");
         if (r.top_bottleneck && r.top_bottleneck.severity === "alert") lines.push(r.top_bottleneck.message);

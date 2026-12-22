@@ -526,10 +526,11 @@ def apply_schedule(user_id):
     owned = planner.owned_ids(conn, user_id, {block["task_id"] for block in sanitized} - {None})
     created_ids = [row["id"] for row in db.each(
         conn,
-        """INSERT INTO events (user_id, planner_task_id, title, category, start_time, end_time, source)
-           VALUES (%s, %s, %s, 'AI Schedule', %s, %s, 'ai') RETURNING id""",
-        [(user_id, block["task_id"] if block["task_id"] in owned else None, block["title"],
-          moment(block, "start_time"), moment(block, "end_time")) for block in sanitized])]
+        """INSERT INTO events (user_id, planner_task_id, title, category, start_time, end_time, source, is_sample)
+           VALUES (%s, %s, %s, 'AI Schedule', %s, %s, 'ai',
+                   EXISTS (SELECT 1 FROM planner_tasks WHERE id = %s AND is_sample)) RETURNING id""",
+        [(user_id, task_id, block["title"], moment(block, "start_time"), moment(block, "end_time"), task_id)
+         for block in sanitized for task_id in [block["task_id"] if block["task_id"] in owned else None]])]
     for new_id in created_ids:
         recorder.created("event", new_id)
     queued = calendar_engine.after_local_change(conn, user_id, created_ids, "create")

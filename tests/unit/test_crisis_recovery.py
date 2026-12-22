@@ -140,6 +140,18 @@ def test_sprint_relaxes_soft_rules_only_and_puts_p1_first(plans):
     assert sprint["metrics"]["p1_missed"] <= min(p["metrics"]["p1_missed"] for p in result)
 
 
+def test_work_that_is_not_due_in_the_days_planned_is_not_missed():
+    tasks = [m.TaskSpec(1, "Essay", 60, deadline=NOW + timedelta(days=2)),
+             m.TaskSpec(2, "Term paper", 3000, deadline=NOW + timedelta(days=21), priority=1),
+             m.TaskSpec(3, "Sort the notes", 3000)]
+    for p in cr.propose(tasks, [], cfg(), sustainable_minutes=150):
+        assert {u["task_id"] for u in p["option"]["unscheduled"]} & {2, 3}, p["key"]         # there is no room for all of it
+        assert [p["metrics"][k] for k in ("missed_minutes", "deadlines_missed", "p1_missed")] == [0, 0, 0], p["key"]
+    tasks.append(m.TaskSpec(4, "Lab report", 3000, deadline=NOW + timedelta(days=3), priority=1))
+    for p in cr.propose(tasks, [], cfg(), sustainable_minutes=150):
+        assert 1 <= p["metrics"]["p1_missed"] <= p["metrics"]["deadlines_missed"] <= 2 and p["metrics"]["missed_minutes"] > 1500, p["key"]
+
+
 def test_pareto_flags():
     mk = lambda a, b, c: {"metrics": {"missed_minutes": a, "moved_blocks": b, "peak_daily_minutes": c}}  # noqa: E731
     out = cr._pareto([mk(0, 5, 200), mk(10, 0, 150), mk(10, 6, 240)])

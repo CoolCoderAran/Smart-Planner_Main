@@ -1,14 +1,22 @@
-"""Sample week seeder (Cycle 4).
+"""Sample week and sample semester (Cycle 4).
 
 Gives a brand-new student a realistic, non-empty week so the Adaptive Schedule canvas,
 72-hour deadline pressure and focus velocity panels look alive on day one, then lets them
-wipe it in one click.
+wipe it in one click. With ``semester=True`` there is also something to see in the Planner,
+Focus Mode, Rescue My Week and Analytics:
 
-Every seeded row carries ``is_sample = TRUE`` (planner_tasks, events, focus_sessions) and
-``users.has_sample_data`` records that a sample week exists. Clearing deletes ONLY rows
-with that marker, so anything the student created themselves is never touched.
+* four weeks of finished work with its focus sessions: the pace in each course, the best hours;
+* projects and exams whose steps wait for each other, more of them due in the next seven days
+  than fits into those days;
+* three exams in spaced repetition: one fading, one due soon, one fresh;
+* three active Lisp rules, and study blocks for the next two days that follow them.
 
-    seed_sample_week(user_id, study_mode, conn=None, now=None) -> dict
+Every seeded row carries ``is_sample = TRUE`` (planner_tasks, events, focus_sessions,
+symbolic_rules) or belongs to a task that does, and ``users.has_sample_data`` records that
+sample data exists. Clearing deletes ONLY rows with that marker, so anything the student
+created themselves is never touched.
+
+    seed_sample_week(user_id, study_mode, conn=None, now=None, semester=False) -> dict
     clear_sample_data(user_id, conn=None) -> dict
     has_sample_data(conn, user_id) -> bool          (self-healing flag check)
 
@@ -18,11 +26,18 @@ pooled connection is used.
 """
 from __future__ import annotations
 
+import re
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import db
+import fsrs_scheduler
+import mcts_scheduler
 import planner
+import rebalance
+import rules_api
+import scheduling_data
 from timezones import utc_text, zone
 
 STUDY_MODES = db.STUDY_MODES
@@ -133,6 +148,68 @@ FOCUS_MINUTES = {
 
 
 # ---------------------------------------------------------------------------
+# The semester around that week
+# ---------------------------------------------------------------------------
+
+# The routine of the last four weeks, by weekday (0 = Monday). The number at the end of a title goes up by one a week.
+# (start, course, title, estimated minutes, minutes it took, minutes of pauses, due time, for how many weeks now)
+FINISHED = {
+    0: [("16:00", CALC, "Calculus problem set 6.1",       60, 84, 4, "21:00", 4),
+        ("19:30", SPAN, "Spanish vocabulary, unit 3",     30, 26, 5, "23:59", 4)],
+    1: [("07:10", CALC, "Calculus warm-up quiz 1",        35, 47, 0, "21:00", 4),
+        ("16:10", CHEM, "Chemistry lab notebook, week 1", 75, 88, 4, "15:00", 4)],      # handed in late
+    2: [("16:00", HIST, "US History notes, chapter 11",   60, 58, 2, "21:00", 4),
+        ("19:15", ENGL, "English essay paragraph 1",      75, 58, 8, "23:59", 1)],
+    3: [("07:05", ENGL, "English reading log, chapter 4", 50, 40, 0, "20:00", 4),
+        ("19:20", CHEM, "Chemistry problem set 5.1",      75, 92, 9, "23:59", 4)],
+    4: [("07:20", HIST, "US History discussion post 1",   40, 38, 0, "15:00", 1),
+        ("15:45", CALC, "Calculus error log, quiz 1",     30, 42, 2, "21:00", 4)],
+    5: [("10:00", SPAN, "Spanish listening practice 1",   30, 27, 0, "18:00", 4),
+        ("11:00", CHEM, "Chemistry reading, section 5.1", 60, 70, 3, "20:00", 1)],
+    6: [("16:00", HIST, "US History primary source 1",    75, 74, 0, "21:00", 4)],
+}
+# Late evenings that led nowhere, by weekday: (start, minutes until giving up)
+GIVEN_UP = {1: ("21:45", 12), 3: ("22:10", 8)}
+# The finals have been prepared for 12 days now: 50 minutes from 6 PM, yesterday for the first of these tasks, the day
+# before for the second, ...
+STUDIED = ("Study for Calculus BC final", "US History essay: final draft", "Chemistry final: study guide")
+
+# Open work: (key, title, course, due in days, due time, estimated minutes, priority, keys of what has to be done first).
+# Together with the sample week more than fits before days 5 and 6: that is what Rescue My Week has to solve.
+PROJECTS = [
+    ("sources",  "Research paper: find five sources",        ENGL,  1, "21:00",  90, 1, []),
+    ("notes",    "Research paper: annotated bibliography",   ENGL,  2, "21:00", 120, 1, ["sources"]),
+    ("outline",  "Research paper: thesis and outline",       ENGL,  3, "21:00",  90, 1, ["notes"]),
+    ("draft",    "Research paper: first draft",              ENGL,  5, "23:59", 270, 1, ["outline"]),
+    ("cited",    "Research paper: works cited page",         ENGL,  5, "23:59",  30, 1, ["notes"]),
+    ("final",    "Research paper: final version",            ENGL,  6, "23:59", 120, 1, ["draft", "cited"]),
+    ("data",     "Titration lab: analyze the data",          CHEM,  2, "18:00",  75, 1, []),
+    ("report",   "Titration lab: write the report",          CHEM,  4, "23:59", 180, 1, ["data"]),
+    ("series",   "Series and sequences: summary sheet",      CALC,  3, "20:00",  60, 2, []),
+    ("problems", "Series and sequences: practice problems",  CALC,  5, "20:00", 150, 2, ["series"]),
+    ("calc",     "AP Calculus mock exam",                    CALC,  8, "09:00",  90, 2, ["problems"]),
+    ("chem",     "AP Chemistry mock exam",                   CHEM, 10, "09:00",  90, 2, ["report"]),
+    ("oral",     "Spanish oral exam",                        SPAN, 13, "14:00",  45, 2, []),
+]
+# Exams in spaced repetition and their reviews so far: (days ago, rating)
+REVIEWED = {
+    "calc": [(19, "good"), (12, "again"), (11, "hard"), (9, "good")],       # fading: a review is due
+    "chem": [(12, "hard"), (10, "good"), (5, "hard")],                      # due in about three days
+    "oral": [(8, "good"), (3, "good")],                                     # fresh for two more weeks
+}
+RULES = [
+    ("No Calculus after 8 PM", 10, """(defrule no-late-calculus :hard "No Calculus after 8 PM." (task slot)
+  (not (and (string-equal (task-course task) "Calculus BC") (> (slot-end-hour slot) 20.0))))"""),
+    ("Keep Friday evenings free", 5, """(defrule friday-evenings-off :hard "Keep Friday evenings free." (slot)
+  (not (and (eq (slot-day-of-week slot) :fri) (> (slot-end-hour slot) 18.0))))"""),
+    ("Do the most important work when I focus best", 0,
+     """(defrule p1-in-my-best-hours :soft "The most important work goes where I focus best." (task slot user-profile)
+  (if (eq (task-priority task) :p1) (* 100 (- (user-energy-at-hour slot user-profile) 0.75)) 0))"""),
+]
+PLANNED_DAYS = 2
+
+
+# ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
 
@@ -223,13 +300,76 @@ def _build_sessions(mode, today, now, tz):
     return out
 
 
+def _add_task(c, user_id, **columns):
+    return planner.insert_task(c, user_id, notes=SAMPLE_NOTE, is_sample=True, **columns)
+
+
+def _add_history(c, user_id, today, tz, studied):
+    """Four weeks of finished work. Returns its focus sessions: (task id, start, end, minutes of focus).
+    ``studied``: the ids of the open tasks somebody has worked on in turns for 12 days."""
+    sessions = []
+    for days_ago in range(1, 13) if studied else ():
+        begin = _at(today - timedelta(days=days_ago), "18:00", tz)
+        sessions.append((studied[(days_ago - 1) % len(studied)], begin, begin + timedelta(minutes=50), 50))
+    for days_ago in range(28, 0, -1):
+        day, week = today - timedelta(days=days_ago), (days_ago - 1) // 7      # week 0: the seven days up to yesterday
+        for start, course, title, estimate, took, paused, due, weeks in FINISHED[day.weekday()]:
+            if week >= weeks:
+                continue
+            took += 2 * week                                                   # practice helps
+            begin, mine = _at(day, start, tz), []
+            for minutes in ([took] if took <= 60 else [50, took - 50]):
+                end = begin + timedelta(minutes=minutes + (0 if mine else paused))
+                mine.append((begin, end, minutes))
+                begin = end + timedelta(minutes=10)
+            task_id = _add_task(
+                c, user_id, title=re.sub(r"\d+$", lambda n: str(int(n[0]) + weeks - 1 - week), title), subject=course,
+                due_date=day.isoformat(), due_time=due, estimated_minutes=estimate, priority=2, completed=1,
+                completed_at=utc_text(mine[-1][1]))
+            sessions += [(task_id, *session) for session in mine]
+        if day.weekday() in GIVEN_UP:
+            start, minutes = GIVEN_UP[day.weekday()]
+            begin = _at(day, start, tz)
+            sessions.append((None, begin, begin + timedelta(minutes=minutes), None))
+    return sessions
+
+
+def _add_projects(c, user_id, mode, today, now):
+    """Open work with its prerequisites, the exams in spaced repetition and the rules."""
+    ids = {}
+    if mode == "finals_crunch":                 # those first days are full without them
+        today += timedelta(days=4)
+    for key, title, course, days, due, minutes, priority, _needs in PROJECTS:
+        ids[key] = _add_task(c, user_id, title=title, subject=course, due_time=due, estimated_minutes=minutes,
+                             due_date=(today + timedelta(days=days)).isoformat(), priority=priority)
+    planner.add_prerequisites(c, user_id, [(ids[key], ids[need]) for key, *_rest, needs in PROJECTS for need in needs])
+    for key, reviews in REVIEWED.items():
+        for days, rating in reviews:
+            fsrs_scheduler.record_review(c, user_id, ids[key], rating, now=now - timedelta(days=days))
+    for text, priority, code in RULES:
+        rule = rules_api.validate_program(code)
+        c.execute("""INSERT INTO symbolic_rules (user_id, name, kind, source_nl, lisp_code, priority, is_sample)
+                     VALUES (%s, %s, %s, %s, %s, %s, TRUE) ON CONFLICT (user_id, name) DO NOTHING""",
+                  (user_id, rule.name, rule.kind, text, code, priority))
+
+
+def _add_plan(c, user_id, now):
+    """Study blocks for the next days, from the real scheduler: they fit the calendar, the prerequisites and the rules."""
+    tasks, events, _blocks, cfg, _meta = scheduling_data.load_inputs(c, user_id, now=now)
+    rules, _warnings = rules_api.active_rules(c, user_id)
+    cfg = replace(cfg, profiles=("recommended",), iterations=20, time_budget_ms=2000)
+    until = utc_text(now + timedelta(days=PLANNED_DAYS))
+    blocks = mcts_scheduler.optimize(tasks, events, cfg, rules=rules).options[0]["blocks"]
+    rebalance.add_blocks(c, user_id, [b for b in blocks if b["start_utc"] < until and b["task_id"] > 0])
+
+
 # ---------------------------------------------------------------------------
 # public API
 # ---------------------------------------------------------------------------
 
-def seed_sample_week(user_id, study_mode, conn=None, now=None):
-    """Insert a sample week tagged ``is_sample``. Idempotent: a user who already has a
-    sample week (``has_sample_data``) is left alone. Returns a summary dict."""
+def seed_sample_week(user_id, study_mode, conn=None, now=None, semester=False):
+    """Insert a sample week tagged ``is_sample``, or a whole ``semester``. Idempotent: a user who already
+    has sample data (``has_sample_data``) is left alone. Returns a summary dict."""
     mode = _normalise_mode(study_mode)
 
     with _connection(conn) as (c, owned):
@@ -249,44 +389,58 @@ def seed_sample_week(user_id, study_mode, conn=None, now=None):
             today = now_local.date()
 
             # -- tasks (inserted first so focus sessions can point at them) --------
-            task_ids = []
+            task_ids, studied = [], []
             for title, course, offset, due_time, minutes, priority, done in TASKS[mode]:
+                if done and semester:
+                    continue                                # its history has finished tasks with their focus time
                 due_date = (today + timedelta(days=offset)).isoformat() if offset is not None else None
                 completed_at = None
                 if done:
                     completed_at = utc_text(now_local + timedelta(days=offset or 0, hours=-2))
-                task_ids.append(planner.insert_task(
+                task_ids.append(_add_task(
                     c, user_id, title=title, subject=course, due_date=due_date, due_time=due_time,
-                    estimated_minutes=minutes, priority=priority, notes=SAMPLE_NOTE, completed=int(done),
-                    completed_at=completed_at, is_sample=True))
+                    estimated_minutes=minutes, priority=priority, completed=int(done), completed_at=completed_at))
+                if title in STUDIED:
+                    studied.append(task_ids[-1])
 
             # -- events: classes, study blocks, planned focus blocks ----------------
-            events = _build_events(mode, today, tz)
-            for title, category, begin, end in events:
-                c.execute(
-                    """INSERT INTO events
-                           (user_id, title, description, category,
-                            start_time, end_time, is_all_day, is_sample)
-                       VALUES (%s, %s, %s, %s, %s, %s, 0, TRUE)""",
-                    (user_id, title, SAMPLE_NOTE, category,
-                     utc_text(begin), utc_text(end)),
-                )
+            events = [event for days in ((-7, 0, 7) if semester else (0,))
+                      for event in _build_events(mode, today + timedelta(days=days), tz)]
+            c.cursor().executemany(
+                """INSERT INTO events
+                       (user_id, title, description, category,
+                        start_time, end_time, is_all_day, is_sample)
+                   VALUES (%s, %s, %s, %s, %s, %s, 0, TRUE)""",
+                [(user_id, title, SAMPLE_NOTE, category, utc_text(begin), utc_text(end))
+                 for title, category, begin, end in events])
 
-            # -- completed focus sessions (focus velocity + streak) -----------------
-            sessions = _build_sessions(mode, today, now_local, tz)
-            for index, (start, end, minutes) in enumerate(sessions):
-                c.execute(
-                    """INSERT INTO focus_sessions
-                           (user_id, task_id, started_at, completed_at, duration_minutes,
-                            planned_minutes, status, mode, note, is_sample)
-                       VALUES (%s, %s, %s, %s, %s, %s, 'completed', 'pomodoro', %s, TRUE)""",
-                    (user_id, task_ids[index % len(task_ids)], utc_text(start), utc_text(end),
-                     minutes, minutes, "Sample session"),
-                )
+            # -- focus sessions (focus velocity + streak): (task, start, end, minutes or None if given up) --
+            if semester:
+                sessions = _add_history(c, user_id, today, tz, studied)
+            else:
+                sessions = [(task_ids[index % len(task_ids)], *session)
+                            for index, session in enumerate(_build_sessions(mode, today, now_local, tz))]
+            c.cursor().executemany(
+                """INSERT INTO focus_sessions
+                       (user_id, task_id, started_at, completed_at, duration_minutes, planned_minutes,
+                        total_paused_seconds, pause_count, status, outcome, mode, note, is_sample)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'pomodoro', 'Sample session', TRUE)""",
+                [(user_id, task_id, utc_text(start), utc_text(end), minutes or 0, minutes or 25,
+                  *(((end - start) // timedelta(seconds=1) - 60 * minutes, int(end - start > timedelta(minutes=minutes)),
+                     "completed", None) if minutes else (0, 0, "abandoned", "abandoned")))
+                 for task_id, start, end, minutes in sessions])
+
+            if semester:
+                _add_projects(c, user_id, mode, today, now_local)
+                _add_plan(c, user_id, now_local)
 
             c.execute("UPDATE users SET has_sample_data = TRUE WHERE id = %s", (user_id,))
-            summary = {"seeded": True, "study_mode": mode, "tasks": len(task_ids),
-                       "events": len(events), "focus_sessions": len(sessions)}
+            summary = {"seeded": True, "study_mode": mode, **c.execute(
+                """SELECT (SELECT COUNT(*) FROM planner_tasks  WHERE user_id = %(user)s AND is_sample) AS tasks,
+                          (SELECT COUNT(*) FROM events         WHERE user_id = %(user)s AND is_sample) AS events,
+                          (SELECT COUNT(*) FROM focus_sessions WHERE user_id = %(user)s AND is_sample) AS focus_sessions,
+                          (SELECT COUNT(*) FROM symbolic_rules WHERE user_id = %(user)s AND is_sample) AS rules""",
+                {"user": user_id}).fetchone()}
         if not owned:
             c.commit()
     return summary
@@ -318,13 +472,16 @@ def clear_sample_data(user_id, conn=None):
             events = c.execute(
                 "DELETE FROM events WHERE user_id = %s AND is_sample", (user_id,)
             ).rowcount
-            tasks = c.execute(
+            tasks = c.execute(                      # takes its prerequisites and reviews along
                 "DELETE FROM planner_tasks WHERE user_id = %s AND is_sample", (user_id,)
+            ).rowcount
+            rules = c.execute(
+                "DELETE FROM symbolic_rules WHERE user_id = %s AND is_sample", (user_id,)
             ).rowcount
             c.execute("UPDATE users SET has_sample_data = FALSE WHERE id = %s", (user_id,))
         if not owned:
             c.commit()
-    return {"cleared": True, "tasks": tasks, "events": events, "focus_sessions": sessions,
+    return {"cleared": True, "tasks": tasks, "events": events, "focus_sessions": sessions, "rules": rules,
             "rescued_subtasks": rescued}
 
 
@@ -337,8 +494,9 @@ def has_sample_data(conn, user_id):
     remaining = conn.execute(
         """SELECT EXISTS (SELECT 1 FROM planner_tasks  WHERE user_id = %s AND is_sample)
                OR EXISTS (SELECT 1 FROM events         WHERE user_id = %s AND is_sample)
-               OR EXISTS (SELECT 1 FROM focus_sessions WHERE user_id = %s AND is_sample) AS any_left""",
-        (user_id, user_id, user_id),
+               OR EXISTS (SELECT 1 FROM focus_sessions WHERE user_id = %s AND is_sample)
+               OR EXISTS (SELECT 1 FROM symbolic_rules WHERE user_id = %s AND is_sample) AS any_left""",
+        (user_id, user_id, user_id, user_id),
     ).fetchone()["any_left"]
     if not remaining:
         conn.execute("UPDATE users SET has_sample_data = FALSE WHERE id = %s", (user_id,))

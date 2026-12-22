@@ -66,6 +66,7 @@ syllabix/
 │   ├── auth.py             # User authentication & session management
 │   ├── config.py           # Every environment variable, typed (see .env.example)
 │   ├── db.py               # Canonical database schema & connection helper
+│   ├── sample_seeder.py    # The sample semester of new accounts and of `seed-demo`
 │   ├── focus.py            # Focus mode session management
 │   ├── planner.py          # Task CRUD & subtask recursive logic
 │   └── validator.py        # Schedule payload validation
@@ -140,13 +141,19 @@ syllabix/
    ```
    Navigate to `http://127.0.0.1:5000` in your web browser.
 
-8. **Run the tests.** They create a database of their own on this server and drop it afterwards (see `tests/README.md`):
+8. **Look around with a sample semester (optional).**
+   ```bash
+   flask --app backend/app.py seed-demo
+   ```
+   This creates the account `demo@example.com`, prints its password once and fills it with everything the pages can show: four weeks of finished work and focus sessions, a research paper and a lab whose steps wait for each other, a week with more work than fits, three active Lisp rules, three exams in spaced repetition and study blocks for the next two days. A second run changes nothing; `--fresh` moves the semester to today, `--mode finals_crunch` is the busiest version, `--help` lists the rest. Students who sign up get the same semester when they answer the first question, and remove it with **Clear sample data & start fresh**.
+
+9. **Run the tests.** They create a database of their own on this server and drop it afterwards (see `tests/README.md`):
    ```bash
    pip install -r requirements-dev.txt
    TEST_DATABASE_URL=postgresql://user:pw@localhost/postgres pytest -n 4 --dist loadfile
    ```
 
-9. **Optional: the Go sidecar.** On a small server it makes Rebalance and Rescue 5 to 20 times faster and keeps every other page responsive meanwhile. Without it everything runs in Python. See [`engine-go/README.md`](engine-go/README.md).
+10. **Optional: the Go sidecar.** On a small server it makes Rebalance and Rescue 5 to 20 times faster and keeps every other page responsive meanwhile. Without it everything runs in Python. See [`engine-go/README.md`](engine-go/README.md).
 
 ---
 
@@ -161,7 +168,7 @@ syllabix/
 
 ## 📜 License
 
-Add a `LICENSE` file for the license you choose before publishing.
+GNU Affero General Public License v3, see [`LICENSE`](LICENSE).
 
 ## 🎨 Brand
 

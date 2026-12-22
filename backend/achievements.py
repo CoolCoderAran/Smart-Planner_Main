@@ -301,9 +301,10 @@ def collect_mastery_stats(conn, user_id, tz):
         stats["calibrated_sessions"] += bool(cal) and abs(minutes - cal) <= CALIBRATED_TOLERANCE * cal
     stats["best_streak"] = analytics_engine.grace_streak(days, now.date())["best"]
     one = lambda sql: conn.execute(sql, (user_id,)).fetchone()["n"] or 0  # noqa: E731
-    stats["rules_created"] = one("SELECT COUNT(*) AS n FROM symbolic_rules WHERE user_id = %s")
+    stats["rules_created"] = one("SELECT COUNT(*) AS n FROM symbolic_rules WHERE user_id = %s AND NOT is_sample")
     stats["rescues_applied"] = one("SELECT COUNT(*) AS n FROM rescue_proposals WHERE user_id = %s AND consumed_at IS NOT NULL")
-    stats["reviews_done"] = one("SELECT COALESCE(SUM(reps), 0) AS n FROM fsrs_states WHERE user_id = %s")
+    stats["reviews_done"] = one("""SELECT COALESCE(SUM(s.reps), 0) AS n FROM fsrs_states s
+                                     JOIN planner_tasks t ON t.id = s.task_id WHERE s.user_id = %s AND NOT t.is_sample""")
     stats["peak_label"] = f"{prefs['peak_start']}–{prefs['peak_end']}"
     return stats
 
