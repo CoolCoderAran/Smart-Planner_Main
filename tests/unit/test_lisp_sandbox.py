@@ -249,26 +249,45 @@ def test_an_error_message_quotes_a_big_value_only_in_part():
     assert str(err.value).startswith("+: (0 1 2 3 ") and str(err.value).endswith("… is not a number") and len(str(err.value)) < 230
 
 
-def test_a_busy_server_does_not_switch_harmless_rules_off():
-    """The time budget is CPU time. In wall time this rule's fraction of a millisecond became several
-    times the 5 ms budget whenever another thread was running, and the scheduler dropped the rule."""
-    rule = validate_program("(defrule busy :hard (task slot) (= 499500 (reduce #'+ (mapcar (lambda (i) (+ i 1000)) '("
-                            + " ".join(str(i) for i in range(-1000, 0)) + ")))))".replace("499500", "499500"))
-    values = (Task(1, "Essay", "English"), Slot(600, 650, 1, 0, "2027-01-05"), State({}), None, Prefs(), Now(0))
-    stop = threading.Event()
+THOUSAND = ("(defrule thousand :hard (task) (and (= 1 (task-id task)) (= 1000 (length (mapcar (lambda (i) (+ i 1)) '("
+            + " ".join(map(str, range(1000))) + "))))))")
+ANY_TASK = (Task(1, "Essay", "English"), Slot(600, 650, 1, 0, "2027-01-05"), State({}), None, Prefs(), Now(0))
 
-    def spin():
-        while not stop.is_set():
-            sum(range(1000))
-    threads = [threading.Thread(target=spin, daemon=True) for _ in range(4)]
-    for t in threads:
-        t.start()
-    try:
-        assert all(rule.allows(values) for _ in range(40))
-    finally:
-        stop.set()
-        for t in threads:
-            t.join()
+
+def test_waiting_for_the_processor_does_not_count_against_a_rule():
+    """The time budget is CPU time. In wall time a rule that needs a fraction of a millisecond took several
+    times its 5 ms whenever the server was busy, and the scheduler switched it off."""
+    rule = compile_program(THOUSAND)
+    body = rule.body
+
+    def other_work_comes_first(frame, ctx):
+        threading.Event().wait(0.02)
+        ctx.checkpoint()
+        return body(frame, ctx)
+    rule.body = other_work_comes_first
+    assert rule.allows(ANY_TASK) is True
+
+
+def test_a_pause_in_the_middle_of_a_rule_does_not_count_either(monkeypatch):
+    """The clock also runs while Python collects garbage: 17 ms with 400,000 objects in memory, during
+    whichever rule happens to be running. It gets a second chance; a rule that is slow every time doesn't."""
+    rule = compile_program(THOUSAND)
+    clock = SimpleNamespace(now=0.0, reads=0, pauses=set(), step=0.0)
+
+    def thread_time():
+        clock.reads += 1
+        clock.now += clock.step + (0.017 if clock.reads in clock.pauses else 0)
+        return clock.now
+    monkeypatch.setattr(runtime, "thread_time", thread_time)
+    clock.pauses = {3}
+    assert rule.allows(ANY_TASK) is True
+    clock.reads, trace = 0, []
+    assert rule.run(ANY_TASK, trace=trace) is True and clock.now > 0.03
+    assert len(trace) == 2                                         # nothing is left of the first attempt
+    clock.step, clock.reads, clock.pauses = 0.003, 0, set()
+    with pytest.raises(EvalTimeout):
+        rule.allows(ANY_TASK)
+    assert clock.reads == 6                                        # two attempts, then it is given up
 
 
 # --------------------------------------------------------------------------- answers that don't depend on Python's internals
@@ -389,5 +408,4 @@ def test_events_with_unusable_times_are_left_out_of_the_rule_view_not_fatal():
     good = m.CalendarEvent(id=1, title="Lab", start=NOW.replace(hour=13), end=NOW.replace(hour=15))
     backwards = m.CalendarEvent(id=2, title="Backwards", start=NOW.replace(hour=15), end=NOW.replace(hour=13))
     nothing = m.CalendarEvent(id=3, title="No times", start=None, end=None)
-    by_day = symbolic_policy.index_events([good, backwards, nothing], cfg, NOW.date(), m._to_abs)
-    assert [e.title for day in by_day.values() for e in day] == ["Lab"]
+    assert [e.title for e in symbolic_policy.rule_events([good, backwards, nothing], cfg, NOW.date(), m._to_abs)] == ["Lab"]

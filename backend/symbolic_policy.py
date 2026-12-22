@@ -175,7 +175,7 @@ class SymbolicPolicy:
     def soft_total(self, state):
         if not self.soft:
             return 0.0
-        return sum(self._soft(tid, s, e, load, prev) for tid, s, e, load, prev in self._walk(state))
+        return sum((self._soft(tid, s, e, load, prev) for tid, s, e, load, prev in self._walk(state)), 0.0)
 
     def rules_component(self, state):
         """Map the soft total to [0, 1] for the reward (0.5 = neutral)."""
@@ -247,10 +247,13 @@ class SymbolicPolicy:
                         "example_slot": describe_slot(s), "pruned_candidates": count, "message": message})
         return out
 
+    def describe_rules(self, disabled):
+        return [{"id": b.id, "name": b.name, "kind": b.kind, "priority": b.priority, "disabled": b.name in disabled}
+                for b in self.by_name.values()]
+
     def summary(self, describe_slot):
         return {
-            "rules": [{"id": b.id, "name": b.name, "kind": b.kind, "priority": b.priority,
-                       "disabled": b.name in self.disabled} for b in self.by_name.values()],
+            "rules": self.describe_rules(self.disabled),
             "evaluations": self.evaluations,
             "pruned_candidates": sum(v[0] for v in self.pruned.values()),
             "trace": self.prune_trace(describe_slot),
@@ -258,10 +261,10 @@ class SymbolicPolicy:
         }
 
 
-def index_events(events, cfg, day0, to_abs):
-    """Calendar events by day index for ``day-events``. Movable study blocks are left out;
-    hidden and transparent events stay in (rules can test calendar-visible? / all-day-busy?)."""
-    by_day = {}
+def rule_events(events, cfg, day0, to_abs):
+    """Calendar events as rules see them. Movable study blocks are left out; hidden and transparent
+    events stay in (rules can test calendar-visible? / all-day-busy?)."""
+    out = []
     for ev in events:
         if ev.is_study_block:
             continue
@@ -276,9 +279,16 @@ def index_events(events, cfg, day0, to_abs):
             continue
         if end <= start:
             continue
-        item = RuleEvent(ev.title, start, end, all_day=ev.is_all_day,
-                         busy=(ev.transparency or "opaque").lower() != "transparent",
-                         visible=not ev.calendar_hidden)
-        for d in range(max(0, start // DAY), min(cfg.horizon_days, (end - 1) // DAY + 1)):
-            by_day.setdefault(d, []).append(item)
-    return {d: tuple(v) for d, v in by_day.items()}
+        out.append(RuleEvent(ev.title, start, end, all_day=ev.is_all_day,
+                             busy=(ev.transparency or "opaque").lower() != "transparent",
+                             visible=not ev.calendar_hidden))
+    return out
+
+
+def by_day(events, horizon_days):
+    """Rule events by day index, for ``day-events``."""
+    days = {}
+    for ev in events:
+        for d in range(max(0, ev.start // DAY), min(horizon_days, (ev.end - 1) // DAY + 1)):
+            days.setdefault(d, []).append(ev)
+    return {d: tuple(v) for d, v in days.items()}

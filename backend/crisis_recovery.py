@@ -38,6 +38,7 @@ import math
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
+import engine_client
 import mcts_scheduler as mcts
 
 RHO = 0.5
@@ -283,9 +284,14 @@ def propose(tasks, events, cfg, existing=(), rules=(), sustainable_minutes=None)
         ("sprint", replace(base, profiles=("rescue_sprint",), priority_first=True), hard, [b.name for b in soft],
          "P1 work first; soft rules are relaxed until the crunch is over."),
     ]
+    solutions = {}
+    if engine_client.enabled():
+        problem, day0, _now, _warnings = mcts.build_problem(tasks, events, base, rules)
+        blocks = [(tid, mcts._to_abs(s, cfg, day0), mcts._to_abs(e, cfg, day0)) for tid, s, e in existing]
+        solutions = engine_client.rescue(problem, blocks, sustainable)
     plans = []
     for key, run_cfg, run_rules, overridden, note in runs:
-        result = mcts.optimize(tasks, events, run_cfg, existing_blocks=existing, rules=run_rules)
+        result = mcts.optimize(tasks, events, run_cfg, existing_blocks=existing, rules=run_rules, solution=solutions.get(key))
         option = result.options[0]
         meta = mcts.profile_meta(run_cfg.profiles[0])
         plan = {"key": key, "label": meta["label"], "description": meta["description"], "note": note,
@@ -323,6 +329,6 @@ def validate_plan(option, tasks, events, cfg):
         for ev in events:
             if ev.calendar_hidden or ev.is_study_block or (ev.transparency or "opaque") == "transparent" or ev.is_all_day:
                 continue
-            if s < ev.end and ev.start < e:
+            if max(s, ev.start) < min(e, ev.end):
                 problems.append(f"{b['title']} overlaps the calendar event {ev.title or ev.id}")
     return problems

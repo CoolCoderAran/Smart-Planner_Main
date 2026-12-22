@@ -22,6 +22,7 @@ from flask import Blueprint, current_app, jsonify, request
 from pydantic import BaseModel, ConfigDict, Field
 
 import db
+import engine_client
 import openai_client
 import planner
 import planner_nlp
@@ -499,7 +500,7 @@ class _RuleContext:
         import rules_api
         from lisp_engine import Now, Prefs, State
         from lisp_engine import Task as RuleTask
-        from symbolic_policy import index_events
+        from symbolic_policy import by_day, rule_events
 
         self.bindings, self.warnings = rules_api.active_rules(conn, user_id)
         self.tasks = {}
@@ -510,7 +511,8 @@ class _RuleContext:
         self.day0 = cfg.now.astimezone(cfg.tz).date()
         self.now_abs = mcts_scheduler._to_abs(cfg.now, cfg, self.day0)
         self.to_abs = lambda dt: mcts_scheduler._to_abs(dt, cfg, self.day0)
-        self.state = State(index_events(events, cfg, self.day0, mcts_scheduler._to_abs))
+        self.events = rule_events(events, cfg, self.day0, mcts_scheduler._to_abs)
+        self.state = State(by_day(self.events, cfg.horizon_days))
         self.prefs = Prefs(cfg.work_start, cfg.work_end, cfg.peak_start, cfg.peak_end, cfg.max_daily_minutes,
                            cfg.block_minutes)
         self.now = Now(self.now_abs)
@@ -552,9 +554,33 @@ class _RuleContext:
         return datetime.combine(d, time(0, 0)) + timedelta(minutes=abs_min % 1440)
 
 
+def _rule_findings(rc, tasks):
+    """What every rule makes of every task on a grid of candidate slots (hourly, working hours, next 7
+    days): ``(findings by task id, slots, whether MAX_RULE_EVALS cut it short)``. The Go sidecar does
+    the evaluating when there is one."""
+    grid, out = rc.grid(), {}
+    reply = engine_client.check_rules(rc.bindings, tasks, [rc.values(None, s, e) for s, e in grid], rc.events,
+                                      rc.cfg.horizon_days, MAX_RULE_EVALS)
+    if reply is None:
+        budget = [MAX_RULE_EVALS]
+        for task in tasks:
+            out[task.id] = _task_rule_findings(rc, task, grid, budget)
+        return out, len(grid), budget[0] <= 0
+    for x in reply["findings"]:
+        b, found = rc.bindings[x["rule"]], out.setdefault(tasks[x["task"]].id, [])
+        base = {"rule": b.name, "rule_id": b.id, "kind": b.kind, "checked": len(grid), "doc": b.rule.doc}
+        if "error" in x:
+            found.append(dict(base, error=x["error"]["message"]))
+        elif "slot" in x and b.kind == "hard":
+            found.append(dict(base, blocked=x["blocked"], message=x.get("message", "")))
+        elif "slot" in x:
+            found.append(dict(base, delta_min=float(x["min"]), delta_max=float(x["max"]), message=x.get("message", "")))
+    return out, len(grid), reply["evaluations"] >= MAX_RULE_EVALS
+
+
 def _task_rule_findings(rc, task, grid, budget):
-    """[{rule, kind, blocked | delta_min/delta_max, checked, message}] for one task, evaluated on a
-    grid of candidate slots (hourly, working hours, next 7 days). ``budget`` caps evaluations."""
+    """[{rule, kind, blocked | delta_min/delta_max, checked, message}] for one task. ``budget`` caps the
+    evaluations of all tasks together."""
     from lisp_engine import LispError
     findings = []
     for b in rc.bindings:
@@ -610,16 +636,14 @@ def rules_insight(user_id):
     rules = [{"id": b.id, "name": b.name, "kind": b.kind, "doc": b.rule.doc} for b in rc.bindings]
     if not rc.bindings:
         return jsonify({"rules": [], "tasks": {}, "warnings": rc.warnings})
-    grid = rc.grid()
     top = _top_level_map(conn, user_id)
-    budget = [MAX_RULE_EVALS]
+    findings, slots, partial = _rule_findings(rc, list(rc.tasks.values()))
     by_row = {}
-    for tid, task in rc.tasks.items():
-        for f in _task_rule_findings(rc, task, grid, budget):
-            f["task_id"], f["task_title"] = tid, task.title
+    for tid, found in findings.items():
+        for f in found:
+            f["task_id"], f["task_title"] = tid, rc.tasks[tid].title
             by_row.setdefault(str(top(tid)), []).append(f)
-    return jsonify({"rules": rules, "tasks": by_row, "slots_checked": len(grid), "partial": budget[0] <= 0,
-                    "warnings": rc.warnings})
+    return jsonify({"rules": rules, "tasks": by_row, "slots_checked": slots, "partial": partial, "warnings": rc.warnings})
 
 
 def _placement_reasons(rc, prefs, task_row, start, end, tz, constraining=None):
@@ -687,12 +711,8 @@ def task_details(user_id, task_id):
         current_app.logger.exception("Rule context failed for planner details")
     rules = []
     if rc is not None and rc.bindings:
-        grid = rc.grid()
-        budget = [MAX_RULE_EVALS]
-        for tid in sorted(family):
-            if tid in rc.tasks:
-                for f in _task_rule_findings(rc, rc.tasks[tid], grid, budget):
-                    rules.append(dict(f, task_id=tid, task_title=rc.tasks[tid].title))
+        findings, _slots, _partial = _rule_findings(rc, [rc.tasks[tid] for tid in sorted(family) if tid in rc.tasks])
+        rules = [dict(f, task_id=tid, task_title=rc.tasks[tid].title) for tid, found in findings.items() for f in found]
     prefs = scheduling_data.get_prefs(conn, user_id)
     blocks = []
     by_id = {task_id: task}

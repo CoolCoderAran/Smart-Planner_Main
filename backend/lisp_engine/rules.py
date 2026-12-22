@@ -29,7 +29,7 @@ from fractions import Fraction
 
 from .compiler import FORBIDDEN, SPECIAL_FORMS, Compiler, Scope, _check_name
 from .domain import Event, Now, Prefs, Slot, State, Task, UserProfile
-from .errors import (DepthLimitExceeded, LispCompileError, LispError, LispRuntimeError,
+from .errors import (DepthLimitExceeded, EvalTimeout, LispCompileError, LispError, LispRuntimeError,
                      LispTypeError)
 from .reader import Symbol, brief, intern, pretty, read_all, to_str
 from .runtime import BUILTINS, Ctx
@@ -66,12 +66,20 @@ class CompiledRule:
         self.code_hash = code_hash(source)
 
     # ``values`` is the tuple (task, slot, state, prev_task, prefs, now, user_profile).
-    def run(self, values, trace=None, **budget):
+    def run(self, values, trace=None, *, again=True, **budget):
         ctx = Ctx(self.fns, trace=trace, **budget)
         frame = [values[i] for i in self.param_idx]
         frame.append(None)
         try:
             return self.body(frame, ctx)
+        except EvalTimeout:
+            # The clock also ran if Python collected garbage in the middle of this. That doesn't
+            # happen twice in a row, while a slow rule is slow every time.
+            if not again:
+                raise
+            if trace:
+                trace.clear()
+            return self.run(values, trace, again=False, **budget)
         except LispError:
             raise
         except RecursionError:

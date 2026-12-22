@@ -39,9 +39,11 @@ import math
 import random
 import time as _time
 from bisect import insort
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Optional, Sequence, Tuple
+
+import engine_client
 
 DAY = 1440
 MIN_CHUNK = 15
@@ -255,9 +257,8 @@ def dst_unavailable(cfg: SchedulerConfig, day0: date):
     return out
 
 
-def free_intervals(cfg: SchedulerConfig, events: Sequence[CalendarEvent], day0: date):
-    """Free (abs start, abs end) intervals per day, after busy time, DST gaps and buffers."""
-    busy = busy_intervals(events, cfg, day0) + dst_unavailable(cfg, day0)
+def free_intervals(cfg: SchedulerConfig, busy, day0: date):
+    """Free (abs start, abs end) intervals per day: the working window minus busy time and buffers."""
     buf = cfg.buffer_minutes
     widened = sorted((s - buf, e + buf) for s, e in busy)
     now_abs = _to_abs(cfg.now, cfg, day0)
@@ -322,6 +323,9 @@ class _Problem:
         self.horizon_end = cfg.horizon_days * DAY
         self.total_minutes = sum(sum(t.chunks) for t in tasks.values())
         self.policy = None            # SymbolicPolicy when the user has active rules
+        self.day0 = None              # these three are what engine_client needs besides
+        self.busy = ()
+        self.rule_events = ()
         self.strategies = STRATEGIES
         self.peak_start, self.peak_end = _peak_window(cfg)
         self.dependents = {tid: [] for tid in tasks}
@@ -462,6 +466,19 @@ class _Problem:
 
     def terminal(self, state):
         return not state.avail
+
+    def rebuild(self, blocks):
+        """The state after placing ``(task id, start, end)`` blocks in that order. Raises ValueError for a
+        block no search would have placed: overlapping, too early, too much for a day, out of order."""
+        state = self.initial_state()
+        for tid, start, end in blocks:
+            day, length = start // DAY, end - start
+            idx = next((i for i, (a, b) in enumerate(state.free[day]) if a <= start and end <= b), None)
+            if (idx is None or tid not in state.avail or length != self.tasks[tid].chunks[state.progress[tid]]
+                    or start < self.ready_time(state, tid) or state.load[day] + length > self.cfg.max_daily_minutes):
+                raise ValueError(f"task {tid} can't be at {start}-{end}")
+            self.commit(state, tid, day, idx, start, end)
+        return state
 
 
 # ---------------------------------------------------------------------------
@@ -822,7 +839,7 @@ def build_problem(tasks: Sequence[TaskSpec], events: Sequence[CalendarEvent], cf
         raise ValueError("buffer_minutes must be at least 10")
     day0 = cfg.now.astimezone(cfg.tz).date()
     now_abs = _to_abs(cfg.now, cfg, day0)
-    free = free_intervals(cfg, events, day0)
+    busy = busy_intervals(events, cfg, day0) + dst_unavailable(cfg, day0)
 
     warnings = []
     internal = {}
@@ -846,25 +863,47 @@ def build_problem(tasks: Sequence[TaskSpec], events: Sequence[CalendarEvent], cf
     for t in internal.values():
         t.deps = tuple(d for d in t.deps if d in internal)
 
-    problem = _Problem(internal, cfg, free, now_abs)
+    problem = _Problem(internal, cfg, free_intervals(cfg, busy, day0), now_abs)
+    problem.day0, problem.busy = day0, busy
     if rules:
-        from symbolic_policy import SymbolicPolicy, index_events
+        from symbolic_policy import SymbolicPolicy, by_day, rule_events
+        problem.rule_events = rule_events(events, cfg, day0, _to_abs)
         problem.policy = SymbolicPolicy(rules, cfg=cfg, day0=day0, now_abs=now_abs, tasks=internal,
-                                        events_by_day=index_events(events, cfg, day0, _to_abs))
+                                        events_by_day=by_day(problem.rule_events, cfg.horizon_days))
         if problem.policy.soft:
             problem.strategies = STRATEGIES + (RULES_STRATEGY,)
     return problem, day0, now_abs, warnings
 
 
+def _solve(problem, existing_abs, started):
+    """Search with every profile in turn: ``(profile, state, reward, components, iterations)``. The next
+    search only starts when the last plan has been described, because both ask the same policy."""
+    cfg = problem.cfg
+    rng = random.Random(cfg.seed)
+    total_iterations = 0
+    seeds = _seeds(problem, existing_abs)
+    budget_s = cfg.time_budget_ms / 1000.0
+    for i, profile in enumerate(cfg.profiles):
+        remaining_profiles = len(cfg.profiles) - i
+        elapsed = _time.perf_counter() - started
+        slice_end = _time.perf_counter() + max(0.0, (budget_s - elapsed) / remaining_profiles)
+        iters = max(1, (cfg.iterations - total_iterations) // remaining_profiles)
+        state, reward, comps, done = _search(problem, profile, existing_abs, iters, slice_end, rng, seeds)
+        total_iterations += done
+        yield profile, state, reward, comps, done
+
+
 def optimize(tasks: Sequence[TaskSpec], events: Sequence[CalendarEvent], cfg: SchedulerConfig,
-             existing_blocks: Sequence[Tuple[int, datetime, datetime]] = (), rules=()):
+             existing_blocks: Sequence[Tuple[int, datetime, datetime]] = (), rules=(), solution=None):
     """Run MCTS for every configured profile and return a :class:`ScheduleResult`.
 
     ``existing_blocks`` are the user's current future study blocks as
     ``(task_id, start, end)``; they drive the churn penalty. ``rules`` are active
-    ``lisp_engine.RuleBinding`` objects (hard + soft symbolic rules).
+    ``lisp_engine.RuleBinding`` objects (hard + soft symbolic rules). The search itself runs in the Go
+    sidecar when there is one (engine_client.py); ``solution`` is a reply that already has the plans.
     """
     started = _time.perf_counter()
+    cfg = replace(cfg, profiles=tuple(p for p in cfg.profiles if p in PROFILES or p in RESCUE_PROFILES) or ("recommended",))
     problem, day0, now_abs, warnings = build_problem(tasks, events, cfg, rules)
     internal = problem.tasks
     existing_abs = [
@@ -872,18 +911,10 @@ def optimize(tasks: Sequence[TaskSpec], events: Sequence[CalendarEvent], cfg: Sc
         for tid, s, e in existing_blocks if tid in internal
     ]
 
-    profiles = [p for p in cfg.profiles if p in PROFILES or p in RESCUE_PROFILES] or ["recommended"]
-    rng = random.Random(cfg.seed)
     total_iterations = 0
     options = []
-    seeds = _seeds(problem, existing_abs)
-    budget_s = cfg.time_budget_ms / 1000.0
-    for i, profile in enumerate(profiles):
-        remaining_profiles = len(profiles) - i
-        elapsed = _time.perf_counter() - started
-        slice_end = _time.perf_counter() + max(0.0, (budget_s - elapsed) / remaining_profiles)
-        iters = max(1, (cfg.iterations - total_iterations) // remaining_profiles)
-        state, reward, comps, done = _search(problem, profile, existing_abs, iters, slice_end, rng, seeds)
+    solved = engine_client.accept(problem, solution) if solution else engine_client.search(problem, existing_abs)
+    for profile, state, reward, comps, done in solved or _solve(problem, existing_abs, started):
         total_iterations += done
         options.append(_describe(problem, state, reward, comps, profile, day0, existing_abs))
 
