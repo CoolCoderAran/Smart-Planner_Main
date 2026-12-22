@@ -59,7 +59,7 @@ def route_params(methods, include_public=False, exclude=()):
 @pytest.mark.parametrize("method, url, endpoint", route_params({"GET"}))
 def test_every_protected_page_and_api_rejects_anonymous_readers(anon, method, url, endpoint):
     """Anonymous callers only ever get a 401 (JSON) or a redirect to /login; APIs never redirect.
-    (Page navigations redirect even for XHR by design: see app._auth_redirect.)"""
+    (Page navigations redirect even for XHR by design: see auth.require_auth_page.)"""
     for r in (anon.get(url, headers={"X-Requested-With": "XMLHttpRequest"}), anon.get(url)):
         assert r.status_code in (302, 401), r.status_code
         if r.status_code == 302:

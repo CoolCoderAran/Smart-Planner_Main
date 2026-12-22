@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, jsonify, request
 
+from api import api_error, json_body, sent_fields, whole_number
 from auth import require_auth
 from validator import validate_schedule
 import calendar_engine
@@ -13,13 +14,6 @@ from timezones import parse_utc, plausible, user_zone, utc_text
 
 calendar_bp = Blueprint("calendar", __name__, url_prefix="/api/calendar")
 MAX_DESCRIPTION_LENGTH = 5000
-
-
-def api_error(message, code, status):
-    return jsonify({
-        "error": message,
-        "code": code,
-    }), status
 
 
 def _feed_time(value, is_all_day):
@@ -285,10 +279,7 @@ def get_feed(user_id):
 @calendar_bp.route("/events/add", methods=["POST"])
 @require_auth
 def add_calendar_event(user_id):
-    payload = (
-        request.get_json(silent=True)
-        or request.form.to_dict()
-    )
+    payload = sent_fields()
 
     conn = db.get_db()
 
@@ -313,9 +304,8 @@ def add_calendar_event(user_id):
         planner_task_id = None
 
     else:
-        try:
-            planner_task_id = int(planner_task_id)
-        except (TypeError, ValueError):
+        planner_task_id = whole_number(planner_task_id)
+        if planner_task_id is None:
             return api_error(
                 "Invalid task_id.",
                 "VALIDATION_ERROR",
@@ -377,10 +367,7 @@ RETURNING id""",
 @calendar_bp.route("/events/update/<int:event_id>", methods=["POST"])
 @require_auth
 def update_calendar_event(user_id, event_id):
-    payload = (
-        request.get_json(silent=True)
-        or request.form.to_dict()
-    )
+    payload = sent_fields()
 
     conn = db.get_db()
 
@@ -506,7 +493,7 @@ def delete_calendar_event(user_id, event_id):
 @calendar_bp.route("/apply-schedule", methods=["POST"])
 @require_auth
 def apply_schedule(user_id):
-    payload = request.get_json(silent=True) or {}
+    payload = json_body()
     blocks = payload.get("blocks")
 
     valid, sanitized, error = validate_schedule(blocks)
@@ -533,10 +520,7 @@ def apply_schedule(user_id):
         return utc_text(datetime.strptime(f"{block['date']} {block[key]}", "%Y-%m-%d %H:%M").replace(tzinfo=user_tz))
 
     for block in sanitized:
-        try:
-            block["task_id"] = int(block["task_id"])
-        except (TypeError, ValueError):
-            block["task_id"] = None
+        block["task_id"] = whole_number(block["task_id"])
     db.lock_user_schedule(conn, user_id)
     recorder = RevisionRecorder(conn, user_id, "chat_apply", f"Syllabix AI added {len(sanitized)} study block(s)")
     owned = planner.owned_ids(conn, user_id, {block["task_id"] for block in sanitized} - {None})

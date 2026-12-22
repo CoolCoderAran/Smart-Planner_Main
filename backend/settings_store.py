@@ -23,6 +23,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 import db
 import email_service
 import throttle
+from api import api_error, json_body
 from auth import get_authenticated_user_id, require_auth
 from timezones import zone
 
@@ -430,14 +431,6 @@ def password_is_secure(password):
 # Helpers for routes
 # ---------------------------------------------------------------------------
 
-def _error(message, code, status=400, **extra):
-    return jsonify({"error": message, "code": code, **extra}), status
-
-
-def _json_body():
-    data = request.get_json(silent=True)
-    return data if isinstance(data, dict) else {}
-
 
 def has_password(conn, user_id):
     """False for accounts created through Google that never set a password.
@@ -480,17 +473,17 @@ def _bump_session_version(conn, user_id):
 def read_settings(user_id):
     settings = get_settings(db.get_db(), user_id)
     if settings is None:
-        return _error("Account not found.", "NOT_FOUND", 404)
+        return api_error("Account not found.", "NOT_FOUND", 404)
     return jsonify({"settings": settings, "defaults": defaults()})
 
 
 @settings_bp.route("/api/settings", methods=["POST"])
 @require_auth
 def write_settings(user_id):
-    changes = _json_body().get("changes")
+    changes = json_body().get("changes")
     settings, errors = apply_changes(db.get_db(), user_id, changes)
     if errors:
-        return _error(
+        return api_error(
             "Some settings need attention.", "VALIDATION_FAILED", 400, fields=errors
         )
     return jsonify({"success": True, "settings": settings})
@@ -499,15 +492,15 @@ def write_settings(user_id):
 @settings_bp.route("/api/settings/reset", methods=["POST"])
 @require_auth
 def reset_settings(user_id):
-    section = str(_json_body().get("section", "")).strip().lower()
+    section = str(json_body().get("section", "")).strip().lower()
     if section not in SECTIONS:
-        return _error("Unknown settings section.", "INVALID_SECTION", 400)
+        return api_error("Unknown settings section.", "INVALID_SECTION", 400)
 
     base = defaults()
     changes = {key: base[key] for key in SECTIONS[section]}
     settings, errors = apply_changes(db.get_db(), user_id, changes)
     if errors:
-        return _error("Could not reset this section.", "RESET_FAILED", 400, fields=errors)
+        return api_error("Could not reset this section.", "RESET_FAILED", 400, fields=errors)
     return jsonify({"success": True, "settings": settings})
 
 
@@ -578,9 +571,9 @@ def _wrong_password(user_id, stored_hash, password, field, message):
     a browser left open must not be a way to find the password out."""
     wait = throttle.acquire(("password_check", user_id, *PASSWORD_FAILURES))
     if wait:
-        return _error(throttle.retry_message(wait), "RATE_LIMITED", 429, retry_after=wait)
+        return api_error(throttle.retry_message(wait), "RATE_LIMITED", 429, retry_after=wait)
     if not stored_hash or not check_password_hash(stored_hash, password):
-        return _error(message, "WRONG_PASSWORD", 403, fields={field: message})
+        return api_error(message, "WRONG_PASSWORD", 403, fields={field: message})
     throttle.release("password_check", user_id)
     return None
 
@@ -588,14 +581,14 @@ def _wrong_password(user_id, stored_hash, password, field, message):
 @settings_bp.route("/api/settings/password", methods=["POST"])
 @require_auth
 def change_password(user_id):
-    data = _json_body()
+    data = json_body()
     current_password = str(data.get("current_password", ""))
     new_password = str(data.get("new_password", ""))
     confirm_password = str(data.get("confirm_password", ""))
 
     conn = db.get_db()
     if not has_password(conn, user_id):
-        return _error(
+        return api_error(
             "Your account uses Google sign-in and has no password yet. Use “Forgot password” "
             "on the login page to set one.", "NO_PASSWORD_SET", 400)
     stored_hash = _user_password_hash(conn, user_id)
@@ -605,19 +598,19 @@ def change_password(user_id):
         return refusal
 
     if new_password != confirm_password:
-        return _error("The new passwords don't match.", "PASSWORD_MISMATCH", 400,
-                      fields={"confirm_password": "The new passwords don't match."})
+        return api_error("The new passwords don't match.", "PASSWORD_MISMATCH", 400,
+                         fields={"confirm_password": "The new passwords don't match."})
 
     if not password_is_secure(new_password):
-        return _error(
+        return api_error(
             "Use 12+ characters with upper and lower case letters, a number and a symbol.",
             "WEAK_PASSWORD", 400,
             fields={"new_password": "Use 12+ characters with upper and lower case letters, a number and a symbol."},
         )
 
     if check_password_hash(stored_hash, new_password):
-        return _error("Choose a password you haven't used here.", "PASSWORD_REUSED", 400,
-                      fields={"new_password": "Choose a password you haven't used here."})
+        return api_error("Choose a password you haven't used here.", "PASSWORD_REUSED", 400,
+                         fields={"new_password": "Choose a password you haven't used here."})
 
     conn.execute(
         "UPDATE users SET password_hash = %s WHERE id = %s",
@@ -671,9 +664,9 @@ DATA_TOOLS = {
 def clear_data(user_id, target):
     tool = DATA_TOOLS.get(target)
     if tool is None:
-        return _error("Unknown data action.", "INVALID_TARGET", 404)
-    if _json_body().get("confirm") is not True:
-        return _error("Confirmation is required.", "CONFIRM_REQUIRED", 400)
+        return api_error("Unknown data action.", "INVALID_TARGET", 404)
+    if json_body().get("confirm") is not True:
+        return api_error("Confirmation is required.", "CONFIRM_REQUIRED", 400)
 
     conn = db.get_db()
     removed = tool(conn, user_id)
@@ -684,10 +677,10 @@ def clear_data(user_id, target):
 @settings_bp.route("/api/settings/delete-account", methods=["POST"])
 @require_auth
 def delete_account(user_id):
-    data = _json_body()
+    data = json_body()
     if str(data.get("confirmation", "")).strip() != "DELETE":
-        return _error("Type DELETE to confirm.", "CONFIRM_REQUIRED", 400,
-                      fields={"confirmation": "Type DELETE to confirm."})
+        return api_error("Type DELETE to confirm.", "CONFIRM_REQUIRED", 400,
+                         fields={"confirmation": "Type DELETE to confirm."})
 
     conn = db.get_db()
     row = conn.execute(

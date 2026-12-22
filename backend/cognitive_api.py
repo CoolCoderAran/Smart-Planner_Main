@@ -27,6 +27,7 @@ import scheduling_data
 import telemetry_engine
 import throttle
 from ai_metrics import Timer, log_request
+from api import api_error, json_body, whole_number
 from auth import require_auth
 from timezones import user_zone, utc_text
 
@@ -39,23 +40,10 @@ RESCUE_PER_MINUTE = 4
 RESCUE_PER_DAY = 60
 
 
-def api_error(message, code, status, **extra):
-    return jsonify({"error": message, "code": code, **extra}), status
-
-
-def _json():
-    data = request.get_json(silent=True)
-    return data if isinstance(data, dict) else {}
-
-
 def _owned_task(conn, user_id, task_id):
-    try:
-        task_id = int(task_id)
-    except (TypeError, ValueError):
-        return None
     return conn.execute(
         "SELECT id, title, subject, estimated_minutes, calibration_opt_out, completed FROM planner_tasks "
-        "WHERE id = %s AND user_id = %s AND is_deleted = 0", (task_id, user_id),
+        "WHERE id = %s AND user_id = %s AND is_deleted = 0", (whole_number(task_id), user_id),
     ).fetchone()
 
 
@@ -97,7 +85,7 @@ def telemetry_profile(user_id):
 @cognitive_bp.route("/telemetry/override", methods=["POST"])
 @require_auth
 def telemetry_override(user_id):
-    data = _json()
+    data = json_body()
     conn = db.get_db()
     row = _owned_task(conn, user_id, data.get("task_id"))
     if row is None:
@@ -121,7 +109,7 @@ def fsrs_units(user_id):
     conn = db.get_db()
     if request.method == "GET":
         return jsonify({"units": [fsrs_scheduler.state_to_dict(r) for r in fsrs_scheduler.list_states(conn, user_id)]})
-    data = _json()
+    data = json_body()
     row = _owned_task(conn, user_id, data.get("task_id"))
     if row is None:
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
@@ -143,7 +131,7 @@ def fsrs_units(user_id):
 @cognitive_bp.route("/fsrs/review", methods=["POST"])
 @require_auth
 def fsrs_review(user_id):
-    data = _json()
+    data = json_body()
     conn = db.get_db()
     row = _owned_task(conn, user_id, data.get("task_id"))
     if row is None:
@@ -262,11 +250,10 @@ def rescue_propose(user_id):
 @cognitive_bp.route("/rescue/apply", methods=["POST"])
 @require_auth
 def rescue_apply(user_id):
-    data = _json()
+    data = json_body()
     conn = db.get_db()
-    try:
-        proposal_id = int(data.get("proposal_id"))
-    except (TypeError, ValueError):
+    proposal_id = whole_number(data.get("proposal_id"))
+    if proposal_id is None:
         return api_error("A valid proposal_id is required.", "INVALID_PROPOSAL", 400)
     row = conn.execute("SELECT payload, created_at, consumed_at FROM rescue_proposals WHERE id = %s AND user_id = %s",
                        (proposal_id, user_id)).fetchone()

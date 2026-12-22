@@ -18,7 +18,7 @@ import re
 from datetime import date, datetime, time, timedelta
 from typing import List, Optional
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, jsonify
 from pydantic import BaseModel, ConfigDict, Field
 
 import db
@@ -29,6 +29,7 @@ import planner_nlp
 import revisions
 import scheduling_data
 from ai_metrics import Timer, log_request
+from api import api_error, json_body, whole_number
 from auth import require_auth
 from timezones import clock, parse_day, user_zone, utc_text
 
@@ -38,15 +39,6 @@ RECURRENCE_RE = re.compile(r"^(daily|weekly:(mon|tue|wed|thu|fri|sat|sun)(,(mon|
 MAX_DEPS = 10
 BLOCK_WINDOW_DAYS = 14
 MAX_RULE_EVALS = 60_000
-
-
-def api_error(message, code, status, **extra):
-    return jsonify({"error": message, "code": code, **extra}), status
-
-
-def _json():
-    data = request.get_json(silent=True)
-    return data if isinstance(data, dict) else {}
 
 
 # ---------------------------------------------------------------------------
@@ -232,7 +224,7 @@ def _int_list(value, limit, what):
 @planner_view_bp.route("/quick-add", methods=["POST"])
 @require_auth
 def quick_add(user_id):
-    data = _json()
+    data = json_body()
     title = " ".join(str(data.get("title") or "").split())
     if not title:
         return api_error("Give the task a title.", "VALIDATION_ERROR", 400)
@@ -293,7 +285,7 @@ def _local_parse(text, ctx):
 @planner_view_bp.route("/parse", methods=["POST"])
 @require_auth
 def parse_text(user_id):
-    text = str(_json().get("text") or "")[:500]
+    text = str(json_body().get("text") or "")[:500]
     return jsonify({"success": True, "source": "local", "parsed": _local_parse(text, _parse_context(db.get_db(), user_id))})
 
 
@@ -374,7 +366,7 @@ def _clean_ai(parsed, ctx):
 def parse_text_ai(user_id):
     import ai  # local import keeps blueprint modules independent at import time
 
-    text = " ".join(str(_json().get("text") or "").split())
+    text = " ".join(str(json_body().get("text") or "").split())
     if not text:
         return api_error("Say or type the task first.", "TEXT_REQUIRED", 400)
     if len(text) > 500:
@@ -409,7 +401,7 @@ def parse_text_ai(user_id):
 @planner_view_bp.route("/reorder", methods=["POST"])
 @require_auth
 def reorder(user_id):
-    data = _json()
+    data = json_body()
     ids, err = _int_list(data.get("ordered_ids"), 500, "ordered_ids")
     if err:
         return api_error(err, "VALIDATION_ERROR", 400)
@@ -427,9 +419,8 @@ def reorder(user_id):
     moved = data.get("moved_id")
     changes = {}
     if moved not in (None, ""):
-        try:
-            moved = int(moved)
-        except (TypeError, ValueError):
+        moved = whole_number(moved)
+        if moved is None:
             return api_error("moved_id must be a task id.", "VALIDATION_ERROR", 400)
         if not planner.owned_ids(conn, user_id, [moved]):
             return api_error("Task not found.", "TASK_NOT_FOUND", 404)
@@ -461,7 +452,7 @@ def reorder(user_id):
 @planner_view_bp.route("/recurrence/<int:task_id>", methods=["POST"])
 @require_auth
 def set_recurrence(user_id, task_id):
-    value = _json().get("recurrence") or None
+    value = json_body().get("recurrence") or None
     if value is not None and not RECURRENCE_RE.match(str(value)):
         return api_error("Recurrence must look like daily or weekly:mon,wed.", "VALIDATION_ERROR", 400)
     conn = db.get_db()

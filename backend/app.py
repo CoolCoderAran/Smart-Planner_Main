@@ -61,7 +61,8 @@ import streaks
 import throttle
 from timezones import clock, day_bounds, user_zone, zone
 
-from auth import get_authenticated_user_id, require_auth, same_secret
+from api import api_error, json_body, sent_fields, wants_json
+from auth import get_authenticated_user_id, require_auth, require_auth_page, same_secret
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -212,12 +213,11 @@ def protect_state_changes():
     # Extract supplied CSRF token from header, form, or JSON body
     supplied = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token")
     if not supplied and request.is_json:
-        json_data = request.get_json(silent=True) or {}
-        supplied = json_data.get("csrf_token")
+        supplied = json_body().get("csrf_token")
 
     if not same_secret(supplied, expected):
-        if request.path.startswith("/api/") or request.is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
-            return jsonify({"error": "CSRF validation failed.", "code": "CSRF_FAILED"}), 403
+        if wants_json():
+            return api_error("CSRF validation failed.", "CSRF_FAILED", 403)
         flash("Your form expired. Please try again.")
         fallback = "dashboard" if get_authenticated_user_id() is not None else "login"
         return redirect(request.referrer or url_for(fallback))
@@ -259,26 +259,18 @@ def _error_page(code, name=None):
     return render_template("error.html", code=code, title=title, message=message)
 
 
-def _wants_json():
-    return (
-        request.path.startswith("/api/")
-        or request.is_json
-        or request.headers.get("X-Requested-With") == "XMLHttpRequest"
-    )
-
-
 @app.errorhandler(404)
 def not_found(e):
-    if _wants_json():
-        return jsonify({"error": "Not found.", "code": "NOT_FOUND"}), 404
+    if wants_json():
+        return api_error("Not found.", "NOT_FOUND", 404)
     return _error_page(404), 404
 
 
 @app.errorhandler(500)
 def internal_error(e):
     app.logger.exception("Unhandled server error")
-    if _wants_json():
-        return jsonify({"error": "An internal server error occurred.", "code": "INTERNAL_ERROR"}), 500
+    if wants_json():
+        return api_error("An internal server error occurred.", "INTERNAL_ERROR", 500)
     return _error_page(500), 500
 
 
@@ -287,39 +279,21 @@ def handle_unexpected_error(e):
     # Let Flask answer normal HTTP errors (405, 413, ...) with the right status
     # instead of turning them into a generic 500.
     if isinstance(e, HTTPException):
-        if _wants_json():
-            return jsonify({
-                "error": e.description,
-                "code": e.name.upper().replace(" ", "_"),
-            }), e.code
+        if wants_json():
+            return api_error(e.description, e.name.upper().replace(" ", "_"), e.code)
         return _error_page(e.code or 500, e.name), (e.code or 500)
 
     if isinstance(e, psycopg.DataError):
         # A value PostgreSQL can't hold: a number or a date out of range, a NUL character in a form or an address.
         app.logger.warning("Refused a value that can't be stored", exc_info=True)
-        if _wants_json():
-            return jsonify({"error": "One of the values isn't valid.", "code": "INVALID_VALUE"}), 400
+        if wants_json():
+            return api_error("One of the values isn't valid.", "INVALID_VALUE", 400)
         return _error_page(400), 400
 
     app.logger.exception("Unexpected error")
-    if _wants_json():
-        return jsonify({"error": "An unexpected error occurred.", "code": "UNEXPECTED_ERROR"}), 500
+    if wants_json():
+        return api_error("An unexpected error occurred.", "UNEXPECTED_ERROR", 500)
     return _error_page(500), 500
-
-
-def _json_error(message, code, status):
-    return jsonify({"error": message, "code": code}), status
-
-def _auth_redirect():
-    # Only return JSON errors for data-modifying API/AJAX calls.
-    # Standard page navigations (GET) must always redirect to the login page.
-    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and (
-        request.path.startswith("/api/")
-        or request.is_json
-        or request.headers.get("X-Requested-With") == "XMLHttpRequest"
-    ):
-        return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
-    return redirect(url_for("login"))
 
 
 def _dashboard_suggestion(next_task, today_events_count, focus_today):
@@ -384,10 +358,6 @@ NEWSLETTER_ATTEMPTS = (10, 60 * 60)    # newsletter sign-ups per client IP
 _DUMMY_PASSWORD_HASH = generate_password_hash("syllabix-dummy-password")
 
 
-def _is_ajax():
-    return request.is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest"
-
-
 def _truthy(value):
     return str(value).strip().lower() in ("true", "1", "on", "yes")
 
@@ -398,12 +368,9 @@ def _auth_failure(template, message, code, status, *, retry_after=None, **contex
     XHR/JSON clients get JSON. Plain form posts re-render the page with an
     inline error and the user's input preserved (no flash + redirect).
     """
-    if _is_ajax():
-        body = {"error": message, "code": code}
-        if retry_after:
-            body["retry_after"] = retry_after
-        response = jsonify(body)
-        response.status_code = status
+    if wants_json():
+        extra = {"retry_after": retry_after} if retry_after else {}
+        response = make_response(api_error(message, code, status, **extra))
     else:
         response = make_response(render_template(template, error=message, **context), status)
     if retry_after:
@@ -492,7 +459,7 @@ def signup():
         return render_template("signup.html", google_signin_url=_google_signin_url())
 
     db.ensure_auth_schema()
-    data = (request.get_json(silent=True) if request.is_json else request.form) or {}
+    data = sent_fields()
     email = str(data.get("email", "")).strip().lower()
     password = str(data.get("password", ""))
     newsletter = _truthy(data.get("newsletter"))
@@ -575,7 +542,7 @@ def signup():
         _subscribe_email(email, welcome=False)  # the welcome email below carries the opt-in
     email_service.send_welcome_and_verification_email(email, newsletter=newsletter)
 
-    if _is_ajax():
+    if wants_json():
         return jsonify({"success": True, "redirect": url_for("dashboard")})
     return redirect(url_for("dashboard"))
 
@@ -589,7 +556,7 @@ def login():
         return render_template("login.html", google_signin_url=_google_signin_url())
 
     db.ensure_auth_schema()
-    data = (request.get_json(silent=True) if request.is_json else request.form) or {}
+    data = sent_fields()
     # The form sends "email". Legacy clients send "username"; both still work.
     identifier = str(data.get("email") or data.get("username") or "").strip()
     password = str(data.get("password", ""))
@@ -629,7 +596,7 @@ def login():
     throttle.release("login_id", identifier)
     _start_session(row["id"], row["username"], row["session_version"])
 
-    if _is_ajax():
+    if wants_json():
         return jsonify({"success": True, "redirect": url_for("dashboard")})
     return redirect(url_for("dashboard"))
 
@@ -901,9 +868,9 @@ def resend_verification():
     """Resend the verification email: at most 1 per 60 s (and 5 per hour) per user."""
     user_id = get_authenticated_user_id()
     if user_id is None:
-        if _is_ajax():
-            return _json_error("Please log in first.", "UNAUTHENTICATED", 401)
-        return _auth_redirect()
+        if wants_json():
+            return api_error("Please log in first.", "UNAUTHENTICATED", 401)
+        return redirect(url_for("login"))
 
     db.ensure_auth_schema()
     conn = db.get_db()
@@ -911,18 +878,18 @@ def resend_verification():
         "SELECT email, email_verified FROM users WHERE id = %s", (user_id,)
     ).fetchone()
     if row is None or not row["email"]:
-        if _is_ajax():
-            return _json_error("No email address on this account.", "NO_EMAIL", 400)
+        if wants_json():
+            return api_error("No email address on this account.", "NO_EMAIL", 400)
         return _verify_page("invalid", 400)
     if row["email_verified"]:
-        if _is_ajax():
+        if wants_json():
             return jsonify({"success": True, "verified": True,
                             "message": "Your email is already verified."})
         return _verify_page("ok")
 
     wait = email_service.verification_wait(user_id)
     if wait:
-        if _is_ajax():
+        if wants_json():
             return _auth_failure("verify_email.html", throttle.retry_message(wait),
                                  "RATE_LIMITED", 429, retry_after=wait)
         response = _verify_page("rate_limited", 429)
@@ -930,10 +897,10 @@ def resend_verification():
         return response
 
     sent = email_service.send_welcome_and_verification_email(row["email"])
-    if _is_ajax():
+    if wants_json():
         if not sent:
-            return _json_error("Email isn't available right now. Please try again later.",
-                               "EMAIL_UNAVAILABLE", 503)
+            return api_error("Email isn't available right now. Please try again later.",
+                             "EMAIL_UNAVAILABLE", 503)
         return jsonify({"success": True, "message": "Verification email sent. Check your inbox."})
     return _verify_page("sent" if sent else "send_failed")
 
@@ -979,7 +946,7 @@ def forgot_password():
         return render_template("forgot_password.html")
 
     db.ensure_auth_schema()
-    data = (request.get_json(silent=True) if request.is_json else request.form) or {}
+    data = sent_fields()
     email = str(data.get("email", "")).strip().lower()
     ctx = {"email": email}
 
@@ -1003,7 +970,7 @@ def forgot_password():
         email_service.send_password_reset_email(email, row["id"], row["password_hash"])
 
     # Identical answer whether or not the account exists (no account enumeration).
-    if _is_ajax():
+    if wants_json():
         return jsonify({"success": True, "message": _FORGOT_MESSAGE})
     return render_template("forgot_password.html", sent=True, notice=_FORGOT_MESSAGE, email=email)
 
@@ -1028,16 +995,16 @@ def reset_password(token):
     status, row = _reset_target(token)
     if status != "ok":
         code = 410 if status == "expired" else 400
-        if request.method == "POST" and _is_ajax():
+        if request.method == "POST" and wants_json():
             message = ("This link has expired. Request a new one." if status == "expired"
                        else "This link isn't valid anymore. Request a new one.")
-            return _json_error(message, "TOKEN_" + status.upper(), code)
+            return api_error(message, "TOKEN_" + status.upper(), code)
         return make_response(render_template("reset_password.html", state=status), code)
 
     if request.method == "GET":
         return render_template("reset_password.html", state="form")
 
-    data = (request.get_json(silent=True) if request.is_json else request.form) or {}
+    data = sent_fields()
     password = str(data.get("password", ""))
 
     wait = throttle.acquire(("reset_ip", throttle.client_ip(), *RESET_IP_ATTEMPTS))
@@ -1069,7 +1036,7 @@ def reset_password(token):
     conn.commit()
 
     message = "Password updated. Log in with your new password."
-    if _is_ajax():
+    if wants_json():
         return jsonify({"success": True, "message": message})
     return render_template("reset_password.html", state="done")
 
@@ -1097,7 +1064,7 @@ def unsubscribe(token):
 @app.route("/logout", methods=["POST"])
 def logout():
     session.clear()
-    if request.is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
+    if wants_json():
         return jsonify({"success": True, "redirect": url_for("login")})
     return redirect(url_for("login"))
 
@@ -1107,15 +1074,12 @@ def logout():
 # ---------------------------------------------------------------------------
 
 @app.route("/settings")
-def settings():
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _auth_redirect()
-
+@require_auth_page
+def settings(user_id):
     current = settings_store.get_settings(db.get_db(), user_id)
     if current is None:
         session.clear()
-        return _auth_redirect()
+        return redirect(url_for("login"))
 
     return render_template(
         "settings.html",
@@ -1130,11 +1094,8 @@ def settings():
 # ---------------------------------------------------------------------------
 
 @app.route("/dashboard")
-def dashboard():
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _auth_redirect()
-
+@require_auth_page
+def dashboard(user_id):
     # User-localized datetime calculations
     conn = db.get_db()
     prefs = settings_store.get_settings(conn, user_id) or {}
@@ -1285,22 +1246,18 @@ def subscribe():
 
 @app.route("/api/newsletter", methods=["POST"])
 def api_newsletter():
-    data = (request.get_json(silent=True) if request.is_json else request.form) or {}
+    data = sent_fields()
     email = str(data.get("email", "")).strip().lower()
 
     wait = throttle.acquire(("newsletter_ip", throttle.client_ip(), *NEWSLETTER_ATTEMPTS))
     if wait:
-        response = jsonify({"error": throttle.retry_message(wait), "code": "RATE_LIMITED",
-                            "retry_after": wait})
-        response.status_code = 429
-        response.headers["Retry-After"] = str(wait)
-        return response
+        return (*api_error(throttle.retry_message(wait), "RATE_LIMITED", 429, retry_after=wait), {"Retry-After": str(wait)})
 
     if not _email_is_plausible(email):
-        return _json_error("Please enter a valid email address.", "VALIDATION_FAILED", 400)
+        return api_error("Please enter a valid email address.", "VALIDATION_FAILED", 400)
     if not _subscribe_email(email):
-        return _json_error("We couldn't save your subscription. Please try again.",
-                           "NEWSLETTER_FAILED", 500)
+        return api_error("We couldn't save your subscription. Please try again.",
+                         "NEWSLETTER_FAILED", 500)
     return jsonify({"success": True, "message": "You're subscribed."})
 
 
@@ -1309,11 +1266,8 @@ def api_newsletter():
 # ---------------------------------------------------------------------------
 
 @app.route("/calendar")
-def calendar_page():
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _auth_redirect()
-
+@require_auth_page
+def calendar_page(user_id):
     user_tz = user_zone(db.get_db(), user_id)
     now = datetime.now(user_tz)
 
@@ -1331,9 +1285,8 @@ def calendar_page():
 # ---------------------------------------------------------------------------
 
 @app.route("/analytics")
-def analytics_page():
-    if get_authenticated_user_id() is None:
-        return _auth_redirect()
+@require_auth_page
+def analytics_page(user_id):
     return render_template("analytics.html")
 
 

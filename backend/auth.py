@@ -1,8 +1,9 @@
 import secrets
 from functools import wraps
-from flask import g, jsonify, redirect, request, session, url_for
+from flask import g, redirect, request, session, url_for
 
 import db
+from api import api_error, wants_json
 
 _UNSET = object()
 
@@ -36,25 +37,34 @@ def get_authenticated_user_id():
     return user_id
 
 
-def require_auth(f):
-    @wraps(f)
-    def decorated(*args, **kwargs):
-        user_id = get_authenticated_user_id()
-        if user_id is None:
-            # Return JSON error for POST/PUT/PATCH/DELETE or API/AJAX calls
-            if request.method in {"POST", "PUT", "PATCH", "DELETE"} or (
-                request.path.startswith("/api/")
-                or request.is_json
-                or request.headers.get("X-Requested-With") == "XMLHttpRequest"
-            ):
-                return jsonify({"error": "Unauthorized access.", "code": "AUTH_REQUIRED"}), 401
-            
-            # Unauthenticated browser page requests go to the login page
-            return redirect(url_for("login"))
+def _signed_in(refuse):
+    """A decorator that gives the view the student's id; without a valid session ``refuse()`` answers."""
+    def decorator(view):
+        @wraps(view)
+        def decorated(*args, **kwargs):
+            user_id = get_authenticated_user_id()
+            return refuse() if user_id is None else view(user_id, *args, **kwargs)
+        return decorated
+    return decorator
 
-        return f(user_id, *args, **kwargs)
 
-    return decorated
+def _refuse():
+    return api_error("Unauthorized access.", "AUTH_REQUIRED", 401)
+
+
+def _login_page():
+    return redirect(url_for("login"))
+
+
+def _refuse_or_login_page():
+    changes_something = request.method in {"POST", "PUT", "PATCH", "DELETE"}
+    return _refuse() if changes_something or wants_json() else _login_page()
+
+
+require_auth = _signed_in(_refuse_or_login_page)
+require_auth_json = _signed_in(_refuse)             # data that a page gets with a plain fetch()
+require_auth_page = _signed_in(_login_page)         # a page, also when a script refreshes it
+
 
 def require_owned_row(conn, table, row_id, user_id, *, include_deleted=False):
     """Return an owned row using canonical user_id ownership."""
@@ -65,9 +75,3 @@ def require_owned_row(conn, table, row_id, user_id, *, include_deleted=False):
         f"SELECT * FROM {table} WHERE id = %s AND user_id = %s{deleted_clause}",
         (row_id, user_id),
     ).fetchone()
-
-
-
-
-
-

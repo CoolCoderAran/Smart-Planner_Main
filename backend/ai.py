@@ -19,11 +19,9 @@ from flask import (
     Response,
     current_app,
     jsonify,
-    redirect,
     render_template,
     request,
     stream_with_context,
-    url_for,
 )
 from openai import OpenAI
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -33,7 +31,8 @@ import db
 import planner
 import settings_store
 import terra_context
-from auth import get_authenticated_user_id
+from api import api_error, json_body, whole_number
+from auth import require_auth, require_auth_page
 from db import get_db
 import openai_client
 from openai_client import AIError, AIRefusal
@@ -142,23 +141,6 @@ class TerraReply(_Strict):
         return value
 
 
-def _json_error(message, code, status, **extra):
-    body = {"error": message, "code": code}
-    body.update(extra)
-    return jsonify(body), status
-
-
-def _auth_redirect():
-    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and (
-        request.path.startswith("/api/")
-        or request.is_json
-        or request.headers.get("X-Requested-With") == "XMLHttpRequest"
-    ):
-        return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
-
-    return redirect(url_for("login"))
-
-
 def _personalisation_block(profile):
     """Turn the student's saved settings into extra system instructions."""
     tone = profile.get("tone") if profile.get("tone") in TONE_INSTRUCTIONS else "balanced"
@@ -190,18 +172,15 @@ def _get_ai_profile(conn, user_id):
 
 
 @ai_bp.route("/ai")
-def ai_page():
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _auth_redirect()
+@require_auth_page
+def ai_page(user_id):
     return render_template("ai.html", ai_configured=openai_client.is_configured(),
                            user_timezone=str(user_zone(db.get_db(), user_id)))
 
 
 @ai_bp.route("/api/ai/status", methods=["GET"])
-def ai_status():
-    if get_authenticated_user_id() is None:
-        return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
+@require_auth
+def ai_status(user_id):
     configured = openai_client.is_configured()
     return jsonify({
         "configured": configured,
@@ -267,11 +246,8 @@ def _new_thread(conn, user_id, title):
 def _resolve_thread(conn, user_id, thread_id, first_message=None):
     """Return an owned thread id (None if the given id isn't owned), creating one if absent."""
     if thread_id not in (None, ""):
-        try:
-            thread_id = int(thread_id)
-        except (TypeError, ValueError):
-            return None
-        return thread_id if _thread_row(conn, user_id, thread_id) else None
+        thread = _thread_row(conn, user_id, whole_number(thread_id))
+        return thread["id"] if thread else None
     latest = conn.execute(
         """SELECT id FROM chat_threads WHERE user_id = %s AND NOT is_archived
             ORDER BY updated_at DESC, id DESC LIMIT 1""",
@@ -338,13 +314,11 @@ def trim_history(history, budget=HISTORY_TOKEN_BUDGET):
 
 
 @ai_bp.route("/api/ai/threads", methods=["GET", "POST"])
-def threads():
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
+@require_auth
+def threads(user_id):
     conn = db.get_db()
     if request.method == "POST":
-        title = (request.get_json(silent=True) or {}).get("title") or "New conversation"
+        title = json_body().get("title") or "New conversation"
         thread_id = _new_thread(conn, user_id, title)
         conn.commit()
         return jsonify({"success": True, "thread": {"id": thread_id, "title": str(title)[:60]}}), 201
@@ -360,13 +334,11 @@ def threads():
 
 
 @ai_bp.route("/api/ai/threads/<int:thread_id>/messages", methods=["GET"])
-def thread_messages(thread_id):
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
+@require_auth
+def thread_messages(user_id, thread_id):
     conn = db.get_db()
     if not _thread_row(conn, user_id, thread_id):
-        return _json_error("Conversation not found.", "THREAD_NOT_FOUND", 404)
+        return api_error("Conversation not found.", "THREAD_NOT_FOUND", 404)
     rows = conn.execute(
         """SELECT * FROM (SELECT id, role, content, payload, status, created_at FROM chat_messages
                            WHERE thread_id = %s AND user_id = %s ORDER BY id DESC LIMIT 500) newest
@@ -378,34 +350,30 @@ def thread_messages(thread_id):
 
 @ai_bp.route("/api/ai/threads/<int:thread_id>", methods=["DELETE"])
 @ai_bp.route("/api/ai/threads/<int:thread_id>/delete", methods=["POST"])
-def delete_thread(thread_id):
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
+@require_auth
+def delete_thread(user_id, thread_id):
     conn = db.get_db()
     cur = conn.execute("DELETE FROM chat_threads WHERE id = %s AND user_id = %s", (thread_id, user_id))
     if cur.rowcount == 0:
-        return _json_error("Conversation not found.", "THREAD_NOT_FOUND", 404)
+        return api_error("Conversation not found.", "THREAD_NOT_FOUND", 404)
     conn.commit()
     return jsonify({"success": True})
 
 
 @ai_bp.route("/api/ai/threads/import", methods=["POST"])
-def import_local_history():
+@require_auth
+def import_local_history(user_id):
     """One-time import of the legacy browser-only (localStorage) chat history."""
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
-    items = (request.get_json(silent=True) or {}).get("messages")
+    items = json_body().get("messages")
     if not isinstance(items, list) or not items:
-        return _json_error("No messages to import.", "NOTHING_TO_IMPORT", 400)
+        return api_error("No messages to import.", "NOTHING_TO_IMPORT", 400)
     conn = db.get_db()
     recent = conn.execute(
         "SELECT COUNT(*) AS n FROM chat_threads WHERE user_id = %s AND title = %s AND created_at >= %s",
         (user_id, IMPORTED_THREAD_TITLE, datetime.now(timezone.utc) - timedelta(days=1)),
     ).fetchone()["n"]
     if recent >= MAX_IMPORTS_PER_DAY:
-        return _json_error("This history was already imported.", "ALREADY_IMPORTED", 429)
+        return api_error("This history was already imported.", "ALREADY_IMPORTED", 429)
     thread_id = _new_thread(conn, user_id, IMPORTED_THREAD_TITLE)
     imported = 0
     for item in items[-MAX_IMPORT_MESSAGES:]:
@@ -445,27 +413,27 @@ def _owned_schedule(conn, user_id, schedule):
 
 def _prepare_chat(user_id):
     """Shared validation for both chat endpoints. Returns (ctx, error_response)."""
-    data = request.get_json(silent=True) or {}
+    data = json_body()
     user_query = str(data.get("query", "")).strip()
     if not user_query:
-        return None, _json_error("Query cannot be empty.", "QUERY_REQUIRED", 400)
+        return None, api_error("Query cannot be empty.", "QUERY_REQUIRED", 400)
 
     allowed, scope_error = validate_scope(user_query)
     if not allowed:
-        return None, _json_error(scope_error, "OUT_OF_SCOPE", 400)
+        return None, api_error(scope_error, "OUT_OF_SCOPE", 400)
 
     # No key, no call: answer clearly (and don't spend the student's rate-limit quota).
     if not openai_client.is_configured():
-        return None, _json_error(NOT_CONFIGURED_MESSAGE, "AI_NOT_CONFIGURED", 503, ai_configured=False)
+        return None, api_error(NOT_CONFIGURED_MESSAGE, "AI_NOT_CONFIGURED", 503, ai_configured=False)
 
     allowed, rate_error = check_rate_limit(user_id)
     if not allowed:
-        return None, _json_error(rate_error, "RATE_LIMITED", 429)
+        return None, api_error(rate_error, "RATE_LIMITED", 429)
 
     conn = db.get_db()
     thread_id = _resolve_thread(conn, user_id, data.get("thread_id"), user_query)
     if thread_id is None:
-        return None, _json_error("Conversation not found.", "THREAD_NOT_FOUND", 404)
+        return None, api_error("Conversation not found.", "THREAD_NOT_FOUND", 404)
     history = _history_messages(conn, user_id, thread_id)
     user_message_id = _save_message(conn, user_id, thread_id, "user", user_query)
     conn.commit()
@@ -490,11 +458,8 @@ def _refusal_payload(text):
 
 
 @ai_bp.route("/api/ai/chat", methods=["POST"])
-def ai_chat():
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
-
+@require_auth
+def ai_chat(user_id):
     ctx, error = _prepare_chat(user_id)
     if error:
         return error
@@ -516,13 +481,13 @@ def ai_chat():
         conn.commit()
         log_request(user_id, "chat", "error", model=openai_client.model_name(),
                     error_code=exc.code, latency_ms=timer.ms)
-        return _json_error(exc.message, exc.code, exc.status, retryable=exc.retryable,
-                           thread_id=ctx["thread_id"])
+        return api_error(exc.message, exc.code, exc.status, retryable=exc.retryable,
+                         thread_id=ctx["thread_id"])
     except Exception:
         current_app.logger.exception("AI request failed")
         log_request(user_id, "chat", "error", model=openai_client.model_name(),
                     error_code="AI_ERROR", latency_ms=timer.ms)
-        return _json_error("Syllabix could not process that request. Please try again.", "AI_ERROR", 500)
+        return api_error("Syllabix could not process that request. Please try again.", "AI_ERROR", 500)
 
     conn = db.get_db()
     payload = _validate_ai_payload(result.parsed, user_id=user_id)
@@ -537,11 +502,8 @@ def _sse(event, data):
 
 
 @ai_bp.route("/api/ai/chat/stream", methods=["POST"])
-def ai_chat_stream():
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
-
+@require_auth
+def ai_chat_stream(user_id):
     ctx, error = _prepare_chat(user_id)
     if error:
         return error
@@ -635,39 +597,34 @@ def ai_chat_stream():
 
 @ai_bp.route("/api/ai/accept_task", methods=["POST"])
 @ai_bp.route("/planner/accept-proposal", methods=["POST"])
-def accept_proposed_task():
+@require_auth
+def accept_proposed_task(user_id):
     """Add Terra's proposed task(s) to the planner as one undoable revision.
 
     Body: ``{"proposed_tasks": [task, ...]}`` (1 to 5 tasks, all-or-nothing) or, as before, a
     single task as ``{"proposed_task": task}`` or the bare task object.
     """
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
-
-    data = request.get_json(silent=True) or {}
-    if not isinstance(data, dict):
-        return _json_error("Invalid proposed task.", "INVALID_TASK", 400)
+    data = json_body()
     if "proposed_tasks" in data:
         items = data.get("proposed_tasks")
         if not isinstance(items, list) or not items:
-            return _json_error("proposed_tasks must be a list of 1 to "
-                               f"{MAX_PROPOSED_TASKS} tasks.", "INVALID_TASK", 400)
+            return api_error("proposed_tasks must be a list of 1 to "
+                             f"{MAX_PROPOSED_TASKS} tasks.", "INVALID_TASK", 400)
         if len(items) > MAX_PROPOSED_TASKS:
-            return _json_error(f"At most {MAX_PROPOSED_TASKS} tasks can be added at once.",
-                               "TOO_MANY_TASKS", 400)
+            return api_error(f"At most {MAX_PROPOSED_TASKS} tasks can be added at once.",
+                             "TOO_MANY_TASKS", 400)
     else:
         items = [data.get("proposed_task") or data]
 
     validated_tasks = []
     for index, task_data in enumerate(items):
         if not isinstance(task_data, dict):
-            return _json_error("Invalid proposed task.", "INVALID_TASK", 400, index=index)
+            return api_error("Invalid proposed task.", "INVALID_TASK", 400, index=index)
         # Terra sends null for unknown fields; leave those to the planner's defaults.
         task_data = {k: v for k, v in task_data.items() if v is not None}
         validated, error = planner.validate_task_input(task_data, user_id=user_id)
         if error:
-            return _json_error(error, "VALIDATION_ERROR", 400, index=index)
+            return api_error(error, "VALIDATION_ERROR", 400, index=index)
         validated_tasks.append(validated)
 
     conn = db.get_db()

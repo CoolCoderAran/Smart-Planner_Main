@@ -29,6 +29,7 @@ from flask import Blueprint, current_app, jsonify, request
 
 import calendar_engine
 import db
+from api import api_error, json_body, sent_fields, whole_number
 from auth import require_auth
 import mcts_scheduler
 import openai_client
@@ -52,16 +53,6 @@ PROPOSAL_TTL = timedelta(hours=24)
 PROPOSAL_KEEP = timedelta(hours=48)
 REBALANCE_PER_MINUTE = 6
 REBALANCE_PER_DAY = 150
-
-
-def api_error(message, code, status, **extra):
-    body = {"error": message, "code": code}
-    body.update(extra)
-    return jsonify(body), status
-
-
-def _json():
-    return request.get_json(silent=True) or {}
 
 
 def _push_if(user_id, needed):
@@ -90,9 +81,8 @@ def rebalance_rate_error(user_id):
 
 
 def _load_proposal(conn, user_id, proposal_id, kind):
-    try:
-        proposal_id = int(proposal_id)
-    except (TypeError, ValueError):
+    proposal_id = whole_number(proposal_id)
+    if proposal_id is None:
         return None, api_error("A valid proposal_id is required.", "INVALID_PROPOSAL", 400)
     row = conn.execute(
         """SELECT id, payload, created_at, consumed_at FROM ai_proposals
@@ -154,7 +144,7 @@ def preferences(user_id):
     current = scheduling_data.get_prefs(conn, user_id)
     if request.method == "GET":
         return jsonify({"preferences": current, "velocity": scheduling_data.focus_velocity(conn, user_id)})
-    prefs, error = scheduling_data.validate_prefs(_json(), current)
+    prefs, error = scheduling_data.validate_prefs(json_body(), current)
     if error:
         return api_error(error, "VALIDATION_ERROR", 400)
     error = scheduling_data.save_prefs(conn, user_id, prefs)
@@ -180,7 +170,7 @@ def list_calendars(user_id):
 @intelligence_bp.route("/calendars/<int:calendar_id>", methods=["POST"])
 @require_auth
 def update_calendar(user_id, calendar_id):
-    data = _json()
+    data = json_body()
     if "is_hidden" not in data:
         return api_error("is_hidden is required.", "VALIDATION_ERROR", 400)
     hidden = data.get("is_hidden") in (True, 1, "1", "true")
@@ -212,7 +202,7 @@ def task_dependencies(user_id, task_id):
         ).fetchall()
         return jsonify({"task_id": task_id, "depends_on": [dict(r) for r in rows]})
 
-    raw = _json().get("depends_on", [])
+    raw = json_body().get("depends_on", [])
     if not isinstance(raw, list):
         return api_error("depends_on must be a list of task ids.", "VALIDATION_ERROR", 400)
     try:
@@ -246,19 +236,14 @@ def task_dependencies(user_id, task_id):
 # ---------------------------------------------------------------------------
 
 def _int_or_none(value, lo, hi):
-    if value in (None, ""):
-        return None
-    try:
-        value = int(value)
-    except (TypeError, ValueError):
-        return None
-    return max(lo, min(hi, value))
+    value = whole_number(value)
+    return None if value is None else max(lo, min(hi, value))
 
 
 @intelligence_bp.route("/rebalance", methods=["POST"])
 @require_auth
 def rebalance_preview(user_id):
-    data = _json()
+    data = json_body()
     overrides = {
         "horizon_days": _int_or_none(data.get("horizon_days"), 1, 60),
         "iterations": _int_or_none(data.get("iterations"), scheduling_data.MIN_ITERATIONS,
@@ -313,7 +298,7 @@ def rebalance_preview(user_id):
 @intelligence_bp.route("/rebalance/apply", methods=["POST"])
 @require_auth
 def rebalance_apply(user_id):
-    data = _json()
+    data = json_body()
     conn = db.get_db()
     payload, err = _load_proposal(conn, user_id, data.get("proposal_id"), "rebalance")
     if err:
@@ -355,7 +340,7 @@ def ingest_preview(user_id):
             "AI_NOT_CONFIGURED", 503, ai_configured=False,
         )
     conn = db.get_db()
-    data = _json() if request.is_json else request.form
+    data = sent_fields()
     text = str(data.get("text") or "").strip()
     upload = request.files.get("file") if request.files else None
 
@@ -413,7 +398,7 @@ def ingest_preview(user_id):
 @intelligence_bp.route("/ingest/apply", methods=["POST"])
 @require_auth
 def ingest_apply(user_id):
-    data = _json()
+    data = json_body()
     conn = db.get_db()
     preview, err = _load_proposal(conn, user_id, data.get("proposal_id"), "ingest")
     if err:
@@ -473,7 +458,7 @@ def check_revision(user_id, revision_id):
 
 
 def _revert(user_id, revision_id, direction):
-    resolutions = _json().get("resolutions") or {}
+    resolutions = json_body().get("resolutions") or {}
     if not isinstance(resolutions, dict):
         return api_error("resolutions must be an object.", "VALIDATION_ERROR", 400)
     conn = db.get_db()

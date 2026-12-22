@@ -5,6 +5,7 @@ from psycopg import sql
 
 import achievements
 import settings_store
+from api import api_error, json_body, wants_json, whole_number
 from auth import require_auth, require_owned_row
 from db import get_db
 from timezones import parse_day, user_zone, utc_text
@@ -18,10 +19,6 @@ MAX_TITLE_LENGTH = 255
 def _user_today_date(user_id=None):
     tz = user_zone(get_db(), user_id) if user_id else timezone.utc
     return datetime.now(tz).date()
-
-
-def api_error(message, code, status):
-    return jsonify({"error": message, "code": code}), status
 
 
 def _check_achievements_safely(user_id):
@@ -94,10 +91,8 @@ def validate_task_input(data, user_id=None):
         fallback_priority = parsed_prio if "priority" in data else task_defaults["default_priority"]
         priority = priority_map.get(str(data.get("priority", fallback_priority)), fallback_priority)
 
-    raw_minutes = data.get("estimated_minutes", task_defaults["default_task_minutes"])
-    try:
-        estimated_minutes = int(raw_minutes)
-    except (ValueError, TypeError):
+    estimated_minutes = whole_number(data.get("estimated_minutes", task_defaults["default_task_minutes"]))
+    if estimated_minutes is None:
         return None, "Estimated duration must be a valid integer."
     if estimated_minutes <= 0 or estimated_minutes > 1440:
         return None, "Estimated minutes must be between 1 and 1440."
@@ -267,7 +262,7 @@ def planner_index(user_id):
 @planner_bp.route("/add", methods=["POST"])
 @require_auth
 def add_task(user_id):
-    payload = request.get_json(silent=True) or {}
+    payload = json_body()
     validated, error = validate_task_input(payload, user_id=user_id)
     if error:
         return api_error(error, "VALIDATION_ERROR", 400)
@@ -283,7 +278,7 @@ def add_task(user_id):
 @planner_bp.route("/update/<int:task_id>", methods=["POST"])
 @require_auth
 def update_task(user_id, task_id):
-    payload = request.get_json(silent=True) or {}
+    payload = json_body()
     conn = get_db()
 
     row = require_owned_row(conn, "planner_tasks", task_id, user_id)
@@ -334,7 +329,7 @@ def toggle_task(user_id, task_id):
     conn.commit()
     _check_achievements_safely(user_id)
 
-    if request.is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
+    if wants_json():
         return jsonify({"success": True, "task": _task_response(conn, task_id, user_id)})
 
     return redirect(request.referrer or "/dashboard")
@@ -394,12 +389,9 @@ def _level(conn, user_id, task_id):
 @planner_bp.route("/subtask/add", methods=["POST"])
 @require_auth
 def add_subtask(user_id):
-    payload = request.get_json(silent=True) or {}
-    parent_id = payload.get("parent_id")
-
-    try:
-        parent_id = int(parent_id)
-    except (TypeError, ValueError):
+    payload = json_body()
+    parent_id = whole_number(payload.get("parent_id"))
+    if parent_id is None:
         return api_error("A valid parent task ID is required.", "INVALID_PARENT_ID", 400)
 
     title = str(payload.get("title", "")).strip()
@@ -440,7 +432,7 @@ def add_subtask(user_id):
 @planner_bp.route("/batch", methods=["POST"])
 @require_auth
 def batch_tasks(user_id):
-    payload = request.get_json(silent=True) or {}
+    payload = json_body()
     action = str(payload.get("action", "")).strip().lower()
     task_ids = payload.get("task_ids", [])
 

@@ -26,6 +26,7 @@ import planner
 import planner_view
 import scheduling_data
 import telemetry_engine
+from api import api_error, json_body, whole_number
 from auth import require_auth
 from timezones import clock, parse_utc, user_zone, utc_text
 
@@ -36,22 +37,6 @@ MAX_EXTEND = 60
 REFLECTION_MAX = 280
 REVIEW_WORDS = ("review", "revise", "revision")
 OUTCOMES = ("done", "progress", "followup")
-
-
-def api_error(message, code, http_status, **extra):
-    return jsonify({"error": message, "code": code, **extra}), http_status
-
-
-def _json():
-    data = request.get_json(silent=True)
-    return data if isinstance(data, dict) else {}
-
-
-def _int(value):
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
 
 
 _SESSION_COLS = """id, task_id, started_at, paused_at, total_paused_seconds, planned_minutes, mode, status,
@@ -225,7 +210,7 @@ def cockpit(user_id):
     open_tasks = _open_tasks(conn, user_id)
     blocks = planner_view._study_blocks(conn, user_id, tz, now, 2)
     out = {"queue": next_up(open_tasks, blocks, tz, now), "task": None, "timezone": str(tz)}
-    task_id = _int(request.args.get("task_id"))
+    task_id = whole_number(request.args.get("task_id"))
     if task_id is None:
         return jsonify(out)
     task = planner._task_response(conn, task_id, user_id)
@@ -300,7 +285,7 @@ def drift_for(conn, user_id, row, extended=False, now=None):
 
 
 def _active_row(conn, user_id, data):
-    row = _session(conn, user_id, _int(data.get("session_id")))
+    row = _session(conn, user_id, whole_number(data.get("session_id")))
     if row is None:
         return None, api_error("Focus session not found.", "SESSION_NOT_FOUND", 404)
     if row["status"] != "active":
@@ -311,13 +296,13 @@ def _active_row(conn, user_id, data):
 @focus_cockpit_bp.route("/heartbeat", methods=["POST"])
 @require_auth
 def heartbeat(user_id):
-    data = _json()
+    data = json_body()
     conn = db.get_db()
     row, err = _active_row(conn, user_id, data)
     if err:
         return err
     now = datetime.now(timezone.utc)
-    active = _int(data.get("active_seconds"))
+    active = whole_number(data.get("active_seconds"))
     elapsed, _planned_end, _projected = timing(row, now)
     if active is not None:
         active = max(0, min(active, int(elapsed) + 5))
@@ -338,8 +323,8 @@ def heartbeat(user_id):
 @focus_cockpit_bp.route("/extend", methods=["POST"])
 @require_auth
 def extend(user_id):
-    data = _json()
-    minutes = _int(data.get("minutes"))
+    data = json_body()
+    minutes = whole_number(data.get("minutes"))
     if minutes is None or not 1 <= minutes <= MAX_EXTEND:
         return api_error(f"minutes must be between 1 and {MAX_EXTEND}.", "VALIDATION_ERROR", 400)
     conn = db.get_db()
@@ -384,7 +369,7 @@ def drift_shift(user_id):
     import intelligence
     import rebalance
     import rules_api
-    data = _json()
+    data = json_body()
     conn = db.get_db()
     row, err = _active_row(conn, user_id, data)
     if err:
@@ -452,7 +437,7 @@ def _velocity(profile, task):
 @focus_cockpit_bp.route("/checkin", methods=["POST"])
 @require_auth
 def checkin(user_id):
-    data = _json()
+    data = json_body()
     outcome = str(data.get("outcome") or "").strip().lower()
     if outcome not in OUTCOMES:
         return api_error("outcome must be done, progress or followup.", "VALIDATION_ERROR", 400)
@@ -463,7 +448,7 @@ def checkin(user_id):
     if rating not in (None, "") and fsrs_scheduler.parse_rating(rating) is None:
         return api_error("rating must be again, hard, good or easy.", "VALIDATION_ERROR", 400)
     conn = db.get_db()
-    row = _session(conn, user_id, _int(data.get("session_id")), lock=True)      # one check-in at a time
+    row = _session(conn, user_id, whole_number(data.get("session_id")), lock=True)      # one check-in at a time
     if row is None:
         return api_error("Focus session not found.", "SESSION_NOT_FOUND", 404)
     if row["status"] != "completed":

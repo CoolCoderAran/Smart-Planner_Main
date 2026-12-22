@@ -19,13 +19,14 @@ import dataclasses
 from typing import List, Literal
 
 import psycopg
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, jsonify
 from pydantic import BaseModel, ConfigDict, Field
 
 import db
 import openai_client
 import throttle
 from ai_metrics import Timer, log_request
+from api import api_error, json_body, whole_number
 from auth import require_auth
 from lisp_engine import LispError, RuleBinding, compile_cached, rule_for, validate_program
 
@@ -39,17 +40,6 @@ DRY_RUN_BUDGET_MS = 1200
 DRY_RUN_PER_MINUTE = 6
 DRY_RUN_PER_DAY = 150
 _COLUMNS = "id, name, kind, source_nl, lisp_code, is_active, priority, version, created_at, updated_at"
-
-
-def api_error(message, code, status, **extra):
-    body = {"error": message, "code": code}
-    body.update(extra)
-    return jsonify(body), status
-
-
-def _json():
-    data = request.get_json(silent=True)
-    return data if isinstance(data, dict) else {}
 
 
 def _invalid(exc):
@@ -143,7 +133,7 @@ def list_rules(user_id):
 @rules_bp.route("", methods=["POST"])
 @require_auth
 def create_rule(user_id):
-    data = _json()
+    data = json_body()
     code = str(data.get("lisp_code") or "").strip()
     if not code:
         return api_error("lisp_code is required.", "VALIDATION_ERROR", 400)
@@ -178,7 +168,7 @@ def get_rule(user_id, rule_id):
 @rules_bp.route("/<int:rule_id>", methods=["POST", "PATCH"])
 @require_auth
 def update_rule(user_id, rule_id):
-    data = _json()
+    data = json_body()
     conn = db.get_db()
     row = _owned(conn, user_id, rule_id)
     if row is None:
@@ -363,7 +353,7 @@ def compile_natural_language(text):
 def compile_rules(user_id):
     import ai  # local import keeps blueprint modules independent at import time
 
-    data = _json()
+    data = json_body()
     text = " ".join(str(data.get("text") or "").split())
     if not text:
         return api_error("Describe the scheduling preference you want as a rule.", "TEXT_REQUIRED", 400)
@@ -454,13 +444,12 @@ def dry_run(user_id):
     import mcts_scheduler
     import scheduling_data
 
-    data = _json()
+    data = json_body()
     conn = db.get_db()
     baseline, warnings = active_rules(conn, user_id)
     if data.get("rule_id") not in (None, ""):
-        try:
-            rule_id = int(data["rule_id"])
-        except (TypeError, ValueError):
+        rule_id = whole_number(data["rule_id"])
+        if rule_id is None:
             return api_error("rule_id must be an integer.", "VALIDATION_ERROR", 400)
         row = _owned(conn, user_id, rule_id)
         if row is None:

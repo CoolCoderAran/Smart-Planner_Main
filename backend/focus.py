@@ -4,10 +4,8 @@ from flask import (
     Blueprint,
     current_app,
     jsonify,
-    redirect,
     render_template,
     request,
-    url_for,
 )
 
 from psycopg.errors import UniqueViolation
@@ -15,7 +13,8 @@ from psycopg.errors import UniqueViolation
 import achievements
 import db
 import streaks
-from auth import get_authenticated_user_id
+from api import api_error, sent_fields, whole_number
+from auth import require_auth, require_auth_json, require_auth_page
 from timezones import day_bounds, parse_utc, to_local, user_zone, utc_text
 
 focus_bp = Blueprint("focus", __name__)
@@ -36,22 +35,6 @@ MAX_SESSION_MINUTES = 720
 STALE_SESSION_HOURS = 12
 
 
-def _json_error(message, code, status):
-    return jsonify({"error": message, "code": code}), status
-
-
-def _auth_redirect():
-    """Match app.py's behavior for unauthenticated page and API requests."""
-    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and (
-        request.path.startswith("/api/")
-        or request.is_json
-        or request.headers.get("X-Requested-With") == "XMLHttpRequest"
-    ):
-        return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
-
-    return redirect(url_for("login"))
-
-
 def _iso_utc(value):
     """A moment, or a stored timestamp, as ISO-8601 with Z."""
     moment = to_local(value, timezone.utc)
@@ -60,11 +43,8 @@ def _iso_utc(value):
 
 @focus_bp.route("/study")
 @focus_bp.route("/focus")
-def study():
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _auth_redirect()
-
+@require_auth_page
+def study(user_id):
     rows = db.get_db().execute(
         """SELECT id, title, subject
              FROM planner_tasks
@@ -85,11 +65,8 @@ def study():
 
 
 @focus_bp.route("/focus/active", methods=["GET"])
-def get_active_focus_session():
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
-
+@require_auth_json
+def get_active_focus_session(user_id):
     conn = db.get_db()
     row = conn.execute(
         """SELECT id, started_at, paused_at, total_paused_seconds,
@@ -123,29 +100,16 @@ def get_active_focus_session():
 
 
 @focus_bp.route("/focus/start", methods=["POST"])
-def start_focus():
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
-
-    data = (
-        request.get_json(silent=True)
-        if request.is_json
-        else request.form
-    ) or {}
+@require_auth
+def start_focus(user_id):
+    data = sent_fields()
 
     mode = str(data.get("mode", "pomodoro")).strip().lower()[:30]
     mode = mode or "pomodoro"
     if mode not in ALLOWED_FOCUS_MODES:
         mode = "pomodoro"
 
-    planned_minutes = data.get("planned_minutes")
-    try:
-        planned_minutes = (
-            int(planned_minutes) if planned_minutes not in (None, "") else None
-        )
-    except (TypeError, ValueError):
-        planned_minutes = None
+    planned_minutes = whole_number(data.get("planned_minutes"))
     if planned_minutes is not None and not 1 <= planned_minutes <= 600:
         planned_minutes = None
     if mode == "flowtime":
@@ -155,10 +119,9 @@ def start_focus():
     if task_id in (None, "", "0", 0):
         task_id = None
     else:
-        try:
-            task_id = int(task_id)
-        except (TypeError, ValueError):
-            return _json_error("Invalid task ID.", "INVALID_TASK_ID", 400)
+        task_id = whole_number(task_id)
+        if task_id is None:
+            return api_error("Invalid task ID.", "INVALID_TASK_ID", 400)
 
         owned_task = db.get_db().execute(
             """SELECT id
@@ -171,7 +134,7 @@ def start_focus():
         ).fetchone()
 
         if not owned_task:
-            return _json_error(
+            return api_error(
                 "Task not found or permission denied.",
                 "TASK_NOT_FOUND",
                 404,
@@ -207,7 +170,7 @@ def start_focus():
 
     if active:
         conn.commit()
-        return _json_error(
+        return api_error(
             "A Focus session is already active.",
             "FOCUS_ALREADY_ACTIVE",
             409,
@@ -230,7 +193,7 @@ def start_focus():
     except UniqueViolation:
         # Two tabs started a session at the same moment.
         conn.rollback()
-        return _json_error(
+        return api_error(
             "A Focus session is already active.",
             "FOCUS_ALREADY_ACTIVE",
             409,
@@ -287,25 +250,11 @@ def _refresh_profile(conn, user_id):
 
 
 @focus_bp.route("/focus/pause", methods=["POST"])
-def pause_focus():
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
-
-    data = (
-        request.get_json(silent=True)
-        if request.is_json
-        else request.form
-    ) or {}
-
-    try:
-        session_id = int(data.get("session_id"))
-    except (TypeError, ValueError):
-        return _json_error(
-            "A valid focus session ID is required.",
-            "INVALID_SESSION_ID",
-            400,
-        )
+@require_auth
+def pause_focus(user_id):
+    session_id = whole_number(sent_fields().get("session_id"))
+    if session_id is None:
+        return api_error("A valid focus session ID is required.", "INVALID_SESSION_ID", 400)
 
     conn = db.get_db()
     now_iso = _iso_utc(datetime.now(timezone.utc))
@@ -323,7 +272,7 @@ def pause_focus():
     conn.commit()
 
     if not changed:
-        return _json_error(
+        return api_error(
             "Focus session is not active or is already paused.",
             "SESSION_NOT_PAUSABLE",
             409,
@@ -337,33 +286,21 @@ def pause_focus():
 
 
 @focus_bp.route("/focus/complete", methods=["POST"])
-def complete_focus():
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
-
-    data = (
-        request.get_json(silent=True)
-        if request.is_json
-        else request.form
-    ) or {}
+@require_auth
+def complete_focus(user_id):
+    data = sent_fields()
 
     note = str(data.get("note", "")).strip()
     if len(note) > 10_000:
-        return _json_error(
+        return api_error(
             "Note exceeds maximum length of 10 000 characters.",
             "NOTE_TOO_LONG",
             400,
         )
 
-    try:
-        session_id = int(data.get("session_id"))
-    except (TypeError, ValueError):
-        return _json_error(
-            "A valid focus session ID is required.",
-            "INVALID_SESSION_ID",
-            400,
-        )
+    session_id = whole_number(data.get("session_id"))
+    if session_id is None:
+        return api_error("A valid focus session ID is required.", "INVALID_SESSION_ID", 400)
 
     conn = db.get_db()
     row = conn.execute(
@@ -375,7 +312,7 @@ def complete_focus():
     ).fetchone()
 
     if not row:
-        return _json_error(
+        return api_error(
             "Focus session not found.",
             "SESSION_NOT_FOUND",
             404,
@@ -403,7 +340,7 @@ def complete_focus():
 
     started = parse_utc(row["started_at"])
     if started is None:
-        return _json_error(
+        return api_error(
             "Stored focus start time is invalid.",
             "SESSION_TIME_INVALID",
             500,
@@ -411,7 +348,7 @@ def complete_focus():
 
     now = datetime.now(timezone.utc)
     if now < started:
-        return _json_error(
+        return api_error(
             "Session completion time is before start time.",
             "SESSION_TIME_INVALID",
             400,
@@ -427,11 +364,7 @@ def complete_focus():
     )
     # A completion replayed after a network outage carries the tab's own active time; it can
     # only lower the credit (the server clock stays the ceiling).
-    client_seconds = data.get("client_active_seconds")
-    try:
-        client_seconds = int(client_seconds) if client_seconds not in (None, "") else None
-    except (TypeError, ValueError):
-        client_seconds = None
+    client_seconds = whole_number(data.get("client_active_seconds"))
     if client_seconds is not None and 0 <= client_seconds < elapsed_seconds:
         elapsed_seconds = client_seconds
     # Never credit more than the planned length (or the hard ceiling), so a
@@ -502,25 +435,11 @@ def _memory_review_prompt(conn, user_id, task_id):
 
 
 @focus_bp.route("/focus/abandon", methods=["POST"])
-def abandon_focus():
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
-
-    data = (
-        request.get_json(silent=True)
-        if request.is_json
-        else request.form
-    ) or {}
-
-    try:
-        session_id = int(data.get("session_id"))
-    except (TypeError, ValueError):
-        return _json_error(
-            "A valid focus session ID is required.",
-            "INVALID_SESSION_ID",
-            400,
-        )
+@require_auth
+def abandon_focus(user_id):
+    session_id = whole_number(sent_fields().get("session_id"))
+    if session_id is None:
+        return api_error("A valid focus session ID is required.", "INVALID_SESSION_ID", 400)
 
     conn = db.get_db()
     now = utc_text(datetime.now(timezone.utc))
@@ -562,7 +481,7 @@ def abandon_focus():
                 ),
             }), 200
 
-        return _json_error(
+        return api_error(
             "Focus session was not active.",
             "SESSION_NOT_ACTIVE",
             409,
@@ -576,25 +495,11 @@ def abandon_focus():
 
 
 @focus_bp.route("/focus/resume", methods=["POST"])
-def resume_focus():
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
-
-    data = (
-        request.get_json(silent=True)
-        if request.is_json
-        else request.form
-    ) or {}
-
-    try:
-        session_id = int(data.get("session_id"))
-    except (TypeError, ValueError):
-        return _json_error(
-            "A valid focus session ID is required.",
-            "INVALID_SESSION_ID",
-            400,
-        )
+@require_auth
+def resume_focus(user_id):
+    session_id = whole_number(sent_fields().get("session_id"))
+    if session_id is None:
+        return api_error("A valid focus session ID is required.", "INVALID_SESSION_ID", 400)
 
     conn = db.get_db()
     row = conn.execute(
@@ -607,14 +512,14 @@ def resume_focus():
     ).fetchone()
 
     if not row:
-        return _json_error(
+        return api_error(
             "Focus session not found or is not active.",
             "SESSION_NOT_FOUND",
             404,
         )
 
     if not row["paused_at"]:
-        return _json_error(
+        return api_error(
             "Focus session is not paused.",
             "SESSION_NOT_PAUSED",
             409,
@@ -637,7 +542,7 @@ def resume_focus():
     ).fetchone()
     conn.commit()
     if updated is None:         # another tab resumed or ended it first: the pause is counted once
-        return _json_error(
+        return api_error(
             "Focus session is not paused.",
             "SESSION_NOT_PAUSED",
             409,
@@ -653,11 +558,8 @@ def resume_focus():
 
 
 @focus_bp.route("/focus/notes", methods=["GET"])
-def get_focus_notes():
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
-
+@require_auth_json
+def get_focus_notes(user_id):
     row = db.get_db().execute(
         "SELECT focus_notes FROM users WHERE id = %s",
         (user_id,),
@@ -668,20 +570,13 @@ def get_focus_notes():
 
 
 @focus_bp.route("/focus/notes", methods=["POST"])
-def save_focus_notes():
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
-
-    data = (
-        request.get_json(silent=True)
-        if request.is_json
-        else request.form
-    ) or {}
+@require_auth
+def save_focus_notes(user_id):
+    data = sent_fields()
 
     note = str(data.get("note", ""))
     if len(note) > 10_000:
-        return _json_error(
+        return api_error(
             "Note exceeds maximum length of 10 000 characters.",
             "NOTE_TOO_LONG",
             400,
@@ -701,11 +596,8 @@ def save_focus_notes():
     "/focus/session/<int:session_id>/note",
     methods=["GET", "POST"],
 )
-def focus_session_note(session_id):
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
-
+@require_auth_json
+def focus_session_note(user_id, session_id):
     conn = db.get_db()
     row = conn.execute(
         """SELECT id, note
@@ -715,7 +607,7 @@ def focus_session_note(session_id):
     ).fetchone()
 
     if not row:
-        return _json_error(
+        return api_error(
             "Focus session not found.",
             "SESSION_NOT_FOUND",
             404,
@@ -727,15 +619,11 @@ def focus_session_note(session_id):
             "note": row["note"] or "",
         })
 
-    data = (
-        request.get_json(silent=True)
-        if request.is_json
-        else request.form
-    ) or {}
+    data = sent_fields()
 
     note = str(data.get("note", ""))
     if len(note) > 10_000:
-        return _json_error(
+        return api_error(
             "Note exceeds maximum length of 10 000 characters.",
             "NOTE_TOO_LONG",
             400,
@@ -757,11 +645,8 @@ def focus_session_note(session_id):
 
 
 @focus_bp.route("/get_study_stats")
-def get_study_stats():
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
-
+@require_auth_json
+def get_study_stats(user_id):
     conn = db.get_db()
     user_tz = user_zone(conn, user_id)
     today_user = datetime.now(user_tz).date()
@@ -806,11 +691,8 @@ def get_study_stats():
 
 
 @focus_bp.route("/get_recent_sessions")
-def get_recent_sessions():
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _json_error("Unauthorized access.", "AUTH_REQUIRED", 401)
-
+@require_auth_json
+def get_recent_sessions(user_id):
     conn = db.get_db()
     user_tz = user_zone(conn, user_id)
     rows = conn.execute(

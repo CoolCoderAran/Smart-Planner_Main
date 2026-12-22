@@ -10,30 +10,23 @@ a second tab can't seed twice or error.
 """
 from __future__ import annotations
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, jsonify
 
 import db
 import sample_seeder
-from auth import get_authenticated_user_id
+from api import api_error, json_body
+from auth import require_auth
 
 onboarding_bp = Blueprint("onboarding", __name__)
 
 
-def _error(message, code, status):
-    return jsonify({"error": message, "code": code}), status
-
-
 @onboarding_bp.route("/api/onboarding/complete", methods=["POST"])
-def complete_onboarding():
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _error("Unauthorized access.", "AUTH_REQUIRED", 401)
-
-    data = request.get_json(silent=True)
-    data = data if isinstance(data, dict) else {}
+@require_auth
+def complete_onboarding(user_id):
+    data = json_body()
     study_mode = data.get("study_mode")
     if study_mode not in db.STUDY_MODES:
-        return _error("Choose one of the three options to continue.", "INVALID_STUDY_MODE", 400)
+        return api_error("Choose one of the three options to continue.", "INVALID_STUDY_MODE", 400)
     skip_sample = data.get("skip_sample") is True
 
     db.ensure_onboarding_schema()
@@ -42,7 +35,7 @@ def complete_onboarding():
         "SELECT onboarding_completed FROM users WHERE id = %s", (user_id,)
     ).fetchone()
     if row is None:
-        return _error("Account not found.", "USER_NOT_FOUND", 404)
+        return api_error("Account not found.", "USER_NOT_FOUND", 404)
     already_completed = bool(row["onboarding_completed"])
 
     # Commit the answer first: even if seeding fails the student is never stuck in the modal.
@@ -73,18 +66,16 @@ def complete_onboarding():
 
 
 @onboarding_bp.route("/api/onboarding/clear-sample", methods=["POST"])
-def clear_sample():
-    user_id = get_authenticated_user_id()
-    if user_id is None:
-        return _error("Unauthorized access.", "AUTH_REQUIRED", 401)
+@require_auth
+def clear_sample(user_id):
     try:
         result = sample_seeder.clear_sample_data(user_id, conn=db.get_db())
     except Exception:  # noqa: BLE001
         db.get_db().rollback()
         current_app.logger.exception("Clearing sample data failed; user_id=%s", user_id)
-        return _error("We couldn't clear the sample data. Please try again.", "CLEAR_FAILED", 500)
+        return api_error("We couldn't clear the sample data. Please try again.", "CLEAR_FAILED", 500)
     if not result.get("cleared"):
-        return _error("Account not found.", "USER_NOT_FOUND", 404)
+        return api_error("Account not found.", "USER_NOT_FOUND", 404)
     return jsonify({"success": True, **{k: v for k, v in result.items() if k != "cleared"}})
 
 
