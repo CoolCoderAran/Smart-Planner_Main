@@ -607,10 +607,17 @@ def _clear_achievements(conn, user_id):
     ).rowcount
 
 
+def _clear_chat_history(conn, user_id):
+    return conn.execute(            # their messages go with them
+        "DELETE FROM chat_threads WHERE user_id = %s", (user_id,)
+    ).rowcount
+
+
 DATA_TOOLS = {
     "completed-tasks": _clear_completed_tasks,
     "focus-history": _clear_focus_history,
     "achievements": _clear_achievements,
+    "chat-history": _clear_chat_history,
 }
 
 

@@ -435,6 +435,13 @@ async function streamChat(query) {
 
     if (!response.ok || !response.body) {
         const data = await response.json().catch(() => ({}));
+        if (data.code === "THREAD_NOT_FOUND" && currentThreadId) {
+            // Deleted meanwhile, in Settings or on another device: ask in a new conversation instead.
+            document.getElementById("chatMessages").replaceChildren();
+            appendUserBubbleUI(query);
+            currentThreadId = (await postJson("/api/ai/threads", { title: query })).thread.id;
+            return streamChat(query);
+        }
         const err = new Error(data.error || "Could not reach Syllabix AI.");
         err.code = data.code;
         throw err;
@@ -516,7 +523,7 @@ async function handleChatSubmit(event) {
     if (sendBtn) sendBtn.disabled = true;
     setStreaming(true);
 
-    const hadThread = Boolean(currentThreadId);
+    const threadBefore = currentThreadId;
     try {
         await streamChat(query);
     } catch (err) {
@@ -531,7 +538,7 @@ async function handleChatSubmit(event) {
         inputArea.disabled = false;
         if (sendBtn) sendBtn.disabled = false;
         inputArea.focus();
-        if (!hadThread && currentThreadId) loadThreads(currentThreadId);
+        if (currentThreadId && currentThreadId !== threadBefore) loadThreads(currentThreadId);
     }
 }
 

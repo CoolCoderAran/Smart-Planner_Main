@@ -32,7 +32,7 @@ Managing academic deadlines, extra-curriculars, and study schedules can quickly 
 - **📅 Google Calendar Sync**: OAuth 2.0 integration to sync focus blocks and deadlines directly with Google Calendar.
 - **🎮 Gamification & Achievements**: Dynamic achievement tracking for study streaks, session counts, and focus time milestones.
 - **📖 Quick Start**: `/docs` has quick-add and `/rule` examples to copy, how the scheduler thinks, and export/import; `?` lists the keyboard shortcuts on every page.
-- **🔒 Cross-User Security**: Strict IDOR protection, session isolation, user-scoped local storage, and CSRF token validation on all state-modifying endpoints.
+- **🔒 Cross-User Security**: Strict IDOR protection, session isolation, and CSRF token validation on all state-modifying endpoints.
 
 ---
 
@@ -165,7 +165,7 @@ syllabix/
 - **CSRF Protection**: All state-changing requests (`POST`, `PUT`, `DELETE`) require valid CSRF headers.
 - **Password Resets**: single-use links that last 30 minutes. The database only has the SHA-256 of their tokens, the answer never tells whether an address has an account, and a new password signs every browser out. They need a mail server: `SMTP_*` (or `RESEND_API_KEY`), `EMAIL_FROM` and `APP_BASE_URL`, see `.env.example`.
 - **Data Isolation**: Database operations enforce ownership checks on `user_id` to prevent horizontal privilege escalation (IDOR).
-- **Chat History Scoping**: conversations are stored server-side per user (`chat_threads` / `chat_messages`) with ownership checks on every route. A legacy browser-only history (`terra_chat_history_<username>`) is imported once and then removed from `localStorage`.
+- **Chat History Scoping**: conversations are stored server-side per user (`chat_threads` / `chat_messages`) with ownership checks on every route. "Clear chat history" in Settings deletes all of a student's conversations.
 - **XSS-safe AI output**: model and user text is rendered with `textContent`, never `innerHTML`.
 
 ---

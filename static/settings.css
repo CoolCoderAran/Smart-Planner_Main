@@ -613,6 +613,7 @@ textarea.field { resize: vertical; min-height: 110px; line-height: 1.5; }
 /* ---------- Dialogs ---------- */
 .dialog {
     width: min(460px, calc(100vw - 32px));
+    margin: auto;           /* in the middle: hub.css resets every margin */
     padding: 0;
     border: 1px solid var(--card-border-light, var(--card-border));
     border-radius: 16px;

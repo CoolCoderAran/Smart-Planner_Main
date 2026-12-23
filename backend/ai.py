@@ -245,14 +245,16 @@ def _resolve_thread(conn, user_id, thread_id, first_message=None):
 
 
 def _save_message(conn, user_id, thread_id, role, content, payload=None, status="complete"):
-    message_id = conn.execute(
+    """The message's id. None if the student deleted the conversation while the answer was being written."""
+    row = conn.execute(
         """INSERT INTO chat_messages (thread_id, user_id, role, content, payload, status, created_at)
-           VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-        (thread_id, user_id, role, str(content or "")[:MAX_AI_MESSAGE_LENGTH * 2], jsonb(payload),
-         status, datetime.now(timezone.utc)),
-    ).fetchone()["id"]
+           SELECT id, user_id, %s, %s, %s, %s, %s FROM chat_threads WHERE id = %s AND user_id = %s FOR KEY SHARE
+           RETURNING id""",
+        (role, str(content or "")[:MAX_AI_MESSAGE_LENGTH * 2], jsonb(payload), status, datetime.now(timezone.utc),
+         thread_id, user_id),
+    ).fetchone()
     conn.execute("UPDATE chat_threads SET updated_at = %s WHERE id = %s", (datetime.now(timezone.utc), thread_id))
-    return message_id
+    return row and row["id"]
 
 
 def _history_messages(conn, user_id, thread_id):

@@ -1,9 +1,10 @@
 /* The whole student journey in headless Chromium against a live Syllabix (tests/e2e/test_browser_journey.py):
  * sign up -> onboarding -> Planner NLP quick-add + /rule -> view tabs -> course filter + Lisp toggle ->
  * slide-over inspector (row click, Esc, click outside) -> hover Start Focus -> Focus session + FSRS check-in
- * -> Rescue My Week -> Analytics (heatmap, energy chart, badges), with zero console errors throughout.
+ * -> Rescue My Week -> Syllabix AI and "Clear chat history" -> Analytics (heatmap, energy chart, badges), with zero
+ * console errors throughout.
  *   node tests/e2e/journey.e2e.js <base-url> <email> <password>                                          */
-const { open, check, drain, finish } = require("./lib");
+const { open, check, drain, api, finish } = require("./lib");
 const [base, email, password] = process.argv.slice(2);
 setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(2); }, 240000).unref();
 
@@ -244,6 +245,45 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     await page.waitForFunction(() => !document.querySelector("#userInput").disabled);
     check("...and then the next question can be typed", (await page.inputValue("#userInput")) === "");
     clean("AI chat");
+
+    /* ---- Settings: "Clear chat history", while the assistant is open in another tab ---- */
+    const chats = async () => (await api(page, "GET", "/api/ai/threads")).data.threads.length;
+    const leftovers = () => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("terra_chat_history_")).length);
+    const clear = async answer => { await page.click('[data-clear="chat-history"]'); await page.click(answer); };
+    await api(page, "POST", "/api/ai/threads/import", { messages: [{ sender: "user", text: "When is my exam?" }, { sender: "terra", data: { message: "On Friday." } }] });
+    const tab = await page.context().newPage();
+    await tab.goto(base + "/ai");
+    await tab.getByText("On Friday.").waitFor();
+    await page.goto(base + "/settings");
+    await page.evaluate(async () => {                    // where conversations were kept before the server had them
+      const { settings } = await (await fetch("/api/settings")).json();
+      for (const name of [settings.username.toLowerCase(), "default"]) localStorage.setItem("terra_chat_history_" + name, "[]");
+    });
+    await page.click('[data-clear="chat-history"]');
+    const box = await page.locator("#confirmDialog").boundingBox();
+    check("Clear chat history asks first, in the middle of the page", Math.abs(box.x + box.width / 2 - 720) < 2 && Math.abs(box.y + box.height / 2 - 450) < 2, JSON.stringify(box));
+    await page.click("#confirmCancel");
+    check("...cancelling keeps everything", (await chats()) === 1 && (await leftovers()) === 2);
+    await page.route("**/api/settings/data/chat-history", route => route.fulfill({ status: 409, contentType: "application/json", body: '{"error": "Not now."}' }), { times: 1 });
+    await clear("#confirmOk");
+    await page.locator(".toast.error").waitFor();
+    check("...a refusal is not reported as done", (await page.locator(".toast.error").innerText()) === "Not now." && !(await page.locator(".toast.success").count()) && (await leftovers()) === 2);
+    drain(problems);                                     // the refusal above
+    await clear("#confirmOk");
+    await page.locator(".toast.success").waitFor();
+    check("...confirming deletes them on the server and what is left in the browser", (await chats()) === 0 && (await leftovers()) === 0);
+    await page.goto(base + "/ai");
+    const menu = page.locator("#threadSelect option"), shown = page.locator("#chatMessages .message");
+    await menu.first().waitFor({ state: "attached" });
+    check("...and the assistant starts empty", (await menu.allInnerTexts()).join() === "New conversation" && (await shown.count()) === 1 && /planning today/.test(await shown.innerText()));
+    await api(page, "POST", "/api/ai/threads", { title: "Begun on the phone" });
+    await tab.fill("#userInput", "What should I do first?");
+    await tab.press("#userInput", "Enter");
+    await tab.waitForFunction(() => /What should I do first/.test(document.querySelector("#threadSelect").selectedOptions[0].textContent));
+    const bubbles = (await tab.locator("#chatMessages .msg-bubble").allInnerTexts()).join(" | ");
+    check("...the open tab drops the old text and asks in a new conversation", bubbles === "What should I do first? | A fresh start." && (await chats()) === 2, bubbles);
+    await tab.close();
+    clean("clear chat history");
 
     /* ---- Analytics ---- */
     await page.goto(base + "/analytics");
