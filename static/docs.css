@@ -19,7 +19,7 @@
 .docs .doc-nav a:hover { border-color: var(--border-strong); color: var(--text-primary); text-decoration: none; }
 .docs.is-searching :is(.doc-nav, .doc-lead, .doc-sub) { display: none; }
 
-.doc-section { margin-top: 44px; scroll-margin-top: 92px; }
+.doc-section { margin-top: 44px; }
 .docs.is-searching .doc-section { margin-top: 24px; }
 .doc-section h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; color: var(--text-primary); }
 .doc-section h3 { font-size: 15px; font-weight: 700; color: var(--text-primary); }

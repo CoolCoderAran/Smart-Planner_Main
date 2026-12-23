@@ -31,6 +31,65 @@ def test_every_theme_defines_the_full_semantic_contract(theme):
     assert [v for v in TOKENS if v + ":" not in block] == []
 
 
+def _colour(css):
+    if css.startswith("#"):
+        return [int(css[i:i + 2], 16) for i in (1, 3, 5)] + [1.0]
+    parts = [float(n) for n in re.findall(r"[\d.]+", css)]
+    return parts if len(parts) == 4 else parts + [1.0]
+
+
+def _over(top, under):
+    return [top[i] * top[3] + under[i] * (1 - top[3]) for i in range(3)] + [1.0]
+
+
+def _contrast(a, b):
+    def light(colour):
+        r, g, b = (v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in (c / 255 for c in colour[:3]))
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    hi, lo = sorted((light(a), light(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+@pytest.mark.parametrize("theme", THEMES)
+def test_text_tokens_are_readable_on_every_layer(theme):
+    """WCAG AA (4.5:1) for the pairs hub.css promises, with transparent layers laid on each other the way the pages do it and
+    on every colour of a gradient. tests/e2e/a11y.e2e.js looks at the rendered pages."""
+    block = re.search(r'\[data-theme="%s"\] \{(.*?)\n\}' % theme, read("static/hub.css"), re.S).group(1)
+    css = {name: value.strip() for name, value in re.findall(r"(--[\w-]+):\s*([^;]+);", block)}
+    token = {name: _colour(value) for name, value in css.items() if re.match(r"#|rgba?\(", value)}
+    canvas = [_colour(c) for c in re.findall(r"#[0-9A-Fa-f]{6}", css["--canvas-image"])] or [token["--bg-canvas"]]
+    surface = [_over(token["--bg-surface"], c) for c in canvas]
+    raised = [_over(token["--bg-elevated"], c) for c in surface]
+    layers = canvas + surface + raised
+    weak = []
+
+    def expect(text, backgrounds, what):
+        worst = min(_contrast(token[text], b) for b in backgrounds)
+        if worst < 4.5:
+            weak.append(f"{text} on {what}: {worst:.2f}:1")
+    for text in ("--text-primary", "--text-secondary", "--text-muted", "--accent-text"):
+        expect(text, layers, "the page, a panel or a raised box")
+        expect(text, [_over(token["--accent-soft"], b) for b in layers], "an accent tint")
+    for status in ("--success", "--warning", "--danger"):
+        expect(status, layers + [_over(token[status + "-soft"], b) for b in layers], "a layer or its own tint")
+    expect("--on-accent", [token["--accent-primary"], token["--accent-hover"]], "a button")
+    assert weak == []
+
+
+def test_nothing_is_reserved_for_a_mouse():
+    """What a stylesheet shows on :hover alone, a finger or a keyboard never finds. (What the pages make of it: a11y.e2e.js.)"""
+    lost = []
+    for name in sorted(os.listdir(os.path.join(ROOT, "static"))):
+        if not name.endswith(".css") or name == "landing-tailwind.css":
+            continue
+        css = re.sub(r"/\*.*?\*/", "", read("static/" + name), flags=re.S)
+        for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+            if ":hover" in selector and re.search(r"(?<![\w-])(opacity: 1|visibility: visible|width: auto|display: (?!none))", body):
+                if ":focus" not in selector:
+                    lost.append(f"{name}: {selector.strip()}")
+    assert lost == []
+
+
 def test_obsidian_matches_the_brief():
     css = read("static/hub.css")
     for token in ("--bg-canvas: #09090B", "--bg-surface: #111114", "--border-hairline: rgba(255, 255, 255, 0.08)",

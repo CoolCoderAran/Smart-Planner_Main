@@ -212,9 +212,9 @@
         var badges = el("span", { class: "pl-badges" },
             t.subtask_total ? ring(t.subtask_done, t.subtask_total) : null,
             t.next_block && !t.completed ? el("span", { class: "pl-chip pl-slot", title: "Next study block (Rebalance / MCTS): " + t.next_block.title +
-                (t.next_block.count > 1 ? " · " + t.next_block.count + " blocks planned" : "") }, icon("clock"), t.next_block.label) : null,
+                (t.next_block.count > 1 ? " · " + t.next_block.count + " blocks planned" : "") }, icon("clock"), el("span", { text: t.next_block.label })) : null,
             t.blocked_by.length && !t.completed ? el("span", { class: "pl-chip pl-lock", title: "Blocked by: " + t.blocked_by.map(function (d) { return d.title; }).join(", ") },
-                icon("lock"), "Blocked by: " + t.blocked_by[0].title + (t.blocked_by.length > 1 ? " +" + (t.blocked_by.length - 1) : "")) :
+                icon("lock"), el("span", { text: "Blocked by: " + t.blocked_by[0].title + (t.blocked_by.length > 1 ? " +" + (t.blocked_by.length - 1) : "") })) :
             (t.depends_on.length && !t.completed ? el("span", { class: "pl-chip pl-unlock", title: "Prerequisites done: " + t.depends_on.map(function (d) { return d.title; }).join(", ") },
                 icon("check"), "Unlocked") : null),
             ruleBadge(t),
@@ -227,14 +227,14 @@
                              draggable: t.completed ? false : "true", tabindex: "0", "data-id": t.id,
                              "aria-label": t.title + (t.completed ? ", completed" : "") },
             el("span", { class: "pl-grip", "aria-hidden": "true" }, "⋮⋮"),
-            el("input", { type: "checkbox", class: "task-select-cb pl-select", value: t.id, "aria-label": "Select " + t.title,
-                          onchange: updateBatchBar }),
+            el("label", { class: "pl-tick" }, el("input", { type: "checkbox", class: "task-select-cb pl-select", value: t.id,
+                                                            "aria-label": "Select " + t.title, onchange: updateBatchBar })),
             el("button", { type: "button", class: "pl-check", "data-action": "toggle", "aria-pressed": String(t.completed),
                            "aria-label": (t.completed ? "Mark not done: " : "Mark done: ") + t.title }, icon("check")),
             el("span", { class: "pl-title", title: t.title }, t.title),
             badges,
             el("span", { class: "pl-actions" },
-                t.completed ? null : el("a", { class: "pl-focus", href: "/focus?task_id=" + t.id, title: "Start a focus session for this task (tracks estimated vs actual time)" },
+                t.completed ? null : el("a", { class: "pl-focus", href: "/focus?task_id=" + t.id, "aria-label": "Start Focus: " + t.title, title: "Start a focus session for this task (tracks estimated vs actual time)" },
                     icon("play"), el("span", { text: "Start Focus" })),
                 el("button", { type: "button", class: "pl-act", "data-action": "open", "aria-label": "Details for " + t.title, title: "Details" }, icon("pencil")),
                 el("button", { type: "button", class: "pl-act is-danger", "data-action": "delete", "aria-label": "Delete " + t.title, title: "Delete" }, icon("trash-2")))
@@ -282,19 +282,35 @@
             if (g.dropDue) ul.dataset.due = g.dropDue;
             if (g.dropPriority) ul.dataset.priority = String(g.dropPriority);
             rows.forEach(function (t) { ul.appendChild(renderRow(t)); });
-            if (!rows.length) ul.appendChild(el("li", { class: "pl-empty-row", text: state.view === "next7" ? "Nothing due — drop a task here to move its due date." : "Drop a task here." }));
+            if (!rows.length) ul.appendChild(el("li", { class: "pl-empty-row", text: state.view === "next7" ? "Nothing due" + (CAN_DRAG ? " — drop a task here to move its due date." : ".") : CAN_DRAG ? "Drop a task here." : "No tasks." }));
             frag.appendChild(el("section", { class: "pl-group", "data-group": g.key }, head, ul));
         });
+        var focused = keyboardFocus();
         var keep = ticked();        // ticks survive a redraw; a task that is no longer shown is no longer selected
         list.replaceChildren(frag);
         $$(".pl-select", list).forEach(function (box) { box.checked = keep.indexOf(Number(box.value)) >= 0; });
         updateBatchBar();
+        restoreFocus(focused);
         if (!shown && !groups.some(function (g) { return g.keepEmpty; })) {
             list.appendChild(emptyState());
         } else if (!shown && (state.query || anyFilter())) {
             list.insertBefore(emptyState(), list.firstChild);
         }
         updateChrome();
+    }
+    /* A redraw replaces every row. Whoever works with the keyboard stays where they were: on the same control of the
+       same task or, if that is gone, on the task that took its place. */
+    var ROW_CONTROLS = [".pl-select", ".pl-check", ".pl-rulechip", ".pl-focus", "[data-action=open]", "[data-action=delete]"];
+    function keyboardFocus() {
+        var a = document.activeElement, row = a && list.contains(a) && a.matches(":focus-visible") && a.closest(".pl-row");
+        return row && { id: row.dataset.id, index: $$(".pl-row", list).indexOf(row),
+                        control: ROW_CONTROLS.filter(function (s) { return a.matches(s); })[0] };
+    }
+    function restoreFocus(was) {
+        if (!was) return;
+        var rows = $$(".pl-row", list), same = rows.filter(function (r) { return r.dataset.id === was.id; })[0];
+        var row = same || rows[Math.min(was.index, rows.length - 1)];
+        ((same && was.control && $(was.control, same)) || row || list).focus();
     }
     function anyFilter() { var f = state.filters; return f.priority.size || f.course.size || f.rule.size; }
     function emptyState() {
@@ -349,7 +365,6 @@
         state.view = v;
         store("sp_planner_view", v);
         render();
-        if (ws.getAttribute("data-rail-open") === "true") { ws.removeAttribute("data-rail-open"); var s = $("#scrim"); if (s) s.hidden = true; }
     }
     $$(".pl-view").forEach(function (b) { b.addEventListener("click", function () { setView(b.dataset.view); }); });
     $("#plSort").addEventListener("change", function (e) {
@@ -447,10 +462,10 @@
         box.appendChild(addRule);
     }
     function startRule() {
+        window.SPShell.closeRail();         // first: the bar can't take the focus while the drawer is open
         input.value = "/rule ";
         onBarInput();
         input.focus();
-        if (ws.getAttribute("data-rail-open") === "true") { ws.removeAttribute("data-rail-open"); var sc = $("#scrim"); if (sc) sc.hidden = true; }
     }
     async function toggleRule(r) {
         var res = await request("/api/rules/" + r.id, "POST", { is_active: !r.is_active });
@@ -466,7 +481,7 @@
         if (!row) return;
         var id = Number(row.dataset.id), action = (e.target.closest("[data-action]") || {}).dataset;
         action = action ? action.action : null;
-        if (e.target.closest(".pl-select, .pl-focus")) return;
+        if (e.target.closest(".pl-tick, .pl-focus")) return;
         if (action === "toggle") { e.preventDefault(); toggleDone(id); return; }
         if (action === "delete") { e.preventDefault(); removeTask(id); return; }
         if (action === "rules") { e.preventDefault(); openInspector(id, "rules"); return; }
@@ -515,7 +530,7 @@
         if (!confirm("Delete “" + (t ? t.title : "this task") + "” and its subtasks?")) return;
         var res = await request("/planner/delete/" + id, "POST", {});
         if (!res.ok) { status(res.data.error || "Couldn’t delete the task.", "error"); return; }
-        if (state.selectedId === id) closeInspector();
+        if (state.selectedId === id) { closeInspector(); list.focus(); }          // the drawer that had the focus is gone
         status("Deleted “" + (t ? t.title : "task") + "”.", "success");
         await refresh();
     }
@@ -593,13 +608,15 @@
         $$(".pl-row", list).forEach(function (r) { r.classList.toggle("is-selected", Number(r.dataset.id) === id); });
         if (window.SPShell && !window.SPShell.isInspectorOpen()) window.SPShell.openInspector();
         if (!quiet || !state.details || state.details.task.id !== id) renderInspector(t, null);
+        var drawer = $("#inspector");
+        if (!quiet) drawer.focus({ preventScroll: true });          // at once: on a slow connection the focus would wait under the drawer
         var res = await request("/planner/task/" + id + "/details");
         if (state.selectedId !== id) return;
         if (!res.ok) { renderInspector(t, { error: res.data.error || "Couldn’t load the details." }); return; }
         state.details = res.data;
         renderInspector(t, res.data);
         if (section === "rules") { var r = $("#plInspRules"); if (r) r.scrollIntoView({ block: "start", behavior: "smooth" }); }
-        else if (!quiet) $("#inspector").focus({ preventScroll: true });
+        if (!quiet && !drawer.contains(document.activeElement)) drawer.focus({ preventScroll: true });       // it was on a field that was just redrawn
     }
 
     function field(label, control, wide) {
@@ -637,7 +654,8 @@
             el("div", { class: "pl-insp-actions" },
                 t.completed ? null : el("a", { class: "btn btn-primary btn-sm", href: "/focus?task_id=" + t.id }, icon("play"), "Start Focus"),
                 t.recurrence ? el("span", { class: "pl-chip pl-rec" }, icon("refresh-cw"), fmtRecurrence(t.recurrence)) : null,
-                t.recurrence ? el("button", { type: "button", class: "pl-linkbtn", onclick: function () { stopRepeating(t); } }, "Stop repeating") : null),
+                t.recurrence ? el("button", { type: "button", class: "pl-linkbtn", onclick: function () { stopRepeating(t); } }, "Stop repeating") : null,
+                el("button", { type: "button", class: "btn btn-ghost btn-sm pl-delete", onclick: function () { removeTask(t.id); } }, icon("trash-2"), "Delete")),
             el("div", { class: "pl-fields" }, field("Priority", prio), field("Course", course), field("Due date", due), field("Due time", time),
                field("Estimate (min)", est)),
             el("div", { class: "pl-estimate", title: "Actual time comes from completed focus sessions on this task and its subtasks." },
@@ -1235,6 +1253,12 @@
                    n.classList.contains("pl-row") || n.classList.contains("theme-pill"));
         });
         if (!inside) closeInspector();
+    });
+
+    /* So does moving on with Tab: whatever has the keyboard focus must not lie under the drawer. */
+    document.addEventListener("focusin", function (e) {
+        if (ws.getAttribute("data-inspector") === "open" && ws.contains(e.target) && e.target.matches(":focus-visible") &&
+            !e.target.closest("#inspector, #inspectorToggle")) closeInspector();
     });
 
     /* ------------------------------------------------------------------ boot */

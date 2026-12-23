@@ -31,25 +31,34 @@
 
     /* ------------------------------------------------------------ rail */
     var collapseBtn = $("#railCollapse");
-    function setRail(state) {
-        ws.setAttribute("data-rail", state);
-        collapseBtn.setAttribute("aria-pressed", String(state === "collapsed"));
-        var label = state === "collapsed" ? "Expand sidebar" : "Collapse sidebar";
+    function labelCollapse() {              // in the drawer of a small screen the same button closes it
+        var closed = ws.getAttribute("data-rail") === "collapsed";
+        var label = COMPACT.matches ? "Close navigation" : closed ? "Expand sidebar" : "Collapse sidebar";
+        if (COMPACT.matches) collapseBtn.removeAttribute("aria-pressed"); else collapseBtn.setAttribute("aria-pressed", String(closed));
         collapseBtn.setAttribute("aria-label", label);
         collapseBtn.setAttribute("title", label);
+    }
+    function setRail(state) {
+        ws.setAttribute("data-rail", state);
+        labelCollapse();
         store("sp_ws_rail", state);
     }
+    labelCollapse();
     if (store("sp_ws_rail") === "collapsed") setRail("collapsed");
     collapseBtn.addEventListener("click", function () {
-        setRail(ws.getAttribute("data-rail") === "collapsed" ? "expanded" : "collapsed");
+        if (COMPACT.matches) setRailDrawer(false);
+        else setRail(ws.getAttribute("data-rail") === "collapsed" ? "expanded" : "collapsed");
     });
 
     var scrim = $("#scrim");
     var railOpen = $("#railOpen");
     function setRailDrawer(open) {
+        var was = ws.getAttribute("data-rail-open") === "true";
         if (open) ws.setAttribute("data-rail-open", "true"); else ws.removeAttribute("data-rail-open");
         railOpen.setAttribute("aria-expanded", String(open));
         syncScrim();
+        if (open) $(".rail-link", ws).focus();                  // the focus goes in with the drawer and comes back out with it
+        else if (was) railOpen.focus();
     }
     railOpen.addEventListener("click", function () { setRailDrawer(true); });
 
@@ -88,9 +97,10 @@
         var railDrawer = ws.getAttribute("data-rail-open") === "true";
         var inspDrawer = ws.getAttribute("data-inspector") === "open" && !WIDE.matches;
         scrim.hidden = !(railDrawer || inspDrawer);
+        $(".ws-main", ws).toggleAttribute("inert", railDrawer || inspDrawer);       // Tab stays in the drawer
     }
     scrim.addEventListener("click", function () { setRailDrawer(false); setInspector(false, false); });
-    COMPACT.addEventListener("change", function () { setRailDrawer(false); });
+    COMPACT.addEventListener("change", function () { setRailDrawer(false); labelCollapse(); });
 
     /* ----------------------------------------------------- theme pill */
     var themeBtn = $("#themeBtn"), themeMenu = $("#themeMenu"), themeName = $("#themeName");
@@ -100,6 +110,7 @@
         var current = window.AppTheme ? window.AppTheme.get() : "obsidian";
         var meta = (window.AppTheme ? window.AppTheme.list : []).filter(function (t) { return t.id === current; })[0];
         themeName.textContent = meta ? meta.name : "Theme";
+        themeBtn.setAttribute("aria-label", "Theme: " + themeName.textContent);     // small screens hide the text
         themeSwatch.className = "swatch swatch-" + current;
         $$("[data-theme-choice]", themeMenu).forEach(function (b) {
             b.setAttribute("aria-checked", String(b.getAttribute("data-theme-choice") === current));
@@ -134,9 +145,9 @@
 
     /* Escape closes whatever is open, innermost first. */
     document.addEventListener("keydown", function (e) {
-        if (e.key !== "Escape") return;
+        if (e.key !== "Escape" || ws.hasAttribute("inert")) return;                // a window in front has its own Esc
         if (!themeMenu.hidden) { setMenu(false); themeBtn.focus(); return; }
-        if (ws.getAttribute("data-rail-open") === "true") { setRailDrawer(false); railOpen.focus(); return; }
+        if (ws.getAttribute("data-rail-open") === "true") { setRailDrawer(false); return; }
         if (ws.getAttribute("data-inspector") === "open" && !WIDE.matches) { setInspector(false, false); inspToggle.focus(); }
     });
 

@@ -91,7 +91,7 @@
 .col-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
 .col-head h3 { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-primary); }
 .col-sub { font-size: 13px; color: var(--text-muted); }
-.link { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 600; color: var(--accent-text); }
+.link { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; font-size: 13px; font-weight: 600; color: var(--accent-text); }
 .link:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 .allday { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
@@ -125,7 +125,7 @@
 .task-row:last-child { border-bottom: 0; }
 .task-check-form { margin: 0; display: flex; }
 .task-check {
-    display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border-radius: 50%;
+    display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border-radius: 50%;
     background: transparent; border: 1.5px solid var(--border-strong); color: transparent; transition: all 0.15s;
 }
 .task-check .ic { width: 13px; height: 13px; stroke-width: 3; }
@@ -189,7 +189,7 @@
 .spark-col { flex: 1; display: grid; grid-template-rows: 1fr auto; gap: 6px; min-width: 0; }
 .spark-bar { align-self: end; width: 100%; min-height: 3px; border-radius: 5px 5px 2px 2px; background: var(--border-strong); }
 .spark-col.is-today .spark-bar { background: var(--accent-primary); }
-.spark-label { text-align: center; font-size: 11px; color: var(--text-muted); }
+.spark-label { text-align: center; font-size: 11px; color: var(--text-secondary); }
 .goal { display: flex; flex-direction: column; gap: 8px; }
 .goal-row { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--text-secondary); }
 .next-title { font-size: 16px; font-weight: 600; color: var(--text-primary); line-height: 1.35; }
@@ -262,7 +262,7 @@ body.ob-lock { overflow: hidden; }
 .ob-card.is-busy { border-color: var(--accent-primary); }
 .ob-card:disabled { cursor: progress; }
 .ob-card:disabled:not(.is-busy) { opacity: 0.5; transform: none; box-shadow: none; }
-.ob-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-text); }
+.ob-icon { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-text); }
 .ob-icon .ic { width: 20px; height: 20px; }
 .ob-copy { display: flex; flex-direction: column; gap: 4px; }
 .ob-copy strong { font-size: 15.5px; font-weight: 700; color: var(--text-primary); letter-spacing: -0.01em; }

@@ -12,7 +12,8 @@ tests/
   property/            Hypothesis property-based + fuzz tests (scheduler/rescue invariants, parsers, Lisp, engines)
   integration/         real Flask + PostgreSQL: every API, migrations, security matrix, calendar sync, edge cases
   e2e/                 headless Chromium (Playwright): a student's journey, the first visit with the sample semester,
-                       a password reset, the welcome steps with /docs and the ? window, theme matrix, stored XSS; jsdom browser-logic suites
+                       a password reset, the welcome steps with /docs and the ? window, theme matrix, stored XSS,
+                       accessibility (audit.js: contrast, focus rings, touch, layout at three sizes); jsdom browser-logic suites
 ```
 
 ## Running

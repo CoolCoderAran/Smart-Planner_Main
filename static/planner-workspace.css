@@ -104,6 +104,7 @@
            font: inherit; font-size: 15px; }
 #plInput::placeholder { color: var(--text-muted); }
 .pl-body :where(#plInput):focus-visible { outline: none; }
+html:has(> .pl-body) { scroll-padding-top: 168px; }        /* the bar is sticky as well */
 .pl-icon-toggle { display: inline-grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 10px;
                   border: 1px solid transparent; background: transparent; color: var(--text-secondary); transition: background-color 0.15s, color 0.15s; }
 .pl-icon-toggle:hover { background: var(--bg-elevated); color: var(--text-primary); }
@@ -125,7 +126,7 @@
 .pl-pchip.is-ai, .pl-pchip.is-rule { background: var(--accent-soft); color: var(--accent-text); border-color: transparent; }
 .pl-pchip.is-action { cursor: pointer; background: transparent; color: var(--accent-text); border-style: dashed; border-color: var(--accent-primary); }
 .pl-pchip.is-action:hover { background: var(--accent-soft); }
-.pl-pchip-x { border: 0; background: none; padding: 0 0 0 2px; color: var(--text-muted); font-size: 15px; line-height: 1; }
+.pl-pchip-x { width: 24px; height: 24px; margin-right: -8px; border: 0; background: none; padding: 0; color: inherit; font-size: 15px; line-height: 1; }
 .pl-pchip-x:hover { color: var(--danger); }
 .pl-hint { font-size: 12.5px; color: var(--text-muted); }
 @keyframes pl-pop { from { transform: scale(0.92); opacity: 0; } }
@@ -143,11 +144,15 @@
 .btn-sm { height: 30px; padding: 0 12px; font-size: 12.5px; gap: 6px; }
 
 .pl-batch { position: sticky; top: 86px; z-index: 20; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
-            padding: 10px 14px; border-radius: 12px; background: var(--bg-elevated); border: 1px solid var(--border-strong);
-            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25); backdrop-filter: blur(10px); }
+            padding: 10px 14px; border-radius: 12px; background: linear-gradient(var(--bg-elevated), var(--bg-elevated)) var(--bg-canvas); border: 1px solid var(--border-strong);
+            box-shadow: var(--shadow-pop); }
 .pl-batch span { font-size: 0.9rem; font-weight: 600; color: var(--text-primary); }
 .pl-batch button { padding: 0.45rem 0.85rem; font-size: 0.82rem; border-radius: 8px; }
-@media (max-width: 768px) { .pl-batch { flex-direction: column; } .pl-batch span { text-align: center; } }
+@media (max-width: 640px) {       /* at the thumb, clear of the bar and the list's top */
+    .pl-batch { position: fixed; inset: auto 12px 12px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .pl-batch span { grid-column: 1 / -1; }
+    .pl-batch button { min-height: 36px; padding: 4px; font-size: 12px; line-height: 1.2; }
+}
 
 .pl-viewhead { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; padding: 6px 2px 0; }
 .pl-viewhead h2 { font-size: 19px; font-weight: 700; letter-spacing: -0.02em; color: var(--text-primary); }
@@ -175,7 +180,7 @@
           transition: background-color 0.12s; outline-offset: -2px; }
 .pl-row:first-child { border-top: 0; }
 /* Explicit columns: hiding a cell on small screens must not shift the others into its track. */
-.pl-grip { grid-column: 1; } .pl-select { grid-column: 2; } .pl-row > .pl-check { grid-column: 3; }
+.pl-grip { grid-column: 1; } .pl-tick { grid-column: 2; } .pl-row > .pl-check { grid-column: 3; }
 .pl-title { grid-column: 4; } .pl-badges { grid-column: 5; } .pl-actions { grid-column: 6; }
 .pl-row::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: var(--prio); opacity: 0.85; }
 .pl-row:hover { background: var(--bg-elevated); }
@@ -186,10 +191,12 @@
 .pl-grip { color: var(--text-muted); font-size: 11px; letter-spacing: -2px; cursor: grab; opacity: 0; user-select: none; transition: opacity 0.12s; }
 .pl-row:hover .pl-grip, .pl-row:focus-visible .pl-grip { opacity: 1; }
 .pl-row.is-done .pl-grip { visibility: hidden; }
-.pl-select { width: 0; height: 16px; margin: 0; opacity: 0; accent-color: var(--accent-primary); transition: width 0.12s, opacity 0.12s; }
-.pl-row:hover, .pl-list.has-selection .pl-row { grid-template-columns: 14px 16px 26px minmax(min(160px, 40%), 1fr) minmax(0, auto) auto; }
-.pl-row:hover .pl-select, .pl-list.has-selection .pl-select { width: 16px; opacity: 1; }
-.pl-check { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 1.5px solid var(--prio, var(--border-strong));
+/* The tick box takes no room until the row is pointed at, focused or part of a selection. Touch screens always show it (below). */
+.pl-tick { display: grid; place-items: center; align-self: stretch; width: 0; overflow: hidden; opacity: 0; cursor: pointer; transition: opacity 0.12s; }
+.pl-select { width: 16px; height: 16px; margin: 0; accent-color: var(--accent-primary); cursor: pointer; }
+.pl-row:hover, .pl-row:focus-within, .pl-list.has-selection .pl-row { grid-template-columns: 14px 16px 26px minmax(min(160px, 40%), 1fr) minmax(0, auto) auto; }
+.pl-row:hover .pl-tick, .pl-row:focus-within .pl-tick, .pl-list.has-selection .pl-tick { width: 16px; overflow: visible; opacity: 1; }
+.pl-check { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 1.5px solid var(--prio, var(--border-strong));
             background: transparent; color: transparent; transition: background-color 0.15s, color 0.15s; }
 .pl-check .ic { width: 13px; height: 13px; }
 .pl-check:hover { color: var(--prio, var(--accent-text)); }
@@ -201,6 +208,10 @@
 .pl-chip { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px; border-radius: 7px; border: 0;
            background: var(--bg-elevated); color: var(--text-secondary); font-size: 11.5px; font-weight: 600; white-space: nowrap; max-width: 180px; overflow: hidden; text-overflow: ellipsis; }
 .pl-chip .ic { width: 12px; height: 12px; flex: none; }
+.pl-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pl-badges > * { flex: none; } .pl-badges > .pl-lock { flex: 0 1 auto; min-width: 26px; }        /* "Blocked by: …" gives way first */
+.pl-row.is-selected :is(.pl-chip, .pl-course, .pl-due:not(.is-overdue), .pl-grip) { background-color: var(--bg-canvas); }
+.pl-row.is-selected :is(.pl-course, .pl-due, .pl-grip) { background-color: transparent; color: var(--text-secondary); }
 .pl-slot { color: var(--accent-text); background: var(--accent-soft); }
 .pl-lock { color: var(--warning); background: var(--warning-soft); }
 .pl-unlock { color: var(--success); background: var(--success-soft); }
@@ -256,7 +267,7 @@
 .pl-field-label { font-size: 11.5px; font-weight: 600; color: var(--text-muted); }
 .pl-insp .glass-input { width: 100%; height: 36px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--border-hairline); background: var(--bg-elevated); color: var(--text-primary); font: inherit; font-size: 13.5px; }
 .pl-insp textarea.glass-input { height: auto; padding: 8px 10px; resize: vertical; }
-.pl-insp .glass-input:focus { outline: none; }
+.pl-insp .glass-input:focus { border-color: var(--accent-primary); box-shadow: 0 0 0 3px var(--accent-soft); }
 .pl-insp select.glass-input:focus, .pl-insp textarea.glass-input:focus { border-color: var(--accent-primary); }
 .pl-estimate { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 12px; background: var(--bg-surface); border: 1px solid var(--border-hairline); }
 .pl-estimate-row { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; font-weight: 600; color: var(--text-secondary); }
@@ -299,14 +310,25 @@
     .pl-course, .pl-group-hint { display: none; }
 }
 @media (max-width: 640px) {
-    .pl-row { grid-template-columns: 0 0 24px minmax(min(120px, 45%), 1fr) minmax(0, auto); padding-right: 8px; }
-    .pl-row:hover, .pl-list.has-selection .pl-row { grid-template-columns: 0 16px 24px minmax(min(120px, 45%), 1fr) minmax(0, auto); }
+    /* Two lines on phones: the whole title, then its badges. Tick box, check and Start Focus are always there; a tap
+       anywhere else opens the details, which have the other actions. */
+    .pl-row, .pl-row:hover, .pl-row:focus-within, .pl-list.has-selection .pl-row { grid-template-columns: 28px 28px minmax(0, 1fr) auto; gap: 5px 6px; padding: 10px 8px; }
     .pl-grip { display: none; }
-    .pl-actions { display: none; }
-    .pl-badges .pl-chip:not(.pl-slot):not(.pl-lock):not(.pl-rulechip) { display: none; }
-    /* icon-only badges on phones; the full text stays in the tooltip / accessible name */
-    .pl-badges .pl-chip { font-size: 0; gap: 0; padding: 0 5px; }
-    .pl-badges .pl-chip .ic { width: 12px; height: 12px; }
+    .pl-row .pl-tick { grid-column: 1; grid-row: 1 / span 2; width: auto; overflow: visible; opacity: 1; }
+    .pl-select { width: 18px; height: 18px; }
+    .pl-row > .pl-check { grid-column: 2; grid-row: 1 / span 2; }
+    .pl-title { grid-column: 3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.35; }
+    .pl-badges { grid-column: 3; grid-row: 2; flex-wrap: wrap; justify-content: flex-start; }
+    .pl-badges > .pl-lock { order: 1; max-width: 100%; }
+    .pl-badges:empty { display: none; }
+    .pl-row .pl-actions { grid-column: 4; grid-row: 1 / span 2; width: auto; overflow: visible; opacity: 1; }
+    .pl-actions .pl-act { display: none; }
+    .pl-focus { justify-content: center; width: 38px; height: 38px; padding: 0; border-radius: 10px; }
+    .pl-focus .ic { width: 15px; height: 15px; }
+    .pl-focus span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .pl-risk { flex-wrap: wrap; }
+    .pl-risk-main { flex: 1 1 100%; }
+    .pl-risk .btn { width: 100%; }
     .pl-add span { display: none; }
     .pl-add { padding: 0 10px; }
     .pl-fields { grid-template-columns: 1fr; }
@@ -314,11 +336,20 @@
     .pl-viewmeta { order: 3; flex-basis: 100%; }
     .pl-due { font-size: 11.5px; }
 }
+/* No pointer that can hover (and no drag and drop, which needs a mouse): nothing waits for one. */
 @media (hover: none) {
-    .pl-actions { width: auto; opacity: 1; }
-    .pl-actions .pl-act { display: none; }
-    .pl-grip { opacity: 0.6; }
+    .pl-grip { display: none; }
+    .pl-tick { width: auto; overflow: visible; opacity: 1; }
+    .pl-select { width: 20px; height: 20px; }
+    .pl-actions { width: auto; overflow: visible; opacity: 1; }
+    .pl-focus { height: 34px; }
 }
+@media (hover: none) and (min-width: 641px) {
+    .pl-row, .pl-row:hover, .pl-row:focus-within, .pl-list.has-selection .pl-row { grid-template-columns: 0 30px 26px minmax(min(160px, 40%), 1fr) minmax(0, auto) auto; min-height: 48px; }
+    .pl-actions .pl-act { width: 34px; height: 34px; }
+    .pl-course { display: none; }
+}
+@media (hover: none) and (max-width: 1100px) { .pl-actions [data-action="open"] { display: none; } }        /* a tap on the row does the same */
 
 /* ------------------------------------------------------------------ Cognitive Engine v3 */
 .pl-calib { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding-top: 6px; border-top: 1px dashed var(--border-hairline); font-size: 12.5px; color: var(--text-secondary); }
@@ -375,7 +406,6 @@
 }
 .pl-ws[data-inspector="open"] .ws-inspector { transform: none; visibility: visible; transition-delay: 0s; }
 .pl-ws[data-inspector="closed"] .ws-inspector { border-left-color: transparent; }
-@media (hover: none) { .pl-rulechip-label { display: inline; } }
 @media (max-width: 640px) {
     .pl-tabbar { flex-direction: column; align-items: stretch; }
     .pl-tools { margin-left: 0; justify-content: flex-end; }

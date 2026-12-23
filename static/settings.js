@@ -932,7 +932,7 @@
     renderMemberSince();
     loadUsage();
     loadGoogle();
-    if (window.lucide) window.lucide.createIcons();
+    if (window.lucide) window.lucide.createIcons({ attrs: { "aria-hidden": "true" } });
 })();
 
 

@@ -12,8 +12,8 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.1">
-    <link rel="stylesheet" href="{{ url_for('static', filename='planner-workspace.css') }}?v=1.2">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.2">
+    <link rel="stylesheet" href="{{ url_for('static', filename='planner-workspace.css') }}?v=1.3">
 </head>
 <body class="ws-body planner-body pl-body">
 {% include 'partials/icons.html' %}
@@ -129,7 +129,7 @@
                 <span class="pl-viewmeta" id="plViewMeta"></span>
             </div>
 
-            <div id="plList" class="pl-list" aria-label="Tasks"></div>
+            <div id="plList" class="pl-list" role="region" aria-label="Tasks" tabindex="-1"></div>
 
             <noscript>
                 <ul class="pl-noscript">
@@ -161,8 +161,8 @@
 <script type="application/json" id="app-prefs">{{ user_prefs | tojson }}</script>
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <script src="{{ url_for('static', filename='prefs.js') }}"></script>
-<script src="{{ url_for('static', filename='shell.js') }}?v=1.0"></script>
+<script src="{{ url_for('static', filename='shell.js') }}?v=1.1"></script>
 <script src="{{ url_for('static', filename='planner_nlp.js') }}?v=1.0"></script>
-<script src="{{ url_for('static', filename='planner_app.js') }}?v=1.3"></script>
+<script src="{{ url_for('static', filename='planner_app.js') }}?v=1.4"></script>
 </body>
 </html>

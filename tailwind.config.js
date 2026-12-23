@@ -55,7 +55,7 @@ module.exports = {
         fg: '#FAFAFA',
         mute: '#A1A1AA',
         hair: 'rgba(255,255,255,0.08)',
-        accent: '#6366F1',
+        accent: '#5C5FEE',      // hub.css' accent: white text on it is readable (4.85:1)
         // Theme-aware: values come from the active data-theme (see static/hub.css).
         ws: {
           canvas: 'var(--bg-canvas)',

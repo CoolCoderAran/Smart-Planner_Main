@@ -12,8 +12,8 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.1">
-    <link rel="stylesheet" href="{{ url_for('static', filename='study.css') }}?v=2.1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.2">
+    <link rel="stylesheet" href="{{ url_for('static', filename='study.css') }}?v=2.2">
 </head>
 <body class="ws-body focus-body">
 {% set shell_title = 'Focus Mode' %}
@@ -31,10 +31,10 @@
                 <div class="fx-top-tools">
                     <div class="fx-pop-wrap">
                         <button type="button" class="icon-btn" id="fxSoundBtn" aria-haspopup="true" aria-expanded="false"
-                                aria-controls="fxSoundMenu" title="Ambient sound (M to mute)">
+                                aria-controls="fxSoundMenu" aria-label="Ambient sound" title="Ambient sound (M to mute)">
                             <svg class="ic" aria-hidden="true"><use href="#i-volume-x"/></svg>
                         </button>
-                        <div class="fx-pop" id="fxSoundMenu" role="menu" hidden>
+                        <div class="fx-pop" id="fxSoundMenu" role="menu" aria-label="Ambient sound" hidden>
                             <p class="fx-pop-h">Ambient sound</p>
                             <button type="button" class="fx-sound" role="menuitemradio" data-sound="" aria-checked="true">Silence</button>
                             <button type="button" class="fx-sound" role="menuitemradio" data-sound="pink" aria-checked="false">Pink noise</button>
@@ -165,40 +165,6 @@
         </aside>
     </main>
 
-    <!-- Post-session check-in -->
-    <div class="fx-modal" id="fxCheckin" role="dialog" aria-modal="true" aria-labelledby="fxCheckinTitle" hidden>
-        <form class="fx-modal-card" id="fxCheckinForm">
-            <p class="fx-modal-kicker" id="fxCheckinKicker">Session logged</p>
-            <h2 id="fxCheckinTitle">Did you finish the task?</h2>
-            <p class="fx-modal-task" id="fxCheckinTask"></p>
-            <div class="fx-outcomes" role="radiogroup" aria-label="Outcome">
-                <button type="button" class="fx-outcome" role="radio" data-outcome="done" aria-checked="false">
-                    <svg class="ic" aria-hidden="true"><use href="#i-circle-check"/></svg>Mark done</button>
-                <button type="button" class="fx-outcome" role="radio" data-outcome="progress" aria-checked="true">
-                    <svg class="ic" aria-hidden="true"><use href="#i-trending-up"/></svg>Log progress</button>
-                <button type="button" class="fx-outcome" role="radio" data-outcome="followup" aria-checked="false">
-                    <svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>Add follow-up</button>
-            </div>
-            <input type="text" class="glass-input fx-followup" id="fxFollowup" maxlength="200" placeholder="Follow-up task title" hidden>
-            <div class="fx-fsrs" id="fxFsrs" hidden>
-                <p class="fx-fsrs-h">How well did you recall it?</p>
-                <div class="fx-fsrs-row" role="radiogroup" aria-label="Recall rating">
-                    <button type="button" class="fx-rate is-again" role="radio" data-rating="again" aria-checked="false">Again<small></small></button>
-                    <button type="button" class="fx-rate is-hard" role="radio" data-rating="hard" aria-checked="false">Hard<small></small></button>
-                    <button type="button" class="fx-rate is-good" role="radio" data-rating="good" aria-checked="false">Good<small></small></button>
-                    <button type="button" class="fx-rate is-easy" role="radio" data-rating="easy" aria-checked="false">Easy<small></small></button>
-                </div>
-            </div>
-            <label class="fx-reflect"><span>Quick reflection <em>(optional, saved to the task notes)</em></span>
-                <input type="text" class="glass-input" id="fxReflection" maxlength="280" placeholder="One line: what clicked, what's next"></label>
-            <p class="fx-modal-err" id="fxCheckinErr" role="alert"></p>
-            <div class="fx-modal-actions">
-                <button type="button" class="btn btn-ghost" id="fxCheckinSkip">Skip</button>
-                <button type="submit" class="btn btn-primary" id="fxCheckinSave">Save</button>
-            </div>
-        </form>
-    </div>
-
     <details class="fx-more" id="fxMore">
         <summary>Today's progress, history &amp; notepad</summary>
         <section class="glass-card config-card fx-progress">
@@ -319,6 +285,41 @@
     </details>
 
 {% include 'partials/page_close.html' %}
-    <script src="{{ url_for('static', filename='study.js') }}?v=2.1"></script>
+
+    <!-- Post-session check-in -->
+    <div class="fx-modal" id="fxCheckin" role="dialog" aria-modal="true" aria-labelledby="fxCheckinTitle" hidden>
+        <form class="fx-modal-card" id="fxCheckinForm">
+            <p class="fx-modal-kicker" id="fxCheckinKicker">Session logged</p>
+            <h2 id="fxCheckinTitle">Did you finish the task?</h2>
+            <p class="fx-modal-task" id="fxCheckinTask"></p>
+            <div class="fx-outcomes" role="radiogroup" aria-label="Outcome">
+                <button type="button" class="fx-outcome" role="radio" data-outcome="done" aria-checked="false">
+                    <svg class="ic" aria-hidden="true"><use href="#i-circle-check"/></svg>Mark done</button>
+                <button type="button" class="fx-outcome" role="radio" data-outcome="progress" aria-checked="true">
+                    <svg class="ic" aria-hidden="true"><use href="#i-trending-up"/></svg>Log progress</button>
+                <button type="button" class="fx-outcome" role="radio" data-outcome="followup" aria-checked="false">
+                    <svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>Add follow-up</button>
+            </div>
+            <input type="text" class="glass-input fx-followup" id="fxFollowup" maxlength="200" placeholder="Follow-up task title" hidden>
+            <div class="fx-fsrs" id="fxFsrs" hidden>
+                <p class="fx-fsrs-h">How well did you recall it?</p>
+                <div class="fx-fsrs-row" role="radiogroup" aria-label="Recall rating">
+                    <button type="button" class="fx-rate is-again" role="radio" data-rating="again" aria-checked="false">Again<small></small></button>
+                    <button type="button" class="fx-rate is-hard" role="radio" data-rating="hard" aria-checked="false">Hard<small></small></button>
+                    <button type="button" class="fx-rate is-good" role="radio" data-rating="good" aria-checked="false">Good<small></small></button>
+                    <button type="button" class="fx-rate is-easy" role="radio" data-rating="easy" aria-checked="false">Easy<small></small></button>
+                </div>
+            </div>
+            <label class="fx-reflect"><span>Quick reflection <em>(optional, saved to the task notes)</em></span>
+                <input type="text" class="glass-input" id="fxReflection" maxlength="280" placeholder="One line: what clicked, what's next"></label>
+            <p class="fx-modal-err" id="fxCheckinErr" role="alert"></p>
+            <div class="fx-modal-actions">
+                <button type="button" class="btn btn-ghost" id="fxCheckinSkip">Skip</button>
+                <button type="submit" class="btn btn-primary" id="fxCheckinSave">Save</button>
+            </div>
+        </form>
+    </div>
+
+    <script src="{{ url_for('static', filename='study.js') }}?v=2.2"></script>
 </body>
 </html>

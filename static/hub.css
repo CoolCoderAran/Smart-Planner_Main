@@ -34,9 +34,9 @@
     --border-strong: rgba(255, 255, 255, 0.16);
     --text-primary: #FAFAFA;
     --text-secondary: #A1A1AA;
-    --text-muted: #8B8B96;
+    --text-muted: #90909B;
     --accent-primary: #5C5FEE;
-    --accent-hover: #6D70F2;
+    --accent-hover: #6265EF;
     --accent-text: #A5B4FC;
     --accent-soft: rgba(99, 102, 241, 0.14);
     --on-accent: #FFFFFF;
@@ -67,7 +67,7 @@
     --border-strong: #CBD5E1;
     --text-primary: #0F172A;
     --text-secondary: #475569;
-    --text-muted: #5B6B82;
+    --text-muted: #556479;
     --accent-primary: #4F46E5;
     --accent-hover: #4338CA;
     --accent-text: #4338CA;
@@ -100,15 +100,15 @@
     --border-strong: rgba(255, 255, 255, 0.22);
     --text-primary: #F8FAFC;
     --text-secondary: #CBD5E1;
-    --text-muted: #94A3B8;
+    --text-muted: #B4C0D2;
     --accent-primary: #38BDF8;
     --accent-hover: #7DD3FC;
     --accent-text: #7DD3FC;
-    --accent-soft: rgba(56, 189, 248, 0.18);
+    --accent-soft: rgba(56, 189, 248, 0.14);
     --on-accent: #06121F;
-    --success: #34D399;  --success-soft: rgba(52, 211, 153, 0.18);
-    --warning: #FBBF24;  --warning-soft: rgba(251, 191, 36, 0.18);
-    --danger:  #FDA4AF;  --danger-soft:  rgba(253, 164, 175, 0.18);
+    --success: #34D399;  --success-soft: rgba(52, 211, 153, 0.11);
+    --warning: #FBBF24;  --warning-soft: rgba(251, 191, 36, 0.12);
+    --danger:  #FDA4AF;  --danger-soft:  rgba(253, 164, 175, 0.11);
     --shadow-card: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
     --shadow-pop: 0 18px 48px rgba(0, 0, 0, 0.6);
     --backdrop-blur: blur(16px);
@@ -133,7 +133,7 @@
     --border-strong: #3A3A3A;
     --text-primary: #FFFFFF;
     --text-secondary: #A1A1AA;
-    --text-muted: #8A8A93;
+    --text-muted: #95959E;
     --accent-primary: #06B6D4;
     --accent-hover: #22D3EE;
     --accent-text: #22D3EE;
@@ -196,6 +196,8 @@ body {
     padding-bottom: 40px;
     transition: background 0.3s ease, color 0.3s ease;
 }
+::placeholder { color: var(--text-muted); opacity: 1; }
+input { text-overflow: ellipsis; }        /* a placeholder that doesn't fit ends in … */
 
 /* ==========================================================================
    UI COMPONENTS & GLASS PRIMITIVES
