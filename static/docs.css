@@ -1,0 +1,55 @@
+/* /docs: one column of short entries. The shortcut list and <kbd> are in shell.css; colours come from hub.css. */
+.docs { max-width: 860px; margin: 0 auto; line-height: 1.6; }
+.docs a, .doc-link { color: var(--accent-text); font-weight: 600; }
+.docs a:hover, .doc-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.doc-link { padding: 0; border: 0; background: none; }
+.docs strong { color: var(--text-primary); }
+.docs code { padding: 1px 6px; border-radius: 6px; background: var(--bg-elevated); color: var(--text-primary);
+             font: 0.93em/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+.doc-search { display: flex; align-items: center; gap: 12px; height: 50px; padding: 0 16px; border: 1px solid var(--border-strong); border-radius: 14px;
+              background: var(--bg-surface); -webkit-backdrop-filter: var(--backdrop-blur); backdrop-filter: var(--backdrop-blur); }
+.doc-search:focus-within { border-color: var(--accent-primary); box-shadow: 0 0 0 4px var(--accent-soft); }
+.doc-search .ic { color: var(--text-muted); }
+.doc-search input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--text-primary); font: inherit; font-size: 15px; }
+.doc-search input::placeholder { color: var(--text-muted); }
+.doc-status { min-height: 22px; margin-top: 8px; font-size: 13px; color: var(--text-muted); }
+.doc-nav { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.docs .doc-nav a { padding: 5px 12px; border: 1px solid var(--border-hairline); border-radius: 99px; font-size: 13px; color: var(--text-secondary); }
+.docs .doc-nav a:hover { border-color: var(--border-strong); color: var(--text-primary); text-decoration: none; }
+.docs.is-searching :is(.doc-nav, .doc-lead, .doc-sub) { display: none; }
+
+.doc-section { margin-top: 44px; scroll-margin-top: 92px; }
+.docs.is-searching .doc-section { margin-top: 24px; }
+.doc-section h2 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; color: var(--text-primary); }
+.doc-section h3 { font-size: 15px; font-weight: 700; color: var(--text-primary); }
+.doc-section .kbd-groups { margin-top: 18px; }
+.doc-section .kbd-group h3 { font-size: 13px; color: var(--accent-text); }
+.doc-lead { margin-top: 6px; max-width: 68ch; }
+.doc-section .doc-sub { margin-top: 20px; }
+.doc-note { margin-top: 14px; font-size: 13.5px; }
+
+.doc-list { margin-top: 14px; border-top: 1px solid var(--border-hairline); }
+.doc-list li { display: grid; grid-template-columns: minmax(0, 11fr) minmax(0, 12fr) auto; align-items: center; gap: 6px 18px; padding: 10px 0; border-bottom: 1px solid var(--border-hairline); }
+.doc-list li > code { justify-self: start; }
+.doc-list li > strong { align-self: start; }
+#data .doc-list li { grid-template-columns: 150px minmax(0, 1fr); }
+.doc-copy.is-done { color: var(--success); }
+
+.doc-rules { display: grid; gap: 14px; margin-top: 18px; }
+.doc-rule { min-width: 0; padding: 12px 14px 14px 18px; border: 1px solid var(--border-hairline); border-radius: 16px; background: var(--bg-surface); box-shadow: var(--shadow-card); }
+.doc-rule header { display: flex; align-items: center; gap: 10px; }
+.doc-rule .doc-copy { margin-left: auto; }
+.doc-kind { padding: 1px 8px; border-radius: 99px; font: 600 12px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--accent-soft); color: var(--accent-text); }
+.doc-kind.is-hard { background: var(--warning-soft); color: var(--warning); }
+.doc-rule pre { margin-top: 6px; overflow-x: auto; }
+.doc-rule pre code { padding: 0; background: none; font-size: 12.5px; color: var(--text-secondary); }
+.doc-prose { display: grid; gap: 22px; margin-top: 18px; }
+.doc-prose p { margin-top: 4px; max-width: 68ch; }
+
+@media (max-width: 640px) {
+    .doc-section { margin-top: 36px; }
+    .doc-list li { grid-template-columns: minmax(0, 1fr) auto; }
+    .doc-list li > span { grid-row: 2; grid-column: 1 / -1; }
+    #data .doc-list li { grid-template-columns: minmax(0, 1fr); }
+}

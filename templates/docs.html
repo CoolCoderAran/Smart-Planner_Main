@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="{{ user_prefs.theme if user_prefs.authenticated else '' }}">
+<head>
+    <meta charset="UTF-8">
+    {% include 'partials/head_icons.html' %}
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <meta name="color-scheme" content="dark light">
+    <title>Quick start — Syllabix</title>
+    <script src="{{ url_for('static', filename='theme-boot.js') }}"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='docs.css') }}?v=1.0">
+</head>
+<body class="ws-body">
+{% set shell_title = 'Quick start' %}
+{% set shell_sub = 'Everything worth knowing, on one page' %}
+{% include 'partials/page_open.html' %}
+
+{% macro copy(text, what) %}
+<button type="button" class="icon-btn doc-copy" data-copy="{{ text }}" aria-label="Copy {{ what }}" title="Copy"><svg class="ic ic-sm" aria-hidden="true" focusable="false"><use href="#i-copy"/></svg></button>
+{% endmacro %}
+
+<main class="docs" id="docs">
+    <div class="doc-search" role="search">
+        <svg class="ic" aria-hidden="true" focusable="false"><use href="#i-search"/></svg>
+        <label class="sr-only" for="docSearch">Search this guide</label>
+        <input id="docSearch" type="text" autocomplete="off" spellcheck="false" placeholder="Search: exam, repeat, export…">
+        <kbd>/</kbd>
+    </div>
+    <p class="doc-status" id="docStatus" role="status" aria-live="polite"></p>
+
+    <nav class="doc-nav" aria-label="On this page">
+        <a href="#add">Quick add</a><a href="#rules">Rules</a><a href="#thinking">How Syllabix thinks</a><a href="#data">Your data</a><a href="#keys">Shortcuts</a>
+    </nav>
+
+    <section class="doc-section" id="add" aria-labelledby="addTitle">
+        <h2 id="addTitle">Quick add</h2>
+        <p class="doc-lead">Type a task in the <a href="/planner">Planner’s</a> bar the way you’d say it. The chips below the bar show what Syllabix understood before you press Enter.</p>
+        <ul class="doc-list">
+            {% for text, meaning in quick_add %}
+            <li data-doc><code>{{ text }}</code><span>{{ meaning }}</span>{{ copy(text, 'the example “' ~ text ~ '”') }}</li>
+            {% endfor %}
+        </ul>
+    </section>
+
+    <section class="doc-section" id="rules" aria-labelledby="rulesTitle" data-keywords="lisp s-expression defrule">
+        <h2 id="rulesTitle">Rules with <code>/rule</code></h2>
+        <p class="doc-lead">In the same bar, <code>/rule no math after 7pm</code> lets Syllabix AI write the rule. Or paste a finished one from here: no AI needed.
+            <code>:hard</code> rules forbid a time. <code>:soft</code> rules add or take points.</p>
+        <div class="doc-rules">
+            {% for rule in rules %}
+            {% set line = '/rule ' ~ rule.code %}
+            <article class="doc-rule" data-doc>
+                <header><h3>{{ rule.title }}</h3><span class="doc-kind is-{{ rule.kind }}">:{{ rule.kind }}</span>{{ copy(line, 'the rule “' ~ rule.title ~ '”') }}</header>
+                <pre tabindex="0" aria-label="{{ rule.title }}"><code>{{ line }}</code></pre>
+            </article>
+            {% endfor %}
+        </div>
+        <p class="doc-note" data-doc>Change <code>"Math"</code>, <code>19.0</code> (7 PM) or <code>:sun</code> to fit your week. Switch rules on and off in the Planner’s sidebar.</p>
+    </section>
+
+    <section class="doc-section" id="thinking" aria-labelledby="thinkingTitle">
+        <h2 id="thinkingTitle">How Syllabix thinks</h2>
+        <p class="doc-lead">A two-minute read. No maths.</p>
+        <div class="doc-prose">
+            <article data-doc data-keywords="mcts monte carlo tree search schedule plan">
+                <h3>It plays your week out before you live it</h3>
+                <p><strong>Rebalance Week</strong> cuts your open tasks into study blocks and tries out hundreds of ways to place them around your calendar. Good starts are explored further, bad ones are dropped. That is Monte Carlo Tree Search (MCTS), the idea behind strong Go programs. Every try gets a score: deadlines met, first things first, hard work in your best hours, no overloaded day, few changes. The dashboard button applies the best plan at once; <a href="/ai">Syllabix AI</a> → Rebalance lets you compare plans first. Your own events never move, and History undoes any plan.</p>
+            </article>
+            <article data-doc data-keywords="lisp defrule hard soft sandbox">
+                <h3>Your rules come first</h3>
+                <p>A rule is a tiny Lisp program that answers one question: may this task go here? A <code>:hard</code> no removes the slot before it is ever scored. A <code>:soft</code> rule only nudges the score. Rules can look at your tasks and calendar, but can’t change them, and a plan tells you which rules shaped it.</p>
+            </article>
+            <article data-doc data-keywords="calibration velocity estimate energy focus">
+                <h3>It learns your pace</h3>
+                <p>Your focus sessions show how long things really take you, course by course, and at what time of day you focus best. If your 45-minute problem sets keep taking an hour, Syllabix plans for that.</p>
+            </article>
+            <article data-doc data-keywords="fsrs spaced repetition memory retention exam review flashcards">
+                <h3>It reviews just before you forget</h3>
+                <p>Open an exam or a set of flashcards in the Planner and switch on <strong>Memory</strong>. After each review you say how well you remembered. A forgetting model called FSRS turns that into the day your recall would drop below 90%, and Rebalance Week books a short review right before it.</p>
+            </article>
+        </div>
+    </section>
+
+    <section class="doc-section" id="data" aria-labelledby="dataTitle">
+        <h2 id="dataTitle">Your data, in and out</h2>
+        <h3 class="doc-sub">Export</h3>
+        <ul class="doc-list">
+            <li data-doc data-keywords="export backup download"><strong>Everything</strong><span>Tasks, focus sessions, events and badges as <a href="/settings/export?format=csv" download>CSV</a> or <a href="/settings/export?format=json" download>JSON</a> (JSON adds your settings). Also under <a href="/settings#data">Settings → Your data</a>. Your rules aren’t in these files.</span></li>
+            <li data-doc data-keywords="export ics download subscribe google outlook apple"><strong>Calendar</strong><span>Your own Syllabix events as <a href="/calendar/export.ics" download>.ics</a>, or a private link other calendars can follow: <a href="/calendar">Calendar</a> → Stats &amp; sync.</span></li>
+            <li data-doc data-keywords="export statistics report"><strong>Study summary</strong><span><a href="/analytics">Analytics</a> → Export summary, for the range you’re looking at.</span></li>
+        </ul>
+        <h3 class="doc-sub">Import</h3>
+        <ul class="doc-list">
+            <li data-doc data-keywords="import ics canvas blackboard google outlook apple icloud sync"><strong>Calendars</strong><span><a href="/calendar">Calendar</a> → connect Google, Outlook or iCloud, or add an .ics file or link from Canvas and the like. Importing twice never creates duplicates.</span></li>
+            <li data-doc data-keywords="import pdf assignments course"><strong>Syllabus</strong><span><a href="/ai">Syllabix AI</a> → Syllabus: a PDF or pasted text becomes tasks you check first. Needs Syllabix AI.</span></li>
+            <li data-doc data-keywords="import restore backup"><strong>A Syllabix export</strong><span>CSV and JSON files are copies for you to keep. They can’t be loaded back in.</span></li>
+        </ul>
+    </section>
+
+    <section class="doc-section" id="keys" aria-labelledby="keysTitle" data-keywords="keyboard hotkey">
+        <h2 id="keysTitle">Shortcuts</h2>
+        <p class="doc-lead">Press <kbd>?</kbd> on any page to see these, or <button type="button" class="doc-link" data-shortcuts-open>open the list now</button>.</p>
+        <div class="kbd-groups">{% include 'partials/shortcut_groups.html' %}</div>
+    </section>
+</main>
+
+{% include 'partials/page_close.html' %}
+<script src="{{ url_for('static', filename='docs.js') }}?v=1.0"></script>
+</body>
+</html>

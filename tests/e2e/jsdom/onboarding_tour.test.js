@@ -10,10 +10,11 @@ setTimeout(() => { console.log("WATCHDOG: test hung"); process.exit(2); }, 10000
 let pass = 0, fail = 0;
 const ok = (n, c, x) => { c ? pass++ : fail++; console.log((c ? "PASS " : "FAIL ") + n + (!c && x !== undefined ? "  [" + x + "]" : "")); };
 const { until } = require("./wait");
-const SCRIPTS = ["theme.js", "prefs.js", "dashboard.js", "vendor/driver/driver.js.iife.js", "onboarding.js", "tour.js"];
+const SCRIPTS = ["theme.js", "prefs.js", "dashboard.js", "vendor/driver/driver.js.iife.js", "planner_nlp.js", "onboarding.js", "tour.js"];
 
-function load(file, { fetchImpl, flagTour } = {}) {
-  const html = fs.readFileSync(OUT + file, "utf8").replace(/<script src="[^"]*"><\/script>/g, "");
+function load(file, { fetchImpl, flagTour, zone } = {}) {
+  const page = fs.readFileSync(OUT + file, "utf8");
+  const html = (zone ? page.replace("<option selected>America/New_York</option>", `<option selected>${zone}</option>`) : page).replace(/<script src="[^"]*"><\/script>/g, "");
   const vc = new VirtualConsole(); let reloads = 0;
   vc.on("jsdomError", (e) => { if (/navigation/i.test(e.message)) reloads++; });
   const dom = new JSDOM(html, { runScripts: "outside-only", url: "http://localhost/dashboard", pretendToBeVisual: true, virtualConsole: vc });
@@ -40,52 +41,104 @@ const tourClosed = (w) => until(() => !w.document.querySelector(".driver-popover
 const posted = (w, url) => until(() => w.__calls.some(c => c.url === url));
 
 (async () => {
-  /* ===== A. first visit: the one-question modal ===== */
+  /* ===== A. first visit: the three welcome steps ===== */
+  const API = "/api/onboarding/complete";
+  const bodies = (w, url) => w.__calls.filter(c => c.url === url).map(c => JSON.parse(c.opts.body));
+  const usable = (w) => [...w.document.querySelectorAll("#onboarding :is(button, input, select)")].filter(c => !c.disabled && !c.closest("[hidden]"));
+  const step = (w) => { const s = w.document.querySelector(".ob-step:not([hidden])"); return s && s.dataset.step; };
+  const walk = (w, mode, sample) => { w.document.querySelector(`[data-study-mode="${mode}"]`).click(); w.document.querySelector(`[data-sample="${sample}"]`).click(); };
+  const type = (w, text) => { const i = w.document.querySelector("#obTask"); i.value = text; i.dispatchEvent(new w.Event("input", { bubbles: true })); };
+  const replies = (map) => async (url) => { const [status, body] = map[url] || [200, { success: true }]; return { ok: status < 400, status, json: async () => body }; };
   {
     const w = load("dom_new.html"); const d = w.document; const $ = (s) => d.querySelector(s);
     const ov = $("#onboarding"), ws = $("#workspace");
-    ok("A: modal open on first visit", !ov.hidden && ov.getAttribute("data-required") === "true");
+    ok("A: modal open on first visit, at step 1 of 3", !ov.hidden && ov.getAttribute("data-required") === "true" && step(w) === "1" && $("#obProgress").textContent === "1 of 3");
     ok("A: workspace inert + page scroll locked while asking", ws.hasAttribute("inert") && d.body.classList.contains("ob-lock"));
     ok("A: focus lands on a card", d.activeElement && d.activeElement.classList.contains("ob-card"), d.activeElement && d.activeElement.className);
     ok("A: close button hidden in required mode", $("#obClose").hidden);
-    esc(w, ov); ok("A: Escape can't dismiss the first answer", !ov.hidden);
-    ov.dispatchEvent(new w.MouseEvent("mousedown", { bubbles: true })); ok("A: backdrop click can't dismiss it", !ov.hidden);
+    esc(w, ov); ok("A: Escape can't dismiss the steps by accident", !ov.hidden);
+    ov.dispatchEvent(new w.MouseEvent("mousedown", { bubbles: true })); ok("A: nor can a click on the backdrop", !ov.hidden);
     ok("A: tour refuses to start over the modal", w.SPTour.start() === false && !d.querySelector(".driver-popover"));
-    const btns = [...ov.querySelectorAll("button:not([disabled]):not([hidden])")];
+    const btns = usable(w);
     btns[btns.length - 1].focus(); ov.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
     ok("A: Tab from the last control wraps to the first", d.activeElement === btns[0]);
     btns[0].focus(); ov.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }));
     ok("A: Shift+Tab from the first wraps to the last", d.activeElement === btns[btns.length - 1]);
+
+    $('[data-study-mode="finals_crunch"]').click();
+    ok("A: a card moves on to step 2, focused and announced", step(w) === "2" && d.activeElement.dataset.sample === "semester" && $(".ob-dialog").getAttribute("aria-labelledby") === "obTitle2");
+    $("#obBack").click();
+    ok("A: Back shows the answer that was given", step(w) === "1" && $('[data-study-mode="finals_crunch"]').getAttribute("aria-pressed") === "true" && d.activeElement.dataset.studyMode === "finals_crunch");
+    walk(w, "finals_crunch", "semester");
+    ok("A: step 3 starts in the task field with an example read out", step(w) === "3" && d.activeElement.id === "obTask" && /^For example Lab report .*5:00.*P1 #Bio 45 min/.test($("#obPreview").textContent), $("#obPreview").textContent);
+    type(w, "Essay draft p2 #english 1h");
+    ok("A: the preview follows what is typed", /^Reads as Essay draft P2 #English 60 min/.test($("#obPreview").textContent), $("#obPreview").textContent);
+    ok("A: nothing was sent before Finish", w.__calls.length === 0, w.__calls.length);
     w.fetch = (url, opts) => { w.__calls.push({ url, opts }); return new Promise(() => {}); };   // stays pending
-    d.querySelector('[data-study-mode="finals_crunch"]').click(); await posted(w, "/api/onboarding/complete");
-    const post = w.__calls.find(c => c.url === "/api/onboarding/complete");
-    ok("A: card click posts study_mode (JSON + CSRF header)", post && JSON.parse(post.opts.body).study_mode === "finals_crunch" && post.opts.headers["X-CSRF-Token"] && post.opts.headers["Content-Type"] === "application/json", post && post.opts.body);
-    ok("A: cards + skip disabled while saving; status announced", [...d.querySelectorAll(".ob-card")].every(c => c.disabled) && $("#obSkip").disabled && /Setting up your week/.test($("#obStatus").textContent));
+    $("#obFinish").click(); await posted(w, API);
+    const post = w.__calls[0], body = JSON.parse(post.opts.body);
+    ok("A: Finish posts every answer (JSON + CSRF header)", body.study_mode === "finals_crunch" && body.sample === "semester" && body.skip_sample === false && body.skip === false && !("timezone" in body) && post.opts.headers["X-CSRF-Token"] && post.opts.headers["Content-Type"] === "application/json", post.opts.body);
+    ok("A: every control disabled while saving; status announced", usable(w).length === 0 && /Setting up your sample semester/.test($("#obStatus").textContent));
   }
   {
-    const w = load("dom_new.html", { fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ success: true, start_tour: true }) }) });
-    w.document.querySelector('[data-study-mode="balanced"]').click(); await until(() => w.__reloads === 1);
+    const w = load("dom_new.html", { fetchImpl: replies({ [API]: [200, { success: true, start_tour: true }] }) });
+    walk(w, "balanced", "semester"); type(w, "Lab report fri 5pm p1 #bio 45m"); w.document.querySelector("#obRule").checked = true;
+    w.document.querySelector("#obFinish").click(); await until(() => w.__reloads === 1);
+    const task = bodies(w, "/planner/quick-add")[0], rule = bodies(w, "/api/rules")[0];
+    ok("A: the first task is added after the setup", w.__calls[0].url === API && task.title === "Lab report" && task.priority === 1 && task.due_time === "17:00" && task.subject === "Bio" && task.estimated_minutes === 45, JSON.stringify(task));
+    ok("A: ...and the rule, if it was ticked", /^\(defrule no-late-math :hard/.test(rule.lisp_code), JSON.stringify(rule));
     ok("A: success flags the tour for after the reload", w.sessionStorage.getItem("sp_start_tour") === "1");
     ok("A: success reloads the page (server-rendered sample data)", w.__reloads === 1, w.__reloads);
   }
   {
-    const w = load("dom_new.html", { fetchImpl: async () => ({ ok: false, status: 500, json: async () => ({ error: "Boom from server" }) }) });
-    w.document.querySelector('[data-study-mode="daily_flow"]').click();
+    const w = load("dom_new.html", { fetchImpl: replies({ [API]: [500, { error: "Boom from server" }] }) });
+    walk(w, "daily_flow", "none"); w.document.querySelector("#obFinish").click();
     await until(() => w.document.querySelector("#obStatus").classList.contains("is-error"));
-    const st = w.document.querySelector("#obStatus");
-    ok("A: server error shown inline; cards usable again", st.textContent === "Boom from server" && st.classList.contains("is-error") && [...w.document.querySelectorAll(".ob-card")].every(c => !c.disabled));
+    ok("A: server error shown inline; controls usable again", w.document.querySelector("#obStatus").textContent === "Boom from server" && usable(w).length > 0);
     ok("A: no reload / no tour flag after an error", w.__reloads === 0 && !w.sessionStorage.getItem("sp_start_tour"));
   }
   {
-    const w = load("dom_new.html", { fetchImpl: async () => { throw new Error("offline"); } });
-    w.document.querySelector('[data-study-mode="balanced"]').click();
-    await until(() => /Couldn.t reach the server/.test(w.document.querySelector("#obStatus").textContent));
-    ok("A: network failure -> friendly message, can retry", /Couldn.t reach the server/.test(w.document.querySelector("#obStatus").textContent) && !w.document.querySelector(".ob-card").disabled);
+    const w = load("dom_new.html", { fetchImpl: replies({ "/planner/quick-add": [400, { error: "No such day." }] }) });
+    walk(w, "daily_flow", "none"); type(w, "Essay draft"); w.document.querySelector("#obFinish").click();
+    await until(() => w.document.querySelector("#obStatus").classList.contains("is-error"));
+    ok("A: a task that can't be added doesn't undo the setup", /Your setup is saved.*No such day/.test(w.document.querySelector("#obStatus").textContent), w.document.querySelector("#obStatus").textContent);
+    w.document.querySelector("#obFinish").click(); await until(() => bodies(w, "/planner/quick-add").length === 2);
+    ok("A: ...and a second try repeats only the task", bodies(w, API).length === 1);
+    await until(() => !w.document.querySelector("#obSkip").disabled); w.document.querySelector("#obSkip").click(); await until(() => w.__reloads === 1);
+    ok("A: ...or the student goes on without it", bodies(w, "/planner/quick-add").length === 2);
   }
   {
-    const w = load("dom_new.html"); w.document.querySelector("#obSkip").click(); await posted(w, "/api/onboarding/complete");
-    const body = JSON.parse(w.__calls.find(c => c.url === "/api/onboarding/complete").opts.body);
-    ok("A: 'Skip for now' posts skip_sample (no sample, no tour)", body.skip_sample === true && body.study_mode === "balanced");
+    const w = load("dom_new.html", { fetchImpl: async () => { throw new Error("offline"); } });
+    w.document.querySelector("#obSkip").click();
+    await until(() => /Couldn.t reach the server/.test(w.document.querySelector("#obStatus").textContent));
+    ok("A: network failure -> friendly message, can retry", !w.document.querySelector("#obSkip").disabled && w.__reloads === 0);
+  }
+  {
+    const w = load("dom_new.html"); w.document.querySelector("#obSkip").click(); await until(() => w.__reloads === 1);
+    const body = bodies(w, API)[0];
+    ok("A: 'Skip setup' records a skip, not an answer (no sample, no tour)", body.skip === true && body.study_mode === null && body.skip_sample === true && w.__calls.length === 1 && !w.sessionStorage.getItem("sp_start_tour"), JSON.stringify(body));
+  }
+  {
+    const w = load("dom_new.html"); w.document.querySelector('[data-study-mode="finals_crunch"]').click(); w.document.querySelector("#obSkip").click(); await posted(w, API);
+    ok("A: skipping later keeps the answers given so far", bodies(w, API)[0].study_mode === "finals_crunch" && bodies(w, API)[0].skip === true);
+  }
+  {
+    const w = load("dom_new.html"); w.document.querySelector("#obLater").click(); w.document.querySelector('[data-sample="none"]').click();
+    type(w, "/rule no math after 7pm"); w.document.querySelector("#obFinish").click();
+    ok("A: a rule typed as a task is explained, not saved as one", /Rules go in the Planner/.test(w.document.querySelector("#obStatus").textContent) && w.__calls.length === 0);
+    type(w, ""); w.document.querySelector("#obFinish").click(); await posted(w, API);
+    ok("A: 'Decide later' leaves the study mode open", bodies(w, API)[0].study_mode === null && bodies(w, API)[0].skip === true);
+  }
+  {
+    const w = load("dom_new.html", { fetchImpl: replies({ [API]: [400, { error: "That timezone isn't recognised.", code: "INVALID_TIMEZONE" }] }) });
+    const zone = w.document.querySelector("#obZone"), saved = zone.value;
+    ok("A: the time zone starts at the saved one, with its clock", saved === "America/New_York" && /^It’s \d+:\d\d/.test(w.document.querySelector("#obClock").textContent), w.document.querySelector("#obClock").textContent);
+    zone.value = "Asia/Tokyo"; zone.dispatchEvent(new w.Event("change", { bubbles: true }));
+    walk(w, "balanced", "none"); w.document.querySelector("#obFinish").click();
+    await until(() => w.document.querySelector("#obStatus").classList.contains("is-error"));
+    const odd = load("dom_new.html", { zone: "Mars/Olympus" });
+    ok("A: a saved zone this browser doesn't know can't trap the student", step(odd) === "1" && odd.document.querySelector("#obZone").value !== "Mars/Olympus" && odd.document.activeElement.classList.contains("ob-card"));
+    ok("A: a changed time zone is sent; a refused one leads back to step 1", bodies(w, API)[0].timezone === "Asia/Tokyo" && step(w) === "1" && zone.value === saved && /timezone/.test(w.document.querySelector("#obStatus").textContent));
   }
 
   /* ===== B. sample data: banner + 3-step tour ===== */
@@ -167,6 +220,8 @@ const posted = (w, url) => until(() => w.__calls.some(c => c.url === url));
     esc(w, ov);
     ok("D: Escape closes it and returns the workspace", ov.hidden && !d.querySelector("#workspace").hasAttribute("inert"));
     ok("D: current mode is marked", !!d.querySelector(".ob-card.is-current"));
+    d.querySelector("#changeFocus").click(); d.querySelector('[data-study-mode="daily_flow"]').click(); await until(() => w.__reloads === 1);
+    ok("D: a new focus is one question, saved at once", bodies(w, API)[0].study_mode === "daily_flow" && !d.querySelector('.ob-step[data-step="2"]'));
   }
   console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })();

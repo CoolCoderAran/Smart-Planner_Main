@@ -12,7 +12,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.0">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.1">
     <link rel="stylesheet" href="{{ url_for('static', filename='planner-workspace.css') }}?v=1.2">
 </head>
 <body class="ws-body planner-body pl-body">
@@ -156,12 +156,13 @@
     </aside>
 </div>
 
+{% include 'partials/shortcuts.html' %}
 <script type="application/json" id="planner-data">{{ view | tojson }}</script>
 <script type="application/json" id="app-prefs">{{ user_prefs | tojson }}</script>
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <script src="{{ url_for('static', filename='prefs.js') }}"></script>
 <script src="{{ url_for('static', filename='shell.js') }}?v=1.0"></script>
 <script src="{{ url_for('static', filename='planner_nlp.js') }}?v=1.0"></script>
-<script src="{{ url_for('static', filename='planner_app.js') }}?v=1.2"></script>
+<script src="{{ url_for('static', filename='planner_app.js') }}?v=1.3"></script>
 </body>
 </html>

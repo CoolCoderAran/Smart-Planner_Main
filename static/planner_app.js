@@ -261,7 +261,7 @@
 
     /* ------------------------------------------------------------------ list render */
     function render() {
-        var groups = groupsFor(state.view), shown = 0, frag = document.createDocumentFragment();
+        var groups = data.tasks.length ? groupsFor(state.view) : [], shown = 0, frag = document.createDocumentFragment();
         var cross = state.view === "next7" || state.view === "active";
         groups.forEach(function (g) {
             var rows = g.tasks.filter(matches).sort(cmp);
@@ -298,11 +298,19 @@
     }
     function anyFilter() { var f = state.filters; return f.priority.size || f.course.size || f.rule.size; }
     function emptyState() {
-        var msg = state.query ? "No tasks match “" + state.query + "”. Press Enter to add it." :
-            anyFilter() ? "No tasks match these filters." :
-            { today: "Nothing due or scheduled today. Add a task above, or get ahead from Next 7 days.",
-              blocked: "No task is waiting on a prerequisite.", completed: "Completed tasks show up here." }[state.view] || "No tasks.";
-        return el("div", { class: "pl-empty" }, icon(state.query ? "search" : "circle-check", "ic ic-lg"), el("p", { text: msg }));
+        var is = state.query ? ["No tasks match “" + state.query + "”. Press Enter to add it."] :
+            anyFilter() ? ["No tasks match these filters.", "Clear filters", function () { $("#plClearFilters").click(); }] :
+            !data.tasks.length ? ["Your plan starts with one task.", "Try an example", tryExample] :
+            { today: ["Nothing due today.", "See the next 7 days", function () { setView("next7"); }],
+              blocked: ["Nothing is waiting. Type after “task name” to make a task wait for another."],
+              completed: ["Tick off a task and it lands here."] }[state.view];
+        return el("div", { class: "pl-empty" }, icon(state.query ? "search" : "circle-check", "ic ic-lg"), el("p", { text: is[0] }),
+                  is[1] ? el("button", { type: "button", class: "btn btn-ghost", onclick: is[2] }, is[1]) : null);
+    }
+    function tryExample() {              // fills the bar, so that the chips explain it; Enter adds it
+        input.value = "Read chapter 4 tomorrow 30m";
+        onBarInput();
+        input.focus();
     }
     function updateChrome() {
         $("#plViewTitle").textContent = VIEWS[state.view];
@@ -830,7 +838,9 @@
         if (!input.value.trim()) return;
         if (p.mode === "rule") {
             chipsEl.appendChild(el("span", { class: "pl-pchip is-rule" }, icon("brain"), "Lisp rule compiler"));
-            chipsEl.appendChild(el("span", { class: "pl-hint", text: p.rule_text ? "Enter to compile “" + p.rule_text + "” into a rule" : "Describe a preference, e.g. /rule no math after 7pm" }));
+            chipsEl.appendChild(el("span", { class: "pl-hint", text: isLisp(p.rule_text) ? "Enter to check and save this rule"
+                : p.rule_text ? "Enter to compile “" + p.rule_text + "” into a rule" : "Describe a preference, e.g. /rule no math after 7pm" }));
+            if (!p.rule_text) chipsEl.appendChild(el("a", { class: "pl-linkbtn", href: "/docs#rules" }, "See examples"));
             return;
         }
         if (fromAI) chipsEl.appendChild(el("span", { class: "pl-pchip is-ai" }, icon("sparkles"), "Syllabix AI"));
@@ -958,7 +968,18 @@
         return false;
     }
 
+    function isLisp(text) { return text.charAt(0) === "("; }
+    /* A finished (defrule …), e.g. from /docs: the server checks it before it saves it, no AI involved. */
+    async function saveLispRule(code) {
+        var res = await request("/api/rules", "POST", { lisp_code: code });
+        if (!res.ok) { status(res.data.error || "Couldn’t save the rule.", "error"); return; }
+        if (parseLocal(input.value).rule_text === code) input.value = "";      // otherwise the next thing is being typed already
+        onBarInput();
+        status("Rule “" + res.data.rule.name + "” is active. Rebalance Week will respect it.", "success");
+        loadRuleInsights();
+    }
     async function compileRule(text) {
+        if (isLisp(text)) return saveLispRule(text);
         if (!text) { status("Describe the rule after /rule, e.g. “/rule no math after 7pm”.", "info"); return; }
         if (!data.ai_configured) { status("Compiling a rule needs Syllabix AI, and it isn’t set up on this server (OPENAI_API_KEY).", "warn"); return; }
         ruleBox.hidden = false;

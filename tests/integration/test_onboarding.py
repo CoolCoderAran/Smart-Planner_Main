@@ -125,6 +125,74 @@ def test_skipping_the_sample_completes_without_a_tour(signup, sql):
     assert 'id="sampleBar"' not in c.get("/dashboard").get_data(as_text=True)
 
 
+STATE = "SELECT onboarding_completed o, study_mode s, has_sample_data h, timezone z FROM users WHERE id = %s"
+
+
+def asks(c):
+    """Does the dashboard show the welcome steps? (Asked from a fresh browser: nothing is remembered on the client.)"""
+    html = c.get("/dashboard").get_data(as_text=True)
+    assert ('data-onboarding="required"' in html) == ('id="obSkip"' in html) == ("planner_nlp.js" in html)
+    return 'data-onboarding="required"' in html
+
+
+def test_the_steps_stay_until_they_are_finished_or_skipped(signup, sql):
+    c, uid = signup("open")
+    assert asks(c) and asks(c)                                                  # looking at the page decides nothing
+    assert J(c, "/api/onboarding/complete", {"study_mode": "nope"}).status_code == 400 and asks(c)
+    assert sql.one(STATE, uid)["o"] is False
+
+
+@pytest.mark.parametrize("answer, saved", [
+    ({"skip": True}, None), ({"skip": True, "study_mode": None}, None), ({"skip": True, "study_mode": "daily_flow"}, "daily_flow"),
+    ({"study_mode": "balanced", "skip_sample": True}, "balanced")], ids=["skip", "skip, null", "skip after an answer", "finish"])
+def test_finishing_and_skipping_are_both_remembered_on_the_server(app, signup, sql, answer, saved):
+    c, uid = signup("once")
+    body = J(c, "/api/onboarding/complete", answer).get_json()
+    assert body["success"] and body["study_mode"] == saved and not body["start_tour"]
+    assert sql.one(STATE, uid) == {"o": True, "s": saved, "h": False, "z": "America/New_York"} and counts(sql, uid) == EMPTY
+    assert not asks(c)
+    email = sql.scalar("SELECT email FROM users WHERE id = %s", uid)
+    other = app.test_client()                                                   # another device, another day
+    other.get("/login")
+    assert other.post("/login", data={"email": email, "password": PW}, headers={"X-CSRF-Token": tok(other)}).status_code in (200, 302)
+    assert not asks(other)
+
+
+def test_a_skip_never_erases_an_answer_from_another_tab(signup, sql):
+    c, uid = signup("tabs")
+    J(c, "/api/onboarding/complete", {"study_mode": "finals_crunch", "skip_sample": True})
+    late = J(c, "/api/onboarding/complete", {"skip": True}).get_json()
+    assert late["already_completed"] and late["study_mode"] == "finals_crunch"
+    assert sql.one(STATE, uid)["s"] == "finals_crunch"
+
+
+def test_a_skip_still_has_to_be_well_formed(signup, sql):
+    c, uid = signup("odd")
+    for bad in ({"skip": "true"}, {"skip": 1}, {"skip": True, "study_mode": "nope"}):
+        assert J(c, "/api/onboarding/complete", bad).status_code == 400, bad
+    assert sql.one(STATE, uid)["o"] is False
+
+
+def test_undecided_students_can_still_load_the_sample(signup, sql):
+    c, uid = signup("undecided")
+    body = J(c, "/api/onboarding/complete", {"skip": True, "study_mode": None, "skip_sample": False, "sample": "semester"}).get_json()
+    assert body["sample"]["seeded"] and body["start_tour"] and body["study_mode"] is None
+    assert sql.one(STATE, uid) == {"o": True, "s": None, "h": True, "z": "America/New_York"} and not asks(c)
+
+
+def test_the_time_zone_is_saved_before_the_sample_is_placed(signup, sql):
+    c, uid = signup("zone")
+    refused = J(c, "/api/onboarding/complete", {"study_mode": "balanced", "timezone": "Mars/Olympus"})
+    assert refused.status_code == 400 and refused.get_json()["code"] == "INVALID_TIMEZONE"
+    assert sql.one(STATE, uid) == {"o": False, "s": None, "h": False, "z": "America/New_York"} and asks(c)      # try again
+    assert J(c, "/api/onboarding/complete", {"study_mode": "balanced", "timezone": "Asia/Tokyo"}).get_json()["sample"]["seeded"]
+    assert sql.one(STATE, uid) == {"o": True, "s": "balanced", "h": True, "z": "Asia/Tokyo"}
+    due = sql.scalar("SELECT min(due_date) FROM planner_tasks WHERE user_id = %s AND is_sample", uid)
+    tokyo = datetime.now(ZoneInfo("Asia/Tokyo")).date()
+    offsets = [offset for *_x, offset, _t, _m, _p, _d in sample_seeder.TASKS["balanced"] if offset is not None]
+    assert due == (tokyo + timedelta(days=min(offsets))).isoformat()
+
+
 # --------------------------------------------------------------------------- seeder realism + atomicity
 @pytest.mark.parametrize("mode", ["finals_crunch", "daily_flow", "balanced"])
 def test_each_study_modes_sample_week_looks_alive(signup, sql, app, mode):

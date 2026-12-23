@@ -1,0 +1,13 @@
+{# The keyboard shortcuts (guide.SHORTCUTS), for the ? window and for /docs: this page's own first, then the others. #}
+{% macro _group(g) %}
+<section class="kbd-group" data-doc data-shortcut-page="{{ g.page or 'everywhere' }}">
+    <h3>{{ g.title }}</h3>
+    <dl>
+        {% for keys, what in g['keys'] %}
+        <div><dt>{% for combo in keys.split(' / ') %}{% if not loop.first %}<span class="sr-only"> or </span>{% endif %}<span class="kbd-combo">{% for key in combo.split(' ') %}<kbd>{{ key }}</kbd>{% endfor %}</span>{% endfor %}</dt><dd>{{ what }}</dd></div>
+        {% endfor %}
+    </dl>
+</section>
+{% endmacro %}
+{% for g in shortcut_groups if g.page in (None, active_page) %}{{ _group(g) }}{% endfor %}
+{% for g in shortcut_groups if g.page not in (None, active_page) %}{{ _group(g) }}{% endfor %}

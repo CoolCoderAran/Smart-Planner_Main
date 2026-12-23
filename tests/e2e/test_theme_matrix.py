@@ -14,7 +14,7 @@ from support.node import E2E, checks_from, run_node
 
 THEMES = ["obsidian", "modern", "glass", "midnight"]
 VIEWPORTS = ["desktop", "mobile"]
-PAGES = ["/dashboard", "/planner", "/calendar", "/focus", "/ai", "/analytics", "/settings", "/forgot-password", "/reset-password"]
+PAGES = ["/dashboard", "/planner", "/calendar", "/focus", "/ai", "/analytics", "/settings", "/docs", "/forgot-password", "/reset-password"]
 
 
 @pytest.fixture(scope="module")

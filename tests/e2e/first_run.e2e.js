@@ -1,5 +1,5 @@
 /* A new student's first visit in headless Chromium against a live Syllabix (tests/e2e/test_first_run.py):
- * sign up -> one answer -> the sample semester and the tour -> every page has something to show, on a desktop and on a
+ * sign up -> the welcome steps -> the sample semester and the tour -> every page has something to show, on a desktop and on a
  * phone -> a rescue plan -> "Clear sample data & start fresh" leaves only what the student added.
  *   node tests/e2e/first_run.e2e.js <base-url> <email> <password>                                         */
 const { open, check, drain, api, overflowX, settled, finish } = require("./lib");
@@ -13,14 +13,16 @@ setTimeout(() => { console.log("FAIL watchdog: the first visit hung"); process.e
   const texts = selector => page.locator(selector).allInnerTexts();
   const some = (selector, n = 1) => page.waitForFunction(([s, n]) => document.querySelectorAll(s).length >= n, [selector, n], { timeout: 15000 });
   try {
-    /* ---- one question, then the tour ---- */
+    /* ---- the welcome steps, then the tour ---- */
     await page.goto(base + "/signup");
     await page.fill("#email", email);
     await page.fill("#password", password);
     await Promise.all([page.waitForURL(/\/dashboard$/, { timeout: 20000 }), page.press("#password", "Enter")]);
-    await Promise.all([page.waitForEvent("load"), page.click('#onboarding [data-study-mode="balanced"]')]);
+    await page.click('#onboarding [data-study-mode="balanced"]');
+    await page.click('#onboarding [data-sample="semester"]');
+    await Promise.all([page.waitForEvent("load"), page.click("#obFinish")]);
     await page.waitForSelector(".driver-popover");
-    check("the answer starts the tour", /1 of 3/.test(await page.locator(".driver-popover").innerText()));
+    check("the sample semester starts the tour", /1 of 3/.test(await page.locator(".driver-popover").innerText()));
     for (const step of [2, 3]) {
       await page.click(".driver-popover-next-btn");
       await page.waitForFunction(n => document.querySelector(".driver-popover-progress-text")?.textContent === `${n} of 3`, step);
@@ -113,9 +115,15 @@ setTimeout(() => { console.log("FAIL watchdog: the first visit hung"); process.e
       await page.click(`.pl-view[data-view="${view}"]`);
       check(`no task is left under "${view}"`, (await page.locator("#plList .pl-row").count()) === 0);
     }
+    check("the empty planner has one next step", /Your plan starts with one task/.test(await page.locator("#plList .pl-empty").innerText()));
+    await page.click("#plList .pl-empty button");
+    check("...an example in the bar, read out but not added", /P?30 min/.test(await page.locator("#plChips").innerText()) && (await page.locator("#plInput").evaluate(i => i === document.activeElement && i.value.length > 0)));
     check("no rule and no warning either", (await page.locator("#plRuleChips .pl-rulerow").count()) === 0 && !(await page.isVisible("#plRisk")));
     await go("/analytics");
+    check("...with one line and one button", (await page.locator("#anStarter p").innerText()).length < 80 && (await page.locator("#anStarter a").count()) === 1 && await page.isVisible("#anStarter"));
     check("Analytics starts at zero", !(await page.isVisible("#anRetention")) && !/[1-9]/.test(await page.locator("#kpiFocus").innerText()));
+    await go("/focus");
+    check("Focus Mode offers a free session or a first task", /No tasks yet\. Press Start focus/.test(await page.locator("#fxQueueList").innerText()) && (await page.locator('#fxQueueList a[href="/planner"]').count()) === 1);
     clean("start fresh");
   } catch (err) {
     check("the first visit ran to the end", false, err.stack || err);

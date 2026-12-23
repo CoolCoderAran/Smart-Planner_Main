@@ -1,12 +1,13 @@
-"""Onboarding API (Cycle 4): one-question walk-in calibration + life of the sample data.
+"""Onboarding API: the welcome steps of a new account + life of the sample data.
 
-    POST /api/onboarding/complete       {study_mode, skip_sample?, sample?: "week" (default) | "semester"}
+    POST /api/onboarding/complete       {study_mode, timezone?, skip_sample?, sample?: "week" (default) | "semester"}
+                                        {skip: true, ...}  leaves the steps: study_mode is optional, no sample by default
     POST /api/onboarding/clear-sample
 
-The dashboard shows the one-question modal while users.onboarding_completed is FALSE.
-Answering it stores the study mode, seeds the sample data (sample_seeder; the page asks for the
-whole semester) and tells the browser to start the spotlight tour. Everything here is idempotent,
-so a double-click or a second tab can't seed twice or error.
+The dashboard shows the steps while users.onboarding_completed is FALSE. Finishing and skipping both set
+it, so nobody is asked twice; after a skip without an answer users.study_mode stays NULL (the app then
+uses its default). The page sends one request at the end, with whatever was answered up to there.
+Everything here is idempotent, so a double-click or a second tab can't seed twice or error.
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ from flask import Blueprint, current_app, jsonify
 
 import db
 import sample_seeder
+import settings_store
 from api import api_error, json_body
 from auth import require_auth
 
@@ -25,9 +27,10 @@ onboarding_bp = Blueprint("onboarding", __name__)
 def complete_onboarding(user_id):
     data = json_body()
     study_mode = data.get("study_mode")
-    if study_mode not in db.STUDY_MODES:
+    skipped = data.get("skip") is True
+    if study_mode not in db.STUDY_MODES and not (skipped and study_mode is None):
         return api_error("Choose one of the three options to continue.", "INVALID_STUDY_MODE", 400)
-    skip_sample = data.get("skip_sample") is True
+    skip_sample = data.get("skip_sample", skipped) is True          # leaving never loads data nobody asked for
 
     conn = db.get_db()
     row = conn.execute(
@@ -37,11 +40,18 @@ def complete_onboarding(user_id):
         return api_error("Account not found.", "USER_NOT_FOUND", 404)
     already_completed = bool(row["onboarding_completed"])
 
+    if data.get("timezone") is not None:            # before the sample data, which is placed around "today"
+        _settings, errors = settings_store.apply_changes(conn, user_id, {"timezone": data["timezone"]})
+        if errors:
+            return api_error(next(iter(errors.values())), "INVALID_TIMEZONE", 400)
+
     # Commit the answer first: even if seeding fails the student is never stuck in the modal.
-    conn.execute(
-        "UPDATE users SET study_mode = %s, onboarding_completed = TRUE WHERE id = %s",
+    # A skip in a second tab must not erase the answer given in the first.
+    study_mode = conn.execute(
+        """UPDATE users SET study_mode = COALESCE(%s, study_mode), onboarding_completed = TRUE
+            WHERE id = %s RETURNING study_mode""",
         (study_mode, user_id),
-    )
+    ).fetchone()["study_mode"]
     conn.commit()
 
     seeded = {"seeded": False}

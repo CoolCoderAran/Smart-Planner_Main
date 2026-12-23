@@ -1,0 +1,13 @@
+{# The ? window, on every signed-in page. A native modal <dialog>: the browser traps the focus in it, closes it with Esc
+   and gives the focus back. Outside #workspace, which other windows make inert. Needs partials/icons.html on the page. #}
+<dialog class="kbd-dialog" id="shortcuts" aria-labelledby="shortcutsTitle">
+    <div class="kbd-body">
+        <header class="kbd-head">
+            <h2 id="shortcutsTitle">Keyboard shortcuts</h2>
+            <button type="button" class="icon-btn" id="shortcutsClose" aria-label="Close" autofocus><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
+        </header>
+        <div class="kbd-groups">{% include 'partials/shortcut_groups.html' %}</div>
+        {% if active_page != 'docs' %}<p class="kbd-foot">Quick-add and <code>/rule</code> examples are in the <a href="/docs">quick start guide</a>.</p>{% endif %}
+    </div>
+</dialog>
+<script src="{{ url_for('static', filename='shortcuts.js') }}?v=1.0"></script>

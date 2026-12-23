@@ -343,7 +343,7 @@
     function renderCalibration(c) {
         var box = $("anCal"), ins = $("anInsights");
         if (c.empty) {
-            box.replaceChildren(el("p", { class: "an-empty", text: "Focus on a task that has an estimate, and you'll see how your plans compare with reality, course by course." }));
+            box.replaceChildren(el("p", { class: "an-empty", text: "Focus on a task with an estimate to see how long things really take you." }));
             ins.replaceChildren();
             return;
         }
