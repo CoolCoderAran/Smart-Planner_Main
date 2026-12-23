@@ -1,9 +1,9 @@
-"""Transactional email + newsletter contact sync (Resend) and signed tokens.
+"""Transactional email (SMTP or Resend), newsletter contact sync (Resend) and signed tokens.
 
 One path for everything
 -----------------------
-Every outbound message goes through ``_queue_email`` and every Resend call runs
-in ``_run_in_background``, so request handlers only pay for rendering a template
+Every outbound message goes through ``_queue_email`` and every network call runs
+in ``run_in_background``, so request handlers only pay for rendering a template
 and starting a daemon thread (no network I/O on the request path).
 
 Rules this module holds to
@@ -11,17 +11,20 @@ Rules this module holds to
 * Nothing here may ever break a request. Public helpers catch their own
   exceptions, log, and return ``False``.
 * Threads never touch ``current_app``/``request``: URLs and bodies are built in
-  the request thread and handed to the worker as plain data.
-* Email is optional. Without ``RESEND_API_KEY`` *and* ``RESEND_FROM_EMAIL`` the
+  the request thread and handed to the worker as plain data. (A password reset
+  runs in the background as a whole, with a copy of its request.)
+* Email is optional. Without a sender *and* an SMTP server or a Resend key the
   helpers log a warning and return ``False``. Outside production they also log
-  the generated verification / reset / unsubscribe link so local and test
-  flows stay usable. In production the link is never logged.
+  the generated verification / unsubscribe link so local flows stay usable.
+  In production no link is logged, and a password-reset link never is.
 
 Environment
 -----------
+EMAIL_FROM           Sender, e.g. "Syllabix <hello@yourdomain.com>".
+                     (``RESEND_FROM_EMAIL`` and ``RESEND_FROM`` are older names.)
+SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS
+                     The mail server; without a host, Resend is used.
 RESEND_API_KEY       Resend API key.
-RESEND_FROM_EMAIL    Sender, e.g. "Syllabix <hello@yourdomain.com>".
-                     (``RESEND_FROM`` is accepted as a legacy alias.)
 RESEND_AUDIENCE_ID   Optional Resend audience for newsletter contacts.
 APP_BASE_URL         Public origin used in emailed links, e.g. "https://your-app.com".
                      Needed in production (on Render, RENDER_EXTERNAL_URL is enough).
@@ -29,15 +32,20 @@ EMAIL_SEND_SYNC=1    Run sends inline (tests only).
 """
 from __future__ import annotations
 
-import hashlib
 import logging
+import smtplib
+import ssl
 import threading
+from email import policy
+from email.message import EmailMessage
+from email.utils import formatdate, make_msgid, parseaddr
 from typing import Callable, Optional, Tuple
 
 from flask import current_app, has_request_context, render_template, request
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 import config
+import password_reset
 import throttle
 
 logger = logging.getLogger("syllabix.email")
@@ -45,12 +53,11 @@ logger = logging.getLogger("syllabix.email")
 # Legacy salts from before the Syllabix rename. Keep them: changing a salt invalidates
 # every link already sent (including newsletter unsubscribe links).
 VERIFY_SALT = "smartplanner-email-verify-v1"
-RESET_SALT = "smartplanner-password-reset-v1"
 UNSUBSCRIBE_SALT = "smartplanner-newsletter-unsubscribe-v1"
 
 VERIFY_MAX_AGE_SECONDS = 48 * 60 * 60   # verification links: 48 hours
-RESET_MAX_AGE_SECONDS = 60 * 60         # password-reset links: 1 hour
 SEND_TIMEOUT_SECONDS = 5
+SMTP_TIMEOUT_SECONDS = 15               # for each step; many mail servers let new clients wait a few seconds
 
 _warned_unconfigured = False
 
@@ -61,8 +68,8 @@ _warned_unconfigured = False
 
 
 def is_configured() -> bool:
-    """True only when both the API key and a sender address are set."""
-    return bool(config.resend_api_key() and config.resend_sender())
+    """True only when there is a sender address and a way to send."""
+    return bool(config.mail_sender() and (config.smtp_server().host or config.resend_api_key()))
 
 
 def _base_url() -> str:
@@ -96,19 +103,21 @@ _pending: set = set()
 _pending_lock = threading.Lock()
 
 
-def _run_in_background(label: str, fn: Callable, *args) -> Optional[threading.Thread]:
+def run_in_background(label: str, fn: Callable, *args) -> Optional[threading.Thread]:
     """Run ``fn(*args)`` on a daemon thread; failures are logged, never raised."""
 
     def runner():
         try:
             fn(*args)
-        except Exception:  # noqa: BLE001 - background work must never propagate
-            logger.warning("Background email task %r failed.", label, exc_info=True)
+        except Exception as exc:  # noqa: BLE001 - background work must never propagate
+            # Not the message: a server's answer may repeat the recipient or parts of the mail.
+            logger.warning("Background email task %r failed: %s %s", label, type(exc).__name__,
+                           getattr(exc, "smtp_code", None) or getattr(exc, "code", None) or "")
         finally:
             with _pending_lock:
                 _pending.discard(threading.current_thread())
 
-    if config.send_mail_at_once():
+    if config.send_mail_at_once() or threading.current_thread() in _pending:     # already in the background
         runner()
         return None
 
@@ -133,9 +142,9 @@ def wait_for_pending(timeout: float = 10.0) -> None:
 
 def _log_unconfigured(kind: str, to: str, link: Optional[str]) -> None:
     global _warned_unconfigured
-    missing = [n for n, v in (("RESEND_API_KEY", config.resend_api_key()),
-                              ("RESEND_FROM_EMAIL", config.resend_sender())) if not v]
-    if not _warned_unconfigured:
+    missing = [n for n, v in (("RESEND_API_KEY or SMTP_HOST", config.resend_api_key() or config.smtp_server().host),
+                              ("RESEND_FROM_EMAIL or EMAIL_FROM", config.mail_sender())) if not v]
+    if missing and not _warned_unconfigured:
         logger.warning("Email is not configured (missing %s); messages are not sent.",
                        ", ".join(missing))
         _warned_unconfigured = True
@@ -144,7 +153,36 @@ def _log_unconfigured(kind: str, to: str, link: Optional[str]) -> None:
         logger.warning("DEV EMAIL (not sent) [%s] to=%s link=%s", kind, to, link)
 
 
+def _send_by_smtp(server: config.SmtpServer, payload: dict) -> None:
+    message = EmailMessage()
+    message["From"], message["To"], message["Subject"] = payload["from"], ", ".join(payload["to"]), payload["subject"]
+    message["Date"] = formatdate()
+    message["Message-ID"] = make_msgid(domain=parseaddr(payload["from"])[1].rpartition("@")[2] or "localhost")
+    for name, value in payload.get("headers", {}).items():
+        message[name] = value
+    message.set_content(payload["text"])
+    message.add_alternative(payload["html"], subtype="html")
+
+    context, encrypted = ssl.create_default_context(), server.port == 465
+    options = {"timeout": SMTP_TIMEOUT_SECONDS, **({"context": context} if encrypted else {})}
+    with (smtplib.SMTP_SSL if encrypted else smtplib.SMTP)(server.host, server.port, **options) as smtp:
+        if not encrypted:
+            smtp.ehlo()
+            if smtp.has_extn("starttls"):
+                smtp.starttls(context=context)
+            elif server.user or config.is_production():
+                raise smtplib.SMTPNotSupportedError("The mail server doesn't offer STARTTLS.")
+        if server.user:
+            smtp.login(server.user, server.password)
+        # Long lines: folding would break the address in List-Unsubscribe.
+        smtp.sendmail(payload["from"], payload["to"], message.as_bytes(policy=policy.SMTP.clone(max_line_length=998)))
+
+
 def _post_email(payload: dict) -> None:
+    server = config.smtp_server()
+    if server.host:
+        _send_by_smtp(server, payload)
+        return
     resend = _resend()
     if resend is not None:
         resend.Emails.send(payload)
@@ -158,7 +196,7 @@ def _queue_email(kind: str, to: str, subject: str, html: str, text: str, *,
         return False
 
     payload = {
-        "from": config.resend_sender(),
+        "from": config.mail_sender(),
         "to": [to],
         "subject": subject,
         "html": html,
@@ -166,7 +204,7 @@ def _queue_email(kind: str, to: str, subject: str, html: str, text: str, *,
     }
     if headers:
         payload["headers"] = headers
-    _run_in_background(kind, _post_email, payload)
+    run_in_background(kind, _post_email, payload)
     return True
 
 
@@ -227,37 +265,6 @@ def verification_url(email: str) -> str:
     return f"{_base_url()}/verify-email/{make_verification_token(email)}"
 
 
-# -- password reset (1h, single use)
-
-def password_fingerprint(password_hash: str, email: str = "") -> str:
-    """Short keyed digest of the current hash and address: once either changes, every outstanding reset link
-    stops matching. That makes links single-use, and proof of control over exactly this address."""
-    material = f"{current_app.secret_key}|pwreset|{password_hash}|{(email or '').strip().lower()}"
-    return hashlib.sha256(material.encode("utf-8")).hexdigest()[:20]
-
-
-def make_reset_token(user_id: int, password_hash: str, email: str = "") -> str:
-    return _serializer(RESET_SALT).dumps({"uid": int(user_id),
-                                          "fp": password_fingerprint(password_hash, email)})
-
-
-def read_reset_token(token: str) -> Tuple[str, Optional[int], Optional[str]]:
-    """Return ``(status, user_id, fingerprint)``."""
-    status, payload = _load(RESET_SALT, token, RESET_MAX_AGE_SECONDS)
-    if status != "ok":
-        return status, None, None
-    if not isinstance(payload, dict) or "uid" not in payload or "fp" not in payload:
-        return "invalid", None, None
-    try:
-        return "ok", int(payload["uid"]), str(payload["fp"])
-    except (TypeError, ValueError):
-        return "invalid", None, None
-
-
-def reset_url(user_id: int, password_hash: str, email: str) -> str:
-    return f"{_base_url()}/reset-password/{make_reset_token(user_id, password_hash, email)}"
-
-
 # -- newsletter unsubscribe (no expiry: an old email must still opt out)
 
 def make_unsubscribe_token(email: str) -> str:
@@ -301,17 +308,12 @@ def send_welcome_and_verification_email(user_email: str, *, newsletter: bool = F
         return False
 
 
-def send_password_reset_email(user_email: str, user_id: int, password_hash: str) -> bool:
-    """Password-reset link (valid for 1 hour, single use). Never raises."""
+def send_password_reset_email(email: str, token: str) -> bool:
+    """The link for a token of ``password_reset.issue``. Never raises, and never logs the link."""
     try:
-        email = (user_email or "").strip().lower()
-        if not email:
-            return False
-        link = reset_url(user_id, password_hash, email)
-        html, text = _render("password_reset", cta_url=link)
-        return _queue_email("password-reset", email,
-                            "Reset your Syllabix password",
-                            html, text, link=link)
+        html, text = _render("password_reset", cta_url=f"{_base_url()}/reset-password/{token}",
+                             minutes=password_reset.MINUTES)
+        return _queue_email("password-reset", email, "Reset your Syllabix password", html, text)
     except Exception:  # noqa: BLE001
         logger.warning("Could not prepare password-reset email.", exc_info=True)
         return False
@@ -395,10 +397,10 @@ def remove_newsletter_contact(email: str) -> bool:
         email = (email or "").strip().lower()
         if not email:
             return False
-        if not is_configured():
+        if not (is_configured() and config.resend_api_key()):
             _log_unconfigured("contact-remove", email, None)
             return False
-        _run_in_background("contact-remove", _delete_contact, email, config.resend_audience())
+        run_in_background("contact-remove", _delete_contact, email, config.resend_audience())
         return True
     except Exception:  # noqa: BLE001
         logger.warning("Could not queue Resend contact removal.", exc_info=True)
@@ -411,10 +413,10 @@ def sync_newsletter_contact(email: str, subscribed: bool = True) -> bool:
         email = (email or "").strip().lower()
         if not email:
             return False
-        if not is_configured():
+        if not (is_configured() and config.resend_api_key()):
             _log_unconfigured("newsletter-contact", email, None)
             return False
-        _run_in_background("newsletter-contact", _post_contact, email, subscribed, config.resend_audience())
+        run_in_background("newsletter-contact", _post_contact, email, subscribed, config.resend_audience())
         return True
     except Exception:  # noqa: BLE001
         logger.warning("Could not queue newsletter contact sync.", exc_info=True)

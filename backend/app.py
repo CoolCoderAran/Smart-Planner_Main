@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 from datetime import datetime, timedelta, timezone
+import logging
 import re
 import os
 import secrets
@@ -16,6 +17,7 @@ import requests
 from dotenv import load_dotenv
 from flask import (
     Flask,
+    copy_current_request_context,
     flash,
     g,
     jsonify,
@@ -51,6 +53,7 @@ import analytics_api
 import intelligence
 import rules_api
 import onboarding
+import password_reset
 import planner
 import planner_view
 import cognitive_api
@@ -73,6 +76,8 @@ app = Flask(
     template_folder=BASE_DIR / "templates",
     static_folder=BASE_DIR / "static",
 )
+
+logging.getLogger("werkzeug").addFilter(password_reset.hide_links)      # the development server logs every address
 
 app.secret_key = config.secret_key()
 app.permanent_session_lifetime = timedelta(days=30)
@@ -250,6 +255,8 @@ def protect_state_changes():
 def add_security_headers(response):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
+    if request.endpoint == "reset_password":            # the address of this page is a key to the account
+        response.headers["Referrer-Policy"] = "no-referrer"
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault(
         "Content-Security-Policy",
@@ -930,15 +937,16 @@ def inject_email_state():
 
 
 # ---------------------------------------------------------------------------
-# Forgot / reset password (1-hour, single-use signed links)
+# Forgot / reset password (single-use links; their tokens: password_reset.py)
 # ---------------------------------------------------------------------------
 
 FORGOT_IP_ATTEMPTS = (10, 60 * 60)      # reset requests per client IP
 FORGOT_EMAIL_ATTEMPTS = (3, 60 * 60)    # reset requests per email address
 RESET_IP_ATTEMPTS = (10, 60 * 60)       # password submissions per client IP
+RESET_EMAIL_ATTEMPTS = (10, 60 * 60)    # password submissions per account's email address
 
 _FORGOT_MESSAGE = ("If an account exists for that email, we've sent a link to reset your "
-                   "password. It expires in 1 hour.")
+                   f"password. It expires in {password_reset.MINUTES} minutes.")
 
 
 @app.route("/forgot-password", methods=["GET", "POST"])
@@ -962,76 +970,63 @@ def forgot_password():
         return _auth_failure("forgot_password.html", "Enter a valid email address.",
                              "VALIDATION_FAILED", 400, **ctx)
 
-    row = db.get_db().execute(
-        "SELECT id, password_hash FROM users WHERE lower(email) = %s ORDER BY id LIMIT 1",
-        (email,),
-    ).fetchone()
-    if row is not None:
-        email_service.send_password_reset_email(email, row["id"], row["password_hash"])
+    @copy_current_request_context
+    def mail_a_link():
+        conn = db.get_db()
+        token = password_reset.issue(conn, email)
+        conn.commit()
+        if token:
+            email_service.send_password_reset_email(email, token)
 
-    # Identical answer whether or not the account exists (no account enumeration).
+    # Nobody has looked yet whether the account exists, so neither the answer nor the time it takes can tell.
+    email_service.run_in_background("password-reset", mail_a_link)
     if wants_json():
         return jsonify({"success": True, "message": _FORGOT_MESSAGE})
     return render_template("forgot_password.html", sent=True, notice=_FORGOT_MESSAGE, email=email)
 
 
-def _reset_target(token):
-    """Validate a reset token. Returns (status, user_row) with status in
-    ok | expired | invalid. A link stops working once the password or the email changes."""
-    status, user_id, fingerprint = email_service.read_reset_token(token)
-    if status != "ok":
-        return status, None
-    row = db.get_db().execute(
-        "SELECT id, email, password_hash FROM users WHERE id = %s", (user_id,)
-    ).fetchone()
-    if row is None or email_service.password_fingerprint(row["password_hash"], row["email"]) != fingerprint:
-        return "invalid", None
-    return "ok", row
+def _refuse_reset_link(status):
+    """``status`` is "expired" or "invalid"."""
+    code = 410 if status == "expired" else 400
+    if request.method == "POST" and wants_json():
+        message = ("This link has expired. Request a new one." if status == "expired"
+                   else "This link isn't valid anymore. Request a new one.")
+        return api_error(message, "TOKEN_" + status.upper(), code)
+    return make_response(render_template("reset_password.html", state=status, minutes=password_reset.MINUTES), code)
 
 
 @app.route("/reset-password/<token>", methods=["GET", "POST"])
 def reset_password(token):
-    status, row = _reset_target(token)
-    if status != "ok":
-        code = 410 if status == "expired" else 400
-        if request.method == "POST" and wants_json():
-            message = ("This link has expired. Request a new one." if status == "expired"
-                       else "This link isn't valid anymore. Request a new one.")
-            return api_error(message, "TOKEN_" + status.upper(), code)
-        return make_response(render_template("reset_password.html", state=status), code)
+    def failure(message, code, status, **extra):
+        return _auth_failure("reset_password.html", message, code, status, state="form", **extra)
 
+    if request.method == "POST":
+        wait = throttle.acquire(("reset_ip", throttle.client_ip(), *RESET_IP_ATTEMPTS))
+        if wait:
+            return failure(throttle.retry_message(wait), "RATE_LIMITED", 429, retry_after=wait)
+
+    conn = db.get_db()
+    status, user = password_reset.find(conn, token)
+    if status != "ok":
+        return _refuse_reset_link(status)
     if request.method == "GET":
         return render_template("reset_password.html", state="form")
 
+    wait = throttle.acquire(("reset_email", user["email"], *RESET_EMAIL_ATTEMPTS))
+    if wait:
+        return failure(throttle.retry_message(wait), "RATE_LIMITED", 429, retry_after=wait)
+
     data = sent_fields()
     password = str(data.get("password", ""))
-
-    wait = throttle.acquire(("reset_ip", throttle.client_ip(), *RESET_IP_ATTEMPTS))
-    if wait:
-        return _auth_failure("reset_password.html", throttle.retry_message(wait),
-                             "RATE_LIMITED", 429, retry_after=wait, state="form")
-
     if "confirm_password" in data and str(data.get("confirm_password")) != password:
-        return _auth_failure("reset_password.html", "Passwords do not match.",
-                             "VALIDATION_FAILED", 400, state="form")
+        return failure("Passwords do not match.", "VALIDATION_FAILED", 400)
     if not settings_store.password_is_secure(password):
-        return _auth_failure(
-            "reset_password.html",
-            "Password must contain 12+ characters, uppercase, lowercase, number, and symbol.",
-            "VALIDATION_FAILED", 400, state="form")
+        return failure("Password must contain 12+ characters, uppercase, lowercase, number, and symbol.",
+                       "VALIDATION_FAILED", 400)
 
-    conn = db.get_db()
-    # Following an emailed link proves control of the address, so mark it verified.
-    # Bumping session_version signs the account out everywhere else.
-    conn.execute(
-        """UPDATE users
-              SET password_hash = %s,
-                  email_verified = TRUE,
-                  password_set = TRUE,
-                  session_version = COALESCE(session_version, 0) + 1
-            WHERE id = %s""",
-        (generate_password_hash(password), row["id"]),
-    )
+    if not password_reset.redeem(conn, user["id"], token, generate_password_hash(password)):
+        conn.rollback()
+        return _refuse_reset_link("invalid")
     conn.commit()
 
     message = "Password updated. Log in with your new password."

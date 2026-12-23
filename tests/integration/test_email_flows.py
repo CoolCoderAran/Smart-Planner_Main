@@ -74,26 +74,21 @@ def log_lines(caplog):
 def test_tokens_round_trip_and_are_purpose_separated(app):
     with app.app_context():
         v = email_service.make_verification_token("A@B.com")
-        r = email_service.make_reset_token(7, "hash-1")
         u = email_service.make_unsubscribe_token("A@B.com")
         assert email_service.read_verification_token(v) == ("ok", "a@b.com")
-        assert email_service.read_reset_token(r)[:2] == ("ok", 7)
-        assert email_service.read_reset_token(r)[2] == email_service.password_fingerprint("hash-1")
         assert email_service.read_unsubscribe_token(u) == ("ok", "a@b.com")
         assert email_service.read_verification_token(v[:-2] + "xx")[0] == "invalid"
-        assert email_service.read_reset_token(r + "x")[0] == "invalid" and email_service.read_unsubscribe_token("junk")[0] == "invalid"
-        assert email_service.read_reset_token(v)[0] == "invalid" and email_service.read_verification_token(r)[0] == "invalid"
-        assert email_service.read_unsubscribe_token(v)[0] == "invalid"
-        assert email_service.password_fingerprint("hash-1") != email_service.password_fingerprint("hash-2")
+        assert email_service.read_unsubscribe_token("junk")[0] == "invalid"
+        assert email_service.read_unsubscribe_token(v)[0] == "invalid" and email_service.read_verification_token(u)[0] == "invalid"
 
 
 def test_token_lifetimes(app, monkeypatch):
-    assert email_service.RESET_MAX_AGE_SECONDS == 3600 and email_service.VERIFY_MAX_AGE_SECONDS == 48 * 3600
+    assert email_service.VERIFY_MAX_AGE_SECONDS == 48 * 3600
     with app.app_context():
-        r = email_service.make_reset_token(7, "hash-1")
+        v = email_service.make_verification_token("a@b.com")
         u = email_service.make_unsubscribe_token("a@b.com")
-        monkeypatch.setattr(email_service, "RESET_MAX_AGE_SECONDS", -1)                 # instead of sleeping
-        assert email_service.read_reset_token(r)[0] == "expired"
+        monkeypatch.setattr(email_service, "VERIFY_MAX_AGE_SECONDS", -1)                # instead of sleeping
+        assert email_service.read_verification_token(v)[0] == "expired"
         assert email_service.read_unsubscribe_token(u)[0] == "ok"                       # never expires
 
 
@@ -112,17 +107,13 @@ def test_without_resend_signup_works_and_the_dev_link_is_logged(app, sql, unconf
     assert sql.scalar("SELECT email_verified FROM users WHERE email = %s", email) is True
 
 
-def test_without_resend_the_reset_link_is_logged_and_works(app, unconfigured, caplog):
+def test_without_resend_a_reset_request_is_answered_and_its_link_is_not_logged(app, unconfigured, mail, caplog):
     email = unique("dev")
     post(fresh(app), "/signup", {"email": email, "password": PW})
     caplog.clear()
     r = post(fresh(app), "/forgot-password", {"email": email}, ip="1.1.1.9")
     assert r.status_code == 200 and r.get_json()["success"]
-    dev = [x for x in log_lines(caplog) if "[password-reset]" in x]
-    assert dev and "/reset-password/" in dev[0]
-    link = re.search(r"/reset-password/([\w\-\.]+)", dev[0]).group(1)
-    page = app.test_client().get(f"/reset-password/{link}")
-    assert page.status_code == 200 and "Choose a new password" in page.get_data(as_text=True)
+    assert mail.emails == [] and "/reset-password/" not in caplog.text
 
 
 def test_a_missing_sender_is_named_and_nothing_is_sent(app, unconfigured, monkeypatch, mail, caplog):

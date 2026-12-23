@@ -22,6 +22,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 import db
 import email_service
+import password_reset
 import throttle
 from api import api_error, json_body
 from auth import get_authenticated_user_id, require_auth
@@ -401,6 +402,8 @@ def apply_changes(conn, user_id, changes):
         except UniqueViolation:             # someone else took the address since we looked
             conn.rollback()
             return None, {"email": EMAIL_TAKEN}
+        if new_email:
+            password_reset.withdraw(conn, user_id)      # those links went to the old address
 
     if pref_updates:
         conn.execute(
@@ -614,6 +617,7 @@ def change_password(user_id):
         "UPDATE users SET password_hash = %s WHERE id = %s",
         (generate_password_hash(new_password), user_id),
     )
+    password_reset.withdraw(conn, user_id)
     # Sign every other device out; keep this one.
     session["sv"] = _bump_session_version(conn, user_id)
     return jsonify({"success": True, "message": "Password updated. Other devices were signed out."})

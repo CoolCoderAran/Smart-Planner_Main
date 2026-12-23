@@ -68,6 +68,7 @@ syllabix/
 │   ├── db.py               # Canonical database schema & connection helper
 │   ├── sample_seeder.py    # The sample semester of new accounts and of `seed-demo`
 │   ├── focus.py            # Focus mode session management
+│   ├── password_reset.py   # Tokens of "Forgot password?" links
 │   ├── planner.py          # Task CRUD & subtask recursive logic
 │   └── validator.py        # Schedule payload validation
 ├── static/
@@ -160,6 +161,7 @@ syllabix/
 ## 🛡️ Security Features
 
 - **CSRF Protection**: All state-changing requests (`POST`, `PUT`, `DELETE`) require valid CSRF headers.
+- **Password Resets**: single-use links that last 30 minutes. The database only has the SHA-256 of their tokens, the answer never tells whether an address has an account, and a new password signs every browser out. They need a mail server: `SMTP_*` (or `RESEND_API_KEY`), `EMAIL_FROM` and `APP_BASE_URL`, see `.env.example`.
 - **Data Isolation**: Database operations enforce ownership checks on `user_id` to prevent horizontal privilege escalation (IDOR).
 - **Chat History Scoping**: conversations are stored server-side per user (`chat_threads` / `chat_messages`) with ownership checks on every route. A legacy browser-only history (`terra_chat_history_<username>`) is imported once and then removed from `localStorage`.
 - **XSS-safe AI output**: model and user text is rendered with `textContent`, never `innerHTML`.
