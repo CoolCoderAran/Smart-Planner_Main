@@ -84,15 +84,11 @@ def _owned(conn, user_id, rule_id):
 def active_rules(conn, user_id):
     """``(bindings, warnings)`` for the scheduler: the user's active rules, compiled (cached by
     (user_id, rule_id, version))."""
-    try:
-        rows = conn.execute(
-            """SELECT id, name, kind, priority, version, lisp_code FROM symbolic_rules
-                WHERE user_id = %s AND is_active ORDER BY priority DESC, id""",
-            (user_id,),
-        ).fetchall()
-    except psycopg.errors.UndefinedTable:
-        conn.rollback()     # migration not applied yet: schedule without rules
-        return [], []
+    rows = conn.execute(
+        """SELECT id, name, kind, priority, version, lisp_code FROM symbolic_rules
+            WHERE user_id = %s AND is_active ORDER BY priority DESC, id""",
+        (user_id,),
+    ).fetchall()
     bindings, warnings = [], []
     for r in rows:
         try:

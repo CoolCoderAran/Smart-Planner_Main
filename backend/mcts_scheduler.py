@@ -639,12 +639,11 @@ def evaluate(problem: _Problem, state: _State, weights, existing_blocks=()):
 # ---------------------------------------------------------------------------
 
 class _Node:
-    __slots__ = ("state", "parent", "action", "children", "untried", "visits", "value", "terminal")
+    __slots__ = ("state", "parent", "children", "untried", "visits", "value", "terminal")
 
-    def __init__(self, state, parent, action, untried, terminal):
+    def __init__(self, state, parent, untried, terminal):
         self.state = state
         self.parent = parent
-        self.action = action
         self.children = []
         self.untried = untried
         self.visits = 0
@@ -707,7 +706,7 @@ def _search(problem, profile, existing_blocks, iterations, deadline_at, rng, see
         consider(state)
 
     root_state = problem.initial_state()
-    root = _Node(root_state, None, None, problem.actions(root_state), problem.terminal(root_state))
+    root = _Node(root_state, None, problem.actions(root_state), problem.terminal(root_state))
     done = 0
     while done < iterations and _time.perf_counter() < deadline_at:
         node = root
@@ -724,8 +723,7 @@ def _search(problem, profile, existing_blocks, iterations, deadline_at, rng, see
             action = node.untried.pop(rng.randrange(len(node.untried)))
             child_state = node.state.copy()
             problem.apply(child_state, action)
-            child = _Node(child_state, node, action, problem.actions(child_state),
-                          problem.terminal(child_state))
+            child = _Node(child_state, node, problem.actions(child_state), problem.terminal(child_state))
             node.children.append(child)
             node = child
         # Simulation

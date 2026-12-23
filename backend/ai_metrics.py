@@ -81,11 +81,7 @@ def flush(exception=None):
             _prune(conn, user_id)
         conn.commit()
     except Exception:  # noqa: BLE001 - metrics must never break a request
-        logger.exception("Failed to write ai_request_metrics rows")
-        try:
-            db.get_db().rollback()
-        except Exception:  # noqa: BLE001
-            pass
+        logger.exception("Failed to write ai_request_metrics rows")     # (close_db rolls back)
 
 
 def init_app(app):

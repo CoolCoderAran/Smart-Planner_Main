@@ -49,7 +49,7 @@ _DEFUN, _DEFRULE = intern("defun"), intern("defrule")
 class CompiledRule:
     """A validated, compiled rule. Immutable and shareable between users and threads."""
     __slots__ = ("name", "kind", "doc", "params", "param_idx", "uses_state", "uses_prev", "body",
-                 "fns", "form", "source", "code_hash")
+                 "fns", "form", "source")
 
     def __init__(self, name, kind, doc, params, body, fns, form, source):
         self.name = name
@@ -63,7 +63,6 @@ class CompiledRule:
         self.fns = fns
         self.form = form
         self.source = source
-        self.code_hash = code_hash(source)
 
     # ``values`` is the tuple (task, slot, state, prev_task, prefs, now, user_profile).
     def run(self, values, trace=None, *, again=True, **budget):
@@ -91,9 +90,9 @@ class CompiledRule:
         """Hard rules: True when the candidate may be placed."""
         return self.run(values) is not None
 
-    def score(self, values, trace=None):
+    def score(self, values):
         """Soft rules: numeric score delta (nil -> 0), clamped to +/-SOFT_CAP."""
-        return _as_delta(self.run(values, trace=trace), self.name)
+        return _as_delta(self.run(values), self.name)
 
     def explain(self, values):
         """Re-run with tracing; returns ``{"result", "delta"?, "message", "evidence"}``."""
@@ -349,10 +348,6 @@ class _LRU:
             while len(self.data) > self.size:
                 self.data.popitem(last=False)
 
-    def clear(self):
-        with self.lock:
-            self.data.clear()
-
 
 _BY_CODE = _LRU(1024)
 _BY_RULE = _LRU(4096)
@@ -376,11 +371,6 @@ def rule_for(user_id, rule_id, version, source):
         rule = compile_cached(source)
         _BY_RULE.put(key, rule)
     return rule
-
-
-def clear_caches():
-    _BY_CODE.clear()
-    _BY_RULE.clear()
 
 
 @dataclass(frozen=True)

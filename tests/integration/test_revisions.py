@@ -51,8 +51,8 @@ def test_a_manual_edit_after_the_ai_change_is_a_conflict_never_silently_overwrit
         conn.commit()
     item = sql.one("SELECT * FROM ai_revision_items WHERE revision_id = %s", rev_id)
     assert item["before_checksum"] and item["after_checksum"] and item["before_checksum"] != item["after_checksum"]
-    assert revisions.load_json(item["before_snapshot"])["due_date"] == "2030-02-01"
-    assert revisions.load_json(item["after_snapshot"])["estimated_minutes"] == 120 and item["entity_updated_at"]
+    assert item["before_snapshot"]["due_date"] == "2030-02-01"
+    assert item["after_snapshot"]["estimated_minutes"] == 120 and item["entity_updated_at"]
 
     client.post(f"/planner/update/{task_id}", json={"title": "Lab report (final)", "estimated_minutes": 120,
                                                     "priority": 1, "due_date": "2030-01-25"})

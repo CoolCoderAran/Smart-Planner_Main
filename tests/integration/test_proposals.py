@@ -11,7 +11,6 @@ import crisis_recovery
 import focus_drift
 import intelligence
 import mcts_scheduler
-import revisions
 import rules_api
 import syllabus_ingest
 from support.fakes import completion
@@ -55,7 +54,7 @@ def test_two_tabs_applying_one_proposal_at_the_same_moment_write_it_once(student
     url, body = preview(student, kind)
     before = written(student.user_id)
     # Hold both requests until each has read the proposal as "not applied yet".
-    meet(*((revisions, "load_json") if kind == "rescue" else (intelligence, "_load_proposal")))
+    meet(intelligence, "_load_proposal")
     answers = at_once(*[lambda: student.other_device().post(url, json=body) for _ in range(2)])
     assert sorted(r.status_code // 100 for r in answers) == [2, 4]
     loser = next(r for r in answers if r.status_code >= 400)

@@ -5,8 +5,7 @@ Security
   * Basic auth with an Apple app-specific password. The password only ever lives in memory here;
     nothing in this module logs it, and error messages never include request URLs or headers.
   * Redirects are followed manually and only to the iCloud host family, so a hostile response
-    can't bounce credentials to another server. (APPLE_CALDAV_ALLOW_HOSTS adds hosts for
-    tests only.)
+    can't bounce credentials to another server. (APPLE_CALDAV_ALLOW_HOSTS adds hosts.)
   * XML from the server is parsed with defusedxml.
 """
 from __future__ import annotations
@@ -19,7 +18,8 @@ import defusedxml.ElementTree as SafeET
 import config
 
 from .base import ProviderError, RemoteConflict, RemoteGone, guarded, http
-NS = {"d": "DAV:", "c": "urn:ietf:params:xml:ns:caldav", "cs": "http://calendarserver.org/ns/"}
+
+NS = {"d": "DAV:", "c": "urn:ietf:params:xml:ns:caldav"}
 MAX_REDIRECTS = 5
 XML_HEADERS = {"Content-Type": "application/xml; charset=utf-8"}
 
@@ -34,9 +34,9 @@ def _ts(dt: datetime) -> str:
 
 
 class CalDAVClient:
-    def __init__(self, username: str, password: str, root: str = None):
+    def __init__(self, username: str, password: str):
         self._auth = (username, password)
-        self.root = root or config.apple_caldav_url()
+        self.root = config.apple_caldav_url()
 
     # -- transport ------------------------------------------------------------
     def _request(self, method, url, *, body=None, headers=None):
@@ -165,5 +165,3 @@ class CalDAVClient:
 
     def delete(self, resource_url: str, *, etag=None):
         self._request("DELETE", resource_url, headers={"If-Match": etag} if etag else {})
-
-

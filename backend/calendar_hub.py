@@ -22,11 +22,12 @@ import calendar_stats
 import config
 import db
 import throttle
-from api import api_error, json_body, sent_fields, site_url
-from auth import require_auth, same_secret
+from api import api_error, json_body, sent_fields, site_url, truthy
+from auth import pkce_pair, require_auth, same_secret
 from calendar_providers import PROVIDER_LABELS, apple, google, microsoft
 from calendar_providers import ics as ics_module
 from calendar_providers.base import ProviderError, sanitize_error
+from timezones import utc_iso
 
 calendar_hub_bp = Blueprint("calendar_hub", __name__, url_prefix="/api/calendar")
 calendar_feed_bp = Blueprint("calendar_feed", __name__)
@@ -44,7 +45,7 @@ def manual_sync(view):
     def limited(user_id, *args, **kwargs):
         wait = throttle.acquire(("cal_sync_user", user_id, 20, 600))
         if wait:
-            return api_error(throttle.retry_message(wait), "RATE_LIMITED", 429, retry_after=wait)
+            return throttle.refusal(wait)
         try:
             with engine.syncing(user_id):
                 return view(user_id, *args, **kwargs)
@@ -98,9 +99,8 @@ def default_target(user_id):
 @calendar_hub_bp.route("/connections/<int:connection_id>", methods=["DELETE"])
 @require_auth
 def delete_connection(user_id, connection_id):
-    keep = str(request.args.get("keep_events", "")).lower() in ("1", "true", "yes")
     conn = db.get_db()
-    if not engine.delete_connection(conn, user_id, connection_id, keep_events=keep):
+    if not engine.delete_connection(conn, user_id, connection_id, keep_events=truthy(request.args.get("keep_events"))):
         return api_error("Calendar not found.", "NOT_FOUND", 404)
     return jsonify(_connections_payload(conn, user_id))
 
@@ -110,7 +110,7 @@ def delete_connection(user_id, connection_id):
 @manual_sync
 def sync_everything(user_id):
     conn = db.get_db()
-    results = engine.sync_all(conn, user_id, "manual")
+    results = engine.sync_all(conn, user_id)
     return jsonify({"results": results, **_connections_payload(conn, user_id)})
 
 
@@ -120,7 +120,7 @@ def sync_everything(user_id):
 def sync_one(user_id, connection_id):
     conn = db.get_db()
     try:
-        result = engine.sync_connection(conn, user_id, connection_id, "manual")
+        result = engine.sync_connection(conn, user_id, connection_id)
     except LookupError:
         return api_error("Calendar not found.", "NOT_FOUND", 404)
     return jsonify({"results": [result], **_connections_payload(conn, user_id)})
@@ -202,9 +202,7 @@ def google_disconnect(user_id):
     conn = db.get_db()
     for c in engine.list_connections(conn, user_id):
         if c["provider"] == "google":
-            engine.delete_connection(conn, user_id, c["id"], keep_events=False)
-    conn.execute("DELETE FROM google_calendar_accounts WHERE user_id = %s", (user_id,))
-    conn.commit()
+            engine.delete_connection(conn, user_id, c["id"])
     return jsonify({"message": "Google Calendar disconnected."})
 
 
@@ -216,7 +214,7 @@ def google_sync(user_id):
     ids = [c["id"] for c in engine.list_connections(conn, user_id) if c["provider"] == "google"]
     if not ids:
         return api_error("Connect Google Calendar first.", "GOOGLE_NOT_CONNECTED", 400)
-    results = [engine.sync_connection(conn, user_id, cid, "manual") for cid in ids]
+    results = [engine.sync_connection(conn, user_id, cid) for cid in ids]
     failed = next((r for r in results if r["status"] != "ok"), None)
     if failed:
         return api_error(failed["error"] or "Google sync failed.", "SYNC_FAILED", 502, needs_reauth=failed["needs_reauth"])
@@ -238,7 +236,7 @@ def _ms_redirect_uri():
 def microsoft_connect(user_id):
     if not config.microsoft_client().configured:
         return api_error(microsoft.SETUP_HINT, "MS_NOT_CONFIGURED", 503)
-    verifier, challenge = microsoft.pkce_pair()
+    verifier, challenge = pkce_pair()
     state = secrets.token_urlsafe(24)
     session["ms_oauth"] = {"state": state, "verifier": verifier, "ts": int(time.time())}
     return redirect(microsoft.authorization_url(state, _ms_redirect_uri(), challenge))
@@ -287,7 +285,7 @@ def apple_connect(user_id):
                          "VALIDATION_ERROR", 400)
     wait = throttle.acquire(("apple_connect", user_id, 8, 900))
     if wait:
-        return api_error(throttle.retry_message(wait), "RATE_LIMITED", 429, retry_after=wait)
+        return throttle.refusal(wait)
     try:
         calendars = apple.discover(apple_id, password)
     except ProviderError as exc:
@@ -313,7 +311,7 @@ def ics_import(user_id):
     conn = db.get_db()
     wait = throttle.acquire(("ics_import", user_id, 20, 600))
     if wait:
-        return api_error(throttle.retry_message(wait), "RATE_LIMITED", 429, retry_after=wait)
+        return throttle.refusal(wait)
     request.max_content_length = MAX_UPLOAD                    # a pasted calendar may be longer than other JSON
     if request.content_length and request.content_length > MAX_UPLOAD:
         return api_error("That file is too large (5 MB limit).", "TOO_LARGE", 413)
@@ -326,16 +324,14 @@ def ics_import(user_id):
                 return api_error("That file is too large (5 MB limit).", "TOO_LARGE", 413)
             name = (upload.filename or "Imported .ics")[:120]
             result = engine.import_ics_text(conn, user_id, raw.decode("utf-8-sig", errors="replace"), name)
-            conn.commit()
         elif str(data.get("text", "")).strip():
             text = str(data["text"])
             if len(text.encode("utf-8")) > ics_module.MAX_ICS_BYTES:
                 return api_error("That calendar text is too large (5 MB limit).", "TOO_LARGE", 413)
             result = engine.import_ics_text(conn, user_id, text, "Pasted .ics")
-            conn.commit()
         elif str(data.get("url", "")).strip():
             url, name = str(data["url"]).strip(), str(data.get("name", "")).strip() or None
-            if str(data.get("subscribe", "")).lower() in ("1", "true", "yes", "on"):
+            if truthy(data.get("subscribe")):
                 with engine.syncing(user_id):
                     sync = engine.subscribe_ics_url(conn, user_id, url, name)
                 if sync["status"] != "ok":
@@ -348,7 +344,6 @@ def ics_import(user_id):
                     text = ics_module.safe_fetch(url)
                 conn = db.get_db()
                 result = engine.import_ics_text(conn, user_id, text, name or "Imported link")
-                conn.commit()
         else:
             return api_error("Upload a .ics file, paste calendar text, or enter a calendar link.", "VALIDATION_ERROR", 400)
     except ProviderError as exc:
@@ -361,35 +356,33 @@ def ics_import(user_id):
 # private subscription feed + download
 # ===========================================================================
 
-def _feed_url(token):
-    return f"{site_url()}/calendar/feed/{token}.ics"
+def _feed(token, **extra):
+    """Where to subscribe; webcal:// opens the calendar app instead of a download."""
+    url = f"{site_url()}/calendar/feed/{token}.ics"
+    return jsonify({"enabled": True, "url": url, "webcal_url": "webcal://" + url.partition("://")[2], **extra})
 
 
 @calendar_hub_bp.route("/subscription", methods=["GET"])
 @require_auth
 def subscription_info(user_id):
     conn = db.get_db()
-    row = conn.execute("SELECT created_at, rotated_at, last_accessed_at FROM calendar_feeds WHERE user_id = %s", (user_id,)).fetchone()
+    row = conn.execute("SELECT last_accessed_at FROM calendar_feeds WHERE user_id = %s", (user_id,)).fetchone()
     if row is None:
         return jsonify({"enabled": False})
-    token = engine.ensure_feed_token(conn, user_id)
-    return jsonify({"enabled": True, "url": _feed_url(token), "webcal_url": _feed_url(token).replace("https://", "webcal://").replace("http://", "webcal://"),
-                    "last_accessed_at": row["last_accessed_at"].isoformat() + "Z" if row["last_accessed_at"] else None})
+    return _feed(engine.ensure_feed_token(conn, user_id), last_accessed_at=utc_iso(row["last_accessed_at"]))
 
 
 @calendar_hub_bp.route("/subscription/enable", methods=["POST"])
 @require_auth
 def subscription_enable(user_id):
-    token = engine.ensure_feed_token(db.get_db(), user_id)
-    return jsonify({"enabled": True, "url": _feed_url(token), "webcal_url": _feed_url(token).replace("https://", "webcal://").replace("http://", "webcal://")})
+    return _feed(engine.ensure_feed_token(db.get_db(), user_id))
 
 
 @calendar_hub_bp.route("/subscription/regenerate", methods=["POST"])
 @require_auth
 def subscription_regenerate(user_id):
-    token = engine.rotate_feed_token(db.get_db(), user_id)
-    return jsonify({"enabled": True, "url": _feed_url(token), "webcal_url": _feed_url(token).replace("https://", "webcal://").replace("http://", "webcal://"),
-                    "message": "New private link created. The old one no longer works."})
+    return _feed(engine.rotate_feed_token(db.get_db(), user_id),
+                 message="New private link created. The old one no longer works.")
 
 
 @calendar_hub_bp.route("/subscription/disable", methods=["POST"])
@@ -465,7 +458,7 @@ def sync_history(user_id):
         "provider": r["provider"], "provider_label": PROVIDER_LABELS.get(r["provider"], r["provider"]),
         "trigger": r["trigger"], "status": r["status"], "pulled": r["pulled"], "pushed": r["pushed"],
         "deleted": r["deleted"], "conflicts": r["conflicts"], "error": r["error"],
-        "started_at": r["started_at"].isoformat() + "Z", "duration_ms": r["duration_ms"]} for r in rows]})
+        "started_at": utc_iso(r["started_at"]), "duration_ms": r["duration_ms"]} for r in rows]})
 
 
 @calendar_hub_bp.route("/events/<int:event_id>/dismiss-conflict", methods=["POST"])
@@ -476,5 +469,3 @@ def dismiss_conflict(user_id, event_id):
                      "WHERE id = %s AND user_id = %s AND sync_status = 'conflict'", (event_id, user_id)).rowcount
     conn.commit()
     return jsonify({"dismissed": n > 0})
-
-

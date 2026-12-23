@@ -26,12 +26,12 @@ import password_reset
 import throttle
 from api import api_error, json_body
 from auth import get_authenticated_user_id, require_auth
-from timezones import zone
+from timezones import utc_iso, zone
+from validator import email_is_plausible
 
 settings_bp = Blueprint("settings_api", __name__)
 
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
-EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 EMAIL_TAKEN = "That email is already used by another account."
 PASSWORD_FAILURES = (8, 15 * 60)        # wrong current passwords per account
@@ -194,22 +194,19 @@ def _coerce(key, value):
 
     if kind == "email":
         text = str(value).strip().lower()
-        if len(text) > 254 or not EMAIL_RE.match(text):
+        if not email_is_plausible(text):
             return None, "Enter a valid email address."
         return text, None
 
-    if kind == "text":
-        text = CONTROL_CHARS_RE.sub("", str(value if value is not None else ""))
-        if not spec.get("multiline"):
-            text = " ".join(text.split())
-        text = text.strip()
-        if len(text) > spec["maxlen"]:
-            return None, f"Keep this under {spec['maxlen']} characters."
-        if not text and spec.get("allow_empty", True) is False:
-            return None, "This can't be empty."
-        return text, None
-
-    return None, "Unsupported setting."
+    text = CONTROL_CHARS_RE.sub("", str(value if value is not None else ""))        # kind == "text"
+    if not spec.get("multiline"):
+        text = " ".join(text.split())
+    text = text.strip()
+    if len(text) > spec["maxlen"]:
+        return None, f"Keep this under {spec['maxlen']} characters."
+    if not text and spec.get("allow_empty", True) is False:
+        return None, "This can't be empty."
+    return text, None
 
 
 def _clean_stored_prefs(raw):
@@ -239,14 +236,6 @@ def _clean_stored_prefs(raw):
 # Persistence
 # ---------------------------------------------------------------------------
 
-def _isoformat(value):
-    if value is None:
-        return None
-    if isinstance(value, datetime):
-        return value.isoformat() + ("" if value.tzinfo else "Z")
-    return str(value)
-
-
 def get_settings(conn, user_id):
     """Return the complete settings dict for ``user_id`` (or None if missing)."""
     row = conn.execute(
@@ -267,7 +256,7 @@ def get_settings(conn, user_id):
         "default_focus_mins": row["default_focus_mins"] if row["default_focus_mins"] is not None else 25,
         "break_mins": row["break_mins"] if row["break_mins"] is not None else 5,
         "ai_tone": row["ai_tone"] or "balanced",
-        "member_since": _isoformat(row["created_at"]),
+        "member_since": utc_iso(row["created_at"]),
     })
     return settings
 
@@ -304,25 +293,9 @@ def request_prefs():
 
 def get_task_defaults(user_id):
     """Planner defaults used when a task payload omits a field."""
-    fallback = {
-        "default_priority": PREFERENCES["default_priority"]["default"],
-        "default_task_minutes": PREFERENCES["default_task_minutes"]["default"],
-        "default_due_time": PREFERENCES["default_due_time"]["default"],
-        "default_subject": PREFERENCES["default_subject"]["default"],
-    }
-    if user_id is None:
-        return fallback
-    try:
-        row = db.get_db().execute(
-            "SELECT preferences FROM users WHERE id = %s", (user_id,)
-        ).fetchone()
-    except Exception:
-        current_app.logger.exception("Could not load planner defaults")
-        return fallback
-    if row is None:
-        return fallback
+    row = db.get_db().execute("SELECT preferences FROM users WHERE id = %s", (user_id,)).fetchone()
     prefs = _clean_stored_prefs(row["preferences"])
-    return {key: prefs[key] for key in fallback}
+    return {key: prefs[key] for key in SECTIONS["planner"]}
 
 
 def get_ai_profile(conn, user_id):
@@ -435,17 +408,8 @@ def password_is_secure(password):
 
 
 def has_password(conn, user_id):
-    """False for accounts created through Google that never set a password.
-
-    Fails safe (True) if the column can't be read, so nobody is ever offered a
-    way to skip the password check because of a transient error.
-    """
-    try:
-        row = conn.execute("SELECT password_set FROM users WHERE id = %s", (user_id,)).fetchone()
-        return True if row is None else bool(row["password_set"])
-    except Exception:  # noqa: BLE001
-        conn.rollback()
-        return True
+    """False for accounts created through Google that never set a password."""
+    return conn.execute("SELECT password_set FROM users WHERE id = %s", (user_id,)).fetchone()["password_set"]
 
 
 def _user_password_hash(conn, user_id):
@@ -499,9 +463,7 @@ def reset_settings(user_id):
 
     base = defaults()
     changes = {key: base[key] for key in SECTIONS[section]}
-    settings, errors = apply_changes(db.get_db(), user_id, changes)
-    if errors:
-        return api_error("Could not reset this section.", "RESET_FAILED", 400, fields=errors)
+    settings, _errors = apply_changes(db.get_db(), user_id, changes)
     return jsonify({"success": True, "settings": settings})
 
 
@@ -544,13 +506,7 @@ def usage_summary(user_id):
         (user_id, day_start),
     )
 
-    ai_limit = None
-    try:
-        import ai  # imported lazily: ai.py depends on planner, which uses this module
-        ai_limit = ai.MAX_DAILY_REQUESTS
-    except Exception:
-        current_app.logger.warning("Could not read the AI daily limit", exc_info=True)
-
+    import ai  # imported lazily: ai.py depends on planner, which uses this module
     return jsonify({
         "tasks_open": tasks_open,
         "tasks_completed": tasks_done,
@@ -559,7 +515,7 @@ def usage_summary(user_id):
         "events": events,
         "achievements": badges,
         "ai_requests_today": ai_today,
-        "ai_daily_limit": ai_limit,
+        "ai_daily_limit": ai.MAX_DAILY_REQUESTS,
     })
 
 
@@ -572,7 +528,7 @@ def _wrong_password(user_id, stored_hash, password, field, message):
     a browser left open must not be a way to find the password out."""
     wait = throttle.acquire(("password_check", user_id, *PASSWORD_FAILURES))
     if wait:
-        return api_error(throttle.retry_message(wait), "RATE_LIMITED", 429, retry_after=wait)
+        return throttle.refusal(wait)
     if not stored_hash or not check_password_hash(stored_hash, password):
         return api_error(message, "WRONG_PASSWORD", 403, fields={field: message})
     throttle.release("password_check", user_id)
@@ -603,11 +559,8 @@ def change_password(user_id):
                          fields={"confirm_password": "The new passwords don't match."})
 
     if not password_is_secure(new_password):
-        return api_error(
-            "Use 12+ characters with upper and lower case letters, a number and a symbol.",
-            "WEAK_PASSWORD", 400,
-            fields={"new_password": "Use 12+ characters with upper and lower case letters, a number and a symbol."},
-        )
+        rule = "Use 12+ characters with upper and lower case letters, a number and a symbol."
+        return api_error(rule, "WEAK_PASSWORD", 400, fields={"new_password": rule})
 
     if check_password_hash(stored_hash, new_password):
         return api_error("Choose a password you haven't used here.", "PASSWORD_REUSED", 400,
@@ -729,7 +682,7 @@ def _rows(conn, sql, params):
 def _collect_export(conn, user_id):
     settings = get_settings(conn, user_id) or {}
     return {
-        "exported_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "exported_at": utc_iso(datetime.now(timezone.utc)),
         "note": "All timestamps are UTC. Task due dates/times are in your own timezone.",
         "profile": {
             key: settings.get(key)

@@ -29,6 +29,11 @@ def site_url():
     return config.app_base_url() or request.url_root.rstrip("/")
 
 
+def truthy(value):
+    """A switch as a script, a form or an address sends it."""
+    return str(value).strip().lower() in ("true", "1", "on", "yes")
+
+
 def whole_number(value):
     """An id or a count as it was sent; None if it isn't one."""
     try:

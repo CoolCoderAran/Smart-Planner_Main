@@ -84,12 +84,8 @@ def _base_url() -> str:
 
 
 def _resend():
-    """Return the configured ``resend`` module, or None if unavailable."""
-    try:
-        import resend  # lazy: the app boots even if the package is missing
-    except ImportError:
-        logger.warning("The 'resend' package is not installed; email is disabled.")
-        return None
+    """The ``resend`` module with our key; loaded when the first mail goes out."""
+    import resend
     resend.api_key = config.resend_api_key()
     resend.default_http_client = resend.RequestsClient(timeout=SEND_TIMEOUT_SECONDS)
     return resend
@@ -183,9 +179,7 @@ def _post_email(payload: dict) -> None:
     if server.host:
         _send_by_smtp(server, payload)
         return
-    resend = _resend()
-    if resend is not None:
-        resend.Emails.send(payload)
+    _resend().Emails.send(payload)
 
 
 def _queue_email(kind: str, to: str, subject: str, html: str, text: str, *,
@@ -291,9 +285,7 @@ def send_welcome_and_verification_email(user_email: str, *, newsletter: bool = F
     Never raises. Returns True when the message was queued for sending.
     """
     try:
-        email = (user_email or "").strip().lower()
-        if not email:
-            return False
+        email = user_email.strip().lower()
         link = verification_url(email)
         html, text = _render(
             "welcome_verify",
@@ -319,12 +311,9 @@ def send_password_reset_email(email: str, token: str) -> bool:
         return False
 
 
-def send_newsletter_welcome_email(user_email: str) -> bool:
+def send_newsletter_welcome_email(email: str) -> bool:
     """Confirmation of a newsletter opt-in, with one-click unsubscribe headers."""
     try:
-        email = (user_email or "").strip().lower()
-        if not email:
-            return False
         link = unsubscribe_url(email)
         html, text = _render("newsletter_welcome", unsubscribe_url=link)
         return _queue_email(
@@ -347,8 +336,6 @@ def send_newsletter_welcome_email(user_email: str) -> bool:
 
 def _post_contact(email: str, subscribed: bool, audience_id: str) -> None:
     resend = _resend()
-    if resend is None:
-        return
     params = {"email": email, "unsubscribed": not subscribed}
     if audience_id:
         params["audience_id"] = audience_id
@@ -368,8 +355,6 @@ def _delete_contact(email: str, audience_id: str) -> None:
     """Remove ``email`` from Resend Contacts (the audience when one is configured,
     otherwise the global contact list). Runs on the background thread."""
     resend = _resend()
-    if resend is None:
-        return
     params = {"email": email}
     if audience_id:
         params["audience_id"] = audience_id
@@ -387,41 +372,24 @@ def _delete_contact(email: str, audience_id: str) -> None:
                            type(exc).__name__)
 
 
+def _change_contact(kind: str, change: Callable, email: str, *args) -> bool:
+    """Queue a change of the contact list. Never raises; returns True when it was queued."""
+    if not (is_configured() and config.resend_api_key()):
+        _log_unconfigured(kind, email, None)
+        return False
+    try:
+        run_in_background(kind, change, email, *args, config.resend_audience())
+        return True
+    except RuntimeError:                            # no thread to be had
+        logger.warning("Could not queue a change of the Resend contacts.", exc_info=True)
+        return False
+
+
 def remove_newsletter_contact(email: str) -> bool:
-    """Erase an address from Resend Contacts in the background.
-
-    Called when an account is deleted so the Privacy Policy's promise holds.
-    Never raises; returns True when the removal was queued.
-    """
-    try:
-        email = (email or "").strip().lower()
-        if not email:
-            return False
-        if not (is_configured() and config.resend_api_key()):
-            _log_unconfigured("contact-remove", email, None)
-            return False
-        run_in_background("contact-remove", _delete_contact, email, config.resend_audience())
-        return True
-    except Exception:  # noqa: BLE001
-        logger.warning("Could not queue Resend contact removal.", exc_info=True)
-        return False
+    """Erase an address from Resend Contacts: called when an account is deleted, so the Privacy Policy's promise holds."""
+    return _change_contact("contact-remove", _delete_contact, email)
 
 
-def sync_newsletter_contact(email: str, subscribed: bool = True) -> bool:
-    """Mirror an opt-in/opt-out to Resend Contacts in the background."""
-    try:
-        email = (email or "").strip().lower()
-        if not email:
-            return False
-        if not (is_configured() and config.resend_api_key()):
-            _log_unconfigured("newsletter-contact", email, None)
-            return False
-        run_in_background("newsletter-contact", _post_contact, email, subscribed, config.resend_audience())
-        return True
-    except Exception:  # noqa: BLE001
-        logger.warning("Could not queue newsletter contact sync.", exc_info=True)
-        return False
-
-
-
-
+def sync_newsletter_contact(email: str, subscribed: bool) -> bool:
+    """Mirror an opt-in/opt-out to Resend Contacts."""
+    return _change_contact("newsletter-contact", _post_contact, email, subscribed)

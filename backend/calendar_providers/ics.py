@@ -13,7 +13,7 @@ import hashlib
 import json
 import re
 import socket
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urljoin, urlsplit
 
 import icalendar
@@ -23,7 +23,7 @@ import config
 import cpu_limit
 from timezones import parse_utc, utc_text
 
-from .base import (Connection, Provider, ProviderError, PullResult, RemoteEvent, Window, http,
+from .base import (Connection, Provider, ProviderError, PullResult, RemoteEvent, Window, all_day_bounds, http,
                    naive_utc)
 from .public_http import PublicAdapter, is_public
 
@@ -77,19 +77,19 @@ def validate_public_url(url: str) -> str:
     return url
 
 
-def safe_fetch(url: str, max_bytes: int = MAX_ICS_BYTES) -> str:
+def safe_fetch(url: str) -> str:
     """GET a calendar URL (redirects re-validated; size and time are capped). Returns decoded text."""
     url = validate_public_url(url)
     with PublicAdapter(FETCH_DEADLINE) as adapter:
         try:
-            return _fetch(url, max_bytes, adapter)
+            return _fetch(url, adapter)
         except ProviderError:
             raise
         except Exception:  # noqa: BLE001 - requests exceptions; never echo the URL (may hold a secret token)
             raise ProviderError("We couldn't reach that calendar link.", "network", retryable=True) from None
 
 
-def _fetch(current, max_bytes, adapter):
+def _fetch(current, adapter):
     for _ in range(MAX_REDIRECTS + 1):
         response = http.request("GET", current, adapter=adapter, timeout=FETCH_TIMEOUT, allow_redirects=False,
                                 stream=True, headers={"Accept": "text/calendar, text/plain;q=0.8, */*;q=0.5",
@@ -107,7 +107,7 @@ def _fetch(current, max_bytes, adapter):
         chunks, total = [], 0
         for chunk in response.iter_content(chunk_size=64 * 1024):
             total += len(chunk)
-            if total > max_bytes:
+            if total > MAX_ICS_BYTES:
                 raise ProviderError("That calendar file is too large (5 MB limit).", "too_large")
             chunks.append(chunk)
         if adapter.late:                    # what we have may be half a calendar
@@ -205,21 +205,13 @@ def _read_events(text, user_tz, window):
             skipped += 1
             continue
         try:
-            start_prop = comp.get("DTSTART")
-            if start_prop is None:
-                skipped += 1
-                continue
-            start_value = start_prop.dt
+            start_value = comp["DTSTART"].dt
             end_prop = comp.get("DTEND")
             end_value = end_prop.dt if end_prop is not None else comp.end
-            if isinstance(start_value, datetime) != isinstance(end_value, datetime):
-                end_value = start_value + (timedelta(days=1) if not isinstance(start_value, datetime) else timedelta(hours=1))
             start_text, all_day = _to_utc(start_value, user_tz)
             end_text, _ = _to_utc(end_value, user_tz)
             if all_day and end_text <= start_text:
                 end_text = (start_value + timedelta(days=1)).strftime("%Y-%m-%d")
-            if not all_day and end_text < start_text:
-                end_text = start_text
             summary = _clean(comp.get("SUMMARY"), 255) or "(No title)"
             description = _clean(comp.get("DESCRIPTION"), 2000)
             location = _clean(comp.get("LOCATION"), 255)
@@ -238,8 +230,7 @@ def _read_events(text, user_tz, window):
             modified = comp.get("LAST-MODIFIED") or comp.get("DTSTAMP")
             modified_at = None
             if modified is not None and isinstance(modified.dt, datetime):
-                stamp = modified.dt if modified.dt.tzinfo else modified.dt.replace(tzinfo=timezone.utc)
-                modified_at = naive_utc(stamp)
+                modified_at = naive_utc(parse_utc(modified.dt))
             fingerprint = hashlib.sha1(json.dumps(
                 [summary, description, location, start_text, end_text, all_day, status, str(comp.get("SEQUENCE") or ""),
                  transparency]
@@ -279,12 +270,9 @@ def build_ics(events, calendar_name="Syllabix") -> bytes:
         vevent.add("DTSTAMP", now)
         vevent.add("SUMMARY", row["title"])
         if row["is_all_day"]:
-            start = datetime.strptime(str(row["start_time"])[:10], "%Y-%m-%d").date()
-            end = datetime.strptime(str(row["end_time"])[:10], "%Y-%m-%d").date()
-            if end <= start:
-                end = start + timedelta(days=1)
-            vevent.add("DTSTART", start)
-            vevent.add("DTEND", end)
+            start, end = all_day_bounds(row)
+            vevent.add("DTSTART", date.fromisoformat(start))
+            vevent.add("DTEND", date.fromisoformat(end))
         else:
             vevent.add("DTSTART", parse_utc(row["start_time"]))
             vevent.add("DTEND", parse_utc(row["end_time"]))
@@ -296,7 +284,7 @@ def build_ics(events, calendar_name="Syllabix") -> bytes:
             vevent.add("CATEGORIES", [row["category"]])
         updated = row.get("updated_at")
         if isinstance(updated, datetime):
-            stamp = updated.replace(tzinfo=timezone.utc) if updated.tzinfo is None else updated
+            stamp = parse_utc(updated)
             vevent.add("LAST-MODIFIED", stamp)
             vevent.add("SEQUENCE", int(stamp.timestamp()) % (2 ** 31))
         cal.add_component(vevent)
@@ -308,15 +296,9 @@ def build_ics(events, calendar_name="Syllabix") -> bytes:
 # ---------------------------------------------------------------------------
 
 class IcsProvider(Provider):
-    name = "ics"
-    label = ".ics calendar"
-    supports_push = False
-
     def pull(self, conn: Connection, window: Window) -> PullResult:
         if not conn.source_url:
             raise ProviderError("This calendar has no link to refresh from.", "no_source")
         text = safe_fetch(conn.source_url)
         events, _skipped = parse_ics(text, conn.user_tz, window)
         return PullResult(events=events, next_sync_token=None, full=True)
-
-

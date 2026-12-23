@@ -173,8 +173,6 @@ class SymbolicPolicy:
             prev_tid, prev_end = tid, e
 
     def soft_total(self, state):
-        if not self.soft:
-            return 0.0
         return sum((self._soft(tid, s, e, load, prev) for tid, s, e, load, prev in self._walk(state)), 0.0)
 
     def rules_component(self, state):

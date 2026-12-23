@@ -354,8 +354,6 @@ class FakeICloud:
 # ---------------------------------------------------------------------------
 
 class RecordingProvider:
-    supports_push = True
-
     def __init__(self, name):
         self.name, self.calls, self.fail_delete = name, [], False
 

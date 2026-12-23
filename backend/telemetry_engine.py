@@ -123,10 +123,7 @@ def course_key(subject):
 
 
 def size_bucket(estimate):
-    for name, limit in SIZE_BUCKETS:
-        if limit is None or (estimate or 0) <= limit:
-            return name
-    return "deep"
+    return next(name for name, limit in SIZE_BUCKETS if limit is None or estimate <= limit)
 
 
 def _median(xs):
@@ -202,10 +199,7 @@ def build_profile(observations: Sequence[Observation], sessions: Sequence[Sessio
 
 def calibrate(profile: Profile, estimate, subject=""):
     """Calibrated minutes for one task + a plain-English explanation of where it came from."""
-    estimate = int(estimate or 0)
     g = profile.global_
-    if estimate <= 0:
-        return {"minutes": estimate, "multiplier": 1.0, "basis": "none", "samples": 0, "text": ""}
     ckey, skey = course_key(subject), size_bucket(estimate)
     c, s = profile.course.get(ckey), profile.size.get(skey)
     mu = g.log_mean + ((c.log_mean - g.log_mean) if c else 0.0) + ((s.log_mean - g.log_mean) if s else 0.0)

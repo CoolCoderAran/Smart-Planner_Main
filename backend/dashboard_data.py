@@ -11,7 +11,6 @@ Keys returned
     timeline        {hours: [...], height_px, now_px}   shared by every day panel
     pressure        72-hour deadline pressure summary
     velocity        7-day focus velocity (sparkline bars, trend, goal progress)
-    readiness       wearable/readiness hook (not connected yet)
     unscheduled     active tasks with no due date (top 5)
 """
 from __future__ import annotations
@@ -19,7 +18,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from scheduling_data import task_deadline
-from timezones import to_local, utc_text
+from timezones import clock, clock_at, hour_label, minutes_of_day, to_local, utc_text
 
 HOUR_PX = 60            # height of one timeline hour
 MIN_EVENT_PX = 26       # keep very short events clickable/legible
@@ -30,36 +29,10 @@ PRIORITY_LABELS = {1: "high", 2: "medium", 3: "low"}
 # small helpers
 # ---------------------------------------------------------------------------
 
-def _minutes(hhmm, fallback):
-    """'HH:MM' -> minutes since midnight."""
-    try:
-        h, m = str(hhmm).split(":")[:2]
-        return max(0, min(24 * 60, int(h) * 60 + int(m)))
-    except (ValueError, TypeError):
-        return fallback
-
-
-def clock(minutes, use_24h):
-    """Minutes since midnight -> '3:30 PM' / '15:30'."""
-    minutes = int(minutes) % (24 * 60) if minutes != 24 * 60 else 0
-    h, m = divmod(minutes, 60)
-    if use_24h:
-        return f"{h:02d}:{m:02d}"
-    suffix = "AM" if h < 12 else "PM"
-    return f"{(h % 12) or 12}:{m:02d} {suffix}"
-
-
-def _hour_label(hour, use_24h):
-    if use_24h:
-        return f"{hour % 24:02d}:00"
-    h = hour % 24
-    return f"{(h % 12) or 12} {'AM' if h < 12 else 'PM'}"
-
-
 def _due_label(due, today, use_24h):
     if due is None:
         return "No date"
-    when = clock(due.hour * 60 + due.minute, use_24h)
+    when = clock(due, use_24h)
     delta = (due.date() - today).days
     if delta < 0:
         return f"Overdue · {due.strftime('%b')} {due.day}"
@@ -79,7 +52,6 @@ def _task_view(task, tz, today, use_24h):
         "estimated_minutes": task.get("estimated_minutes") or 0,
         "priority": task.get("priority") or 2,
         "priority_label": PRIORITY_LABELS.get(task.get("priority"), "medium"),
-        "completed": bool(task.get("completed")),
         "due_date": task.get("due_date"),
         "due_label": _due_label(due, today, use_24h),
         "due_at": due,
@@ -134,12 +106,8 @@ def fetch_active_tasks(conn, user_id):
 # ---------------------------------------------------------------------------
 
 def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
-    settings = settings or {}
-    use_24h = settings.get("time_format") == "24h"
-    work_start = _minutes(settings.get("work_start"), 8 * 60)
-    work_end = _minutes(settings.get("work_end"), 22 * 60)
-    if work_end <= work_start:
-        work_start, work_end = 8 * 60, 22 * 60
+    use_24h = settings["time_format"] == "24h"
+    work_start, work_end = minutes_of_day(settings["work_start"]), minutes_of_day(settings["work_end"])
     workday_min = work_end - work_start
 
     today = now.date()
@@ -196,7 +164,7 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
     now_px = ((now_min - range_start * 60) / 60 * HOUR_PX
               if range_start * 60 <= now_min <= range_end * 60 else None)
     timeline = {
-        "hours": [{"label": _hour_label(h, use_24h), "top": (h - range_start) * HOUR_PX}
+        "hours": [{"label": hour_label(h, use_24h), "top": (h - range_start) * HOUR_PX}
                   for h in range(range_start, range_end)],
         "height_px": height_px,
         "now_px": now_px,
@@ -225,8 +193,8 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
             event_views.append({
                 "id": e["id"], "title": e["title"], "category": e["category"],
                 "start_min": e["start_min"], "end_min": e["end_min"],
-                "start_label": clock(e["start_min"], use_24h),
-                "end_label": clock(e["end_min"], use_24h),
+                "start_label": clock_at(e["start_min"], use_24h),
+                "end_label": clock_at(e["end_min"], use_24h),
                 "top": round(top, 1), "height": round(height, 1),
                 "left_pct": round(e["lane"] / e["lanes"] * 100, 2),
                 "width_pct": round(100 / e["lanes"], 2),
@@ -315,15 +283,10 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
         "has_data": total > 0,
     }
 
-    readiness = {"connected": False, "provider": None, "score": None}
-
     return {
         "week": week,
         "timeline": timeline,
         "pressure": pressure,
         "velocity": velocity,
-        "readiness": readiness,
         "unscheduled": unscheduled,
     }
-
-

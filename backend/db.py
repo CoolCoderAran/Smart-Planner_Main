@@ -627,8 +627,6 @@ _sql_migrations_ready = False
 
 
 def _migration_files():
-    if not os.path.isdir(_MIGRATIONS_DIR):
-        return []
     names = sorted(n for n in os.listdir(_MIGRATIONS_DIR) if re.fullmatch(r"\d{4}_[a-z0-9_]+\.sql", n))
     return [(n[:-4], os.path.join(_MIGRATIONS_DIR, n)) for n in names]
 

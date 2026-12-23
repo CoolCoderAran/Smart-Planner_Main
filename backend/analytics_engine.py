@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
-from timezones import parse_utc, to_local, user_zone
+from timezones import hour_label, parse_utc, to_local, user_zone
 
 GRACE_WINDOW_DAYS = 7
 HEATMAP_WEEKS = 12
@@ -181,8 +181,6 @@ def grace_streak(study_dates, today, window=GRACE_WINDOW_DAYS):
 # ---------------------------------------------------------------------------
 
 def _closeness(actual, estimate):
-    if not actual or not estimate:
-        return None
     return min(actual, estimate) / max(actual, estimate)
 
 
@@ -258,14 +256,8 @@ def heatmap(focus_by_day, tasks_by_day, today, weeks=HEATMAP_WEEKS, week_starts_
 # Energy & peak window
 # ---------------------------------------------------------------------------
 
-def _hour_label(h):
-    h %= 24
-    suffix = "AM" if h < 12 else "PM"
-    return f"{(h % 12) or 12} {suffix}"
-
-
 def window_label(start, end):
-    s, e = _hour_label(start), _hour_label(end)
+    s, e = hour_label(start), hour_label(end)
     if s[-2:] == e[-2:]:
         return f"{s[:-3]}–{e}"
     return f"{s}–{e}"
@@ -284,7 +276,7 @@ def energy(sessions, now=None):
     for s in sessions:
         if s.completed:
             minutes[s.started.hour] += s.minutes
-    hours = [{"hour": h, "label": _hour_label(h), "minutes": int(round(minutes[h])),
+    hours = [{"hour": h, "label": hour_label(h), "minutes": int(round(minutes[h])),
               "efficiency": profile.energy[h] if profile.energy_samples[h] else None,
               "sessions": profile.energy_samples[h]} for h in range(24)]
     ready = len(samples) >= MIN_ENERGY_SESSIONS
@@ -356,8 +348,6 @@ def course_breakdown(tasks, sessions, in_window, names, learned):
 # ---------------------------------------------------------------------------
 
 def relative_label(when, now):
-    if when is None:
-        return "not scheduled"
     delta = (when - now).total_seconds()
     if delta <= 0:
         return "due now"
@@ -373,11 +363,11 @@ def retention(units, now):
     out = []
     for u in units:
         r = u.get("retrievability")
-        nxt = u.get("next_review_at")
+        nxt = u["next_review_at"]
         out.append({"task_id": u["task_id"], "title": u["title"], "course": u.get("course") or "",
                     "retention": round(r * 100) if r is not None else None,
                     "level": None if r is None else "strong" if r >= 0.9 else "ok" if r >= 0.75 else "fading",
-                    "next_review": nxt.isoformat() if nxt else None, "next_label": relative_label(nxt, now),
+                    "next_review": nxt.isoformat(), "next_label": relative_label(nxt, now),
                     "reps": u.get("reps", 0)})
     out.sort(key=lambda x: (x["retention"] is not None, x["retention"] if x["retention"] is not None else 0, x["title"]))
     return {"units": out, "empty": not out,
@@ -534,10 +524,7 @@ def prepare(conn, user_id, range_key="7d", course=None, now=None):
     sessions = [s for s in all_sessions if s.course == course] if course else all_sessions
     tasks = [t for t in all_tasks if t.course == course] if course else all_tasks
     prefs = scheduling_data.get_prefs(conn, user_id)
-    try:
-        semester = date.fromisoformat(prefs["semester_start_date"]) if prefs.get("semester_start_date") else None
-    except ValueError:
-        semester = None
+    semester = date.fromisoformat(prefs["semester_start_date"]) if prefs["semester_start_date"] else None
     rng = resolve_range(range_key, today, semester, first_day)
     return {"tz": tz, "now": now, "today": today, "sessions": sessions, "tasks": tasks, "all_sessions": all_sessions,
             "all_tasks": all_tasks, "names": names, "courses": courses, "course": course, "rng": rng,

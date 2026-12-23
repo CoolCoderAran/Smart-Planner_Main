@@ -63,10 +63,6 @@ def _apply(vevent, event: dict):
 
 
 class AppleProvider(Provider):
-    name = "apple"
-    label = "Apple iCloud"
-    supports_push = True
-
     def pull(self, conn: Connection, window: Window) -> PullResult:
         client = _client(conn)
         events = []
@@ -91,8 +87,6 @@ class AppleProvider(Provider):
         return PushResult(external_id=resource_url, etag=etag, modified_at=naive_utc(datetime.now(timezone.utc)))
 
     def push_update(self, conn: Connection, event: dict) -> PushResult:
-        if "#" in event["external_id"]:
-            raise ProviderError("Edits to one occurrence of a repeating event stay on Syllabix.", "read_only")
         client = _client(conn)
         text, remote_etag = client.get(event["external_id"])
         calendar = icalendar.Calendar.from_ical(text)
@@ -122,5 +116,3 @@ class AppleProvider(Provider):
         remote = parsed[0]
         remote.external_id, remote.etag = external_id, etag or remote.etag
         return remote
-
-

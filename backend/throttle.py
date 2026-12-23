@@ -32,6 +32,7 @@ from flask import current_app, request
 
 import config
 import db
+from api import api_error
 
 logger = logging.getLogger("syllabix.throttle")
 
@@ -159,5 +160,6 @@ def retry_message(seconds: int) -> str:
     return f"Too many attempts. Please try again in {wait}."
 
 
-
-
+def refusal(seconds: int):
+    """The answer to a script that asked too often."""
+    return (*api_error(retry_message(seconds), "RATE_LIMITED", 429, retry_after=seconds), {"Retry-After": str(seconds)})

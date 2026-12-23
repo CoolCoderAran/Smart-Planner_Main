@@ -156,11 +156,7 @@ def build_terra_context(user_id, conn=None, now=None, *, workspace=None, active_
     mode_label, mode_guidance = STUDY_MODES[mode]
 
     if settings is None:
-        try:
-            settings = settings_store.get_settings(conn, user_id) or {}
-        except Exception:  # noqa: BLE001 - settings are a nicety here, not a requirement
-            conn.rollback()
-            settings = {}
+        settings = settings_store.get_settings(conn, user_id)
     if active_tasks is None:
         active_tasks = dashboard_data.fetch_active_tasks(conn, user_id)
     if workspace is None:

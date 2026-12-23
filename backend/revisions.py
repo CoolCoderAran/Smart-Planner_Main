@@ -62,13 +62,7 @@ class ConflictError(Exception):
 
 
 def _norm(value):
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, float) and value.is_integer():
-        return int(value)
-    if isinstance(value, (datetime, date)):
-        return value.isoformat()
-    return value
+    return value.isoformat() if isinstance(value, (datetime, date)) else value
 
 
 def to_jsonable(value):
@@ -78,15 +72,6 @@ def to_jsonable(value):
 
 def jsonb(value):
     return None if value is None else Jsonb(to_jsonable(value))
-
-
-def load_json(value):
-    if value is None or isinstance(value, (dict, list)):
-        return value
-    try:
-        return json.loads(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def snapshots(conn, entity_type, entity_ids, user_id):
@@ -246,7 +231,7 @@ def _items(conn, user_id, revision_id):
     links = []
     for item in items:
         for side in ("before", "after"):
-            item[side] = load_json(item[f"{side}_snapshot"])
+            item[side] = item[f"{side}_snapshot"]
             if item[side] and item[side].get(_TASK_LINK[item["entity_type"]]) is not None:
                 links.append((item[side], _TASK_LINK[item["entity_type"]]))
     exist = {r["id"] for r in conn.execute(

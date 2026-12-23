@@ -28,7 +28,7 @@ import scheduling_data
 import telemetry_engine
 from api import api_error, json_body, whole_number
 from auth import require_auth
-from timezones import clock, parse_utc, user_zone, utc_text
+from timezones import clock, minutes_of_day, parse_utc, user_zone, utc_text
 
 focus_cockpit_bp = Blueprint("focus_cockpit", __name__, url_prefix="/focus")
 
@@ -149,9 +149,7 @@ def why_now(conn, user_id, task, tz, now, blocks):
                      f"Scheduled {planner_view._slot_label(s, e, now.astimezone(tz).date())[0]}")
     at = (block[0] if block and block[0] > now else now).astimezone(tz)
     m = at.hour * 60 + at.minute
-    peak_s = scheduling_data._hhmm_to_minutes(prefs["peak_start"])
-    peak_e = scheduling_data._hhmm_to_minutes(prefs["peak_end"])
-    if peak_s <= m < peak_e:
+    if minutes_of_day(prefs["peak_start"]) <= m < minutes_of_day(prefs["peak_end"]):
         chips.append("Peak focus window")
     dependents = [r["title"] for r in conn.execute(
         """SELECT t.title FROM task_dependencies d JOIN planner_tasks t ON t.id = d.task_id
@@ -233,20 +231,14 @@ def _upcoming_today(conn, user_id, tz, now):
     items = []
     for r in conn.execute(scheduling_data.VISIBLE_EVENT_SQL,
                           (user_id, utc_text(now), utc_text(end_of_day))).fetchall():
-        if r["hidden"] or r["is_all_day"] or (r["transparency"] or "opaque") == "transparent":
-            continue
-        try:
-            s = scheduling_data.parse_event_time(r["start_time"], 0, tz)
-            e = scheduling_data.parse_event_time(r["end_time"], 0, tz)
-        except (TypeError, ValueError):
-            continue
-        if s is None or e is None:
+        span = scheduling_data.event_span(r, tz)
+        if r["hidden"] or r["is_all_day"] or r["transparency"] == "transparent" or span is None:
             continue
         block = r["source"] in scheduling_data.STUDY_BLOCK_SOURCES and r["planner_task_id"] is not None
         title = r["title"] or ("Study block" if block else "Calendar event")
         if block and title.startswith("Study: "):
             title = title[len("Study: "):]
-        items.append(focus_drift.Upcoming(title, s, e, "block" if block else "event", r["planner_task_id"]))
+        items.append(focus_drift.Upcoming(title, *span, "block" if block else "event", r["planner_task_id"]))
     return items
 
 
@@ -353,7 +345,6 @@ def drift(user_id):
 @require_auth
 def drift_shift(user_id):
     import calendar_engine
-    import fsrs_scheduler as fsrs
     import intelligence
     import rebalance
     import rules_api
@@ -379,12 +370,12 @@ def drift_shift(user_id):
         current_app.logger.exception("Focus drift shift failed")
         return api_error("The scheduler hit an unexpected problem.", "SCHEDULER_ERROR", 500)
     payload = {"options": [plan["option"]], "best": plan["option"]["key"]}
-    fsrs.remap_review_ids(payload, meta.get("review_map"))
+    fsrs_scheduler.remap_review_ids(payload, meta["review_map"])
     since = utc_text(now)
     fingerprint = scheduling_data.blocks_fingerprint(scheduling_data.study_blocks_since(conn, user_id, since))
     proposal_id = intelligence._store_proposal(conn, user_id, "rebalance", dict(
         payload, source="focus_drift", session_id=row["id"], blocks_since=since, blocks_fingerprint=fingerprint))
-    intelligence._consume(conn, user_id, proposal_id)
+    intelligence._consume(conn, user_id, proposal_id, "rebalance")
     try:
         summary = rebalance.apply_option(conn, user_id, plan["option"], fingerprint=fingerprint,
                                          fingerprint_since=since, now=now, verb="Shifted")
@@ -463,7 +454,7 @@ def checkin(user_id):
         fid = planner.insert_task(conn, user_id, **{
             **validated, "notes": f"Follow-up from a focus session on “{task['title']}”."})
         out["followup"] = {"id": fid, "title": validated["title"]}
-    if outcome in ("done", "followup") and task is not None:
+    if outcome in ("done", "followup"):
         out["task_completed"] = _complete_task(conn, user_id, task["id"])
 
     if reflection and task is not None:
@@ -476,7 +467,7 @@ def checkin(user_id):
     conn.execute("UPDATE focus_sessions SET outcome = %s, note = COALESCE(NULLIF(%s, ''), note) "
                  "WHERE id = %s AND user_id = %s", (outcome, reflection, row["id"], user_id))
 
-    if rating not in (None, "") and task is not None:
+    if rating not in (None, ""):
         unit = fsrs_scheduler.record_review(conn, user_id, task["id"], rating)
         out["review"] = {"rating": fsrs_scheduler.RATING_NAMES[fsrs_scheduler.parse_rating(rating)],
                          "interval_days": unit["interval_days"],

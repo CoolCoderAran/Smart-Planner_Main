@@ -41,9 +41,31 @@ def utc_text(moment):
     return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def clock(moment):
-    """``5:30 PM``"""
-    return moment.strftime("%I:%M %p").lstrip("0")
+def utc_iso(value):
+    """The same for a script: ``2026-03-08T14:00:00Z``. None for nothing and for a text that can't be read."""
+    moment = parse_utc(value)
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if moment else None
+
+
+def clock(moment, use_24h=False):
+    """``5:30 PM`` or ``17:30``, for a time or a moment."""
+    return moment.strftime("%H:%M") if use_24h else moment.strftime("%I:%M %p").lstrip("0")
+
+
+def clock_at(minutes, use_24h=False):
+    """The same for minutes since midnight."""
+    return clock(time(*divmod(int(minutes) % 1440, 60)), use_24h)
+
+
+def hour_label(hour, use_24h=False):
+    """``5 PM`` or ``17:00``"""
+    return f"{hour % 24:02d}:00" if use_24h else clock(time(hour % 24)).replace(":00", "")
+
+
+def minutes_of_day(hhmm):
+    """``HH:MM`` as minutes since midnight."""
+    hours, minutes = str(hhmm).split(":")[:2]
+    return int(hours) * 60 + int(minutes)
 
 
 def plausible(moment):

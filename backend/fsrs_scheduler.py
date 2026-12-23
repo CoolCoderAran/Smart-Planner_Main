@@ -72,8 +72,6 @@ def init_difficulty(rating):
 
 
 def retrievability(elapsed_days, stability):
-    if stability is None or stability <= 0:
-        return 0.0
     return (1.0 + FACTOR * max(0.0, elapsed_days) / stability) ** DECAY
 
 

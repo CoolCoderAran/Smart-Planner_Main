@@ -1,9 +1,18 @@
+import re
 from datetime import datetime
 
 from timezones import parse_day
 
 MAX_SCHEDULE_BLOCKS = 50
 MAX_TITLE_LENGTH = 255
+EMAIL = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+"
+                   r"@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+                   r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+")
+
+
+def email_is_plausible(text):
+    """The syntax only; whether the mailbox exists is another question."""
+    return len(text) <= 254 and EMAIL.fullmatch(text) is not None
 
 
 def validate_schedule(proposed_schedule):
@@ -52,9 +61,3 @@ def validate_schedule(proposed_schedule):
         })
 
     return True, sanitized, None
-
-
-
-
-
-

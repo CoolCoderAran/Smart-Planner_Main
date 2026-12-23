@@ -112,11 +112,7 @@ class Connection:
     ``save_tokens`` persists refreshed OAuth tokens (re-encrypted) so a silent refresh during
     a sync is never lost.
     """
-    id: int
-    user_id: int
-    provider: str
     external_calendar_id: str
-    can_write: bool = False
     access_token: Optional[str] = None
     refresh_token: Optional[str] = None
     token_expiry: Optional[datetime] = None            # naive UTC
@@ -129,24 +125,15 @@ class Connection:
 
 
 class Provider:
-    name = "base"
-    label = "Calendar"
-    supports_push = False
+    """What the engine asks of a service. Every one can::
 
-    def pull(self, conn: Connection, window: Window) -> PullResult:            # pragma: no cover
-        raise NotImplementedError
+        pull(conn, window) -> PullResult
 
-    def push_create(self, conn: Connection, event: dict) -> PushResult:        # pragma: no cover
-        raise ProviderError("This calendar is read-only.", "read_only")
+    and those whose connections may be written to (``calendar_connections.can_write``) also::
 
-    def push_update(self, conn: Connection, event: dict) -> PushResult:        # pragma: no cover
-        raise ProviderError("This calendar is read-only.", "read_only")
-
-    def push_delete(self, conn: Connection, event: dict) -> None:              # pragma: no cover
-        raise ProviderError("This calendar is read-only.", "read_only")
-
-    def fetch(self, conn: Connection, external_id: str) -> Optional[RemoteEvent]:   # pragma: no cover
-        return None
+        push_create(conn, event) -> PushResult       push_delete(conn, event)
+        push_update(conn, event) -> PushResult       fetch(conn, external_id) -> RemoteEvent or None
+    """
 
 
 # ---------------------------------------------------------------------------
@@ -176,14 +163,13 @@ def guarded(call):
 
 
 class OAuthProvider(Provider):
-    """Google and Microsoft: every call carries an access token, which has to be renewed about once an hour."""
+    """Google and Microsoft: every call carries an access token, which has to be renewed about once an hour.
+
+    A subclass says where (``_renewal() -> (address, fields to send besides the refresh token)``) and what an
+    answer means (``_classify(response, conn)``)."""
     company = ""
     revoked = ()                # reasons after which only a new sign-in helps ...
     revoked_message = ""        # ... and what the student is told then
-
-    def _renewal(self) -> tuple:                                                # pragma: no cover
-        """Where to ask for a new access token, and what to send besides the refresh token."""
-        raise NotImplementedError
 
     def _refresh(self, conn: Connection) -> None:
         if not conn.refresh_token:
@@ -228,16 +214,10 @@ class OAuthProvider(Provider):
 # time helpers
 # ---------------------------------------------------------------------------
 
-
 def naive_utc(dt: Optional[datetime]) -> Optional[datetime]:
     if dt is None:
         return None
     return dt.astimezone(timezone.utc).replace(tzinfo=None, microsecond=0)
-
-
-def rfc3339(value: str) -> str:
-    """events-table timestamp -> 'YYYY-MM-DDTHH:MM:SSZ'."""
-    return value.replace(" ", "T")[:19] + "Z"
 
 
 def all_day_bounds(event: dict):
@@ -279,5 +259,3 @@ class SyncTokenExpired(ProviderError):
 
     def __init__(self, message="The incremental sync token expired.", status=410):
         super().__init__(message, "sync_token_expired", status=status)
-
-

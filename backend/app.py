@@ -1,5 +1,4 @@
 import base64
-import hashlib
 import json
 from datetime import datetime, timedelta, timezone
 import logging
@@ -66,8 +65,9 @@ import streaks
 import throttle
 from timezones import clock, day_bounds, user_zone, zone
 
-from api import api_error, json_body, sent_fields, site_url, wants_json
-from auth import get_authenticated_user_id, require_auth, require_auth_page, same_secret
+from api import api_error, json_body, sent_fields, site_url, truthy, wants_json
+from auth import get_authenticated_user_id, pkce_pair, require_auth, require_auth_page, same_secret
+from validator import email_is_plausible
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -114,7 +114,7 @@ def seed_demo_command(email, mode, tz_name, fresh):
     account keeps its password and everything that is not sample data.
     """
     email = email.strip().lower()
-    if not _email_is_plausible(email):
+    if not email_is_plausible(email):
         raise click.BadParameter("not an e-mail address", param_hint="EMAIL")
     if zone(tz_name, None) is None:
         raise click.BadParameter("not a known time zone", param_hint="--timezone")
@@ -195,9 +195,7 @@ def clock_filter(value):
             value = datetime.strptime(value[:5], "%H:%M")
         except ValueError:
             return value
-    if use_24h:
-        return value.strftime("%H:%M")
-    return clock(value)
+    return clock(value, use_24h)
 
 
 @app.context_processor
@@ -298,14 +296,6 @@ def not_found(e):
     return _error_page(404), 404
 
 
-@app.errorhandler(500)
-def internal_error(e):
-    app.logger.exception("Unhandled server error")
-    if wants_json():
-        return api_error("An internal server error occurred.", "INTERNAL_ERROR", 500)
-    return _error_page(500), 500
-
-
 @app.errorhandler(Exception)
 def handle_unexpected_error(e):
     # Let Flask answer normal HTTP errors (405, 413, ...) with the right status
@@ -354,24 +344,6 @@ def about():
     return render_template("about.html")
 
 
-def _email_is_plausible(email):
-    """Return whether email has a plausible basic address syntax.
-
-    This checks syntax only; it does not verify that the mailbox exists.
-    """
-    if not isinstance(email, str) or len(email) > 254:
-        return False
-
-    return bool(
-        re.fullmatch(
-            r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+"
-            r"@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
-            r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+",
-            email,
-        )
-    )
-
-
 # ---------------------------------------------------------------------------
 # Auth helpers (rate limits, error responses, generated usernames)
 # ---------------------------------------------------------------------------
@@ -385,9 +357,7 @@ NEWSLETTER_ATTEMPTS = (10, 60 * 60)    # newsletter sign-ups per client IP
 # Burned on unknown accounts so response time doesn't reveal which emails exist.
 _DUMMY_PASSWORD_HASH = generate_password_hash("syllabix-dummy-password")
 
-
-def _truthy(value):
-    return str(value).strip().lower() in ("true", "1", "on", "yes")
+_PASSWORD_RULE = "Password must contain 12+ characters, uppercase, lowercase, number, and symbol."
 
 
 def _auth_failure(template, message, code, status, *, retry_after=None, **context):
@@ -487,7 +457,7 @@ def signup():
     data = sent_fields()
     email = str(data.get("email", "")).strip().lower()
     password = str(data.get("password", ""))
-    newsletter = _truthy(data.get("newsletter"))
+    newsletter = truthy(data.get("newsletter"))
     tz_name = str(zone(str(data.get("timezone", "UTC")).strip(), "UTC"))
     # Legacy API clients may still send a username; the web form does not.
     legacy_username = str(data.get("username", "")).strip()
@@ -501,15 +471,14 @@ def signup():
 
     if not email or not password:
         error = ("Please fill in all fields.", "VALIDATION_FAILED")
-    elif not _email_is_plausible(email):
+    elif not email_is_plausible(email):
         error = ("Please enter a valid email address.", "VALIDATION_FAILED")
     elif len(legacy_username) > 50:
         error = ("Username must be 50 characters or fewer.", "VALIDATION_FAILED")
     elif "confirm_password" in data and str(data.get("confirm_password")) != password:
         error = ("Passwords do not match.", "VALIDATION_FAILED")
     elif not settings_store.password_is_secure(password):
-        error = ("Password must contain 12+ characters, uppercase, lowercase, number, and symbol.",
-                 "VALIDATION_FAILED")
+        error = (_PASSWORD_RULE, "VALIDATION_FAILED")
     else:
         error = None
     if error:
@@ -653,10 +622,6 @@ def _google_redirect_uri():
     return config.google_signin_redirect_uri() or f"{site_url()}/auth/google/callback"
 
 
-def _b64url(raw):
-    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
-
-
 def _google_fail(message):
     """Back to /login with the reason shown inline (login.html renders flashes)."""
     flash(message)
@@ -672,7 +637,7 @@ def google_signin():
 
     state = secrets.token_urlsafe(24)
     nonce = secrets.token_urlsafe(24)
-    verifier = secrets.token_urlsafe(64)
+    verifier, challenge = pkce_pair()
     session["google_signin"] = {
         "state": state, "nonce": nonce, "verifier": verifier,
         "tz": str(zone(request.args.get("tz", "UTC").strip(), "UTC")), "ts": int(time.time()),
@@ -685,7 +650,7 @@ def google_signin():
         "scope": "openid email profile",     # identity only; Calendar has its own consent
         "state": state,
         "nonce": nonce,
-        "code_challenge": _b64url(hashlib.sha256(verifier.encode("ascii")).digest()),
+        "code_challenge": challenge,
         "code_challenge_method": "S256",
         "prompt": "select_account",
     }
@@ -788,7 +753,7 @@ def google_signin_callback():
 
     email = str(claims.get("email", "")).strip().lower()
     email_verified = claims.get("email_verified") in (True, "true")
-    if not email or not email_verified or not _email_is_plausible(email):
+    if not email or not email_verified or not email_is_plausible(email):
         return _google_fail("Google didn't confirm that email address, so we can't use it to sign you in.")
     sub = str(claims["sub"])
 
@@ -969,7 +934,7 @@ def forgot_password():
         return _auth_failure("forgot_password.html", throttle.retry_message(wait),
                              "RATE_LIMITED", 429, retry_after=wait, **ctx)
 
-    if not _email_is_plausible(email):
+    if not email_is_plausible(email):
         return _auth_failure("forgot_password.html", "Enter a valid email address.",
                              "VALIDATION_FAILED", 400, **ctx)
 
@@ -1024,8 +989,7 @@ def reset_password(token):
     if "confirm_password" in data and str(data.get("confirm_password")) != password:
         return failure("Passwords do not match.", "VALIDATION_FAILED", 400)
     if not settings_store.password_is_secure(password):
-        return failure("Password must contain 12+ characters, uppercase, lowercase, number, and symbol.",
-                       "VALIDATION_FAILED", 400)
+        return failure(_PASSWORD_RULE, "VALIDATION_FAILED", 400)
 
     if not password_reset.redeem(conn, user["id"], token, generate_password_hash(password)):
         conn.rollback()
@@ -1081,7 +1045,6 @@ def settings(user_id):
     return render_template(
         "settings.html",
         settings_data=current,
-        settings_defaults=settings_store.defaults(),
         has_password=settings_store.has_password(db.get_db(), user_id),
     )
 
@@ -1151,8 +1114,7 @@ def dashboard(user_id):
     except Exception:
         conn.rollback()
         app.logger.exception("Could not build dashboard workspace data")
-        workspace = {"week": [], "timeline": None, "pressure": None, "velocity": None,
-                     "readiness": {"connected": False}, "unscheduled": []}
+        workspace = {"week": [], "timeline": None, "pressure": None, "velocity": None, "unscheduled": []}
     who = prefs.get("display_name") or session.get("username") or "there"
     first_name = str(who).strip().split(" ")[0][:24] or "there"
 
@@ -1207,8 +1169,6 @@ def privacy():
     return render_template("privacy.html")
 
 
-
-
 @app.route("/favicon.ico")
 def favicon():
     return redirect(url_for("static", filename="favicon.ico"), code=301)
@@ -1229,7 +1189,7 @@ def subscribe():
         flash(throttle.retry_message(wait), "error")
         return redirect(target)
 
-    if not _email_is_plausible(email):
+    if not email_is_plausible(email):
         flash("Please enter a valid email address.", "error")
         return redirect(target)
 
@@ -1248,9 +1208,9 @@ def api_newsletter():
 
     wait = throttle.acquire(("newsletter_ip", throttle.client_ip(), *NEWSLETTER_ATTEMPTS))
     if wait:
-        return (*api_error(throttle.retry_message(wait), "RATE_LIMITED", 429, retry_after=wait), {"Retry-After": str(wait)})
+        return throttle.refusal(wait)
 
-    if not _email_is_plausible(email):
+    if not email_is_plausible(email):
         return api_error("Please enter a valid email address.", "VALIDATION_FAILED", 400)
     if not _subscribe_email(email):
         return api_error("We couldn't save your subscription. Please try again.",
@@ -1276,6 +1236,7 @@ def calendar_page(user_id):
         today_date=now.date().isoformat(),
         gcal_configured=config.google_client().configured,
     )
+
 
 # ---------------------------------------------------------------------------
 # Analytics
@@ -1370,9 +1331,6 @@ def get_analytics_data(user_id):
     }
     return jsonify({"success": True, "data": payload})
 
+
 if __name__ == "__main__":
     app.run(debug=config.debug(), port=config.port())
-
-
-
-

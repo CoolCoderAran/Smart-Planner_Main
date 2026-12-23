@@ -252,6 +252,16 @@ def test_completing_a_recurring_task_adds_the_next_occurrence_once(client, sql):
                       client.user_id, b["title"]) == 1
 
 
+def test_a_repeating_task_whose_date_cannot_be_read_repeats_from_today(client, sql):
+    """Older rows can hold what the date check refuses today, such as a year typed only halfway."""
+    for stored in ("0202-12-23", "soon", None):
+        _, b = add(client, title=f"Review {stored}", recurrence="daily")
+        sql("UPDATE planner_tasks SET due_date = %s WHERE id = %s", stored, b["id"])
+        assert client.post(f"/planner/toggle/{b['id']}").status_code == 200, stored
+        assert sql.scalar("SELECT due_date FROM planner_tasks WHERE user_id = %s AND title = %s AND completed = 0",
+                          client.user_id, b["title"]) == d(1), stored
+
+
 def test_recurrence_can_be_set_and_cleared_only_by_the_owner(client, sql, make_client):
     _, t = add(client, title="Gym")
     r = client.post(f"/planner/recurrence/{t['id']}", json={"recurrence": "daily"})
