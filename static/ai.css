@@ -10,14 +10,10 @@
 }
 
 .ai-layout {
-    max-width: 1400px;
     width: 100%;
     margin: 0 auto;
-    padding: 24px;
     display: grid;
     grid-template-columns: 1fr 360px;
-    gap: 24px;
-    height: calc(100vh - 90px);
     box-sizing: border-box;
 }
 
@@ -333,17 +329,6 @@
    TERRA AI RESPONSIVE LAYOUT
    ========================================================================== */
 @media (max-width: 900px) {
-    .ai-layout {
-        grid-template-columns: 1fr;
-        height: auto;
-        padding: 12px;
-        gap: 16px;
-    }
-
-    .chat-card {
-        height: 550px;
-    }
-
     .proposal-card {
         height: auto;
         min-height: 300px;
@@ -355,10 +340,6 @@
 }
 
 @media (max-width: 480px) {
-    .chat-card {
-        height: 480px;
-    }
-
     .chat-messages {
         padding: 12px;
     }
@@ -375,7 +356,7 @@
 .ws-ai .ws-page { display: flex; min-height: 0; max-width: none; padding-top: 20px; padding-bottom: 24px; }
 .ws-ai .ai-layout { flex: 1; min-height: 0; height: auto; max-width: none; padding: 0; gap: 20px; }
 
-.chat-card, .proposal-card { background: var(--bg-surface); border: 1px solid var(--border-hairline); border-radius: 18px; box-shadow: none; backdrop-filter: none; }
+.chat-card, .proposal-card { background: var(--bg-surface); border: 1px solid var(--border-hairline); border-radius: 18px; }
 .chat-header { background: transparent; border-bottom: 1px solid var(--border-hairline); }
 .chip { display: inline-flex; align-items: center; gap: 7px; }
 .chip .ic { width: 15px; height: 15px; flex: none; }
@@ -383,7 +364,7 @@
 
 @media (max-width: 1100px) {
     .ws-ai .ai-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
-    .proposal-card { max-height: 38vh; overflow: auto; }
+    .proposal-card { overflow: auto; }
 }
 @media (max-width: 899px) { .ws-ai .ws-page { padding-inline: 14px; } }
 
@@ -412,7 +393,6 @@
     font-size: 0.85rem;
     line-height: 1.4;
 }
-.ai-banner[hidden] { display: none; }
 .ai-banner code { font-size: 0.8rem; }
 
 @media (max-width: 560px) {
@@ -474,7 +454,6 @@
 .intel-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .intel-panel { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
-.intel-panel[hidden] { display: none; }
 
 .intel-note { font-size: 0.76rem; color: var(--text-muted); line-height: 1.4; margin: 4px 0; }
 .intel-result { display: flex; flex-direction: column; gap: 10px; }

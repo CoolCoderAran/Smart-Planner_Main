@@ -183,7 +183,7 @@
     }
 
     // ------------------------------------------------------------------ KPIs
-    function delta(node, value, unit, label, invertNeutral) {
+    function delta(node, value, unit, label) {
         node.replaceChildren();
         if (value === null || value === undefined) return false;
         var cls = value > 0 ? "is-up" : value < 0 ? "is-down" : "is-flat";

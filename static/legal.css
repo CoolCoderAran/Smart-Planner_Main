@@ -262,16 +262,10 @@
     margin: 1.75rem 0 0;
     border: 1px solid var(--hair);
     border-radius: 14px;
-    background: var(--panel);
     padding: 18px 20px;
 }
 
-.lg-callout-title {
-    margin: 0 0 6px;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--fg);
-}
+.lg-callout-title { font-weight: 600; }
 
 .lg-callout p { margin: 0; font-size: 0.9rem; line-height: 1.7; }
 .lg-callout ul { margin: 0.5rem 0 0; }

@@ -24,7 +24,7 @@
 
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.2">
-    <link rel="stylesheet" href="{{ url_for('static', filename='settings.css') }}?v=3.1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='settings.css') }}?v=3.2">
 </head>
 
 {# ---------- reusable control macros ---------- #}
@@ -493,8 +493,8 @@
     </dialog>
 
 {% include 'partials/page_close.html' %}
-    <script type="application/json" id="settings-data">{{ {"settings": settings_data, "defaults": settings_defaults} | tojson }}</script>
-    <script src="{{ url_for('static', filename='settings.js') }}?v=2.2"></script>
+    <script type="application/json" id="settings-data">{{ {"settings": settings_data} | tojson }}</script>
+    <script src="{{ url_for('static', filename='settings.js') }}?v=2.3"></script>
 </body>
 </html>
 

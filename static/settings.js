@@ -12,7 +12,6 @@
     // Boot data and tiny helpers
     // ------------------------------------------------------------------
     const boot = JSON.parse(document.getElementById("settings-data").textContent);
-    const defaults = boot.defaults || {};
     let server = Object.assign({}, boot.settings);   // last saved values
     const draft = Object.assign({}, boot.settings);  // what the controls show now
 

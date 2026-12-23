@@ -125,7 +125,7 @@ function saveLive() {
     storeSet(LIVE_KEY, {
         session_id: activeSessionId, started_at: activeStartedAt, total_paused_seconds: activeTotalPausedSeconds,
         paused_at: activePausedAt, planned_minutes: activePlannedMinutes, kind: FX.kind, mode: currentMode,
-        task_id: FX.taskId, title: FX.task ? FX.task.title : null, saved_at: new Date().toISOString()
+        task_id: FX.taskId, title: FX.task ? FX.task.title : null
     });
 }
 

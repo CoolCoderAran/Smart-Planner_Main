@@ -3,8 +3,6 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
-    min-height: 420px;
     width: 100%;
 }
 
@@ -12,47 +10,13 @@
     background: var(--accent-soft);
     border: 1px solid transparent;
     color: var(--accent-text);
-    padding: 6px 16px;
     border-radius: 999px;
-    font-size: 0.85rem;
     font-weight: 600;
     text-transform: uppercase;
-    letter-spacing: 1px;
-    margin-bottom: 24px;
 }
 
-.timer-ring {
-    position: relative;
-    width: 280px; height: 280px;
-    min-width: 280px; min-height: 280px;
-    border-radius: 50%;
-    border: 8px solid var(--accent);
-    background: var(--bg-canvas);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    box-shadow: 0 0 0 6px var(--accent-soft);
-    margin: 20px 0 30px 0;
-    flex-shrink: 0;
-}
-
-#timerDisplay {
-    font-size: 4.5rem;
-    font-weight: 800;
-    font-variant-numeric: tabular-nums;
-    color: var(--text-primary);
-    letter-spacing: -0.02em;
-}
-
-.control-btn-group {
-    display: flex;
-    gap: 10px;
-    flex-wrap: wrap;
-    justify-content: center;
-}
-
-.config-card h2 { margin-bottom: 24px; font-size: 1.5rem; color: var(--text-title); }
-.goal-wrapper { margin-top: 24px; }
+#timerDisplay { font-variant-numeric: tabular-nums; color: var(--text-primary); }
+.control-btn-group { display: flex; flex-wrap: wrap; justify-content: center; }
 .goal-text { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--text-muted); }
 
 .goal-bar {
@@ -159,46 +123,11 @@
 }
 
 /* ==========================================================================
-   COMPACT & PROPORTIONAL GLASS INPUTS & DROPDOWNS (THEME-ADAPTIVE)
-   Uses hub.css design tokens for seamless light/dark mode support
+   INPUTS & DROPDOWNS (their size and colours: "setup" and "check-in modal" below)
    ========================================================================== */
-
-.config-card label {
-    display: block;
-    font-size: 0.8rem;
-    font-weight: 600;
-    color: var(--text-muted);
-    margin-bottom: 6px;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-}
-
-/* Base Input and Select Styling using CSS Variables */
 select.glass-input,
-input.glass-input {
-    width: 100%;
-    height: 38px;
-    padding: 0 12px;
-    font-size: 0.88rem;
-    font-family: inherit;
-    border-radius: 8px;
-    background-color: var(--card-bg-hover);
-    color: var(--text-main);
-    border: 1px solid var(--card-border);
-    transition: all 0.2s ease;
-}
-
-/* Custom Dropdown Arrow Icon */
-select.glass-input {
-    appearance: none;
-    -webkit-appearance: none;
-    background-image: url("data:image/svg+xml;utf8,<svg fill='%236366f1' height='20' viewBox='0 0 24 24' width='20' xmlns='http://www.w3.org/2000/svg'><path d='M7 10l5 5 5-5z'/></svg>");
-    background-repeat: no-repeat;
-    background-position: right 10px center;
-    background-size: 16px;
-    padding-right: 32px;
-    cursor: pointer;
-}
+input.glass-input { font-family: inherit; transition: all 0.2s ease; }
+select.glass-input { appearance: none; -webkit-appearance: none; cursor: pointer; }
 
 /* Focus Ring linked to theme accent */
 select.glass-input:focus,
@@ -208,40 +137,19 @@ input.glass-input:focus {
     box-shadow: 0 0 0 3px var(--accent-glow);
 }
 
-/* Native Option List Items (Adapts to Light, Nordic, Glass, Midnight) */
+/* Native Option List Items */
 select.glass-input option {
     background-color: var(--card-bg);
     color: var(--text-main);
     padding: 8px;
 }
 
-.custom-group {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
-    margin-bottom: 14px;
-}
+.custom-group { grid-template-columns: 1fr 1fr; gap: 12px; }
 
 /* ==========================================================================
    STUDY & FOCUS MODULE RESPONSIVE FIXES
    ========================================================================== */
 @media (max-width: 768px) {
-    .timer-ring {
-        width: 220px;
-        height: 220px;
-        min-width: 220px;
-        min-height: 220px;
-    }
-
-    #timerDisplay {
-        font-size: 3.2rem;
-    }
-
-    .stats-grid {
-        grid-template-columns: repeat(2, 1fr);
-        gap: 10px;
-    }
-
     .ambient-grid {
         grid-template-columns: repeat(2, 1fr);
     }
@@ -252,25 +160,11 @@ select.glass-input option {
     }
 }
 
-@media (max-width: 380px) {
-    .timer-ring {
-        width: 180px;
-        height: 180px;
-        min-width: 180px;
-        min-height: 180px;
-    }
-
-    #timerDisplay {
-        font-size: 2.6rem;
-    }
-}
-
 /* ==========================================================================
    SYLLABIX POLISH — sit inside the shared shell instead of a centred wrapper
    ========================================================================== */
 .timer-card, .config-card, .stat-card, .bottom-tab-card, .ambient-card {
     background: var(--bg-surface); border: 1px solid var(--border-hairline); border-radius: 18px;
-    box-shadow: none; backdrop-filter: none;
 }
 .streak-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-text); font-size: 0; }
 .streak-icon .ic { width: 20px; height: 20px; }
@@ -304,8 +198,8 @@ select.glass-input option {
 .fx-change:hover { color: var(--text-primary); }
 
 /* ring */
-.timer-ring.fx-ring { position: relative; width: clamp(220px, 26vw, 288px); height: clamp(220px, 26vw, 288px); min-width: 0; min-height: 0;
-                      margin: 6px 0 0; border: 0; border-radius: 50%; background: none; box-shadow: none; }
+.fx-ring { position: relative; display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+           width: clamp(220px, 26vw, 288px); height: clamp(220px, 26vw, 288px); margin: 6px 0 0; border-radius: 50%; }
 .fx-ring-svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
 .fx-ring-track, .fx-ring-bar { fill: none; stroke-width: 5; }
 .fx-ring-track { stroke: var(--border-hairline); }
@@ -442,7 +336,6 @@ select.glass-input option {
 .fx-more[open] > summary::before { transform: rotate(90deg); }
 .fx-more > summary:hover { color: var(--text-primary); background: var(--bg-elevated); }
 .fx-progress { margin-top: 16px; }
-.fx-progress .goal-wrapper { margin-top: 0; }
 
 /* distraction-free: the rail, top bar and everything below the cockpit step away */
 body.fx-zen .ws-rail, body.fx-zen .ws-topbar, body.fx-zen .fx-more, body.fx-zen .spvb, body.fx-zen #railOpen { display: none !important; }
@@ -452,7 +345,6 @@ body.fx-zen .fx-stage.timer-card { background: transparent; border-color: transp
 body.fx-zen .fx-ring { width: clamp(240px, 32vw, 340px); height: clamp(240px, 32vw, 340px); }
 body.fx-zen .fx-ring #timerDisplay { font-size: clamp(52px, 6.4vw, 76px); }
 
-@media (prefers-reduced-motion: reduce) { .fx-ring-bar { transition: none; } }
 @media (max-width: 900px) {
     .fx.has-ctx { grid-template-columns: minmax(0, 1fr); padding-bottom: 60vh; }        /* room to scroll the timer clear of the sheet */
     .fx-ctx { position: fixed; inset: auto 0 0 0; top: auto; z-index: 70; max-height: 55vh; border-radius: 18px 18px 0 0; box-shadow: var(--shadow-pop); }

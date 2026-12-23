@@ -189,7 +189,6 @@ button.wk-dayhead:hover { background: var(--bg-elevated); }
 
 /* ----------------------------------------------------------------- modals */
 .cal-modal { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 20px; overflow-y: auto; background: var(--scrim); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); animation: ob-fade 0.18s ease-out; }
-.cal-modal[hidden] { display: none; }
 .cal-dialog { width: min(560px, 100%); max-height: calc(100vh - 40px); overflow-y: auto; padding: 24px 26px; background: var(--bg-canvas); background-image: linear-gradient(var(--bg-elevated), var(--bg-elevated)); border: 1px solid var(--border-strong); border-radius: 20px; box-shadow: var(--shadow-pop); animation: ob-rise 0.24s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .cal-dialog:focus { outline: none; }
 .cal-dialog-wide { width: min(640px, 100%); }
@@ -203,7 +202,6 @@ textarea.f-input { resize: vertical; min-height: 64px; }
 .f-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 12px; }
 .f-check { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 13.5px; color: var(--text-primary); }
 .f-error { margin-top: 12px; padding: 8px 12px; border-radius: 9px; background: var(--danger-soft); color: var(--danger); font-size: 13px; }
-.f-error[hidden], .cal-note[hidden] { display: none; }
 .cal-note { margin: 12px 0; padding: 10px 12px; border-radius: 10px; background: var(--bg-surface); box-shadow: inset 0 0 0 1px var(--border-hairline); font-size: 13px; line-height: 1.55; color: var(--text-secondary); }
 .cal-note strong { color: var(--text-primary); }
 .cal-note.is-warn { background: var(--warning-soft); box-shadow: none; } .cal-note.is-ok { background: var(--success-soft); box-shadow: none; }
