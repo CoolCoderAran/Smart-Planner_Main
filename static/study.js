@@ -829,7 +829,9 @@ function renderQueue() {
                 el("span", { class: "fx-qlabel" + (item.source === "mcts" ? " is-mcts" : ""), text: item.label }),
                 item.estimated_minutes ? el("span", { class: "fx-qest", text: `${item.estimated_minutes}m` }) : null)))));
     if (!FX.queue.length) {
-        list.append(el("li", { class: "fx-qempty", text: "Nothing scheduled. Pick any task below, or just focus." }));
+        const hasTasks = $("taskSelect").options.length > 1;
+        list.append(el("li", { class: "fx-qempty" }, hasTasks ? "Nothing scheduled. Pick a task below, or just press Start focus."
+            : ["No tasks yet. Press Start focus for a free session, or ", el("a", { href: "/planner", text: "add a task" }), "."]));
     }
 }
 
@@ -1228,7 +1230,7 @@ async function loadHistory() {
         if (!tbody) return;
 
         if (!sessions.length) {
-            tbody.innerHTML = '<tr><td colspan="5" class="empty-msg">No recent sessions found.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="5" class="empty-msg">Finish a session and it shows up here.</td></tr>';
             return;
         }
 

@@ -345,6 +345,7 @@ select.glass-input option {
 .fx-qmeta { display: flex; align-items: center; gap: 8px; flex: none; font-size: 12px; color: var(--text-muted); }
 .fx-qlabel.is-mcts { color: var(--accent-text); font-weight: 600; }
 .fx-qempty { font-size: 13px; color: var(--text-muted); padding: 6px 2px; }
+.fx-qempty a { color: var(--accent-text); font-weight: 600; }
 .fx-queue-more { display: flex; justify-content: center; }
 
 /* controls */

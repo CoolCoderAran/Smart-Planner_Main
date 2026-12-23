@@ -31,6 +31,7 @@ Managing academic deadlines, extra-curriculars, and study schedules can quickly 
 - **⏱️ Focus Mode & Soundscapes**: Built-in Pomodoro, Deep Work, and Exam Crunch focus timers with persistent state restoration across browser reloads.
 - **📅 Google Calendar Sync**: OAuth 2.0 integration to sync focus blocks and deadlines directly with Google Calendar.
 - **🎮 Gamification & Achievements**: Dynamic achievement tracking for study streaks, session counts, and focus time milestones.
+- **📖 Quick Start**: `/docs` has quick-add and `/rule` examples to copy, how the scheduler thinks, and export/import; `?` lists the keyboard shortcuts on every page.
 - **🔒 Cross-User Security**: Strict IDOR protection, session isolation, user-scoped local storage, and CSRF token validation on all state-modifying endpoints.
 
 ---
@@ -68,6 +69,7 @@ syllabix/
 │   ├── db.py               # Canonical database schema & connection helper
 │   ├── sample_seeder.py    # The sample semester of new accounts and of `seed-demo`
 │   ├── focus.py            # Focus mode session management
+│   ├── guide.py            # /docs and the keyboard shortcut list
 │   ├── password_reset.py   # Tokens of "Forgot password?" links
 │   ├── planner.py          # Task CRUD & subtask recursive logic
 │   └── validator.py        # Schedule payload validation
@@ -146,7 +148,7 @@ syllabix/
    ```bash
    flask --app backend/app.py seed-demo
    ```
-   This creates the account `demo@example.com`, prints its password once and fills it with everything the pages can show: four weeks of finished work and focus sessions, a research paper and a lab whose steps wait for each other, a week with more work than fits, three active Lisp rules, three exams in spaced repetition and study blocks for the next two days. A second run changes nothing; `--fresh` moves the semester to today, `--mode finals_crunch` is the busiest version, `--help` lists the rest. Students who sign up get the same semester when they answer the first question, and remove it with **Clear sample data & start fresh**.
+   This creates the account `demo@example.com`, prints its password once and fills it with everything the pages can show: four weeks of finished work and focus sessions, a research paper and a lab whose steps wait for each other, a week with more work than fits, three active Lisp rules, three exams in spaced repetition and study blocks for the next two days. A second run changes nothing; `--fresh` moves the semester to today, `--mode finals_crunch` is the busiest version, `--help` lists the rest. Students who sign up can load the same semester in the welcome steps, and remove it with **Clear sample data & start fresh**.
 
 9. **Run the tests.** They create a database of their own on this server and drop it afterwards (see `tests/README.md`):
    ```bash

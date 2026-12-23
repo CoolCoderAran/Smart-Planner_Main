@@ -49,6 +49,7 @@ import db
 import email_service
 import focus
 import focus_cockpit
+import guide
 import analytics_api
 import intelligence
 import rules_api
@@ -153,6 +154,7 @@ app.register_blueprint(intelligence.intelligence_bp)
 app.register_blueprint(rules_api.rules_bp)
 app.register_blueprint(planner_view.planner_view_bp)
 app.register_blueprint(cognitive_api.cognitive_bp)
+app.register_blueprint(guide.guide_bp)
 
 # 25 MB cap for syllabus PDF uploads (the ingest service enforces 10 MB per PDF); JSON gets less (below).
 app.config.setdefault("MAX_CONTENT_LENGTH", 25 * 1024 * 1024)
@@ -172,6 +174,7 @@ _NAV_SECTIONS = (
     ("/study", "focus"),
     ("/focus", "focus"),
     ("/analytics", "analytics"),
+    ("/docs", "docs"),
 )
 
 
@@ -1153,7 +1156,7 @@ def dashboard(user_id):
     who = prefs.get("display_name") or session.get("username") or "there"
     first_name = str(who).strip().split(" ")[0][:24] or "there"
 
-    # Cycle 4: onboarding walk-in, sample-data banner, live Terra pacing advice.
+    # Cycle 4: welcome steps, sample-data banner, live Terra pacing advice.
     # Each piece degrades on its own: a failure here must never take the dashboard down.
     show_onboarding, has_sample, study_mode, terra = False, False, None, None
     try:
@@ -1176,6 +1179,7 @@ def dashboard(user_id):
         "dashboard.html",
         first_name=first_name,
         show_onboarding=show_onboarding,
+        first_rule=guide.RULES[0],
         has_sample_data=has_sample,
         study_mode=study_mode,
         terra=terra,

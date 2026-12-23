@@ -212,7 +212,7 @@
 }
 
 /* ===========================================================================
-   Cycle 4: onboarding modal, sample-data banner, small shared bits
+   Cycle 4: welcome steps, sample-data banner, small shared bits
    =========================================================================== */
 .btn-sm { height: 30px; padding: 0 12px; font-size: 12.5px; border-radius: 8px; }
 .icon-btn-sm { width: 28px; height: 28px; border-radius: 8px; }
@@ -230,9 +230,9 @@ body.ob-lock { overflow: hidden; }
 .sample-status.is-error { color: var(--danger); }
 @media (max-width: 560px) { .sample-bar-in { position: relative; padding: 10px 14px; } .sample-msg { padding-right: 34px; } #sampleDismiss { position: absolute; top: 8px; right: 10px; } }
 
-/* ---- one-question modal ---- */
+/* ---- welcome steps + "Change focus" ---- */
 .ob-overlay {
-    position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 20px; overflow-y: auto;
+    position: fixed; inset: 0; z-index: 90; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 20px; overflow-y: auto;
     background: var(--scrim); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
     animation: ob-fade 0.2s ease-out;
 }
@@ -268,15 +268,32 @@ body.ob-lock { overflow: hidden; }
 .ob-copy strong { font-size: 15.5px; font-weight: 700; color: var(--text-primary); letter-spacing: -0.01em; }
 .ob-copy span { font-size: 13.5px; line-height: 1.5; color: var(--text-secondary); }
 .ob-card .chip { position: absolute; top: 14px; right: 14px; }
+.ob-cards-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ob-field { height: 36px; padding: 0 10px; font: inherit; font-size: 13.5px; color: var(--text-primary); background: var(--bg-surface); border: 1px solid var(--border-strong); border-radius: 10px; }
+.ob-field::placeholder { color: var(--text-muted); }
+.ob-field option { color: var(--text-primary); background: var(--bg-canvas); }
+.ob-zone { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 18px; font-size: 13.5px; }
+.ob-zone label { font-weight: 600; color: var(--text-primary); }
+.ob-zone select { max-width: 240px; }
+.ob-zone .link { align-self: center; }
+.ob-zone + .ob-cards { margin-top: 18px; }
+.ob-task { width: 100%; height: 46px; margin-top: 22px; padding: 0 14px; font-size: 15px; }
+.ob-preview { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 24px; margin-top: 12px; font-size: 13px; color: var(--text-muted); }
+.ob-rule { display: flex; gap: 12px; margin-top: 20px; padding: 14px 16px; background: var(--bg-surface); border: 1px solid var(--border-hairline); border-radius: 14px; font-size: 13.5px; cursor: pointer; }
+.ob-rule:has(:checked) { border-color: var(--accent-primary); }
+.ob-rule input { flex: none; width: 16px; height: 16px; margin-top: 2px; accent-color: var(--accent-primary); }
+.ob-rule > span { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ob-rule strong { color: var(--text-primary); }
+.ob-rule code { margin-top: 4px; overflow-x: auto; white-space: pre; font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--accent-text); }
+.ob-nav { display: flex; gap: 10px; }
 .ob-status { min-height: 20px; margin-top: 18px; font-size: 13.5px; color: var(--text-secondary); }
 .ob-status.is-error { color: var(--danger); }
 .ob-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-top: 6px; padding-top: 16px; border-top: 1px solid var(--border-hairline); }
-.ob-hint { font-size: 12.5px; color: var(--text-muted); }
 .ob-skip { background: transparent; border: 0; padding: 4px 2px; font-size: 13px; font-weight: 600; color: var(--text-secondary); text-decoration: underline; text-underline-offset: 3px; }
 .ob-skip:hover { color: var(--text-primary); }
 .ob-skip:disabled { opacity: 0.5; cursor: progress; }
 @media (max-width: 700px) {
-    .ob-cards { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+    .ob-cards, .ob-cards-2 { grid-template-columns: minmax(0, 1fr); gap: 10px; }
     .ob-card { flex-direction: row; align-items: center; gap: 14px; padding: 14px 16px; }
     .ob-card .chip { position: static; margin-left: auto; }
 }

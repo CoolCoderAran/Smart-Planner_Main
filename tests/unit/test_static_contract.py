@@ -43,7 +43,7 @@ def test_dashboard_and_shell_css_only_use_literal_colours_for_the_theme_swatches
     assert len(re.findall(LITERAL_COLOUR, css)) == 8            # the 4 theme-preview swatches x 2 stops
 
 
-@pytest.mark.parametrize("sheet", ["static/tour.css", "static/analytics.css"])
+@pytest.mark.parametrize("sheet", ["static/tour.css", "static/analytics.css", "static/docs.css"])
 def test_feature_stylesheets_are_fully_theme_driven(sheet):
     css = read(sheet)
     assert "var(--" in css
@@ -69,7 +69,8 @@ def test_required_files_exist(path):
 def test_the_build_fails_fast_when_a_runtime_file_is_missing():
     build = read("build.sh")
     for path in ("static/tour.js", "static/vendor/driver/driver.js.iife.js", "templates/partials/onboarding_modal.html",
-                 "backend/sample_seeder.py", "backend/terra_context.py"):
+                 "backend/sample_seeder.py", "backend/terra_context.py", "backend/guide.py", "templates/docs.html",
+                 "templates/partials/shortcuts.html", "static/shortcuts.js"):
         assert path in build
 
 

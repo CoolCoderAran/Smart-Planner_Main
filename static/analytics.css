@@ -60,12 +60,9 @@
 .an-grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
 
 /* starter (brand-new account) */
-.an-starter { display: flex; gap: 16px; padding: 20px; border-radius: 18px; background: var(--accent-soft); border: 1px solid var(--border-hairline); }
+.an-starter { display: flex; align-items: center; gap: 16px; padding: 16px 20px; border-radius: 18px; background: var(--accent-soft); border: 1px solid var(--border-hairline); }
 .an-starter > .ic { width: 28px; height: 28px; flex: none; color: var(--accent-text); }
-.an-starter h2 { margin: 0 0 6px; font-size: 16px; color: var(--text-primary); }
-.an-starter p { margin: 0; font-size: 13.5px; line-height: 1.55; color: var(--text-secondary); }
-.an-starter-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-.an-starter-actions .ic { width: 15px; height: 15px; }
+.an-starter p { flex: 1; margin: 0; font-size: 14px; font-weight: 600; color: var(--text-primary); }
 
 /* ------------------------------------------------ KPI strip */
 .an-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
@@ -240,6 +237,6 @@
 @media (max-width: 520px) {
     .an-card { padding: 16px; }
     .an-kpi { padding: 14px 12px 12px; }
-    .an-starter { flex-direction: column; }
+    .an-starter { flex-wrap: wrap; }
     .an-toast { right: 16px; bottom: 16px; }
 }
