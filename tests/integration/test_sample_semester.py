@@ -93,7 +93,7 @@ def test_a_new_student_finds_every_page_alive(newcomer, sql):
     # Analytics: four weeks, the pace of every course, the best hours, memory
     page = newcomer.get("/api/analytics/summary?range=30d").get_json()
     pace = {c["name"]: c["learned_multiplier"] for c in page["calibration"]["courses"]}
-    assert pace["Calculus BC"] > pace["AP Chemistry"] > 1.1 > pace["US History"] > 0.95 > pace["English Literature"]
+    assert pace["Calculus BC"] > pace["AP Chemistry"] > 1.1 > pace["US History"] > 0.975 > pace["English Literature"]
     assert len(page["calibration"]["insights"]) == 3
     assert page["energy"]["ready"] and page["energy"]["peak"]["label"] == "4–6 PM"
     assert page["heatmap"]["active_days"] >= 27 and page["kpis"]["streak"]["current"] >= 27

@@ -27,7 +27,7 @@
 
 {% macro password_field(id, autocomplete, placeholder) %}
 <div class="auth-pw">
-    <input class="auth-input auth-input--pw" id="{{ id }}" name="password"
+    <input class="auth-input auth-input--pw" id="{{ id }}" name="password" type="password"
            :type="show ? 'text' : 'password'" x-model="password" @input="error = ''"
            placeholder="{{ placeholder }}" autocomplete="{{ autocomplete }}"
            :aria-invalid="!!error && !password" required>

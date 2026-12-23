@@ -118,12 +118,24 @@ def go_engine_timeout_ms() -> int:
 # Mail
 # ---------------------------------------------------------------------------
 
+class SmtpServer(NamedTuple):
+    host: str
+    port: int
+    user: str
+    password: str
+
+
+def smtp_server() -> SmtpServer:
+    """Without a host, mail goes out through Resend."""
+    return SmtpServer(_text("SMTP_HOST"), _number("SMTP_PORT", 587, 1), _text("SMTP_USER"), _text("SMTP_PASS"))
+
+
+def mail_sender() -> str:
+    return _text("EMAIL_FROM") or _text("RESEND_FROM_EMAIL") or _text("RESEND_FROM")
+
+
 def resend_api_key() -> str:
     return _text("RESEND_API_KEY")
-
-
-def resend_sender() -> str:
-    return _text("RESEND_FROM_EMAIL") or _text("RESEND_FROM")
 
 
 def resend_audience() -> str:

@@ -16,7 +16,9 @@ import pytest
 from werkzeug.security import generate_password_hash
 
 import app as appmod
+import db
 import email_service
+import password_reset
 import throttle
 
 PW = "Str0ng-Passw0rd!"
@@ -400,10 +402,9 @@ def test_forgot_and_reset_password_end_to_end(app, sql, mail_configured):
 def test_reset_tokens_expire_and_garbage_is_rejected(app, sql, monkeypatch):
     email = unique("exp")
     signup(app, email)
-    row = sql.one("SELECT id, password_hash FROM users WHERE email = %s", email)
-    with app.app_context():
-        tok = email_service.make_reset_token(row["id"], row["password_hash"])
-    monkeypatch.setattr(email_service, "RESET_MAX_AGE_SECONDS", -1)
+    monkeypatch.setattr(password_reset, "LIFETIME", -password_reset.LIFETIME)
+    with db.get_pool().connection() as conn:
+        tok = password_reset.issue(conn, email)
     r = app.test_client().get(f"/reset-password/{tok}")
     assert r.status_code == 410 and "expired" in r.get_data(as_text=True)
     assert app.test_client().get("/reset-password/garbage").status_code == 400
@@ -438,9 +439,8 @@ def test_a_new_address_has_to_be_proven_again(app, sql, mail_configured):
     c = signup(app, unique("first"))
     uid = sql.scalar("SELECT max(id) FROM users")
     sql("UPDATE users SET email_verified = TRUE WHERE id = %s", uid)
-    hash_ = sql.scalar("SELECT password_hash FROM users WHERE id = %s", uid)
-    with app.app_context():
-        old_link = email_service.make_reset_token(uid, hash_, sql.scalar("SELECT email FROM users WHERE id = %s", uid))
+    with db.get_pool().connection() as conn:
+        old_link = password_reset.issue(conn, sql.scalar("SELECT email FROM users WHERE id = %s", uid))
     assert app.test_client().get(f"/reset-password/{old_link}").status_code == 200
 
     def change(email):

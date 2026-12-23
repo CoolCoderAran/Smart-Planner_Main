@@ -8,11 +8,13 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from werkzeug.security import generate_password_hash
 
+import db
+import password_reset
 from support.node import E2E, checks_from, run_node
 
 THEMES = ["obsidian", "modern", "glass", "midnight"]
 VIEWPORTS = ["desktop", "mobile"]
-PAGES = ["/dashboard", "/planner", "/calendar", "/focus", "/ai", "/analytics", "/settings"]
+PAGES = ["/dashboard", "/planner", "/calendar", "/focus", "/ai", "/analytics", "/settings", "/forgot-password", "/reset-password"]
 
 
 @pytest.fixture(scope="module")
@@ -33,7 +35,9 @@ def matrix(node, playwright_node, live_server, sql):
         sql.insert("events", user_id=uid, title=f"Lecture {i} — Room 2{i}", start_time=ev_start.strftime("%Y-%m-%d %H:%M:%S"),
                    end_time=(ev_start + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S"))
     sql("DELETE FROM auth_throttle")
-    code, stdout, stderr = run_node(node, os.path.join(E2E, "themes.e2e.js"), [live_server, email, password], env=playwright_node,
+    with db.get_pool().connection() as conn:
+        reset = f"/reset-password/{password_reset.issue(conn, email)}"
+    code, stdout, stderr = run_node(node, os.path.join(E2E, "themes.e2e.js"), [live_server, email, password, reset], env=playwright_node,
                                     timeout=420)
     passed, failed = checks_from(stdout)
     return {"code": code, "passed": passed, "failed": failed, "stderr": stderr, "stdout": stdout}
