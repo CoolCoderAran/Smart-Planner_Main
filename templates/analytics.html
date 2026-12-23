@@ -12,7 +12,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.2">
     <link rel="stylesheet" href="{{ url_for('static', filename='analytics.css') }}?v=2.1">
 </head>
 <body class="ws-body analytics-body">
@@ -40,7 +40,7 @@
         <button type="button" class="an-export-btn" id="anExportBtn" aria-haspopup="true" aria-expanded="false" aria-controls="anExportMenu">
             <svg class="ic" aria-hidden="true"><use href="#i-download"/></svg><span>Export summary</span>
         </button>
-        <div class="an-export-menu" id="anExportMenu" role="menu" hidden>
+        <div class="an-export-menu" id="anExportMenu" role="menu" aria-labelledby="anExportBtn" hidden>
             <a role="menuitem" class="an-export-item" id="anExportCsv" href="/api/analytics/export?format=csv&amp;range=7d" download>Download CSV</a>
             <a role="menuitem" class="an-export-item" id="anExportJson" href="/api/analytics/export?format=json&amp;range=7d" download>Download JSON</a>
             <button type="button" role="menuitem" class="an-export-item" id="anCopyWeek">Copy weekly stats</button>
@@ -50,10 +50,10 @@
 {% endset %}
 {% include 'partials/page_open.html' %}
 
-<div class="an-hub" id="anHub" data-range="7d" data-course="">
+<main class="an-hub" id="anHub" data-range="7d" data-course="">
     <div class="an-center">
         <!-- Narrow screens / collapsed rail: the same filters inline -->
-        <div class="an-filterbar" aria-label="Filters">
+        <div class="an-filterbar" role="group" aria-label="Filters">
             <div class="an-range" role="radiogroup" aria-label="Time range" data-range-group>
                 <button type="button" class="an-range-btn" role="radio" data-range="7d" aria-checked="true">7D</button>
                 <button type="button" class="an-range-btn" role="radio" data-range="30d" aria-checked="false">30D</button>
@@ -170,11 +170,11 @@
             </section>
         </div>
     </aside>
-</div>
+</main>
 
 <div class="an-tip" id="anTip" role="tooltip" hidden></div>
 <div class="an-toast" id="anToast" role="status" aria-live="polite" hidden></div>
 {% include 'partials/page_close.html' %}
-  <script src="{{ url_for('static', filename='analytics.js') }}?v=2.1"></script>
+  <script src="{{ url_for('static', filename='analytics.js') }}?v=2.2"></script>
 </body>
 </html>

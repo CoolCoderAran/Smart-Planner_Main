@@ -12,7 +12,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.2">
     <link rel="stylesheet" href="{{ url_for('static', filename='ai.css') }}">
     <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
 </head>
@@ -217,7 +217,7 @@
         // Initial render for Lucide SVG icons
         document.addEventListener('DOMContentLoaded', () => {
             if (window.lucide) {
-                lucide.createIcons();
+                lucide.createIcons({ attrs: { "aria-hidden": "true" } });
             }
         });
     </script>

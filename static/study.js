@@ -947,13 +947,16 @@ function openCheckin(sessionId, task, minutes) {
     });
     document.querySelectorAll(".fx-outcome").forEach(b => b.setAttribute("aria-checked", String(b.dataset.outcome === "progress")));
     modal.hidden = false;
+    $("workspace").setAttribute("inert", "");           // Tab stays in the window
     setZen(false);
     modal.querySelector(".fx-outcome[data-outcome='done']")?.focus();
 }
 
 function closeCheckin() {
     $("fxCheckin").hidden = true;
+    $("workspace").removeAttribute("inert");
     FX.checkin = null;
+    $("btnPrimary").focus();
 }
 
 async function submitCheckin(event) {
@@ -1014,6 +1017,7 @@ function setSoundMenu(open) {
     if (!menu) return;
     menu.hidden = !open;
     $("fxSoundBtn")?.setAttribute("aria-expanded", String(open));
+    if (open) (menu.querySelector('[aria-checked="true"]') || menu.querySelector(".fx-sound")).focus();
 }
 
 function syncSoundUI() {
@@ -1275,9 +1279,9 @@ document.addEventListener("DOMContentLoaded", () => {
     $("fxDriftClose")?.addEventListener("click", () => { FX.driftDismissed = $("fxDrift").dataset.key || "x"; hideDrift(); });
     $("fxZenBtn")?.addEventListener("click", () => setZen(!FX.zen));
     $("fxCtxBtn")?.addEventListener("click", () => setContext($("fxCtx").hidden));
-    $("fxCtxClose")?.addEventListener("click", () => setContext(false));
+    $("fxCtxClose")?.addEventListener("click", () => { setContext(false); $("fxCtxBtn").focus(); });
     $("fxSoundBtn")?.addEventListener("click", () => setSoundMenu($("fxSoundMenu").hidden));
-    document.querySelectorAll(".fx-sound").forEach(b => b.addEventListener("click", () => { selectSound(b.dataset.sound); setSoundMenu(false); }));
+    document.querySelectorAll(".fx-sound").forEach(b => b.addEventListener("click", () => { selectSound(b.dataset.sound); setSoundMenu(false); $("fxSoundBtn").focus(); }));
     document.addEventListener("click", e => {
         const path = e.composedPath ? e.composedPath() : [];
         if (!$("fxSoundMenu").hidden && !path.some(n => n.classList && n.classList.contains("fx-pop-wrap"))) setSoundMenu(false);

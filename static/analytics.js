@@ -319,7 +319,8 @@
         });
         root.appendChild(svg("line", { x1: 0, x2: W, y1: base + 0.5, y2: base + 0.5, class: "an-axis" }));
         [[0, "12a"], [6, "6a"], [12, "12p"], [18, "6p"], [23, "11p"]].forEach(function (p) {
-            var t = svg("text", { x: p[0] * bw + bw / 2, y: base + 20, class: "an-axis-lbl", "text-anchor": "middle" });
+            var edge = p[0] === 0 ? "start" : p[0] === 23 ? "end" : "middle";        // on a phone the outer ones are wider than their bar
+            var t = svg("text", { x: { start: 0, middle: p[0] * bw + bw / 2, end: W }[edge], y: base + 20, class: "an-axis-lbl", "text-anchor": edge });
             t.textContent = p[1];
             root.appendChild(t);
         });

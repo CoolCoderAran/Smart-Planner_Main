@@ -222,7 +222,9 @@
     }
 
     function renderDayMetrics(days) {
-        const wrap = el("div", { class: "day-metrics", role: "img", "aria-label": "Daily load and risk" });
+        const name = d => { const day = new Date(`${d.date}T12:00:00`); return `${day.toLocaleDateString(undefined, { weekday: "short" })} ${day.getDate()}`; };
+        const wrap = el("div", { class: "day-metrics", role: "img",
+            "aria-label": "Daily load. " + days.map(d => `${name(d)}: ${d.scheduled_minutes} of ${d.capacity_minutes} minutes, ${d.risk_level} risk`).join(". ") });
         days.forEach(d => {
             const date = new Date(`${d.date}T12:00:00`);
             const height = Math.min(100, Math.round((d.load_ratio || 0) * 100));
@@ -233,7 +235,11 @@
                 el("div", { class: "bar" }, el("span", { style: `height:${height}%` })),
                 el("small", { text: date.toLocaleDateString(undefined, { weekday: "narrow" }) })));
         });
-        return wrap;
+        // The numbers are tooltips: without a mouse, the days that matter have to be written out.
+        const at = level => days.filter(d => d.risk_level === level), worst = at("high").length ? at("high") : at("medium");
+        const more = worst.length > 4 ? ` and ${worst.length - 4} more` : "";
+        return el("div", {}, wrap, el("p", { class: "intel-note", text: worst.length
+            ? `${worst[0].risk_level === "high" ? "High" : "Medium"} risk: ${worst.slice(0, 4).map(name).join(", ")}${more}` : "No day at risk." }));
     }
 
     async function applyPlan(optionKey) {

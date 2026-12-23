@@ -63,7 +63,7 @@ function makeIcon(name) {
 }
 
 function refreshIcons() {
-    if (window.lucide) lucide.createIcons();
+    if (window.lucide) lucide.createIcons({ attrs: { "aria-hidden": "true" } });
 }
 
 // ------------------------------------------------------------------

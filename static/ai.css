@@ -46,6 +46,7 @@
 }
 
 .terra-avatar {
+    flex: none;
     width: 38px;
     height: 38px;
     border-radius: 10px;
@@ -81,6 +82,7 @@
 }
 
 .glass-icon-btn {
+    flex: none;
     background: var(--card-bg-hover);
     border: 1px solid var(--card-border);
     color: var(--text-muted);
@@ -132,6 +134,7 @@
 }
 
 .msg-avatar {
+    flex: none;
     width: 32px;
     height: 32px;
     border-radius: 8px;
@@ -213,6 +216,7 @@
 }
 
 .glass-textarea {
+    min-height: 28px;
     flex: 1;
     background: transparent;
     border: none;
@@ -411,6 +415,11 @@
 .ai-banner[hidden] { display: none; }
 .ai-banner code { font-size: 0.8rem; }
 
+@media (max-width: 560px) {
+    .chat-header { flex-wrap: wrap; gap: 12px; }
+    .chat-header .header-actions { flex: 1 1 100%; }
+    .chat-header .thread-select { flex: 1; max-width: none; }
+}
 .chat-header .header-actions {
     display: flex;
     align-items: center;
