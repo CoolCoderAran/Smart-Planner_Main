@@ -32,7 +32,7 @@ def streaks_from_dates(dates, today):
     return {"current_streak": current, "best_streak": max(best, current)}
 
 
-def calculate_streaks(user_id, today=None):
+def calculate_streaks(user_id):
     """Calculate streaks from completed focus sessions, in the user's timezone."""
     conn = get_db()
     tz = user_zone(conn, user_id)
@@ -46,4 +46,4 @@ def calculate_streaks(user_id, today=None):
     ).fetchall()
 
     dates = [to_local(row["completed_at"], tz).date() for row in rows]
-    return streaks_from_dates(dates, today or datetime.now(tz).date())
+    return streaks_from_dates(dates, datetime.now(tz).date())

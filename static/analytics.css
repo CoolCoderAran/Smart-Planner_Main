@@ -217,7 +217,6 @@
 
 @media (prefers-reduced-motion: reduce) {
     .an-badge.is-new { animation: none; background: var(--accent-soft); }
-    .an-toast, .an-ring-bar, .an-next-fill, .an-ret-fill, .an-center { transition: none; }
 }
 
 /* ------------------------------------------------ responsive */

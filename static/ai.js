@@ -9,13 +9,6 @@ function getCsrfToken() {
     return document.querySelector('meta[name="csrf-token"]')?.content || "";
 }
 
-/** Legacy per-user localStorage key: pre-v2 history lived only in the browser. */
-function getStorageKey() {
-    const usernameEl = document.querySelector('.account-username') || document.querySelector('.username');
-    const username = usernameEl ? usernameEl.textContent.trim().toLowerCase() : "default";
-    return `terra_chat_history_${username}`;
-}
-
 let pendingTasks = [];          // Terra proposes 1-5 tasks per reply
 let pendingSchedule = [];
 let currentThreadId = null;
@@ -140,24 +133,6 @@ async function loadThreadMessages(threadId) {
         console.error("Could not load messages", e);
     }
     refreshIcons();
-}
-
-/** One-time migration of the legacy browser-only history into the server. */
-async function importLegacyHistory() {
-    const key = getStorageKey();
-    let legacy = [];
-    try { legacy = JSON.parse(localStorage.getItem(key) || "[]"); } catch (e) { legacy = []; }
-    if (!Array.isArray(legacy) || !legacy.length) return null;
-    try {
-        const res = await postJson("/api/ai/threads/import", { messages: legacy });
-        localStorage.removeItem(key);
-        return res.thread_id;
-    } catch (e) {
-        // Nothing usable, or already imported from this browser: don't retry on every visit.
-        if (e.code === "ALREADY_IMPORTED" || e.code === "NOTHING_TO_IMPORT") localStorage.removeItem(key);
-        console.warn("Legacy chat import skipped:", e.message);
-        return null;
-    }
 }
 
 const DEFAULT_PROMPTS = [
@@ -460,6 +435,13 @@ async function streamChat(query) {
 
     if (!response.ok || !response.body) {
         const data = await response.json().catch(() => ({}));
+        if (data.code === "THREAD_NOT_FOUND" && currentThreadId) {
+            // Deleted meanwhile, in Settings or on another device: ask in a new conversation instead.
+            document.getElementById("chatMessages").replaceChildren();
+            appendUserBubbleUI(query);
+            currentThreadId = (await postJson("/api/ai/threads", { title: query })).thread.id;
+            return streamChat(query);
+        }
         const err = new Error(data.error || "Could not reach Syllabix AI.");
         err.code = data.code;
         throw err;
@@ -541,7 +523,7 @@ async function handleChatSubmit(event) {
     if (sendBtn) sendBtn.disabled = true;
     setStreaming(true);
 
-    const hadThread = Boolean(currentThreadId);
+    const threadBefore = currentThreadId;
     try {
         await streamChat(query);
     } catch (err) {
@@ -556,7 +538,7 @@ async function handleChatSubmit(event) {
         inputArea.disabled = false;
         if (sendBtn) sendBtn.disabled = false;
         inputArea.focus();
-        if (!hadThread && currentThreadId) loadThreads(currentThreadId);
+        if (currentThreadId && currentThreadId !== threadBefore) loadThreads(currentThreadId);
     }
 }
 
@@ -587,7 +569,6 @@ document.addEventListener("DOMContentLoaded", async () => {
         });
     }
 
-    const imported = await importLegacyHistory();
-    await loadThreads(imported);
+    await loadThreads();
     if (currentThreadId) await loadThreadMessages(currentThreadId);
 });

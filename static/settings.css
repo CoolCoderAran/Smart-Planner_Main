@@ -13,7 +13,7 @@
     --s-focus-ring: 0 0 0 3px var(--accent-soft);
 }
 
-html { scroll-behavior: smooth; scroll-padding-top: 100px; }
+html { scroll-behavior: smooth; }
 
 body.settings-page {
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -25,7 +25,6 @@ body.settings-page {
 
 .settings-page button,
 .settings-page input,
-.settings-page select,
 .settings-page textarea { font-family: inherit; }
 
 .settings-page :focus-visible {
@@ -52,14 +51,6 @@ body.settings-page {
     gap: 16px;
 }
 
-.sets-title h1 {
-    font-size: 1.9rem;
-    line-height: 1.1;
-    font-weight: 800;
-    letter-spacing: -0.02em;
-    color: var(--text-title);
-    margin: 0;
-}
 .sets-title p { font-size: 0.85rem; color: var(--text-muted); }
 .sets-title strong { color: var(--text-title); font-weight: 700; }
 
@@ -134,7 +125,6 @@ body.settings-page {
 .settings-main { min-width: 0; display: flex; flex-direction: column; gap: 64px; }
 
 .s-section { min-width: 0; }
-.s-section[hidden] { display: none; }
 
 .s-head {
     display: flex;
@@ -165,7 +155,6 @@ body.settings-page {
     border-bottom: 1px solid var(--card-border);
     align-items: start;
 }
-.s-row[hidden] { display: none; }
 
 .s-row-text label {
     display: block;
@@ -198,8 +187,7 @@ body.settings-page {
 
 /* ---------- Inputs ---------- */
 .field,
-.input-unit input,
-.settings-page select {
+.input-unit input {
     width: 100%;
     padding: 10px 12px;
     border: 1px solid var(--card-border-light, var(--card-border));
@@ -243,7 +231,6 @@ textarea.field { resize: vertical; min-height: 110px; line-height: 1.5; }
 
 .hint { margin: 0; font-size: 0.8rem; color: var(--text-muted); }
 .field-error { margin: 0; font-size: 0.82rem; font-weight: 600; color: var(--danger); }
-.field-error[hidden] { display: none; }
 
 /* ---------- Switch ---------- */
 .switch {
@@ -383,8 +370,7 @@ textarea.field { resize: vertical; min-height: 110px; line-height: 1.5; }
     white-space: nowrap;
     transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
 }
-.sbtn[disabled], .sbtn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
-.sbtn[hidden] { display: none; }
+.sbtn[disabled] { opacity: 0.5; cursor: not-allowed; }
 .sbtn-primary { background: var(--accent-primary); color: var(--on-accent); }
 .sbtn-primary:hover:not([disabled]) { background: var(--accent-hover, var(--accent-primary)); }
 .sbtn-secondary { background: var(--card-bg); color: var(--text-title); border-color: var(--card-border-light, var(--card-border)); }
@@ -552,7 +538,6 @@ textarea.field { resize: vertical; min-height: 110px; line-height: 1.5; }
     border-radius: 12px;
     background: color-mix(in srgb, var(--danger) 7%, transparent);
 }
-.danger-zone[hidden] { display: none; }
 .danger-zone h3 { margin: 0; font-size: 1rem; font-weight: 800; color: var(--danger); }
 .danger-zone p { margin: 4px 0 0; max-width: 56ch; font-size: 0.85rem; color: var(--text-body); }
 
@@ -563,7 +548,6 @@ textarea.field { resize: vertical; min-height: 110px; line-height: 1.5; }
     font-size: 0.95rem;
     color: var(--text-muted);
 }
-.search-empty[hidden] { display: none; }
 
 /* ---------- Save tray ---------- */
 .save-tray {
@@ -584,7 +568,6 @@ textarea.field { resize: vertical; min-height: 110px; line-height: 1.5; }
     animation: tray-in 0.22s ease-out;
     max-width: calc(100vw - 32px);
 }
-.save-tray[hidden] { display: none; }
 .save-tray p { margin: 0; font-size: 0.9rem; font-weight: 700; color: var(--text-title); }
 .tray-actions { display: flex; gap: 6px; }
 
@@ -630,6 +613,7 @@ textarea.field { resize: vertical; min-height: 110px; line-height: 1.5; }
 /* ---------- Dialogs ---------- */
 .dialog {
     width: min(460px, calc(100vw - 32px));
+    margin: auto;           /* in the middle: hub.css resets every margin */
     padding: 0;
     border: 1px solid var(--card-border-light, var(--card-border));
     border-radius: 16px;
@@ -681,12 +665,9 @@ textarea.field { resize: vertical; min-height: 110px; line-height: 1.5; }
 
 @media (prefers-reduced-motion: reduce) {
     html { scroll-behavior: auto; }
-    .save-tray, .toast { animation: none; }
+    .toast { animation: none; }
     .cycle-strip .seg, .meter span, .switch-track, .switch-track::after { transition: none; }
 }
-
-/* Author display rules above would otherwise override the hidden attribute. */
-.settings-page [hidden] { display: none !important; }
 
 @media (max-width: 960px) {
     .settings-search kbd { display: none; }

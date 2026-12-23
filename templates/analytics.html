@@ -13,7 +13,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.2">
-    <link rel="stylesheet" href="{{ url_for('static', filename='analytics.css') }}?v=2.1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='analytics.css') }}?v=2.2">
 </head>
 <body class="ws-body analytics-body">
 {% set shell_title = 'Analytics' %}
@@ -175,6 +175,6 @@
 <div class="an-tip" id="anTip" role="tooltip" hidden></div>
 <div class="an-toast" id="anToast" role="status" aria-live="polite" hidden></div>
 {% include 'partials/page_close.html' %}
-  <script src="{{ url_for('static', filename='analytics.js') }}?v=2.2"></script>
+  <script src="{{ url_for('static', filename='analytics.js') }}?v=2.3"></script>
 </body>
 </html>

@@ -16,7 +16,7 @@ from datetime import date, datetime, time, timedelta, timezone
 import settings_store
 import telemetry_engine
 from mcts_scheduler import CalendarEvent, SchedulerConfig, TaskSpec
-from timezones import parse_day, user_zone
+from timezones import minutes_of_day, parse_day, parse_utc, user_zone
 
 # Event sources that are Syllabix-owned study blocks ('ai' is what this repo's AI schedule
 # writes). Only these are ever moved or deleted by the optimizer; every other event is the user's.
@@ -46,11 +46,6 @@ MIN_ITERATIONS, MAX_ITERATIONS, DEFAULT_ITERATIONS = 500, 2000, 1500
 MIN_BUDGET_MS, MAX_BUDGET_MS, DEFAULT_BUDGET_MS = 250, 500, 400
 
 
-def _hhmm_to_minutes(value):
-    h, m = str(value).split(":")[:2]
-    return int(h) * 60 + int(m)
-
-
 def get_prefs(conn, user_id):
     prefs = dict(DEFAULT_PREFS)
     profile = settings_store.get_ai_profile(conn, user_id)
@@ -77,9 +72,9 @@ def validate_prefs(data, current=None):
             if not hhmm.match(value):
                 return None, f"{key} must be HH:MM (24-hour)."
             prefs[key] = value
-    if _hhmm_to_minutes(prefs["work_end"]) - _hhmm_to_minutes(prefs["work_start"]) < 30:
+    if minutes_of_day(prefs["work_end"]) - minutes_of_day(prefs["work_start"]) < 30:
         return None, "Working hours must span at least 30 minutes."
-    if _hhmm_to_minutes(prefs["peak_end"]) <= _hhmm_to_minutes(prefs["peak_start"]):
+    if minutes_of_day(prefs["peak_end"]) <= minutes_of_day(prefs["peak_start"]):
         return None, "Peak end must be after peak start."
 
     if "work_days" in data and data["work_days"] is not None:
@@ -124,14 +119,12 @@ def validate_prefs(data, current=None):
 
 
 def save_prefs(conn, user_id, prefs):
-    """Persist prefs. Working hours go to settings_store; the rest to user_schedule_prefs.
-    Returns an error string or None. Caller commits."""
+    """Persist prefs of :func:`validate_prefs`. Working hours go to settings_store; the rest to
+    user_schedule_prefs. Caller commits."""
     profile = settings_store.get_ai_profile(conn, user_id)
     hours = {k: prefs[k] for k in ("work_start", "work_end") if str(profile.get(k))[:5] != prefs[k]}
     if hours:
-        _settings, errors = settings_store.apply_changes(conn, user_id, hours)
-        if errors:
-            return next(iter(errors.values()))
+        settings_store.apply_changes(conn, user_id, hours)
     conn.execute(
         """INSERT INTO user_schedule_prefs
                (user_id, work_days, peak_start, peak_end, buffer_minutes, block_minutes,
@@ -153,7 +146,6 @@ def save_prefs(conn, user_id, prefs):
             prefs["horizon_days"], prefs["semester_start_date"], datetime.now(timezone.utc),
         ),
     )
-    return None
 
 
 # ---------------------------------------------------------------------------
@@ -199,18 +191,17 @@ def focus_velocity(conn, user_id, lookback_days=120):
 # Loading
 # ---------------------------------------------------------------------------
 
-def parse_event_time(value, is_all_day, tz):
-    """Parse stored event times ('YYYY-MM-DD', UTC 'YYYY-MM-DD HH:MM:SS', ISO)."""
-    text = str(value or "").strip()
-    if not text:
-        return None
-    if is_all_day or len(text) == 10:
-        d = date.fromisoformat(text[:10])
-        return datetime.combine(d, time.min, tzinfo=tz)
-    parsed = datetime.fromisoformat(text.replace(" ", "T").replace("Z", "+00:00"))
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed
+def event_span(row, tz):
+    """``(start, end)`` of a stored event; whole days ('YYYY-MM-DD') are days of the student. None if they
+    can't be read."""
+    span = []
+    for text in (row["start_time"], row["end_time"]):
+        whole_day = row["is_all_day"] or len(text) == 10
+        moment = parse_utc(text[:10] if whole_day else text)
+        if moment is None:
+            return None
+        span.append(datetime.combine(moment.date(), time.min, tzinfo=tz) if whole_day else moment)
+    return tuple(span)
 
 
 def task_deadline(due_date, due_time, tz):
@@ -320,18 +311,8 @@ def load_inputs(conn, user_id, now=None, overrides=None):
     def excluded(r):
         return r["subject"] in EXCLUDED_TASK_SUBJECTS or r.get("origin") == "google"
 
-    def leaves(tid, seen=None):
-        seen = seen if seen is not None else set()
-        if tid in seen:
-            return []
-        seen.add(tid)
-        kids = children.get(tid, [])
-        if not kids:
-            return [tid]
-        out = []
-        for k in kids:
-            out.extend(leaves(k, seen))
-        return out
+    def leaves(tid):
+        return [leaf for child in children.get(tid, ()) for leaf in leaves(child)] or [tid]
 
     logged = logged_minutes(conn, user_id)
     edges = dependency_edges(conn, user_id)
@@ -400,38 +381,34 @@ def load_inputs(conn, user_id, now=None, overrides=None):
     events, existing = [], []
     now_utc = now.astimezone(timezone.utc)
     for r in conn.execute(VISIBLE_EVENT_SQL, (user_id, lo, hi)).fetchall():
-        try:
-            start = parse_event_time(r["start_time"], r["is_all_day"], tz)
-            end = parse_event_time(r["end_time"], r["is_all_day"], tz)
-        except ValueError:
+        span = event_span(r, tz)
+        if span is None:
             continue
-        if start is None or end is None:
-            continue
+        start, end = span
         is_study = r["source"] in STUDY_BLOCK_SOURCES
         events.append(CalendarEvent(
             id=r["id"], start=start, end=end, is_all_day=bool(r["is_all_day"]),
-            transparency=r["transparency"] or "opaque", calendar_hidden=bool(r["hidden"]),
+            transparency=r["transparency"], calendar_hidden=bool(r["hidden"]),
             is_study_block=is_study, task_id=r["planner_task_id"], title=r["title"],
         ))
         if is_study and r["planner_task_id"] and start >= now_utc:
             existing.append((r["planner_task_id"], start, end))
 
-    seed = overrides.get("seed")
     cfg = SchedulerConfig(
         tz=tz,
         now=now,
         horizon_days=horizon_days,
-        work_start=_hhmm_to_minutes(prefs["work_start"]),
-        work_end=_hhmm_to_minutes(prefs["work_end"]),
+        work_start=minutes_of_day(prefs["work_start"]),
+        work_end=minutes_of_day(prefs["work_end"]),
         work_days=tuple(int(d) for d in str(prefs["work_days"]).split(",") if d.strip()),
-        peak_start=_hhmm_to_minutes(prefs["peak_start"]),
-        peak_end=_hhmm_to_minutes(prefs["peak_end"]),
+        peak_start=minutes_of_day(prefs["peak_start"]),
+        peak_end=minutes_of_day(prefs["peak_end"]),
         buffer_minutes=max(MIN_BUFFER_MINUTES, int(prefs["buffer_minutes"])),
         block_minutes=int(prefs["block_minutes"]),
         max_daily_minutes=int(prefs["max_daily_minutes"]),
         iterations=_clamp(overrides.get("iterations"), MIN_ITERATIONS, MAX_ITERATIONS, DEFAULT_ITERATIONS),
         time_budget_ms=_clamp(overrides.get("time_budget_ms"), MIN_BUDGET_MS, MAX_BUDGET_MS, DEFAULT_BUDGET_MS),
-        seed=int(seed) if seed is not None else (user_id * 1_000_003 + day0.toordinal()) % (2 ** 31),
+        seed=(user_id * 1_000_003 + day0.toordinal()) % (2 ** 31),
         velocity_cv=velocity["cv"],
         energy_curve=profile.relative_energy(),
         user_profile=telemetry_engine.to_rule_profile(profile),
@@ -445,5 +422,5 @@ def load_inputs(conn, user_id, now=None, overrides=None):
         conn.rollback()
         review_tasks, review_map = [], {}
     meta = {"velocity": velocity, "prefs": prefs, "timezone": str(tz), "review_map": review_map,
-            "profile": profile, "sustainable_daily_minutes": profile.sustainable_daily_minutes}
+            "sustainable_daily_minutes": profile.sustainable_daily_minutes}
     return tasks + review_tasks, events, existing, cfg, meta

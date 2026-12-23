@@ -14,23 +14,20 @@ Supported: defun, defrule, lambda (+ &rest), let, let*, if, cond, case, when, un
 progn, setq (locals only), quote, function/#', plus the builtins in builtins.py and the
 Syllabix primitives in domain.py.
 """
-from .errors import (BudgetExceeded, DepthLimitExceeded, EvalTimeout, ForbiddenSymbolError, LispCompileError,
-                     LispError, LispRuntimeError, LispSyntaxError, LispTypeError, MemoryLimitExceeded,
-                     StepLimitExceeded)
-from .reader import Symbol, intern, pretty, read_all, read_one, to_str
+from .errors import (DepthLimitExceeded, EvalTimeout, ForbiddenSymbolError, LispCompileError, LispError,
+                     LispRuntimeError, LispSyntaxError, LispTypeError, MemoryLimitExceeded, StepLimitExceeded)
+from .reader import intern, read_all, read_one, to_str
 from .runtime import BUILTINS, Ctx
 from .compiler import Compiler, Scope
 from .domain import Event, Now, Prefs, Slot, State, Task, UserProfile
-from .rules import (BACK_TO_BACK_MINUTES, ENGINE_VERSION, STANDARD_PARAMS, CompiledRule, RuleBinding, clear_caches,
-                    compile_cached, compile_program, rule_for, validate_program)
+from .rules import (_DEFUN, BACK_TO_BACK_MINUTES, ENGINE_VERSION, RuleBinding, check_defuns, compile_cached,
+                    compile_program, rule_for, validate_program)
 
 
 def evaluate(source, max_steps=10_000, timeout=0.005):
     """Evaluate a standalone expression program (helpers + one final expression). For tests,
     docs and the REPL-style API; rules go through validate_program."""
-    from .reader import read_all as _read
-    from .rules import _DEFUN, check_defuns
-    forms = _read(source)
+    forms = read_all(source)
     if not forms:
         return None
     fns, arity = {}, {}
@@ -53,10 +50,9 @@ def evaluate(source, max_steps=10_000, timeout=0.005):
 
 
 __all__ = [
-    "BudgetExceeded", "DepthLimitExceeded", "EvalTimeout", "ForbiddenSymbolError", "LispCompileError",
-    "LispError", "LispRuntimeError", "LispSyntaxError", "LispTypeError", "MemoryLimitExceeded",
-    "StepLimitExceeded", "Symbol", "intern", "pretty", "read_all", "read_one", "to_str", "BUILTINS",
-    "Ctx", "Event", "Now", "Prefs", "Slot", "State", "Task", "UserProfile", "BACK_TO_BACK_MINUTES", "ENGINE_VERSION", "STANDARD_PARAMS",
-    "CompiledRule", "RuleBinding", "clear_caches", "compile_cached", "compile_program", "rule_for",
-    "validate_program", "evaluate",
+    "BACK_TO_BACK_MINUTES", "BUILTINS", "ENGINE_VERSION", "DepthLimitExceeded", "EvalTimeout", "Event",
+    "ForbiddenSymbolError", "LispCompileError", "LispError", "LispRuntimeError", "LispSyntaxError", "LispTypeError",
+    "MemoryLimitExceeded", "Now", "Prefs", "RuleBinding", "Slot", "State", "StepLimitExceeded", "Task", "UserProfile",
+    "compile_cached", "compile_program", "evaluate", "intern", "read_all", "read_one", "rule_for", "to_str",
+    "validate_program",
 ]

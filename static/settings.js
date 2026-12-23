@@ -12,7 +12,6 @@
     // Boot data and tiny helpers
     // ------------------------------------------------------------------
     const boot = JSON.parse(document.getElementById("settings-data").textContent);
-    const defaults = boot.defaults || {};
     let server = Object.assign({}, boot.settings);   // last saved values
     const draft = Object.assign({}, boot.settings);  // what the controls show now
 
@@ -706,6 +705,13 @@
         }
     }
 
+    /** Older versions kept conversations in this browser, for a few hours without the student's name. */
+    function forgetOldChats() {
+        try {
+            [String(server.username).toLowerCase(), "default"].forEach(name => localStorage.removeItem("terra_chat_history_" + name));
+        } catch (_) { /* a browser that stores nothing has nothing left either */ }
+    }
+
     $$("[data-clear]").forEach(button => {
         button.addEventListener("click", async () => {
             const approved = await confirmDialog({
@@ -717,6 +723,7 @@
             button.disabled = true;
             try {
                 const result = await api(`/api/settings/data/${button.dataset.clear}`, { confirm: true });
+                if (button.dataset.clear === "chat-history") forgetOldChats();
                 toast(result.removed === 1 ? "Removed 1 item." : `Removed ${result.removed} items.`, "success");
                 loadUsage();
             } catch (error) {
@@ -725,21 +732,6 @@
                 button.disabled = false;
             }
         });
-    });
-
-    $("#clearChat").addEventListener("click", async () => {
-        const approved = await confirmDialog({
-            title: "Clear chat history?",
-            body: "Your conversations with the assistant on this device will be deleted. Tasks and events it created are kept.",
-            okLabel: "Clear history"
-        });
-        if (!approved) return;
-        try {
-            localStorage.removeItem(`terra_chat_history_${String(server.username).toLowerCase()}`);
-            toast("Chat history cleared on this device.", "success");
-        } catch (_) {
-            toast("Your browser wouldn't let us clear it.", "error");
-        }
     });
 
     // Delete account

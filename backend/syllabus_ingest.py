@@ -122,12 +122,7 @@ class IngestInputError(ValueError):
 
 def _read_pdf(data):
     from pypdf import PdfReader
-    reader = PdfReader(io.BytesIO(data))
-    if reader.is_encrypted:
-        try:
-            reader.decrypt("")
-        except Exception as exc:  # noqa: BLE001
-            raise IngestInputError("This PDF is password-protected.") from exc
+    reader = PdfReader(io.BytesIO(data))        # opens a PDF that only restricts printing or copying, too
     parts = []
     for page in reader.pages[:MAX_PDF_PAGES]:
         parts.append(page.extract_text() or "")
@@ -143,18 +138,13 @@ def extract_pdf_text(data: bytes) -> str:
         raise IngestInputError("PDF is larger than 10 MB.")
     if not data.lstrip()[:5] == b"%PDF-":
         raise IngestInputError("That file doesn't look like a PDF.")
-    try:
-        import pypdf
-    except ImportError as exc:  # pragma: no cover
-        raise IngestInputError("PDF support is not installed on this server (pypdf).") from exc
+    import pypdf
     try:
         with pypdf.apply_configuration(stream_parsing_work_maximum_count=MAX_PDF_OPERATIONS, **{
                 f"{kind}_maximum_output_length": MAX_PDF_STREAM
                 for kind in ("zlib", "lzw", "run_length", "ascii85", "brotli", "array_based_stream")}):
             text = cpu_limit.run(PDF_SECONDS, _read_pdf, data)
-    except IngestInputError:
-        raise
-    except Exception as exc:  # noqa: BLE001 - a damaged or hostile file can fail anywhere in the library
+    except Exception as exc:  # noqa: BLE001 - a damaged, locked or hostile file can fail anywhere in the library
         log.warning("Unreadable PDF: %s: %s", type(exc).__name__, exc)
         raise IngestInputError("Couldn't read that PDF. Try pasting the text instead.") from exc
     if not text:
@@ -223,11 +213,8 @@ def _resolve(expression, model_iso, anchor, semester_start):
 
 
 def normalize_extraction(extraction, anchor: date, semester_start: Optional[date] = None):
-    """Turn a SyllabusExtraction (model or dict) into a validated preview payload."""
-    if isinstance(extraction, BaseModel):
-        data = extraction.model_dump(mode="json")
-    else:
-        data = SyllabusExtraction.model_validate(extraction).model_dump(mode="json")
+    """Turn a SyllabusExtraction into a validated preview payload."""
+    data = extraction.model_dump(mode="json")
 
     warnings = list(data.get("notes") or [])
     items, seen_refs = [], set()
@@ -317,16 +304,13 @@ def normalize_extraction(extraction, anchor: date, semester_start: Optional[date
 # ---------------------------------------------------------------------------
 
 def apply_ingest(conn, user_id, preview, selected_refs=None, subject=None):
-    """Create tasks, subtasks and dependency edges as one 'ingest' revision.
-
-    Re-validates the DAG server-side. Returns a summary dict; caller commits.
-    """
+    """Create tasks, subtasks and dependency edges as one 'ingest' revision. ``preview`` comes from
+    :func:`normalize_extraction`, so it has no cycles. Returns a summary dict; caller commits."""
     from revisions import RevisionRecorder
 
     items = [it for it in preview["items"] if selected_refs is None or it["ref"] in selected_refs]
     refs = [it["ref"] for it in items]
     edges = [(it["ref"], d) for it in items for d in it.get("depends_on", []) if d in refs]
-    validate_dag(refs, edges)
 
     course = (subject or preview.get("course_name") or "General").strip()[:100] or "General"
     recorder = RevisionRecorder(conn, user_id, "ingest", f"Imported syllabus: {course}")

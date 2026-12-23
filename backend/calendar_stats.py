@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 import calendar_engine
 import dashboard_data
 import settings_store
-from timezones import to_local, user_zone, utc_text
+from timezones import clock_at, minutes_of_day, to_local, user_zone, utc_iso, utc_text
 
 VISIBLE = "(e.connection_id IS NULL OR c.is_visible)"
 FROM_VISIBLE = "FROM events e LEFT JOIN calendar_connections c ON c.id = e.connection_id"
@@ -95,8 +95,7 @@ def compute(conn, user_id, now=None):
     overlaps = _overlaps(conn, user_id, this_start, this_end)
 
     # ---- free focus windows (next 3 days, inside working hours) --------------------------------------------
-    work_start = dashboard_data._minutes(prefs.get("work_start"), 8 * 60)
-    work_end = dashboard_data._minutes(prefs.get("work_end"), 22 * 60)
+    work_start, work_end = minutes_of_day(prefs["work_start"]), minutes_of_day(prefs["work_end"])
     windows = []
     for offset in range(3):
         day = (now + timedelta(days=offset)).date()
@@ -117,8 +116,8 @@ def compute(conn, user_id, now=None):
             cursor_min = max(cursor_min, e)
         if work_end - cursor_min >= MIN_FOCUS_WINDOW_MIN:
             windows.append((day, cursor_min, work_end))
-    focus = [{"date": d.isoformat(), "weekday": d.strftime("%a"), "start": dashboard_data.clock(a, use_24h),
-              "end": dashboard_data.clock(b, use_24h), "minutes": int(b - a)} for d, a, b in windows]
+    focus = [{"date": d.isoformat(), "weekday": d.strftime("%a"), "start": clock_at(a, use_24h),
+              "end": clock_at(b, use_24h), "minutes": int(b - a)} for d, a, b in windows]
     focus_longest = sorted(focus, key=lambda w: -w["minutes"])[:MAX_WINDOWS]
     focus_longest.sort(key=lambda w: (w["date"], w["start"]))
 
@@ -137,7 +136,7 @@ def compute(conn, user_id, now=None):
     history = [{
         "provider": r["provider"], "trigger": r["trigger"], "status": r["status"], "pulled": r["pulled"],
         "pushed": r["pushed"], "deleted": r["deleted"], "conflicts": r["conflicts"], "error": r["error"],
-        "at": r["started_at"].isoformat() + "Z", "duration_ms": r["duration_ms"],
+        "at": utc_iso(r["started_at"]), "duration_ms": r["duration_ms"],
     } for r in conn.execute("SELECT * FROM sync_history WHERE user_id = %s ORDER BY started_at DESC, id DESC LIMIT 8", (user_id,)).fetchall()]
     sync_counts = conn.execute(
         """SELECT COUNT(*) FILTER (WHERE sync_status = 'pending') AS pending,

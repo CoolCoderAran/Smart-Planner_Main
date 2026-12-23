@@ -103,7 +103,6 @@ class TestDashboard:
         assert len(out["velocity"]["bars"]) == 7 and out["velocity"]["has_data"] and out["velocity"]["bars"][-1]["is_today"]
         assert out["week"][0]["is_today"] and len(out["week"][0]["overdue"]) == 1
         assert [e["title"] for e in out["week"][1]["events"]] == ["Tomorrow lab"]
-        assert out["readiness"]["connected"] is False
 
     def test_crud_still_works_through_the_classic_routes(self, dash, sql):
         c, tok, ids = dash.c, dash.tok, dash.ids

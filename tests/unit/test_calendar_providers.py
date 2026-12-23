@@ -11,6 +11,7 @@ import icalendar
 import pytest
 from cryptography.fernet import Fernet
 
+import auth
 import calendar_engine as eng
 import calendar_providers
 import secret_box
@@ -63,7 +64,7 @@ def test_outlook_needs_both_client_variables_and_says_which(monkeypatch):
 def test_outlook_auth_url_uses_pkce_state_and_the_needed_scopes(monkeypatch):
     monkeypatch.setenv("MS_CLIENT_ID", "msid")
     monkeypatch.setenv("MS_CLIENT_SECRET", "mssecret")
-    verifier, challenge = microsoft.pkce_pair()
+    verifier, challenge = auth.pkce_pair()
     url = microsoft.authorization_url("STATE123", "https://sp.example.com/api/calendar/microsoft/callback", challenge)
     qs = parse_qs(urlparse(url).query)
     assert qs["code_challenge_method"] == ["S256"] and qs["state"] == ["STATE123"]
@@ -88,7 +89,7 @@ def oauth(request, monkeypatch):
     def ask(minutes, refresh_token="refresh"):
         expiry = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=minutes)
         calendar_providers.get_provider(o.name)._request(
-            Connection(1, 1, o.name, "primary", access_token="old", refresh_token=refresh_token, token_expiry=expiry,
+            Connection("primary", access_token="old", refresh_token=refresh_token, token_expiry=expiry,
                        save_tokens=lambda *tokens: o.saved.append(tokens)), "GET", "https://calendar.test/events")
     monkeypatch.setattr(http, "request", server)
     o.ask = ask

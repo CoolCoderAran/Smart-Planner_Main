@@ -13,11 +13,11 @@ from __future__ import annotations
 from urllib.parse import quote, urlencode
 
 import config
-from timezones import parse_utc, utc_text
+from timezones import parse_utc, utc_iso, utc_text
 
 from .base import (Connection, OAuthProvider, ProviderError, PullResult, PushResult, RemoteConflict,
                    RemoteEvent, RemoteGone, SyncTokenExpired, Window, all_day_bounds, guarded,
-                   http, naive_utc, rfc3339, sanitize_error)
+                   http, naive_utc, sanitize_error)
 
 API = "https://www.googleapis.com/calendar/v3"
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -103,15 +103,12 @@ def _body(event: dict) -> dict:
         start, end = all_day_bounds(event)
         body["start"], body["end"] = {"date": start}, {"date": end}
     else:
-        body["start"] = {"dateTime": rfc3339(event["start_time"]), "timeZone": "UTC"}
-        body["end"] = {"dateTime": rfc3339(event["end_time"]), "timeZone": "UTC"}
+        body["start"] = {"dateTime": utc_iso(event["start_time"]), "timeZone": "UTC"}
+        body["end"] = {"dateTime": utc_iso(event["end_time"]), "timeZone": "UTC"}
     return body
 
 
 class GoogleProvider(OAuthProvider):
-    name = "google"
-    label = "Google Calendar"
-    supports_push = True
     company = "Google"
     revoked = ("invalid_grant", "invalid_client", "unauthorized_client")
     revoked_message = "Google access was revoked or expired. Please reconnect your calendar."
@@ -150,17 +147,16 @@ class GoogleProvider(OAuthProvider):
 
     # -- pull ---------------------------------------------------------------
     def _list_all(self, conn: Connection, sync_token, window: Window):
-        url = f"{API}/calendars/{quote(conn.external_calendar_id, safe='')}/events"
         params = {"singleEvents": "true", "showDeleted": "true", "maxResults": 250}
         if sync_token:
             params["syncToken"] = sync_token
         else:
-            params["timeMin"] = rfc3339(utc_text(window.start))
-            params["timeMax"] = rfc3339(utc_text(window.end))
+            params["timeMin"] = utc_iso(window.start)
+            params["timeMax"] = utc_iso(window.end)
         events, next_token = [], None
         while True:
             try:
-                data = self._request(conn, "GET", url, params=params).json()
+                data = self._request(conn, "GET", self._events_url(conn), params=params).json()
             except RemoteGone as gone:
                 if gone.status == 410 and sync_token:
                     raise SyncTokenExpired() from None      # token no longer valid -> full resync
@@ -212,5 +208,3 @@ class GoogleProvider(OAuthProvider):
             return _to_remote(self._request(conn, "GET", self._events_url(conn, external_id)).json())
         except RemoteGone:
             return None
-
-

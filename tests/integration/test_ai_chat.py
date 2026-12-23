@@ -197,6 +197,20 @@ def test_a_client_that_hangs_up_before_any_text_never_leaves_an_unanswered_quest
     assert last["role"] == "assistant" and last["status"] == "error", last
 
 
+@pytest.mark.parametrize("end", ["answered", "cut off"])
+def test_an_answer_still_being_written_does_not_bring_cleared_conversations_back(client, use_ai, end):
+    cleared = []
+    use_ai(stream_events=STREAM + ([openai_error("cut off")] if end == "cut off" else []),
+           stream_final=completion(parsed=reply("Study Thursday 4-6pm.")),
+           on_call=lambda: cleared.append(client.other_device().post("/api/settings/data/chat-history", json={"confirm": True}).get_json()))
+    sse = parse_sse(client.post("/api/ai/chat/stream", json={"query": "When do I study?"}).get_data(as_text=True))
+    kind, last = sse[-1]
+    assert cleared == [{"success": True, "removed": 1}]
+    assert (kind, last.get("message") or last["partial_text"]) == \
+        (("final", "Study Thursday 4-6pm.") if end == "answered" else ("error", "Study Thursday 4-6pm."))     # still shown ...
+    assert client.get("/api/ai/threads").get_json()["threads"] == []                                          # ... not stored
+
+
 # --------------------------------------------------------------------------- legacy import
 def test_legacy_local_storage_import_is_capped_and_validated(client, sql):
     legacy = {"messages": [{"sender": "user", "text": "Old question"},

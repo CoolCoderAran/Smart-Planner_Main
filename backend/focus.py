@@ -15,7 +15,7 @@ import db
 import streaks
 from api import api_error, sent_fields, whole_number
 from auth import require_auth, require_auth_json, require_auth_page
-from timezones import day_bounds, parse_utc, to_local, user_zone, utc_text
+from timezones import day_bounds, parse_utc, to_local, user_zone, utc_iso, utc_text
 
 focus_bp = Blueprint("focus", __name__)
 
@@ -35,10 +35,11 @@ MAX_SESSION_MINUTES = 720
 STALE_SESSION_HOURS = 12
 
 
-def _iso_utc(value):
-    """A moment, or a stored timestamp, as ISO-8601 with Z."""
-    moment = to_local(value, timezone.utc)
-    return moment.strftime("%Y-%m-%dT%H:%M:%SZ") if moment else None
+def _note_refusal(note):
+    """The answer to a note that is too long, else None."""
+    if len(note) > 10_000:
+        return api_error("Note exceeds maximum length of 10 000 characters.", "NOTE_TOO_LONG", 400)
+    return None
 
 
 @focus_bp.route("/study")
@@ -85,8 +86,8 @@ def get_active_focus_session(user_id):
     return jsonify({
         "active": {
             "id": row["id"],
-            "started_at": _iso_utc(row["started_at"]),
-            "paused_at": _iso_utc(row["paused_at"]),
+            "started_at": utc_iso(row["started_at"]),
+            "paused_at": utc_iso(row["paused_at"]),
             "total_paused_seconds": row["total_paused_seconds"] or 0,
             "mode": row["mode"] or "pomodoro",
             "task_id": row["task_id"],
@@ -176,7 +177,7 @@ def start_focus(user_id):
             409,
         )
 
-    now_iso = _iso_utc(now)
+    now_iso = utc_iso(now)
     try:
         cursor = conn.execute(
             """INSERT INTO focus_sessions
@@ -257,7 +258,7 @@ def pause_focus(user_id):
         return api_error("A valid focus session ID is required.", "INVALID_SESSION_ID", 400)
 
     conn = db.get_db()
-    now_iso = _iso_utc(datetime.now(timezone.utc))
+    now_iso = utc_iso(datetime.now(timezone.utc))
 
     changed = conn.execute(
         """UPDATE focus_sessions
@@ -289,14 +290,10 @@ def pause_focus(user_id):
 @require_auth
 def complete_focus(user_id):
     data = sent_fields()
-
     note = str(data.get("note", "")).strip()
-    if len(note) > 10_000:
-        return api_error(
-            "Note exceeds maximum length of 10 000 characters.",
-            "NOTE_TOO_LONG",
-            400,
-        )
+    refusal = _note_refusal(note)
+    if refusal:
+        return refusal
 
     session_id = whole_number(data.get("session_id"))
     if session_id is None:
@@ -338,29 +335,14 @@ def complete_focus(user_id):
             ),
         }), 409
 
-    started = parse_utc(row["started_at"])
-    if started is None:
-        return api_error(
-            "Stored focus start time is invalid.",
-            "SESSION_TIME_INVALID",
-            500,
-        )
-
     now = datetime.now(timezone.utc)
-    if now < started:
-        return api_error(
-            "Session completion time is before start time.",
-            "SESSION_TIME_INVALID",
-            400,
-        )
-
     total_paused_seconds = row["total_paused_seconds"] or 0
     if row["paused_at"]:
         total_paused_seconds += max(0, (now - parse_utc(row["paused_at"])).total_seconds())
 
     elapsed_seconds = max(
         0,
-        (now - started).total_seconds() - total_paused_seconds,
+        (now - parse_utc(row["started_at"])).total_seconds() - total_paused_seconds,
     )
     # A completion replayed after a network outage carries the tab's own active time; it can
     # only lower the credit (the server clock stays the ceiling).
@@ -376,7 +358,6 @@ def complete_focus(user_id):
     else:
         max_minutes = row["planned_minutes"] or MAX_SESSION_MINUTES
         elapsed_minutes = min(max(1, round(elapsed_seconds / 60)), max_minutes)
-    now_iso = _iso_utc(now)
 
     updated = conn.execute(
         """UPDATE focus_sessions
@@ -388,7 +369,7 @@ def complete_focus(user_id):
             WHERE id = %s
               AND user_id = %s
               AND status = 'active'""",
-        (now_iso, elapsed_minutes, note, session_id, user_id),
+        (utc_iso(now), elapsed_minutes, note, session_id, user_id),
     ).rowcount
     conn.commit()
 
@@ -551,7 +532,7 @@ def resume_focus(user_id):
     return jsonify({
         "success": True,
         "session_id": session_id,
-        "resumed_at": _iso_utc(now),
+        "resumed_at": utc_iso(now),
         "paused_seconds": paused_seconds,
         "total_paused_seconds": updated["total_paused_seconds"],
     })
@@ -572,15 +553,10 @@ def get_focus_notes(user_id):
 @focus_bp.route("/focus/notes", methods=["POST"])
 @require_auth
 def save_focus_notes(user_id):
-    data = sent_fields()
-
-    note = str(data.get("note", ""))
-    if len(note) > 10_000:
-        return api_error(
-            "Note exceeds maximum length of 10 000 characters.",
-            "NOTE_TOO_LONG",
-            400,
-        )
+    note = str(sent_fields().get("note", ""))
+    refusal = _note_refusal(note)
+    if refusal:
+        return refusal
 
     conn = db.get_db()
     conn.execute(
@@ -619,15 +595,10 @@ def focus_session_note(user_id, session_id):
             "note": row["note"] or "",
         })
 
-    data = sent_fields()
-
-    note = str(data.get("note", ""))
-    if len(note) > 10_000:
-        return api_error(
-            "Note exceeds maximum length of 10 000 characters.",
-            "NOTE_TOO_LONG",
-            400,
-        )
+    note = str(sent_fields().get("note", ""))
+    refusal = _note_refusal(note)
+    if refusal:
+        return refusal
 
     conn.execute(
         """UPDATE focus_sessions

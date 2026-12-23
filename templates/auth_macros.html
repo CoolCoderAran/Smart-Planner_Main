@@ -46,15 +46,6 @@
 </button>
 {% endmacro %}
 
-{# Inline success message. Server-rendered text first; Alpine can take over via x-show="done". #}
-{% macro success_callout(message) %}
-<div class="auth-success" role="status" aria-live="polite" x-show="done" x-cloak
-     {% if not message %}style="display:none"{% endif %}>
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
-    <span x-text="notice">{{ message }}</span>
-</div>
-{% endmacro %}
-
 {# Strength meter. Reads len / meterPct / meterClass / meterHint / strong from authForm. #}
 {% macro password_meter() %}
 <div class="auth-meter" aria-live="polite">

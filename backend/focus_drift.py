@@ -1,6 +1,6 @@
 """Focus Mode drift detection + "shift the rest of today" (Execution Cockpit).
 
-Pure functions (no Flask, no database), unit-tested in tests/test_focus_cockpit.py:
+Pure functions (no Flask, no database), unit-tested in tests/unit/test_focus_drift.py:
 
 * :func:`detect` decides whether a running session has drifted. It drifts when it runs
   ``DRIFT_MINUTES`` (15) past its scheduled MCTS slot, past its planned end when it has no

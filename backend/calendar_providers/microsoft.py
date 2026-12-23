@@ -12,13 +12,10 @@ falls back to a full resync, exactly like Google's 410 handling.
 """
 from __future__ import annotations
 
-import base64
-import hashlib
-import secrets
 from urllib.parse import quote, urlencode
 
 import config
-from timezones import parse_utc, utc_text
+from timezones import parse_utc, utc_iso, utc_text
 
 from .base import (OAuthProvider, ProviderError, PullResult, PushResult, RemoteConflict,
                    RemoteEvent, RemoteGone, SyncTokenExpired, all_day_bounds, guarded,
@@ -34,12 +31,6 @@ SETUP_HINT = ("Outlook sync isn't set up on this server. An admin needs to set M
 
 def _auth_url_base() -> str:
     return f"https://login.microsoftonline.com/{config.microsoft_tenant()}/oauth2/v2.0"
-
-
-def pkce_pair():
-    verifier = secrets.token_urlsafe(64)
-    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
-    return verifier, challenge
 
 
 def authorization_url(state: str, redirect_uri: str, code_challenge: str) -> str:
@@ -110,9 +101,6 @@ def _body(event: dict) -> dict:
 
 
 class MicrosoftProvider(OAuthProvider):
-    name = "microsoft"
-    label = "Microsoft Outlook"
-    supports_push = True
     company = "Microsoft"
     revoked = ("invalid_grant", "interaction_required", "invalid_client")
     revoked_message = "Microsoft access expired. Please reconnect your calendar."
@@ -156,8 +144,7 @@ class MicrosoftProvider(OAuthProvider):
             url, params = delta_link, None
         else:
             url = f"{GRAPH}{self._calendar_path(conn)}/calendarView/delta"
-            params = {"startDateTime": utc_text(window.start).replace(" ", "T") + "Z",
-                      "endDateTime": utc_text(window.end).replace(" ", "T") + "Z"}
+            params = {"startDateTime": utc_iso(window.start), "endDateTime": utc_iso(window.end)}
         events, token = [], None
         while url:
             data = self._request(conn, "GET", url, params=params, headers={"Prefer": PREFER_READ}).json()
@@ -207,5 +194,3 @@ class MicrosoftProvider(OAuthProvider):
             return _to_remote(data)
         except RemoteGone:
             return None
-
-

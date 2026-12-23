@@ -1,5 +1,8 @@
+import base64
+import hashlib
 import secrets
 from functools import wraps
+
 from flask import g, redirect, request, session, url_for
 
 import db
@@ -11,6 +14,12 @@ _UNSET = object()
 def same_secret(a, b):
     """Compare two texts without telling, by the time it takes, how much of them is right."""
     return secrets.compare_digest(str(a or "").encode(), str(b or "").encode())
+
+
+def pkce_pair():
+    """A secret for one OAuth sign-in, and what of it goes into the address (RFC 7636)."""
+    verifier = secrets.token_urlsafe(64)
+    return verifier, base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
 
 
 def get_authenticated_user_id():

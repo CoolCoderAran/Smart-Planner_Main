@@ -13,7 +13,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.2">
-    <link rel="stylesheet" href="{{ url_for('static', filename='study.css') }}?v=2.2">
+    <link rel="stylesheet" href="{{ url_for('static', filename='study.css') }}?v=2.3">
 </head>
 <body class="ws-body focus-body">
 {% set shell_title = 'Focus Mode' %}
@@ -78,7 +78,7 @@
             </div>
             <button type="button" class="fx-change" id="fxChangeTask" hidden>Change task</button>
 
-            <div class="timer-ring fx-ring" id="fxRing">
+            <div class="fx-ring" id="fxRing">
                 <svg class="fx-ring-svg" viewBox="0 0 120 120" aria-hidden="true">
                     <circle class="fx-ring-track" cx="60" cy="60" r="54"/>
                     <circle class="fx-ring-bar" id="fxRingBar" cx="60" cy="60" r="54" pathLength="100"/>
@@ -320,6 +320,6 @@
         </form>
     </div>
 
-    <script src="{{ url_for('static', filename='study.js') }}?v=2.2"></script>
+    <script src="{{ url_for('static', filename='study.js') }}?v=2.3"></script>
 </body>
 </html>

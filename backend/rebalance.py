@@ -19,7 +19,7 @@ from itertools import zip_longest
 import db
 from calendar_engine import after_local_change
 from revisions import RevisionRecorder
-from scheduling_data import (STUDY_BLOCK_SOURCES, VISIBLE_EVENT_SQL, blocks_fingerprint, parse_event_time,
+from scheduling_data import (STUDY_BLOCK_SOURCES, VISIBLE_EVENT_SQL, blocks_fingerprint, event_span,
                              study_blocks_since)
 from timezones import user_zone, utc_text
 
@@ -37,15 +37,9 @@ def _busy_now(conn, user_id, lo, hi, tz):
     for r in conn.execute(VISIBLE_EVENT_SQL, (user_id, lo, hi)).fetchall():
         if r["source"] in STUDY_BLOCK_SOURCES or r["hidden"]:
             continue
-        if (r["transparency"] or "opaque") == "transparent":
-            continue
-        try:
-            s = parse_event_time(r["start_time"], r["is_all_day"], tz)
-            e = parse_event_time(r["end_time"], r["is_all_day"], tz)
-        except ValueError:
-            continue
-        if s and e:
-            out.append((s, e, r["title"]))
+        span = event_span(r, tz)
+        if span and r["transparency"] != "transparent":
+            out.append((*span, r["title"]))
     return out
 
 

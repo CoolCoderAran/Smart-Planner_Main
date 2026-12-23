@@ -12,7 +12,7 @@
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from flask import Blueprint, current_app, jsonify, request
 
@@ -20,6 +20,7 @@ import calendar_engine
 import crisis_recovery
 import db
 import fsrs_scheduler
+import intelligence
 import planner
 import rebalance
 import revisions
@@ -36,7 +37,6 @@ cognitive_bp = Blueprint("cognitive", __name__, url_prefix="/api")
 
 RISK_HORIZON_DAYS = 14
 RISK_KEEP = 20
-RESCUE_TTL = timedelta(hours=6)
 RESCUE_PER_MINUTE = 4
 RESCUE_PER_DAY = 60
 
@@ -167,7 +167,7 @@ def risk_summary_for(conn, user_id):
         "ORDER BY computed_at DESC LIMIT 1", (user_id, fp),
     ).fetchone()
     if cached:
-        payload = revisions.load_json(cached["risk_payload_json"])
+        payload = cached["risk_payload_json"]
         payload["cached"] = True
         return payload
     payload = crisis_recovery.forecast(tasks, events, cfg, sustainable_minutes=sustainable,
@@ -246,24 +246,14 @@ def rescue_propose(user_id):
 def rescue_apply(user_id):
     data = json_body()
     conn = db.get_db()
-    proposal_id = whole_number(data.get("proposal_id"))
-    if proposal_id is None:
-        return api_error("A valid proposal_id is required.", "INVALID_PROPOSAL", 400)
-    row = conn.execute("SELECT payload, created_at, consumed_at FROM rescue_proposals WHERE id = %s AND user_id = %s",
-                       (proposal_id, user_id)).fetchone()
-    if row is None:
-        return api_error("Rescue plan not found.", "PROPOSAL_NOT_FOUND", 404)
-    if row["consumed_at"]:
-        return api_error("This rescue plan was already applied.", "PROPOSAL_CONSUMED", 409)
-    if datetime.now(timezone.utc) - row["created_at"] > RESCUE_TTL:
-        return api_error("This rescue plan expired. Generate a new one.", "PROPOSAL_EXPIRED", 410)
-    payload = revisions.load_json(row["payload"])
+    payload, err = intelligence._load_proposal(conn, user_id, data.get("proposal_id"), "rescue")
+    if err:
+        return err
     plan = next((p for p in payload["plans"] if p["key"] == data.get("plan")), None)
     if plan is None:
         return api_error("Pick one of the three plans.", "INVALID_OPTION", 400)
-    if conn.execute("UPDATE rescue_proposals SET consumed_at = now() WHERE id = %s AND consumed_at IS NULL RETURNING id",
-                    (proposal_id,)).fetchone() is None:
-        return api_error("This rescue plan was already applied.", "PROPOSAL_CONSUMED", 409)
+    if not intelligence._consume(conn, user_id, data["proposal_id"], "rescue"):
+        return intelligence._already_applied("rescue")
     try:
         summary = rebalance.apply_option(conn, user_id, dict(plan["option"], label=plan["label"]),
                                          fingerprint=payload.get("blocks_fingerprint"),

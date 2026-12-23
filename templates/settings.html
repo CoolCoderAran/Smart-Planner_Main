@@ -24,7 +24,7 @@
 
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.2">
-    <link rel="stylesheet" href="{{ url_for('static', filename='settings.css') }}?v=3.1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='settings.css') }}?v=3.3">
 </head>
 
 {# ---------- reusable control macros ---------- #}
@@ -324,8 +324,9 @@
                         <p class="hint" id="aiUsageText">Loading…</p>
                     {% endcall %}
 
-                    {% call row('ai_history', 'Chat history', 'Conversations are stored only in this browser. Clear them from this device.', 'conversation messages delete clear privacy') %}
-                        <button type="button" class="sbtn sbtn-secondary" id="clearChat">Clear chat history</button>
+                    {% call row('ai_history', 'Chat history', 'Your conversations are stored in your account, so you can continue them on any device. This deletes all of them.', 'conversation messages delete clear privacy') %}
+                        <button type="button" class="sbtn sbtn-danger-quiet" data-clear="chat-history"
+                                data-title="Clear chat history?" data-body="All your conversations with Syllabix AI will be deleted for good, on every device. Tasks and events it created are kept.">Clear chat history</button>
                     {% endcall %}
                 </div>
             </section>
@@ -493,8 +494,8 @@
     </dialog>
 
 {% include 'partials/page_close.html' %}
-    <script type="application/json" id="settings-data">{{ {"settings": settings_data, "defaults": settings_defaults} | tojson }}</script>
-    <script src="{{ url_for('static', filename='settings.js') }}?v=2.2"></script>
+    <script type="application/json" id="settings-data">{{ {"settings": settings_data} | tojson }}</script>
+    <script src="{{ url_for('static', filename='settings.js') }}?v=2.4"></script>
 </body>
 </html>
 

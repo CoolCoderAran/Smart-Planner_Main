@@ -7,7 +7,7 @@ import pytest
 
 import ai
 import rules_api
-from support.fakes import completion
+from support.fakes import completion, delta
 from support.node import E2E, checks_from, run_node
 from support.samples import RULES
 
@@ -25,14 +25,15 @@ def _fake_model(**kw):
 
 @pytest.mark.slow
 def test_a_student_signs_up_plans_focuses_rescues_and_reviews_progress(node, playwright_node, live_server, use_ai, sql):
-    use_ai(parse_fn=_fake_model)
+    fresh = ai.TerraReply(message="A fresh start.", suggested_actions=[], proposed_schedule=[], proposed_tasks=None)
+    use_ai(parse_fn=_fake_model, stream_events=[delta('{"message":"A fresh start."')], stream_final=completion(parsed=fresh))
     sql("DELETE FROM auth_throttle")
     email = f"journey-{uuid.uuid4().hex[:8]}@e2e.test"
     code, stdout, stderr = run_node(node, os.path.join(E2E, "journey.e2e.js"), [live_server, email, "Str0ng-Passw0rd!"],
                                     env=playwright_node, timeout=300)
     passed, failed = checks_from(stdout)
     assert code == 0 and not failed, "\n".join(failed) + "\n" + stderr[-1500:]
-    assert len(passed) >= 58, f"only {len(passed)} checks ran:\n{stdout[-1500:]}"
+    assert len(passed) >= 65, f"only {len(passed)} checks ran:\n{stdout[-1500:]}"
 
     uid = sql.scalar("SELECT id FROM users WHERE email = %s", email)
     assert sql.scalar("SELECT onboarding_completed FROM users WHERE id = %s", uid) is True

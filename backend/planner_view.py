@@ -15,7 +15,7 @@ The original planner routes (planner.py: /planner, /add, /update, /toggle, /dele
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from typing import List, Optional
 
 from flask import Blueprint, current_app, jsonify
@@ -34,7 +34,7 @@ from api import api_error, json_body, whole_number
 from auth import require_auth
 from lisp_engine import LispError, Now, Prefs, Slot, State, UserProfile
 from lisp_engine import Task as RuleTask
-from timezones import clock, parse_day, user_zone, utc_text
+from timezones import clock, minutes_of_day, parse_day, user_zone, utc_text
 
 planner_view_bp = Blueprint("planner_view", __name__, url_prefix="/planner")
 
@@ -88,22 +88,15 @@ def _descendants(children, tid):
 
 def _study_blocks(conn, user_id, tz, now, days):
     rows = conn.execute(
-        """SELECT planner_task_id, start_time, end_time FROM events
+        """SELECT planner_task_id, start_time, end_time, is_all_day FROM events
             WHERE user_id = %s AND is_deleted = 0 AND source = ANY(%s) AND planner_task_id IS NOT NULL
               AND end_time >= %s AND start_time < %s
             ORDER BY start_time, id""",
         (user_id, list(scheduling_data.STUDY_BLOCK_SOURCES), utc_text(now),
          utc_text(now + timedelta(days=days))),
     ).fetchall()
-    out = []
-    for r in rows:
-        try:
-            start = scheduling_data.parse_event_time(r["start_time"], 0, tz).astimezone(tz)
-            end = scheduling_data.parse_event_time(r["end_time"], 0, tz).astimezone(tz)
-        except (TypeError, ValueError):
-            continue
-        out.append((r["planner_task_id"], start, end))
-    return out
+    spans = [(r["planner_task_id"], scheduling_data.event_span(r, tz)) for r in rows]
+    return [(task_id, span[0].astimezone(tz), span[1].astimezone(tz)) for task_id, span in spans if span]
 
 
 def _task_rows(conn, user_id, tasks, blocks, today):
@@ -539,10 +532,6 @@ class _RuleContext:
                     out.append((s, s + length))
         return out
 
-    def describe(self, abs_min):
-        d = self.day0 + timedelta(days=abs_min // 1440)
-        return datetime.combine(d, time(0, 0)) + timedelta(minutes=abs_min % 1440)
-
 
 def _rule_findings(rc, tasks):
     """What every rule makes of every task on a grid of candidate slots (hourly, working hours, next 7
@@ -628,9 +617,7 @@ def _placement_reasons(rc, prefs, task_row, start, end, tz, constraining=None):
     deltas, and the hard rules that actually constrain this task (``constraining``: name -> finding)."""
     constraining = constraining or {}
     reasons = []
-    peak_s, peak_e = (scheduling_data._hhmm_to_minutes(prefs["peak_start"]), scheduling_data._hhmm_to_minutes(prefs["peak_end"]))
-    m = start.hour * 60 + start.minute
-    if peak_s <= m < peak_e:
+    if minutes_of_day(prefs["peak_start"]) <= start.hour * 60 + start.minute < minutes_of_day(prefs["peak_end"]):
         reasons.append(f"In your peak focus window ({prefs['peak_start']}–{prefs['peak_end']}).")
     deadline = scheduling_data.task_deadline(task_row.get("due_date"), task_row.get("due_time"), tz)
     if deadline is not None:

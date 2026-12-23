@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 import db
 import streaks
-from timezones import to_local, user_zone
+from timezones import minutes_of_day, to_local, user_zone
 
 
 def unlock(conn, user_id, achievement_ids):
@@ -23,7 +23,7 @@ def _collect_stats(conn, user_id, tz):
     sessions = conn.execute(
         """SELECT completed_at, duration_minutes, mode
              FROM focus_sessions
-            WHERE user_id = %s AND status = 'completed' AND NOT is_sample""",
+            WHERE user_id = %s AND status = 'completed' AND NOT is_sample AND completed_at IS NOT NULL""",
         (user_id,),
     ).fetchall()
 
@@ -39,8 +39,6 @@ def _collect_stats(conn, user_id, tz):
         modes[row["mode"] or "pomodoro"] += 1
 
         local = to_local(row["completed_at"], tz)
-        if local is None:
-            continue
         day = local.date()
         study_dates.append(day)
         minutes_by_day[day] += minutes
@@ -86,9 +84,6 @@ def _collect_stats(conn, user_id, tz):
 
 def check_achievements(user_id):
     """Evaluate every achievement rule for user_id and unlock earned badges."""
-    if not user_id:
-        return
-
     conn = db.get_db()
     try:
         definitions = conn.execute(
@@ -204,9 +199,7 @@ def hint_for(metric, current, target, peak_label=None):
         return "Run Rescue My Week when a week gets crowded"
     if metric == "calibrated_sessions":
         return f"{_plural(left, 'more session')} within 10% of the calibrated time"
-    if metric == "reviews_done":
-        return f"{_plural(left, 'more memory review')}"
-    return f"{left} to go"
+    return _plural(left, "more memory review")          # reviews_done
 
 
 def evaluate(stats, earned=None, unseen=(), peak_label=None):
@@ -273,8 +266,7 @@ def collect_mastery_stats(conn, user_id, tz):
     import scheduling_data
     now = datetime.now(tz)
     prefs = scheduling_data.get_prefs(conn, user_id)
-    peak_s = scheduling_data._hhmm_to_minutes(prefs["peak_start"])
-    peak_e = scheduling_data._hhmm_to_minutes(prefs["peak_end"])
+    peak_s, peak_e = minutes_of_day(prefs["peak_start"]), minutes_of_day(prefs["peak_end"])
     rows = conn.execute(
         """SELECT started_at, completed_at, duration_minutes, pause_count, total_paused_seconds, calibrated_minutes
              FROM focus_sessions

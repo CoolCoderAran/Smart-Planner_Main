@@ -160,7 +160,6 @@
    -------------------------------------------------------------------------- */
 :root {
     --bg-main: var(--bg-canvas);
-    --bg-gradient: var(--canvas-image);
     --header-bg: var(--bg-header);
 
     --card-bg: var(--bg-surface);
@@ -190,10 +189,7 @@ body {
     background-color: var(--bg-canvas);
     background-image: var(--canvas-image);
     background-attachment: fixed;
-    color: var(--text-body);
-    font-family: 'Inter', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     min-height: 100vh;
-    padding-bottom: 40px;
     transition: background 0.3s ease, color 0.3s ease;
 }
 ::placeholder { color: var(--text-muted); opacity: 1; }
@@ -202,16 +198,7 @@ input { text-overflow: ellipsis; }        /* a placeholder that doesn't fit ends
 /* ==========================================================================
    UI COMPONENTS & GLASS PRIMITIVES
    ========================================================================== */
-.glass-card {
-    background: var(--card-bg);
-    backdrop-filter: var(--backdrop-blur);
-    -webkit-backdrop-filter: var(--backdrop-blur);
-    border: 1px solid var(--card-border);
-    border-radius: 20px;
-    padding: 24px;
-    box-shadow: var(--card-shadow);
-    transition: border-color 0.2s ease, background 0.2s ease;
-}
+.glass-card { padding: 24px; transition: border-color 0.2s ease, background 0.2s ease; }     /* study.css and ai.css give it a surface */
 
 .glass-input {
     width: 100%;

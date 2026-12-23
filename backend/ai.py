@@ -159,13 +159,6 @@ def _personalisation_block(profile):
     return "\n".join(lines)
 
 
-def _get_ai_profile(conn, user_id):
-    profile = settings_store.get_ai_profile(conn, user_id)
-    if profile.get("tone") not in TONE_INSTRUCTIONS:
-        profile["tone"] = "balanced"
-    return profile
-
-
 @ai_bp.route("/ai")
 @require_auth_page
 def ai_page(user_id):
@@ -252,14 +245,16 @@ def _resolve_thread(conn, user_id, thread_id, first_message=None):
 
 
 def _save_message(conn, user_id, thread_id, role, content, payload=None, status="complete"):
-    message_id = conn.execute(
+    """The message's id. None if the student deleted the conversation while the answer was being written."""
+    row = conn.execute(
         """INSERT INTO chat_messages (thread_id, user_id, role, content, payload, status, created_at)
-           VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
-        (thread_id, user_id, role, str(content or "")[:MAX_AI_MESSAGE_LENGTH * 2], jsonb(payload),
-         status, datetime.now(timezone.utc)),
-    ).fetchone()["id"]
+           SELECT id, user_id, %s, %s, %s, %s, %s FROM chat_threads WHERE id = %s AND user_id = %s FOR KEY SHARE
+           RETURNING id""",
+        (role, str(content or "")[:MAX_AI_MESSAGE_LENGTH * 2], jsonb(payload), status, datetime.now(timezone.utc),
+         thread_id, user_id),
+    ).fetchone()
     conn.execute("UPDATE chat_threads SET updated_at = %s WHERE id = %s", (datetime.now(timezone.utc), thread_id))
-    return message_id
+    return row and row["id"]
 
 
 def _history_messages(conn, user_id, thread_id):
@@ -282,8 +277,8 @@ def _message_tokens(message):
     return estimate_tokens(message.get("content")) + MESSAGE_TOKEN_OVERHEAD
 
 
-def trim_history(history, budget=HISTORY_TOKEN_BUDGET):
-    """Prior turns that fit ``budget`` estimated tokens, oldest dropped first.
+def trim_history(history):
+    """Prior turns that fit HISTORY_TOKEN_BUDGET estimated tokens, oldest dropped first.
 
     Only user/assistant turns survive: any ``system`` entry (or anything else) in the stored
     history is stripped, so the caller's single system prompt is never repeated. The newest turn
@@ -297,9 +292,9 @@ def trim_history(history, budget=HISTORY_TOKEN_BUDGET):
     kept, used = [], 0
     for message in reversed(turns):
         cost = _message_tokens(message)
-        if used + cost > budget:
+        if used + cost > HISTORY_TOKEN_BUDGET:
             if not kept:     # newest turn on its own is too long: keep its opening
-                room = max(0, budget - MESSAGE_TOKEN_OVERHEAD) * 4
+                room = (HISTORY_TOKEN_BUDGET - MESSAGE_TOKEN_OVERHEAD) * 4
                 kept.append({"role": message["role"], "content": message["content"][:room]})
             break
         kept.append(message)
@@ -394,16 +389,8 @@ def import_local_history(user_id):
 
 def _owned_schedule(conn, user_id, schedule):
     """The blocks without those for a task that is not this student's."""
-    safe = []
-    for block in schedule or []:
-        if block.get("task_id") is not None:
-            try:
-                block["task_id"] = int(block["task_id"])
-            except (TypeError, ValueError):
-                continue
-        safe.append(block)
-    owned = {None} | planner.owned_ids(conn, user_id, {b["task_id"] for b in safe if b.get("task_id") is not None})
-    return [b for b in safe if b.get("task_id") in owned]
+    owned = {None} | planner.owned_ids(conn, user_id, {block["task_id"] for block in schedule} - {None})
+    return [block for block in schedule if block["task_id"] in owned]
 
 
 def _prepare_chat(user_id):
@@ -437,7 +424,7 @@ def _prepare_chat(user_id):
         user_query,
         build_user_context(user_id),
         user_tz=user_zone(conn, user_id),
-        profile=_get_ai_profile(conn, user_id),
+        profile=settings_store.get_ai_profile(conn, user_id),
         live_context=_live_context_prompt(conn, user_id),
         history=history,
     )
@@ -698,8 +685,6 @@ def _sanitize_proposed_tasks(payload):
         return []
     tasks = []
     for item in raw:
-        if isinstance(item, BaseModel):
-            item = item.model_dump()
         if not isinstance(item, dict):
             continue
         task = {k: item[k] for k in PROPOSED_TASK_FIELDS if item.get(k) is not None}
@@ -711,11 +696,10 @@ def _sanitize_proposed_tasks(payload):
     return tasks
 
 
-def build_terra_messages(user_query, task_context, user_tz=timezone.utc, tone="balanced", profile=None,
-                         live_context=None, history=None, history_budget=HISTORY_TOKEN_BUDGET):
+def build_terra_messages(user_query, task_context, user_tz=timezone.utc, profile=None, live_context=None, history=None):
     """Terra's chat messages: exactly ONE leading system message (instructions, date anchor,
     personalisation, live context and USER_TASKS_CONTEXT), then prior user/assistant turns trimmed
-    to ``history_budget`` estimated tokens (oldest dropped first), then the new question."""
+    to HISTORY_TOKEN_BUDGET estimated tokens (oldest dropped first), then the new question."""
     now_local = datetime.now(user_tz)
     today_str = now_local.strftime("%A, %B %d, %Y")
     iso_date_str = now_local.strftime("%Y-%m-%d")
@@ -744,7 +728,7 @@ def build_terra_messages(user_query, task_context, user_tz=timezone.utc, tone="b
         "- If the workload doesn't fit before a deadline, say so plainly and suggest what to cut, "
         "shorten or ask for.",
 
-        _personalisation_block(profile or {"tone": tone}),
+        _personalisation_block(profile or {}),
 
         "OUTPUT (strict JSON, all four keys every time):\n"
         "- 'message': your reply to the student.\n"
@@ -775,15 +759,12 @@ def build_terra_messages(user_query, task_context, user_tz=timezone.utc, tone="b
 
     return [
         {"role": "system", "content": "\n\n".join(sections)},
-        *trim_history(history, history_budget),
+        *trim_history(history),
         {"role": "user", "content": user_query},
     ]
 
 
 def check_rate_limit(user_id):
-    if not isinstance(user_id, int):
-        return False, "Authenticated user was not found."
-
     conn = get_db()
     db.lock(conn, "ai-quota", user_id)      # questions sent together are counted one after the other
     # ai_request_log.requested_at is TIMESTAMP WITHOUT TIME ZONE holding UTC.
@@ -831,9 +812,3 @@ def validate_scope(query):
         )
 
     return True, None
-
-
-
-
-
-

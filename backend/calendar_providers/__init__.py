@@ -1,8 +1,9 @@
 """Calendar providers: one small class per service behind a shared interface (see base.py)."""
-from __future__ import annotations
-
-from .base import (Connection, PullResult, Provider, ProviderError, PushResult, RemoteConflict,
-                   RemoteEvent, RemoteGone, Window)
+from .apple import AppleProvider
+from .base import Provider
+from .google import GoogleProvider
+from .ics import IcsProvider
+from .microsoft import MicrosoftProvider
 
 PROVIDER_LABELS = {
     "google": "Google Calendar",
@@ -10,22 +11,8 @@ PROVIDER_LABELS = {
     "apple": "Apple iCloud",
     "ics": ".ics calendar",
 }
+_PROVIDERS = {"google": GoogleProvider, "microsoft": MicrosoftProvider, "apple": AppleProvider, "ics": IcsProvider}
 
 
 def get_provider(name: str) -> Provider:
-    """Lazy import so a missing optional dependency only affects its own provider."""
-    if name == "google":
-        from .google import GoogleProvider
-        return GoogleProvider()
-    if name == "microsoft":
-        from .microsoft import MicrosoftProvider
-        return MicrosoftProvider()
-    if name == "apple":
-        from .apple import AppleProvider
-        return AppleProvider()
-    if name == "ics":
-        from .ics import IcsProvider
-        return IcsProvider()
-    raise ValueError(f"Unknown calendar provider: {name}")
-
-
+    return _PROVIDERS[name]()

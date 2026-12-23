@@ -243,6 +243,9 @@ def history(user, make_client, seed, sql):
         seed.focus_session(uid, duration_minutes=30)
         seed.focus_session(uid, status="active", completed_at=None, duration_minutes=0)
         sql("INSERT INTO user_achievements (user_id, achievement_id) VALUES (%s, %s)", uid, ach)
+        for archived in (False, True):
+            thread = sql.insert("chat_threads", user_id=uid, title="Exams", is_archived=archived)
+            sql.insert("chat_messages", thread_id=thread, user_id=uid, role="user", content="When is my exam?")
     return stranger
 
 
@@ -250,6 +253,8 @@ def history(user, make_client, seed, sql):
     ("completed-tasks", "planner_tasks", "TRUE", 2),
     ("focus-history", "focus_sessions", "status = 'active'", 1),
     ("achievements", "user_achievements", "FALSE", 1),
+    ("chat-history", "chat_threads", "FALSE", 2),
+    ("chat-history", "chat_messages", "FALSE", 2),
 ])
 def test_each_data_tool_clears_exactly_its_data_for_this_student(user, history, sql, target, table, kept_where, removed):
     count = f"SELECT COUNT(*) FROM {table} WHERE user_id = %s"

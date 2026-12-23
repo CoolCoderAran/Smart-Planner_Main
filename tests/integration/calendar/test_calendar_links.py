@@ -194,11 +194,11 @@ def test_background_syncs_leave_database_connections_for_the_site(client, follow
 
     def pull(self, conn, window):
         with lock:
-            running.append(conn.id)
+            running.append(conn.source_url)
             most.append(len(running))
         come.wait(10)                       # until all four have asked for a slot
         with lock:
-            running.remove(conn.id)
+            running.remove(conn.source_url)
         return PullResult(events=[], full=False)
     monkeypatch.setattr(ics.IcsProvider, "pull", pull)
     for connection in ids:

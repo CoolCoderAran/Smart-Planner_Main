@@ -2,14 +2,14 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, jsonify, request
 
-from api import api_error, json_body, sent_fields, whole_number
+from api import api_error, json_body, sent_fields, truthy, whole_number
 from auth import require_auth
 from validator import validate_schedule
 import calendar_engine
 import planner
 from revisions import RevisionRecorder
 import db
-from timezones import parse_utc, plausible, user_zone, utc_text
+from timezones import plausible, user_zone, utc_iso, utc_text
 
 
 calendar_bp = Blueprint("calendar", __name__, url_prefix="/api/calendar")
@@ -18,11 +18,7 @@ MAX_DESCRIPTION_LENGTH = 5000
 
 def _feed_time(value, is_all_day):
     """Return a timed event boundary as ISO-8601 UTC ('...Z')."""
-    if is_all_day or not value or len(str(value)) == 10:
-        return value
-
-    moment = parse_utc(value)
-    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if moment else value
+    return value if is_all_day or len(value) == 10 else utc_iso(value) or value
 
 
 def _request_boundary(value):
@@ -48,11 +44,7 @@ def validate_event_input(data, *, user_tz=timezone.utc):
     location = str(data.get("location") or "").strip()[:255]
     category = str(data.get("category") or "General").strip()[:100] or "General"
 
-    is_all_day = (
-        1
-        if data.get("is_all_day") in [True, 1, "1", "true"]
-        else 0
-    )
+    is_all_day = int(truthy(data.get("is_all_day")))
 
     start_raw = str(data.get("start_time", "")).strip()
     end_raw = str(data.get("end_time", "")).strip()
@@ -202,8 +194,7 @@ def get_feed(user_id):
             due_time,
             estimated_minutes,
             priority,
-            completed,
-            'task' AS entity_type
+            completed
         FROM planner_tasks
         WHERE user_id = %s
           AND is_deleted = 0
@@ -253,8 +244,8 @@ def get_feed(user_id):
             ),
             "location": "",
             "category": task["category"] or "Task",
-            "start_time": start_iso.replace(" ", "T") + "Z",
-            "end_time": end_iso.replace(" ", "T") + "Z",
+            "start_time": utc_iso(start_local),
+            "end_time": utc_iso(end_local),
             "is_all_day": 0,
             "completed": task["completed"],
             "priority": task["priority"],
@@ -547,5 +538,3 @@ def apply_schedule(user_id):
         "event_ids": created_ids,
         "revision_id": revision_id,
     }), 201
-
-

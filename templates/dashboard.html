@@ -19,7 +19,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='landing-tailwind.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.2">
-    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}?v=3.2">
+    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}?v=3.3">
     <!-- Driver.js (vendored, pinned) + our theme-aware skin -->
     <link rel="stylesheet" href="{{ url_for('static', filename='vendor/driver/driver.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='tour.css') }}?v=1.0">
@@ -33,7 +33,7 @@
 {%- endmacro %}
 
 {% macro task_row(task) %}
-<li class="task-row {% if task.completed %}is-done{% endif %}">
+<li class="task-row">
     <form method="POST" action="{{ url_for('planner.toggle_task', task_id=task.id) }}" class="task-check-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button type="submit" class="task-check" aria-label="Mark “{{ task.title }}” complete" title="Mark complete">
@@ -92,7 +92,7 @@
         <main class="ws-canvas" id="main">
 
             <!-- ------------------------------------------ Syllabix dictation bar -->
-            <section class="dictation" id="dictation" aria-label="Syllabix command bar" data-provider="none">
+            <section class="dictation" id="dictation" aria-label="Syllabix command bar">
                 <button type="button" class="mic" id="dictMic" aria-pressed="false" aria-label="Start voice capture" title="Voice capture">
                     {{ icon('mic') }}<span class="mic-ring" aria-hidden="true"></span>
                 </button>
@@ -335,7 +335,7 @@
             {% endif %}
         </section>
 
-        <!-- Readiness / wearable hook -->
+        <!-- Readiness -->
         <section class="insp-section" aria-labelledby="readinessTitle" data-slot="readiness">
             <div class="insp-title">
                 <h3 id="readinessTitle">{{ icon('heart-pulse', 'ic ic-sm') }} Readiness</h3>
@@ -381,7 +381,7 @@
 <script type="application/json" id="app-prefs">{{ user_prefs | tojson }}</script>
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <script src="{{ url_for('static', filename='prefs.js') }}"></script>
-<script src="{{ url_for('static', filename='dashboard.js') }}?v=2.3"></script>
+<script src="{{ url_for('static', filename='dashboard.js') }}?v=2.4"></script>
 <script src="{{ url_for('static', filename='vendor/driver/driver.js.iife.js') }}"></script>
 {% if show_onboarding %}<script src="{{ url_for('static', filename='planner_nlp.js') }}?v=1.0"></script>{% endif %}
 <script src="{{ url_for('static', filename='onboarding.js') }}?v=2.0"></script>

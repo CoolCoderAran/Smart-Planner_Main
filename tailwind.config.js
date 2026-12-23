@@ -1,8 +1,6 @@
 /** Tailwind config. Compiled at build time by build.sh into static/landing-tailwind.css.
  *
- * Used by: the public landing/legal/auth pages (static palette below) and the
- * dashboard workspace (theme-aware `ws-*` colours that read the hub.css CSS
- * variables, so Tailwind utilities re-skin together with the four themes).
+ * Used by: the public landing/legal/auth pages (static palette below), the dashboard and the calendar.
  */
 module.exports = {
   content: [
@@ -56,20 +54,6 @@ module.exports = {
         mute: '#A1A1AA',
         hair: 'rgba(255,255,255,0.08)',
         accent: '#5C5FEE',      // hub.css' accent: white text on it is readable (4.85:1)
-        // Theme-aware: values come from the active data-theme (see static/hub.css).
-        ws: {
-          canvas: 'var(--bg-canvas)',
-          surface: 'var(--bg-surface)',
-          elevated: 'var(--bg-elevated)',
-          line: 'var(--border-hairline)',
-          'line-strong': 'var(--border-strong)',
-          primary: 'var(--text-primary)',
-          secondary: 'var(--text-secondary)',
-          muted: 'var(--text-muted)',
-          accent: 'var(--accent-primary)',
-          'accent-text': 'var(--accent-text)',
-          'accent-soft': 'var(--accent-soft)',
-        },
       },
     },
   },

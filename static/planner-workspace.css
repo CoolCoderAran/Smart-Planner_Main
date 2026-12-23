@@ -29,8 +29,8 @@
 .pl-pulse-bar.is-high > span { background: var(--danger); }
 .pl-pulse-status { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--text-primary); }
 .pl-courses, .pl-rulelist { display: flex; flex-direction: column; gap: 2px; padding: 0 4px 0 6px; }
-.pl-course-row { justify-content: flex-start; width: 100%; height: 30px; border-color: transparent; background: transparent; border-radius: 8px; padding: 0 8px; }
-.pl-course-row:hover { background: var(--bg-elevated); border-color: transparent; }
+.pl-course-row { justify-content: flex-start; width: 100%; }
+.pl-course-row:hover { background: var(--bg-elevated); }
 .pl-course-dot { width: 8px; height: 8px; border-radius: 3px; background: var(--course, var(--text-muted)); flex: none; }
 .pl-course-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 .pl-rulerow { display: flex; align-items: center; gap: 8px; padding: 2px 4px 2px 8px; }

@@ -2,13 +2,8 @@
  * Everything here is progressive enhancement: with JavaScript off, the page still
  * renders today's schedule and every task checkbox still works (plain form POSTs).
  *
- * Hooks for upcoming modules (nothing here talks to a vendor yet):
- *   window.SyllabixDictation   voice capture. Assign a `provider` ({start, stop}) and call
- *                                  setTranscript(text, {final}) from it (AssemblyAI goes here).
- *   document "sp:rebalance-week"   fired by the Rebalance Week button before it runs the MCTS
- *                                  rebalance (/api/intelligence/rebalance + /apply); a handler
- *                                  that calls preventDefault() takes over instead.
- *   document "sp:terra-connect"    fired by "Connect a wearable" (readiness data source).
+ * document "sp:rebalance-week" is fired by the Rebalance Week button before it runs the MCTS rebalance
+ * (/api/intelligence/rebalance + /apply); a handler that calls preventDefault() takes over instead.
  */
 (function () {
     "use strict";
@@ -88,8 +83,7 @@
     window.SPWorkspace = {
         openInspector: function () { setInspector(true, false); },
         closeInspector: function () { setInspector(false, false); },
-        isInspectorOpen: function () { return ws.getAttribute("data-inspector") === "open"; },
-        isCompact: function () { return COMPACT.matches; }
+        isInspectorOpen: function () { return ws.getAttribute("data-inspector") === "open"; }
     };
 
     /* Scrim only exists for the overlay drawers. */
@@ -193,35 +187,7 @@
         bar.classList.toggle("is-final", kind === "final");
     }
 
-    var dictation = {
-        provider: null,       // set to { start(), stop() } once AssemblyAI is wired in
-        listening: false,
-        setTranscript: function (text, opts) {
-            var final = !!(opts && opts.final);
-            say(text || IDLE_TEXT, final ? "final" : "");
-            if (final && text) { input.value = text; input.focus(); }
-        },
-        start: function () {
-            if (!dictation.provider) return false;
-            dictation.listening = true;
-            mic.setAttribute("aria-pressed", "true");
-            bar.classList.add("is-listening");
-            dictation.provider.start(dictation);
-            return true;
-        },
-        stop: function () {
-            dictation.listening = false;
-            mic.setAttribute("aria-pressed", "false");
-            bar.classList.remove("is-listening");
-            if (dictation.provider) dictation.provider.stop(dictation);
-        }
-    };
-    window.SyllabixDictation = dictation;
-
     mic.addEventListener("click", function () {
-        if (dictation.listening) { dictation.stop(); say(IDLE_TEXT); return; }
-        if (dictation.start()) return;
-        // No provider yet: be honest, keep the bar useful.
         clearTimeout(resetTimer);
         mic.setAttribute("aria-pressed", "true");
         say("Voice capture isn’t switched on yet. Type your task and press Enter.", "");
@@ -234,8 +200,8 @@
         return m ? m.content : "";
     }
 
-    /* Typed (and, later, dictated) text goes through the existing planner API, which
-       already understands shortcuts like "p1" and "tomorrow". */
+    /* The text goes through the existing planner API, which already understands shortcuts
+       like "p1" and "tomorrow". */
     async function addFromBar() {
         var text = input.value.trim();
         if (!text || send.disabled) return;
@@ -369,12 +335,8 @@
         if (!event.defaultPrevented) runRebalance();
     });
 
-    /* ------------------------- Syllabix Intelligence: wearable hook */
-    var terra = $("#terraConnect"), terraStatus = $("#terraConnectStatus");
-    if (terra) terra.addEventListener("click", function () {
-        var event = new CustomEvent("sp:terra-connect", { cancelable: true });
-        document.dispatchEvent(event);
-        if (!event.defaultPrevented) terraStatus.textContent = "Wearable connections aren’t available yet. We’ll tell you when they are.";
+    $("#terraConnect").addEventListener("click", function () {
+        $("#terraConnectStatus").textContent = "Wearable connections aren’t available yet. We’ll tell you when they are.";
     });
 })();
 

@@ -16,9 +16,8 @@ MAX_SUBTASK_LEVELS = 20
 MAX_TITLE_LENGTH = 255
 
 
-def _user_today_date(user_id=None):
-    tz = user_zone(get_db(), user_id) if user_id else timezone.utc
-    return datetime.now(tz).date()
+def _user_today_date(user_id):
+    return datetime.now(user_zone(get_db(), user_id)).date()
 
 
 def _check_achievements_safely(user_id):
@@ -32,7 +31,7 @@ def _check_achievements_safely(user_id):
         )
 
 
-def parse_natural_language_input(title_str, user_id=None):
+def parse_natural_language_input(title_str, user_id):
     """
     Parses Todoist-style shortcuts inside task titles:
     - Priority: p1 (High), p2 (Medium), p3 (Low)
@@ -63,7 +62,7 @@ def parse_natural_language_input(title_str, user_id=None):
     return clean_title, priority, due_date, due_time
 
 
-def validate_task_input(data, user_id=None):
+def validate_task_input(data, user_id):
     raw_title = str(data.get("title", "")).strip()
     if not raw_title:
         return None, "Task title cannot be empty or whitespace."
@@ -343,14 +342,14 @@ def toggle_task(user_id, task_id):
 
 def _spawn_next_occurrence(conn, user_id, row):
     """Completing a recurring top-level task ("every mon/wed") creates its next occurrence once."""
-    recurrence = row.get("recurrence") if hasattr(row, "get") else None
+    recurrence = row["recurrence"]
     if not recurrence or row["parent_id"] is not None:
-        return None
+        return
     import planner_nlp
     today = _user_today_date(user_id)
     try:
-        base = datetime.strptime(str(row["due_date"])[:10], "%Y-%m-%d").date() if row["due_date"] else today
-    except ValueError:
+        base = parse_day(str(row["due_date"])[:10])
+    except ValueError:                      # none, or one saved before dates were checked
         base = today
     next_date = planner_nlp.next_occurrence(recurrence, max(base, today) + timedelta(days=1)).isoformat()
     exists = conn.execute(
@@ -359,8 +358,8 @@ def _spawn_next_occurrence(conn, user_id, row):
         (user_id, row["title"], recurrence, next_date),
     ).fetchone()
     if exists:
-        return None
-    return insert_task(
+        return
+    insert_task(
         conn, user_id, title=row["title"], subject=row["subject"], due_date=next_date,
         due_time=row["due_time"] or "23:59", estimated_minutes=row["estimated_minutes"], priority=row["priority"],
         notes=row["notes"] or "", recurrence=recurrence, sort_order=row.get("sort_order"))
@@ -468,7 +467,7 @@ def batch_tasks(user_id):
                 _spawn_next_occurrence(conn, user_id, row)
     elif action == "delete":
         _delete(conn, user_id, task_ids)
-    elif action == "shift_today":
+    else:       # shift_today
         conn.execute(
             "UPDATE planner_tasks SET due_date = %s, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s AND id = ANY(%s)",
             (_user_today_date(user_id).isoformat(), user_id, task_ids),
@@ -477,9 +476,3 @@ def batch_tasks(user_id):
     conn.commit()
     _check_achievements_safely(user_id)
     return jsonify({"success": True, "action": action, "updated": len(task_ids)})
-
-
-
-
-
-

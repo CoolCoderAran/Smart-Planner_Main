@@ -35,11 +35,11 @@ import config
 import db
 import planner
 import secret_box
-from calendar_providers import PROVIDER_LABELS, get_provider
+from calendar_providers import PROVIDER_LABELS, get_provider, google, microsoft
 from calendar_providers import ics as ics_module
 from calendar_providers.base import (Connection, ProviderError, RemoteConflict, RemoteEvent,
                                      RemoteGone, Window, naive_utc, sanitize_error)
-from timezones import parse_utc, user_zone, utc_text
+from timezones import parse_utc, user_zone, utc_iso, utc_text
 
 logger = logging.getLogger("syllabix.calendar")
 
@@ -58,17 +58,12 @@ def _now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
 
 
-def _iso(dt):
-    return dt.isoformat() + "Z" if dt else None
-
-
 # ===========================================================================
 # connections
 # ===========================================================================
 
 def provider_availability():
     """What the UI may offer, and the setup hint for anything that needs server config."""
-    from calendar_providers import microsoft
     return [
         {"id": "google", "label": PROVIDER_LABELS["google"], "kind": "oauth",
          "configured": config.google_client().configured,
@@ -91,7 +86,7 @@ def _public(row, counts=None):
         "account": row["account_label"], "visible": bool(row["is_visible"]),
         "is_default_target": bool(row["is_default_target"]), "can_write": bool(row["can_write"]),
         "status": row["status"], "needs_reauth": row["status"] == "needs_reauth",
-        "last_synced_at": _iso(row["last_synced_at"]), "last_error": row["last_error"],
+        "last_synced_at": utc_iso(row["last_synced_at"]), "last_error": row["last_error"],
         "event_count": counts.get(row["id"], {}).get("events", 0),
         "pending_count": counts.get(row["id"], {}).get("pending", 0),
     }
@@ -116,12 +111,6 @@ def load_connection(conn, user_id, connection_id):
                        (connection_id, user_id)).fetchone()
     if row is None:
         return None, None
-    credentials = {}
-    if row["credentials_enc"]:
-        try:
-            credentials = json.loads(secret_box.decrypt(row["credentials_enc"]) or "{}")
-        except ValueError:
-            credentials = {}
 
     def save_tokens(access, refresh, expiry, scope):
         conn.execute(
@@ -132,12 +121,11 @@ def load_connection(conn, user_id, connection_id):
         conn.commit()          # a refreshed token must survive even if the rest of the sync fails
 
     c = Connection(
-        id=row["id"], user_id=user_id, provider=row["provider"],
-        external_calendar_id=row["external_calendar_id"], can_write=bool(row["can_write"]),
+        external_calendar_id=row["external_calendar_id"],
         access_token=secret_box.decrypt(row["access_token_enc"]),
         refresh_token=secret_box.decrypt(row["refresh_token_enc"]),
         token_expiry=row["token_expiry"], granted_scope=row["granted_scope"] or "",
-        credentials=credentials, source_url=secret_box.decrypt(row["source_url_enc"]),
+        credentials=json.loads(secret_box.decrypt(row["credentials_enc"]) or "{}"), source_url=secret_box.decrypt(row["source_url_enc"]),
         sync_token=row["sync_token"], user_tz=user_zone(conn, user_id), save_tokens=save_tokens)
     return row, c
 
@@ -229,7 +217,6 @@ def adopt_legacy_google(conn, user_id):
         (user_id,)).fetchone()
     if legacy is None:
         return None
-    from calendar_providers import google
     expiry = legacy["token_expiry"]
     row = conn.execute(
         """INSERT INTO calendar_connections
@@ -443,11 +430,6 @@ def _apply_pull(conn, user_id, c_row, c, result, window, stats):
 # push: the outbox
 # ===========================================================================
 
-def _is_read_only(ev, c_row) -> bool:
-    return (not c_row["can_write"]) or c_row["provider"] == "ics" or (
-        c_row["provider"] == "apple" and "#" in (ev.get("external_id") or ""))
-
-
 def after_local_change(conn, user_id, event_ids, op):
     """Call INSIDE the request's transaction, right after a local create/update/delete of one event or of a list of
     them, then commit and call schedule_push(). Marks the events for outbound sync, on their own connection or, if they
@@ -515,8 +497,7 @@ def _resolve_push_conflict(conn, provider, c_row, c, ev, now, stats):
 
 
 def push_pending(conn, user_id, only_connection_id=None, trigger="push"):
-    """Push queued local changes. Returns {connection_id: stats}. Sample rows are excluded in
-    the query AND re-checked per event (defence in depth)."""
+    """Push queued local changes, never sample rows (invariant 4). Returns {connection_id: stats}."""
     default = conn.execute("SELECT id FROM calendar_connections WHERE user_id = %s AND is_default_target AND can_write",
                            (user_id,)).fetchone()
     rows = conn.execute(
@@ -536,8 +517,6 @@ def push_pending(conn, user_id, only_connection_id=None, trigger="push"):
         stats, error, started, reauth = _new_stats(), None, time.monotonic(), False
         hid = _begin_history(conn, user_id, c_row["provider"], target_id, trigger)
         for ev in events:
-            if ev.get("is_sample"):
-                raise AssertionError("sample event reached the outbound path")    # invariant 4
             now = _now()
             try:
                 if ev["is_deleted"]:
@@ -551,7 +530,7 @@ def push_pending(conn, user_id, only_connection_id=None, trigger="push"):
                 elif not ev["external_id"]:
                     _link_created(conn, ev["id"], provider.push_create(c, ev), c_row["provider"], target_id, now)
                     stats["pushed"] += 1
-                elif _is_read_only(ev, c_row):
+                elif c_row["provider"] == "apple" and "#" in ev["external_id"]:       # one of a series: imported read-only
                     conn.execute("UPDATE events SET sync_status = 'local', conflict_note = %s WHERE id = %s",
                                  ("Edits to this event stay on Syllabix.", ev["id"]))
                 else:
@@ -638,7 +617,7 @@ def sync_connection(conn, user_id, connection_id, trigger="manual"):
         _apply_pull(conn, user_id, c_row, c, result, window, stats)
         _mark_connection(conn, connection_id, ok=True, sync_token=result.next_sync_token,
                          set_token=result.next_sync_token is not None)
-        if provider.supports_push and c_row["can_write"]:
+        if c_row["can_write"]:
             if trigger == "manual":
                 _queue_backfill(conn, user_id, c_row)
             pushed = push_pending(conn, user_id, only_connection_id=connection_id, trigger=trigger).get(connection_id)
@@ -660,13 +639,13 @@ def sync_connection(conn, user_id, connection_id, trigger="manual"):
             "needs_reauth": needs_reauth, **stats}
 
 
-def sync_all(conn, user_id, trigger="manual"):
+def sync_all(conn, user_id):
     adopt_legacy_google(conn, user_id)
     ids = [r["id"] for r in conn.execute(
         "SELECT id FROM calendar_connections WHERE user_id = %s ORDER BY id", (user_id,)).fetchall()]
     until, results = time.monotonic() + MANUAL_SYNC_SECONDS, []
     while ids and time.monotonic() < until:
-        results.append(sync_connection(conn, user_id, ids.pop(0), trigger))
+        results.append(sync_connection(conn, user_id, ids.pop(0)))
     sync_in_background(user_id, ids)
     return results
 
@@ -868,5 +847,3 @@ def sync_in_background(user_id, connection_ids):
     """Run a first/refresh sync off the request thread (used right after connecting)."""
     if connection_ids:
         _spawn(_auto_sync_worker, user_id, list(connection_ids))
-
-

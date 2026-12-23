@@ -30,7 +30,7 @@ from flask import Blueprint, current_app, jsonify, request
 import calendar_engine
 import config
 import db
-from api import api_error, json_body, sent_fields, whole_number
+from api import api_error, json_body, sent_fields, truthy, whole_number
 from auth import require_auth
 import mcts_scheduler
 import openai_client
@@ -47,9 +47,14 @@ from timezones import parse_day, user_zone, utc_text
 
 intelligence_bp = Blueprint("intelligence", __name__, url_prefix="/api/intelligence")
 
-PROPOSAL_TTL = timedelta(hours=24)
-# ai_proposals doubles as the rebalance rate-limit ledger, so rows are kept a little past the
-# TTL (long enough to count today's previews) and then pruned per user on write, the same way
+# Kind of preview: the table that keeps it, what the student calls it, and how long it can be applied.
+PROPOSALS = {
+    "rebalance": ("ai_proposals", "proposal", timedelta(hours=24)),
+    "ingest": ("ai_proposals", "proposal", timedelta(hours=24)),
+    "rescue": ("rescue_proposals", "rescue plan", timedelta(hours=6)),
+}
+# ai_proposals doubles as the rebalance rate-limit ledger, so rows are kept a little longer than they can be
+# applied (long enough to count today's previews) and then pruned per user on write, the same way
 # calendar_engine prunes sync_history.
 PROPOSAL_KEEP = timedelta(hours=48)
 REBALANCE_PER_MINUTE = 6
@@ -82,44 +87,35 @@ def rebalance_rate_error(user_id):
 
 
 def _load_proposal(conn, user_id, proposal_id, kind):
+    """``(payload, None)`` of a preview that can still be applied, else ``(None, answer)``."""
     proposal_id = whole_number(proposal_id)
     if proposal_id is None:
         return None, api_error("A valid proposal_id is required.", "INVALID_PROPOSAL", 400)
-    row = conn.execute(
-        """SELECT id, payload, created_at, consumed_at FROM ai_proposals
-            WHERE id = %s AND user_id = %s AND kind = %s""",
-        (proposal_id, user_id, kind),
-    ).fetchone()
-    if row is None:
-        return None, api_error("Proposal not found.", "PROPOSAL_NOT_FOUND", 404)
+    table, name, ttl = PROPOSALS[kind]
+    row = conn.execute(f"SELECT * FROM {table} WHERE id = %s AND user_id = %s", (proposal_id, user_id)).fetchone()
+    if row is None or row.get("kind", kind) != kind:
+        return None, api_error(f"{name.capitalize()} not found.", "PROPOSAL_NOT_FOUND", 404)
     if row["consumed_at"]:
-        return None, api_error("This proposal was already applied.", "PROPOSAL_CONSUMED", 409)
-    if datetime.now(timezone.utc) - row["created_at"] > PROPOSAL_TTL:
-        return None, api_error("This proposal expired. Generate a new one.", "PROPOSAL_EXPIRED", 410)
-    return revisions.load_json(row["payload"]), None
+        return None, _already_applied(kind)
+    if datetime.now(timezone.utc) - row["created_at"] > ttl:
+        return None, api_error(f"This {name} expired. Generate a new one.", "PROPOSAL_EXPIRED", 410)
+    return row["payload"], None
 
 
-def _consume(conn, user_id, proposal_id):
+def _already_applied(kind):
+    return api_error(f"This {PROPOSALS[kind][1]} was already applied.", "PROPOSAL_CONSUMED", 409)
+
+
+def _consume(conn, user_id, proposal_id, kind):
     """Mark consumed; returns False if another request consumed it first (race-safe)."""
-    row = conn.execute(
-        "UPDATE ai_proposals SET consumed_at = %s WHERE id = %s AND user_id = %s AND consumed_at IS NULL "
-        "RETURNING id",
-        (datetime.now(timezone.utc), int(proposal_id), user_id),
-    ).fetchone()
-    return row is not None
+    return conn.execute(
+        f"UPDATE {PROPOSALS[kind][0]} SET consumed_at = now() WHERE id = %s AND user_id = %s AND consumed_at IS NULL",
+        (int(proposal_id), user_id)).rowcount == 1
 
 
 # ---------------------------------------------------------------------------
 # Status + preferences + calendars
 # ---------------------------------------------------------------------------
-
-def _pdf_supported():
-    try:
-        import pypdf  # noqa: F401
-        return True
-    except ImportError:
-        return False
-
 
 @intelligence_bp.route("/status", methods=["GET"])
 @require_auth
@@ -134,7 +130,7 @@ def status(user_id):
             "iterations": [scheduling_data.MIN_ITERATIONS, scheduling_data.MAX_ITERATIONS],
             "time_budget_ms": [scheduling_data.MIN_BUDGET_MS, scheduling_data.MAX_BUDGET_MS],
         },
-        "pdf_ingest": _pdf_supported(),
+        "pdf_ingest": True,
     })
 
 
@@ -148,10 +144,7 @@ def preferences(user_id):
     prefs, error = scheduling_data.validate_prefs(json_body(), current)
     if error:
         return api_error(error, "VALIDATION_ERROR", 400)
-    error = scheduling_data.save_prefs(conn, user_id, prefs)
-    if error:
-        conn.rollback()
-        return api_error(error, "VALIDATION_ERROR", 400)
+    scheduling_data.save_prefs(conn, user_id, prefs)
     conn.commit()
     return jsonify({"success": True, "preferences": prefs})
 
@@ -174,11 +167,9 @@ def update_calendar(user_id, calendar_id):
     data = json_body()
     if "is_hidden" not in data:
         return api_error("is_hidden is required.", "VALIDATION_ERROR", 400)
-    hidden = data.get("is_hidden") in (True, 1, "1", "true")
-    conn = db.get_db()
-    if not calendar_engine.set_visibility(conn, user_id, calendar_id, not hidden):
+    hidden = truthy(data["is_hidden"])
+    if not calendar_engine.set_visibility(db.get_db(), user_id, calendar_id, not hidden):
         return api_error("Calendar not found.", "CALENDAR_NOT_FOUND", 404)
-    conn.commit()
     return jsonify({"success": True, "id": calendar_id, "is_hidden": hidden})
 
 
@@ -309,8 +300,8 @@ def rebalance_apply(user_id):
     if option is None:
         return api_error("Unknown schedule option.", "INVALID_OPTION", 400)
     timer = Timer()
-    if not _consume(conn, user_id, data.get("proposal_id")):
-        return api_error("This proposal was already applied.", "PROPOSAL_CONSUMED", 409)
+    if not _consume(conn, user_id, data["proposal_id"], "rebalance"):
+        return _already_applied("rebalance")
     try:
         summary = rebalance.apply_option(conn, user_id, option,
                                          fingerprint=payload.get("blocks_fingerprint"),
@@ -388,8 +379,7 @@ def ingest_preview(user_id):
     preview["source_chars"] = len(text)
     if remember_semester:
         prefs["semester_start_date"] = semester_start.isoformat()
-        if scheduling_data.save_prefs(conn, user_id, prefs) is not None:
-            conn.rollback()     # preference not saved; the preview below still is
+        scheduling_data.save_prefs(conn, user_id, prefs)
     proposal_id = _store_proposal(conn, user_id, "ingest", preview)
     conn.commit()
     log_request(user_id, "ingest", "ok", model=result.model, latency_ms=timer.ms, usage=result.usage)
@@ -418,14 +408,9 @@ def ingest_apply(user_id):
                     selected.add(dep)
                     stack.append(dep)
     db.lock_user_schedule(conn, user_id)
-    if not _consume(conn, user_id, data.get("proposal_id")):
-        return api_error("This proposal was already applied.", "PROPOSAL_CONSUMED", 409)
-    try:
-        summary = syllabus_ingest.apply_ingest(conn, user_id, preview, selected, data.get("subject"))
-    except CycleError as exc:
-        conn.rollback()
-        return api_error("The imported items contain a circular dependency.", "CYCLE_DETECTED", 400,
-                         cycle=exc.cycle)
+    if not _consume(conn, user_id, data["proposal_id"], "ingest"):
+        return _already_applied("ingest")
+    summary = syllabus_ingest.apply_ingest(conn, user_id, preview, selected, data.get("subject"))
     conn.commit()
     return jsonify({"success": True, **summary}), 201
 
@@ -489,8 +474,3 @@ def undo_revision(user_id, revision_id):
 @require_auth
 def restore_revision(user_id, revision_id):
     return _revert(user_id, revision_id, "restore")
-
-
-# ---------------------------------------------------------------------------
-# Metrics
-# ---------------------------------------------------------------------------
