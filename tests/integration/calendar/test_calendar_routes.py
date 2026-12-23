@@ -8,8 +8,10 @@ no token, password or feed token appears in ANY response body.
 The sections share one student and run in order (TestCalendarRoutes)."""
 import io
 import json
+import random
 import re
 from datetime import datetime, timedelta, timezone
+from itertools import combinations
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
@@ -24,7 +26,9 @@ from calendar_providers import base
 from calendar_providers import google as gp
 from calendar_providers import ics as icsmod
 from support.calendar_fakes import CooperativeGoogle, FakeICloud
+from support.clock import days_ahead
 from support.fakes import FakeResp
+from timezones import utc_text
 
 ACCESS, REFRESH = CooperativeGoogle.ACCESS, CooperativeGoogle.REFRESH
 H = {"X-CSRF-Token": "T"}
@@ -218,9 +222,9 @@ class TestCalendarRoutes:
         token = url.rsplit("/", 1)[1][:-4]
         assert url.startswith("https://sp.example.com/calendar/feed/") and url.endswith(".ics")
         assert info["webcal_url"].startswith("webcal://") and len(token) >= 40
-        add_event(w.uid, "Feed local event", "2027-03-01 10:00:00", "2027-03-01 11:00:00")
-        add_event(w.uid, "Feed sample", "2027-03-02 10:00:00", "2027-03-02 11:00:00", is_sample=True)
-        add_event(w.uid, "Feed imported", "2027-03-03 10:00:00", "2027-03-03 11:00:00", source="google")
+        add_event(w.uid, "Feed local event", days_ahead(60, "10:00"), days_ahead(60, "11:00"))
+        add_event(w.uid, "Feed sample", days_ahead(61, "10:00"), days_ahead(61, "11:00"), is_sample=True)
+        add_event(w.uid, "Feed imported", days_ahead(62, "10:00"), days_ahead(62, "11:00"), source="google")
         r = w.anon.get(f"/calendar/feed/{token}.ics")
         body = r.get_data(as_text=True)
         assert r.status_code == 200 and r.headers["Content-Type"].startswith("text/calendar") and body.startswith("BEGIN:VCALENDAR")
@@ -325,3 +329,22 @@ class TestCalendarRoutes:
         token, new_token = w.state["tokens"]
         assert token not in blob and new_token not in blob                                 # only in the owner's subscription replies
         assert not re.search(r"v1:gAAAA", blob)                                            # no ciphertext either
+
+
+def test_overlaps_of_the_week_match_a_check_of_every_pair(app, make_user, sql):
+    """Counted by sorting: the pairwise join took 21 seconds for 5,000 overlapping events."""
+    rng, week = random.Random(3), datetime(2030, 6, 3, tzinfo=timezone.utc)
+    after, half_hour, total = week + timedelta(days=7), timedelta(minutes=30), 0
+    for _ in range(40):
+        user_id, events = make_user(), []
+        for _ in range(rng.randrange(14)):
+            start = week + half_hour * rng.randrange(-96, 7 * 48 + 96)
+            events.append((start, start + half_hour * rng.choice((0, 0, 1, 2, 3, 6, 60, 400))))
+            sql.insert("events", user_id=user_id, title="x", start_time=utc_text(start), end_time=utc_text(events[-1][1]),
+                       is_all_day=0)
+        expected = sum(1 for (a, b), (c, d) in combinations(events, 2)
+                       if a < d and c < b and (week <= a < after or week <= c < after))
+        with app.app_context():
+            assert calendar_stats._overlaps(db.get_db(), user_id, week, after) == expected, events
+        total += expected
+    assert total > 50

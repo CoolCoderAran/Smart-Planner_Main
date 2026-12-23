@@ -188,7 +188,7 @@
                                     {% endfor %}
                                     <div class="tl-events">
                                         {% for ev in day.events %}
-                                        <a href="/calendar" class="tl-event" title="{{ ev.title }} · {{ ev.start_label }} – {{ ev.end_label }}"
+                                        <a href="/calendar" class="tl-event{% if ev.height < 40 %} is-short{% endif %}" title="{{ ev.title }} · {{ ev.start_label }} – {{ ev.end_label }}"
                                            style="top: {{ ev.top + 8 }}px; height: {{ ev.height }}px; left: calc({{ ev.left_pct }}% + 2px); width: calc({{ ev.width_pct }}% - 4px)">
                                             <strong>{{ ev.title }}</strong>
                                             <span>{{ ev.start_label }} – {{ ev.end_label }}</span>

@@ -10,13 +10,14 @@ What changed from the old inline implementation (and why exports "never pushed")
 """
 from __future__ import annotations
 
-import os
-from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode
 
-from .base import (Connection, Provider, ProviderError, PullResult, PushResult, RemoteConflict,
+import config
+from timezones import parse_utc, utc_text
+
+from .base import (Connection, OAuthProvider, ProviderError, PullResult, PushResult, RemoteConflict,
                    RemoteEvent, RemoteGone, SyncTokenExpired, Window, all_day_bounds, guarded,
-                   http, naive_utc, parse_dt, rfc3339, sanitize_error, utc_str)
+                   http, naive_utc, rfc3339, sanitize_error)
 
 API = "https://www.googleapis.com/calendar/v3"
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -24,16 +25,12 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 SCOPE_READ = "https://www.googleapis.com/auth/calendar.readonly"
 SCOPE_WRITE = "https://www.googleapis.com/auth/calendar.events"
 SCOPES = f"{SCOPE_READ} {SCOPE_WRITE}"
-REFRESH_SKEW = timedelta(seconds=120)
 RATE_LIMIT_REASONS = {"rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded", "backendError"}
 
 
 # ---------------------------------------------------------------------------
 # OAuth helpers (used by the connect/callback routes)
 # ---------------------------------------------------------------------------
-
-def configured() -> bool:
-    return bool(os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET"))
 
 
 def has_write_scope(scope: str) -> bool:
@@ -43,7 +40,7 @@ def has_write_scope(scope: str) -> bool:
 
 def authorization_url(state: str, redirect_uri: str) -> str:
     return AUTH_URL + "?" + urlencode({
-        "client_id": os.environ["GOOGLE_CLIENT_ID"], "redirect_uri": redirect_uri,
+        "client_id": config.google_client().client_id, "redirect_uri": redirect_uri,
         "response_type": "code", "scope": SCOPES, "access_type": "offline",
         # consent guarantees a refresh token; include_granted_scopes keeps sign-in scopes.
         "prompt": "consent", "include_granted_scopes": "true", "state": state,
@@ -52,8 +49,7 @@ def authorization_url(state: str, redirect_uri: str) -> str:
 
 def exchange_code(code: str, redirect_uri: str) -> dict:
     resp = guarded(lambda: http.request("POST", TOKEN_URL, data={
-        "code": code, "client_id": os.environ["GOOGLE_CLIENT_ID"],
-        "client_secret": os.environ["GOOGLE_CLIENT_SECRET"],
+        **config.google_client()._asdict(), "code": code,
         "redirect_uri": redirect_uri, "grant_type": "authorization_code"}))
     if resp.status_code != 200:
         raise ProviderError("Google didn't accept the sign-in. Please try connecting again.", "oauth", status=resp.status_code)
@@ -83,11 +79,11 @@ def _to_remote(item: dict) -> RemoteEvent:
     if "date" in start:
         is_all_day, start_time, end_time = 1, start["date"], end.get("date") or start["date"]
     else:
-        s, e = parse_dt(start.get("dateTime")), parse_dt(end.get("dateTime"))
+        s, e = parse_utc(start.get("dateTime")), parse_utc(end.get("dateTime"))
         if s is None or e is None:
             return RemoteEvent(external_id=external_id, deleted=True)   # unusable item
-        is_all_day, start_time, end_time = 0, utc_str(s), utc_str(e)
-    modified = parse_dt(item.get("updated"))
+        is_all_day, start_time, end_time = 0, utc_text(s), utc_text(e)
+    modified = parse_utc(item.get("updated"))
     return RemoteEvent(
         external_id=external_id,
         title=(item.get("summary") or "(No title)")[:255],
@@ -112,53 +108,16 @@ def _body(event: dict) -> dict:
     return body
 
 
-class GoogleProvider(Provider):
+class GoogleProvider(OAuthProvider):
     name = "google"
     label = "Google Calendar"
     supports_push = True
+    company = "Google"
+    revoked = ("invalid_grant", "invalid_client", "unauthorized_client")
+    revoked_message = "Google access was revoked or expired. Please reconnect your calendar."
 
-    # -- auth ---------------------------------------------------------------
-    def _refresh(self, conn: Connection) -> None:
-        if not conn.refresh_token:
-            raise ProviderError("Google needs you to reconnect your calendar.", "reauth", needs_reauth=True)
-        resp = guarded(lambda: http.request("POST", TOKEN_URL, data={
-            "client_id": os.environ.get("GOOGLE_CLIENT_ID", ""), "client_secret": os.environ.get("GOOGLE_CLIENT_SECRET", ""),
-            "refresh_token": conn.refresh_token, "grant_type": "refresh_token"}))
-        if resp.status_code == 200:
-            data = resp.json()
-            conn.access_token = data["access_token"]
-            conn.token_expiry = naive_utc(datetime.now(timezone.utc) + timedelta(seconds=int(data.get("expires_in", 3600))))
-            conn.refresh_token = data.get("refresh_token") or conn.refresh_token    # Google may rotate it
-            conn.granted_scope = data.get("scope") or conn.granted_scope
-            if conn.save_tokens:
-                conn.save_tokens(conn.access_token, conn.refresh_token, conn.token_expiry, conn.granted_scope)
-            return
-        try:
-            reason = resp.json().get("error", "")
-        except ValueError:
-            reason = ""
-        if resp.status_code in (400, 401) and reason in ("invalid_grant", "invalid_client", "unauthorized_client"):
-            raise ProviderError("Google access was revoked or expired. Please reconnect your calendar.",
-                                "reauth", needs_reauth=True, status=resp.status_code)
-        raise ProviderError("Couldn't refresh the Google sign-in right now.", "refresh_failed",
-                            retryable=resp.status_code >= 500 or resp.status_code == 429, status=resp.status_code)
-
-    def _ensure_token(self, conn: Connection) -> None:
-        soon = datetime.now(timezone.utc).replace(tzinfo=None) + REFRESH_SKEW
-        if not conn.access_token or (conn.token_expiry and conn.token_expiry <= soon):
-            self._refresh(conn)
-
-    def _request(self, conn: Connection, method: str, url: str, *, params=None, json=None, headers=None):
-        """Authenticated call with silent refresh-on-401 and classified failures."""
-        self._ensure_token(conn)
-        for attempt in (1, 2):
-            merged = {"Authorization": f"Bearer {conn.access_token}", **(headers or {})}
-            resp = guarded(lambda: http.request(method, url, params=params, json=json, headers=merged))
-            if resp.status_code == 401 and attempt == 1:
-                self._refresh(conn)            # silent refresh, then retry once
-                continue
-            break
-        return self._classify(resp, conn)
+    def _renewal(self):
+        return TOKEN_URL, config.google_client()._asdict()
 
     @staticmethod
     def _error_detail(resp):
@@ -196,8 +155,8 @@ class GoogleProvider(Provider):
         if sync_token:
             params["syncToken"] = sync_token
         else:
-            params["timeMin"] = rfc3339(utc_str(window.start))
-            params["timeMax"] = rfc3339(utc_str(window.end))
+            params["timeMin"] = rfc3339(utc_text(window.start))
+            params["timeMax"] = rfc3339(utc_text(window.end))
         events, next_token = [], None
         while True:
             try:
@@ -230,7 +189,7 @@ class GoogleProvider(Provider):
 
     @staticmethod
     def _result(data) -> PushResult:
-        return PushResult(external_id=data["id"], etag=data.get("etag"), modified_at=naive_utc(parse_dt(data.get("updated"))))
+        return PushResult(external_id=data["id"], etag=data.get("etag"), modified_at=naive_utc(parse_utc(data.get("updated"))))
 
     def push_create(self, conn, event):
         data = self._request(conn, "POST", self._events_url(conn), params={"sendUpdates": "none"}, json=_body(event)).json()

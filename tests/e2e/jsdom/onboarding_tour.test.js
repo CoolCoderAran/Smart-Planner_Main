@@ -66,7 +66,7 @@ const posted = (w, url) => until(() => w.__calls.some(c => c.url === url));
     const w = load("dom_new.html", { fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ success: true, start_tour: true }) }) });
     w.document.querySelector('[data-study-mode="balanced"]').click(); await until(() => w.__reloads === 1);
     ok("A: success flags the tour for after the reload", w.sessionStorage.getItem("sp_start_tour") === "1");
-    ok("A: success reloads the page (server-rendered sample week)", w.__reloads === 1, w.__reloads);
+    ok("A: success reloads the page (server-rendered sample data)", w.__reloads === 1, w.__reloads);
   }
   {
     const w = load("dom_new.html", { fetchImpl: async () => ({ ok: false, status: 500, json: async () => ({ error: "Boom from server" }) }) });
@@ -88,7 +88,7 @@ const posted = (w, url) => until(() => w.__calls.some(c => c.url === url));
     ok("A: 'Skip for now' posts skip_sample (no sample, no tour)", body.skip_sample === true && body.study_mode === "balanced");
   }
 
-  /* ===== B. sample week: banner + 3-step tour ===== */
+  /* ===== B. sample data: banner + 3-step tour ===== */
   {
     const w = load("dom_sample.html"); const d = w.document; const $ = (s) => d.querySelector(s);
     ok("B: modal hidden after onboarding; workspace usable", $("#onboarding").hidden && !$("#workspace").hasAttribute("inert"));

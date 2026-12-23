@@ -29,6 +29,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from timezones import parse_utc
+
 W = (0.4872, 1.4003, 3.7145, 13.8206, 5.1618, 1.2298, 0.8975, 0.031, 1.6474, 0.1367, 1.0461,
      2.1072, 0.0793, 0.3246, 1.587, 0.2272, 2.8755)
 DECAY = -0.5
@@ -133,12 +135,6 @@ def preview_intervals(state: MemoryState, now: datetime, desired_retention=DEFAU
     return out
 
 
-def due_at(state: MemoryState, desired_retention=DEFAULT_RETENTION):
-    if state.stability is None or state.last_review is None:
-        return None
-    return state.last_review + timedelta(days=interval_days(state.stability, desired_retention))
-
-
 def looks_like_memory_unit(title, subject=""):
     text = f"{title} {subject}".lower()
     return any(word in text for word in MEMORY_HINT)
@@ -154,14 +150,9 @@ def review_minutes(difficulty, new=False):
 # PostgreSQL
 # ---------------------------------------------------------------------------
 
-def _aware(value):
-    if value is None:
-        return None
-    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-
 
 def _state(row):
-    return MemoryState(row["stability"], row["difficulty"], _aware(row["last_reviewed_at"]), row["reps"] or 0, row["lapses"] or 0)
+    return MemoryState(row["stability"], row["difficulty"], parse_utc(row["last_reviewed_at"]), row["reps"] or 0, row["lapses"] or 0)
 
 
 def state_to_dict(row, now=None):
@@ -170,7 +161,7 @@ def state_to_dict(row, now=None):
     live_r = None
     if st.stability and st.last_review:
         live_r = round(retrievability((now - st.last_review).total_seconds() / 86400.0, st.stability), 4)
-    nxt = _aware(row["next_review_at"])
+    nxt = parse_utc(row["next_review_at"])
     return {
         "id": row["id"], "task_id": row["task_id"], "title": row.get("title"),
         "stability_days": st.stability, "difficulty": st.difficulty, "retrievability": live_r,
@@ -253,7 +244,7 @@ def review_specs(conn, user_id, cfg, task_deadline):
         exam = task_deadline(row["due_date"], row["due_time"], cfg.tz) if row["due_date"] else None
         if exam is not None and exam <= now:
             continue                         # the exam is over: stop reviewing
-        due = _aware(row["next_review_at"]) or now
+        due = parse_utc(row["next_review_at"]) or now
         st = _state(row)
         if exam is not None and due > exam:
             due = exam - timedelta(hours=2)

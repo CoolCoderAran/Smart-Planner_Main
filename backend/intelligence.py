@@ -17,29 +17,33 @@ app.protect_state_changes).
     GET  /api/intelligence/revisions/<id>/check?direction=undo|restore
     POST /api/intelligence/revisions/<id>/undo     {resolutions: {item_id: keep_manual|overwrite}}
     POST /api/intelligence/revisions/<id>/restore  {resolutions: {...}}
-    GET  /api/intelligence/metrics
 
 "Calendars" are this repo's calendar_connections; hiding one flips is_visible, the same flag
 the calendar page uses, and hidden calendars are ignored by the scheduler.
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, current_app, jsonify, request
 
 import calendar_engine
+import config
 import db
+from api import api_error, json_body, sent_fields, whole_number
 from auth import require_auth
 import mcts_scheduler
 import openai_client
+import planner
 import rebalance
 import revisions
 import rules_api
 import scheduling_data
 import syllabus_ingest
+import throttle
 from task_dag import CycleError, validate_dag
 from ai_metrics import Timer, log_request
+from timezones import parse_day, user_zone, utc_text
 
 intelligence_bp = Blueprint("intelligence", __name__, url_prefix="/api/intelligence")
 
@@ -52,20 +56,6 @@ REBALANCE_PER_MINUTE = 6
 REBALANCE_PER_DAY = 150
 
 
-def api_error(message, code, status, **extra):
-    body = {"error": message, "code": code}
-    body.update(extra)
-    return jsonify(body), status
-
-
-def _json():
-    return request.get_json(silent=True) or {}
-
-
-def _now():
-    return datetime.now(timezone.utc)
-
-
 def _push_if(user_id, needed):
     if needed:
         calendar_engine.schedule_push(user_id)
@@ -76,7 +66,7 @@ def _push_if(user_id, needed):
 # ---------------------------------------------------------------------------
 
 def _store_proposal(conn, user_id, kind, payload):
-    now = _now()
+    now = datetime.now(timezone.utc)
     conn.execute("DELETE FROM ai_proposals WHERE user_id = %s AND created_at < %s",
                  (user_id, now - PROPOSAL_KEEP))
     return conn.execute(
@@ -85,26 +75,15 @@ def _store_proposal(conn, user_id, kind, payload):
     ).fetchone()["id"]
 
 
-def _rebalance_rate_error(conn, user_id):
+def rebalance_rate_error(user_id):
     """The optimizer is CPU-bound (up to ~0.5 s a run), so previews get their own quota. AI
     quotas (ai_request_log) are untouched: a rebalance makes no model call."""
-    now = _now()
-    counts = conn.execute(
-        """SELECT COUNT(*) FILTER (WHERE created_at >= %s) AS recent, COUNT(*) AS daily
-             FROM ai_proposals WHERE user_id = %s AND kind = 'rebalance' AND created_at >= %s""",
-        (now - timedelta(minutes=1), user_id, now - timedelta(days=1)),
-    ).fetchone()
-    if counts["daily"] >= REBALANCE_PER_DAY:
-        return "You've rebalanced a lot today. Try again tomorrow."
-    if counts["recent"] >= REBALANCE_PER_MINUTE:
-        return "Too many rebalances in a short period. Please wait a moment and try again."
-    return None
+    return throttle.quota_error("rebalances", user_id, REBALANCE_PER_MINUTE, REBALANCE_PER_DAY)
 
 
 def _load_proposal(conn, user_id, proposal_id, kind):
-    try:
-        proposal_id = int(proposal_id)
-    except (TypeError, ValueError):
+    proposal_id = whole_number(proposal_id)
+    if proposal_id is None:
         return None, api_error("A valid proposal_id is required.", "INVALID_PROPOSAL", 400)
     row = conn.execute(
         """SELECT id, payload, created_at, consumed_at FROM ai_proposals
@@ -115,7 +94,7 @@ def _load_proposal(conn, user_id, proposal_id, kind):
         return None, api_error("Proposal not found.", "PROPOSAL_NOT_FOUND", 404)
     if row["consumed_at"]:
         return None, api_error("This proposal was already applied.", "PROPOSAL_CONSUMED", 409)
-    if _now() - row["created_at"] > PROPOSAL_TTL:
+    if datetime.now(timezone.utc) - row["created_at"] > PROPOSAL_TTL:
         return None, api_error("This proposal expired. Generate a new one.", "PROPOSAL_EXPIRED", 410)
     return revisions.load_json(row["payload"]), None
 
@@ -125,7 +104,7 @@ def _consume(conn, user_id, proposal_id):
     row = conn.execute(
         "UPDATE ai_proposals SET consumed_at = %s WHERE id = %s AND user_id = %s AND consumed_at IS NULL "
         "RETURNING id",
-        (_now(), int(proposal_id), user_id),
+        (datetime.now(timezone.utc), int(proposal_id), user_id),
     ).fetchone()
     return row is not None
 
@@ -148,7 +127,7 @@ def status(user_id):
     configured = openai_client.is_configured()
     return jsonify({
         "ai_configured": configured,
-        "model": openai_client.model_name() if configured else None,
+        "model": config.openai_model() if configured else None,
         "scheduler": {
             "engine": "mcts-uct",
             "profiles": list(mcts_scheduler.PROFILES),
@@ -166,7 +145,7 @@ def preferences(user_id):
     current = scheduling_data.get_prefs(conn, user_id)
     if request.method == "GET":
         return jsonify({"preferences": current, "velocity": scheduling_data.focus_velocity(conn, user_id)})
-    prefs, error = scheduling_data.validate_prefs(_json(), current)
+    prefs, error = scheduling_data.validate_prefs(json_body(), current)
     if error:
         return api_error(error, "VALIDATION_ERROR", 400)
     error = scheduling_data.save_prefs(conn, user_id, prefs)
@@ -192,7 +171,7 @@ def list_calendars(user_id):
 @intelligence_bp.route("/calendars/<int:calendar_id>", methods=["POST"])
 @require_auth
 def update_calendar(user_id, calendar_id):
-    data = _json()
+    data = json_body()
     if "is_hidden" not in data:
         return api_error("is_hidden is required.", "VALIDATION_ERROR", 400)
     hidden = data.get("is_hidden") in (True, 1, "1", "true")
@@ -211,10 +190,7 @@ def update_calendar(user_id, calendar_id):
 @require_auth
 def task_dependencies(user_id, task_id):
     conn = db.get_db()
-    owned = conn.execute(
-        "SELECT id FROM planner_tasks WHERE id = %s AND user_id = %s AND is_deleted = 0", (task_id, user_id)
-    ).fetchone()
-    if not owned:
+    if not planner.owned_ids(conn, user_id, [task_id]):
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
 
     if request.method == "GET":
@@ -227,7 +203,7 @@ def task_dependencies(user_id, task_id):
         ).fetchall()
         return jsonify({"task_id": task_id, "depends_on": [dict(r) for r in rows]})
 
-    raw = _json().get("depends_on", [])
+    raw = json_body().get("depends_on", [])
     if not isinstance(raw, list):
         return api_error("depends_on must be a list of task ids.", "VALIDATION_ERROR", 400)
     try:
@@ -242,13 +218,8 @@ def task_dependencies(user_id, task_id):
     ).fetchall()}
     if any(w not in all_ids for w in wanted):
         return api_error("One or more prerequisite tasks were not found.", "TASK_NOT_FOUND", 404)
-    edges = [
-        (r["task_id"], r["depends_on_task_id"])
-        for r in conn.execute(
-            "SELECT task_id, depends_on_task_id FROM task_dependencies WHERE user_id = %s", (user_id,)
-        ).fetchall()
-        if r["task_id"] != task_id and r["task_id"] in all_ids and r["depends_on_task_id"] in all_ids
-    ]
+    edges = [(tid, needed) for tid, needed in scheduling_data.dependency_edges(conn, user_id)
+             if tid != task_id and tid in all_ids and needed in all_ids]
     edges += [(task_id, w) for w in wanted]
     try:
         validate_dag(all_ids, edges)
@@ -256,11 +227,7 @@ def task_dependencies(user_id, task_id):
         return api_error("That would create a circular dependency.", "CYCLE_DETECTED", 400, cycle=exc.cycle)
 
     conn.execute("DELETE FROM task_dependencies WHERE task_id = %s AND user_id = %s", (task_id, user_id))
-    for w in wanted:
-        conn.execute(
-            "INSERT INTO task_dependencies (user_id, task_id, depends_on_task_id) VALUES (%s, %s, %s)",
-            (user_id, task_id, w),
-        )
+    planner.add_prerequisites(conn, user_id, [(task_id, w) for w in wanted])
     conn.commit()
     return jsonify({"success": True, "task_id": task_id, "depends_on": wanted})
 
@@ -270,19 +237,14 @@ def task_dependencies(user_id, task_id):
 # ---------------------------------------------------------------------------
 
 def _int_or_none(value, lo, hi):
-    if value in (None, ""):
-        return None
-    try:
-        value = int(value)
-    except (TypeError, ValueError):
-        return None
-    return max(lo, min(hi, value))
+    value = whole_number(value)
+    return None if value is None else max(lo, min(hi, value))
 
 
 @intelligence_bp.route("/rebalance", methods=["POST"])
 @require_auth
 def rebalance_preview(user_id):
-    data = _json()
+    data = json_body()
     overrides = {
         "horizon_days": _int_or_none(data.get("horizon_days"), 1, 60),
         "iterations": _int_or_none(data.get("iterations"), scheduling_data.MIN_ITERATIONS,
@@ -291,11 +253,8 @@ def rebalance_preview(user_id):
                                        scheduling_data.MAX_BUDGET_MS),
     }
     conn = db.get_db()
-    rate_error = _rebalance_rate_error(conn, user_id)
-    if rate_error:
-        return api_error(rate_error, "RATE_LIMITED", 429)
     timer = Timer()
-    now = _now()
+    now = datetime.now(timezone.utc)
     tasks, events, existing, cfg, meta = scheduling_data.load_inputs(conn, user_id, now=now, overrides=overrides)
     rules, rule_warnings = rules_api.active_rules(conn, user_id)
     if not tasks:
@@ -303,6 +262,9 @@ def rebalance_preview(user_id):
         return jsonify({"success": True, "empty": True,
                         "message": "No open tasks need study time right now.",
                         "velocity": meta["velocity"], "preferences": meta["prefs"]})
+    rate_error = rebalance_rate_error(user_id)
+    if rate_error:
+        return api_error(rate_error, "RATE_LIMITED", 429)
     try:
         result = mcts_scheduler.optimize(tasks, events, cfg, existing_blocks=existing, rules=rules)
     except Exception:  # noqa: BLE001
@@ -322,7 +284,7 @@ def rebalance_preview(user_id):
         "task_count": len(tasks),
         "existing_block_count": len(existing),
     })
-    since = scheduling_data.utc_text(now)
+    since = utc_text(now)
     stored = dict(payload, blocks_since=since,
                   blocks_fingerprint=scheduling_data.blocks_fingerprint(
                       scheduling_data.study_blocks_since(conn, user_id, since)))
@@ -337,7 +299,7 @@ def rebalance_preview(user_id):
 @intelligence_bp.route("/rebalance/apply", methods=["POST"])
 @require_auth
 def rebalance_apply(user_id):
-    data = _json()
+    data = json_body()
     conn = db.get_db()
     payload, err = _load_proposal(conn, user_id, data.get("proposal_id"), "rebalance")
     if err:
@@ -379,7 +341,7 @@ def ingest_preview(user_id):
             "AI_NOT_CONFIGURED", 503, ai_configured=False,
         )
     conn = db.get_db()
-    data = _json() if request.is_json else request.form
+    data = sent_fields()
     text = str(data.get("text") or "").strip()
     upload = request.files.get("file") if request.files else None
 
@@ -395,7 +357,7 @@ def ingest_preview(user_id):
     prefs = scheduling_data.get_prefs(conn, user_id)
     semester_raw = data.get("semester_start_date") or prefs.get("semester_start_date")
     try:
-        semester_start = date.fromisoformat(str(semester_raw)) if semester_raw else None
+        semester_start = parse_day(semester_raw) if semester_raw else None
     except ValueError:
         return api_error("semester_start_date must be YYYY-MM-DD.", "VALIDATION_ERROR", 400)
     # A semester start typed here becomes the saved default, but only once the import worked.
@@ -406,18 +368,18 @@ def ingest_preview(user_id):
     if not allowed:
         return api_error(rate_error, "RATE_LIMITED", 429)
 
-    tz = scheduling_data.user_tz(conn, user_id)
+    tz = user_zone(conn, user_id)
     anchor = datetime.now(tz).date()
     db.release_db()     # nothing pending; don't pin a pool connection for the model call
     timer = Timer()
     try:
         result = syllabus_ingest.extract_with_ai(text, anchor, str(tz), semester_start)
     except openai_client.AIRefusal as exc:
-        log_request(user_id, "ingest", "refused", model=openai_client.model_name(),
+        log_request(user_id, "ingest", "refused", model=config.openai_model(),
                     latency_ms=timer.ms, usage=exc.usage)
         return api_error(exc.refusal, "AI_REFUSED", 422, refused=True)
     except openai_client.AIError as exc:
-        log_request(user_id, "ingest", "error", model=openai_client.model_name(),
+        log_request(user_id, "ingest", "error", model=config.openai_model(),
                     error_code=exc.code, latency_ms=timer.ms)
         return api_error(exc.message, exc.code, exc.status, retryable=exc.retryable)
 
@@ -437,7 +399,7 @@ def ingest_preview(user_id):
 @intelligence_bp.route("/ingest/apply", methods=["POST"])
 @require_auth
 def ingest_apply(user_id):
-    data = _json()
+    data = json_body()
     conn = db.get_db()
     preview, err = _load_proposal(conn, user_id, data.get("proposal_id"), "ingest")
     if err:
@@ -497,7 +459,7 @@ def check_revision(user_id, revision_id):
 
 
 def _revert(user_id, revision_id, direction):
-    resolutions = _json().get("resolutions") or {}
+    resolutions = json_body().get("resolutions") or {}
     if not isinstance(resolutions, dict):
         return api_error("resolutions must be an object.", "VALIDATION_ERROR", 400)
     conn = db.get_db()
@@ -532,15 +494,3 @@ def restore_revision(user_id, revision_id):
 # ---------------------------------------------------------------------------
 # Metrics
 # ---------------------------------------------------------------------------
-
-@intelligence_bp.route("/metrics", methods=["GET"])
-@require_auth
-def metrics(user_id):
-    rows = db.get_db().execute(
-        """SELECT endpoint, model, status, error_code, latency_ms, total_tokens,
-                  mcts_iterations, reward_score, created_at
-             FROM ai_request_metrics WHERE user_id = %s
-            ORDER BY id DESC LIMIT 50""",
-        (user_id,),
-    ).fetchall()
-    return jsonify({"metrics": revisions.to_jsonable([dict(r) for r in rows])})

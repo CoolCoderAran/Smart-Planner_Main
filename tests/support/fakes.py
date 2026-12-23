@@ -9,6 +9,8 @@ import threading
 from contextlib import contextmanager
 from types import SimpleNamespace
 
+from pydantic_core import from_json
+
 
 # ---------------------------------------------------------------------------
 # OpenAI SDK (openai 3.x shapes): chat.completions.parse(...) and .stream(...)
@@ -24,9 +26,9 @@ def completion(parsed=None, refusal=None, usage=(120, 80), model="gpt-test", fin
         model=model)
 
 
-def delta(text, parsed):
-    """A streamed ``content.delta`` event carrying the parser's current snapshot."""
-    return SimpleNamespace(type="content.delta", delta=text, snapshot="", parsed=parsed)
+def delta(content):
+    """A streamed ``content.delta`` event: a few more characters of the JSON reply."""
+    return SimpleNamespace(type="content.delta", delta=content)
 
 
 def refusal_delta(text):
@@ -38,9 +40,14 @@ class FakeStream:
         self._events, self._final = events, final
 
     def __iter__(self):
+        content = ""
         for event in self._events:
             if isinstance(event, BaseException):
                 raise event
+            if event.type == "content.delta":
+                content += event.delta
+                # like the SDK: a string is missing from ``parsed`` until it is complete
+                event.snapshot, event.parsed = content, from_json(content, allow_partial=True) if content.strip() else None
             yield event
 
     def get_final_completion(self):
@@ -192,6 +199,8 @@ def openai_error(kind):
     makers = {
         "timeout": lambda: openai.APITimeoutError(request=request),
         "connection": lambda: openai.APIConnectionError(request=request),
+        "stalled": lambda: httpx.ReadTimeout("timed out"),           # half-way through a stream these two come unwrapped
+        "cut off": lambda: httpx.ReadError("Connection reset by peer"),
         "rate_limit": lambda: openai.RateLimitError("slow down", response=response(429), body=None),
         "auth": lambda: openai.AuthenticationError("bad key", response=response(401), body=None),
         "permission": lambda: openai.PermissionDeniedError("nope", response=response(403), body=None),
@@ -199,6 +208,7 @@ def openai_error(kind):
         "bad_request": lambda: openai.BadRequestError("bad", response=response(400), body=None),
         "server": lambda: openai.InternalServerError("boom", response=response(500), body=None),
         "content_filter": lambda: openai.ContentFilterFinishReasonError(),
+        "truncated": lambda: openai.LengthFinishReasonError(completion=completion()),
         "invalid_json": lambda: __import__("json").JSONDecodeError("Expecting value", "{not json", 1),
     }
     return makers[kind]()

@@ -18,11 +18,11 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import dashboard_data
 import db
 import settings_store
+from timezones import zone
 
 DEFAULT_STUDY_MODE = "balanced"
 
@@ -58,13 +58,6 @@ def _clean(value, limit=80):
     text = _CONTROL.sub(" ", str(value or ""))
     text = " ".join(text.split())
     return text[: limit - 1] + "…" if len(text) > limit else text
-
-
-def _zone(name):
-    try:
-        return ZoneInfo(name or "UTC")
-    except (ZoneInfoNotFoundError, ValueError):
-        return timezone.utc
 
 
 def _task_summary(view, now, status):
@@ -148,7 +141,6 @@ def build_terra_context(user_id, conn=None, now=None, *, workspace=None, active_
     ``settings`` let a caller that already computed them (the dashboard route) avoid doing
     the work twice; leave them out everywhere else.
     """
-    db.ensure_onboarding_schema()
     conn = conn or db.get_db()
 
     user = conn.execute(
@@ -156,7 +148,7 @@ def build_terra_context(user_id, conn=None, now=None, *, workspace=None, active_
              FROM users WHERE id = %s""",
         (user_id,),
     ).fetchone()
-    tz = _zone(user["timezone"] if user else "UTC")
+    tz = zone(user["timezone"] if user else None, timezone.utc)
     now = (now or datetime.now(tz)).astimezone(tz)
     today = now.date()
 

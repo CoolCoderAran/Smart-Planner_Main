@@ -10,7 +10,7 @@ Static type tags (``argtypes``) let the compiler reject ``(slot-hour task)`` bef
 ever saved. ``task?`` means "a task or nil" (the ``prev-task`` parameter).
 """
 from .errors import LispRuntimeError
-from .reader import intern, to_str
+from .reader import brief, intern
 from .runtime import builtin, lisp_bool, mk_list
 
 DAY = 1440
@@ -35,7 +35,7 @@ class Task:
         self.estimate = estimate          # the student's own estimate (before calibration)
 
     def lisp_repr(self):
-        return f"#<task {self.id} {to_str(self.title)}>"
+        return f"#<task {self.id} {brief(self.title)}>"
 
 
 class Slot:
@@ -65,7 +65,7 @@ class Event:
         self.visible = visible
 
     def lisp_repr(self):
-        return f"#<event {to_str(self.title)}>"
+        return f"#<event {brief(self.title)}>"
 
 
 class State:
@@ -127,7 +127,7 @@ class UserProfile:
 
 def _want(obj, cls, who, what):
     if type(obj) is not cls:
-        raise LispRuntimeError(f"{who}: expected a {what}, got {to_str(obj)}")
+        raise LispRuntimeError(f"{who}: expected a {what}, got {brief(obj)}")
     return obj
 
 
@@ -340,6 +340,3 @@ _pref("prefs-work-start", "work_start", True)
 _pref("prefs-work-end", "work_end", True)
 _pref("prefs-max-daily-minutes", "max_daily", False)
 _pref("prefs-block-minutes", "block_minutes", False)
-
-TYPE_CLASSES = {"task": Task, "slot": Slot, "state": State, "prefs": Prefs, "now": Now, "event": Event,
-                "profile": UserProfile}

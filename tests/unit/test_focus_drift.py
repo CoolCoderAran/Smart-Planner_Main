@@ -6,10 +6,10 @@ import copy
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-import crisis_recovery as cr
 import focus_drift as fd
 import mcts_scheduler as m
 from lisp_engine import RuleBinding, validate_program
+from support.plans import validate_plan
 
 TZ = ZoneInfo("America/New_York")
 NOW = datetime(2027, 1, 4, 14, 0, tzinfo=TZ)      # Monday 2 PM
@@ -83,7 +83,7 @@ def test_shift_is_a_valid_non_destructive_minimal_churn_plan():
     assert option["label"] == "Focus overrun shift" and option["key"] == "rescue_minimal_churn"
     for b in option["blocks"]:                                        # nothing during the rest of the session
         assert datetime.fromisoformat(b["start"]) >= busy_until
-    assert cr.validate_plan(option, tasks, events, cfg()) == []       # prerequisites, calendar, no past blocks
+    assert validate_plan(option, tasks, events, cfg()) == []       # prerequisites, calendar, no past blocks
     assert [x["title"] for x in plan["moved"]] == ["Chem Reading"]    # only the collision moves...
     assert plan["kept"] == 2                                          # ...the rest of the week stays put
     chem = [b for b in option["blocks"] if b["task_id"] == 2]

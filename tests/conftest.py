@@ -14,7 +14,6 @@ THROWAWAY one, as before).
 """
 import os
 import sys
-import time
 import uuid
 from types import SimpleNamespace
 
@@ -30,9 +29,9 @@ for _path in (BACKEND, TESTS):
 # Deterministic, offline defaults. Backend modules read these at import or call time; tests
 # that need a provider "configured" set it with monkeypatch for their own duration.
 os.environ.update(SECRET_KEY="syllabix-test-secret", CALENDAR_SYNC_INLINE="1", EMAIL_SEND_SYNC="1")
-for _key in ("OPENAI_API_KEY", "OPENAI_MODEL", "RESEND_API_KEY", "RESEND_FROM_EMAIL", "RESEND_FROM",
+for _key in ("OPENAI_API_KEY", "OPENAI_MODEL", "OPENAI_BASE_URL", "USE_GO_AI_STREAM", "RESEND_API_KEY", "RESEND_FROM_EMAIL", "RESEND_FROM",
              "RESEND_AUDIENCE_ID", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "MS_CLIENT_ID", "MS_CLIENT_SECRET",
-             "APP_BASE_URL", "FLASK_ENV", "RENDER", "CALENDAR_ENCRYPTION_KEY", "ICS_ALLOW_PRIVATE_HOSTS",
+             "APP_BASE_URL", "FLASK_ENV", "RENDER", "RENDER_EXTERNAL_URL", "CALENDAR_ENCRYPTION_KEY", "ICS_ALLOW_PRIVATE_HOSTS",
              "APPLE_CALDAV_BASE_URL", "APPLE_CALDAV_ALLOW_HOSTS"):
     os.environ.pop(_key, None)
 
@@ -44,7 +43,11 @@ LAYERS = ("unit", "property", "integration", "e2e")
 try:  # Hypothesis is a test-only dependency (requirements-dev.txt)
     from hypothesis import HealthCheck, settings
 
-    settings.register_profile("default", max_examples=60, deadline=None, print_blob=True,
+    # "default" and "ci" try the same examples on every run, so a red run is always reproducible.
+    # HYPOTHESIS_PROFILE=explore looks for new failures with fresh random examples.
+    settings.register_profile("default", max_examples=60, deadline=None, derandomize=True, print_blob=True,
+                              suppress_health_check=[HealthCheck.too_slow])
+    settings.register_profile("explore", max_examples=500, deadline=None, print_blob=True,
                               suppress_health_check=[HealthCheck.too_slow])
     settings.register_profile("ci", max_examples=200, deadline=None, derandomize=True, print_blob=True,
                               suppress_health_check=[HealthCheck.too_slow])
@@ -53,6 +56,14 @@ try:  # Hypothesis is a test-only dependency (requirements-dev.txt)
     settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "default"))
 except ImportError:  # pragma: no cover - property tests are skipped with a clear reason instead
     pass
+
+
+def pytest_sessionfinish(session):
+    """On a CI server every test has to run: a browser that is missing must not look like a passed browser test."""
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    if os.environ.get("CI") and reporter and reporter.stats.get("skipped") and not session.exitstatus:
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+        reporter.write_line("\nSkipped tests count as failures here, because CI is set.", red=True)
 
 
 def pytest_collection_modifyitems(config, items):
@@ -66,20 +77,6 @@ def pytest_collection_modifyitems(config, items):
 # ---------------------------------------------------------------------------
 # Pure sample data (fast; usable from any layer)
 # ---------------------------------------------------------------------------
-
-@pytest.fixture(scope="session")
-def lisp_rules():
-    """Named Lisp rule sources: no_late_math, afternoon_history, exam_recovery, ..."""
-    from support.samples import RULES
-    return dict(RULES)
-
-
-@pytest.fixture(scope="session")
-def bind_rule():
-    """``bind_rule(src, priority=0, rid=1)`` -> a compiled lisp_engine.RuleBinding."""
-    from support.samples import binding
-    return binding
-
 
 @pytest.fixture(scope="session")
 def scheduler_config():
@@ -165,11 +162,7 @@ def app(database):
     appmod.app.config.update(TESTING=True)
     with appmod.app.app_context():
         db.init_db()
-        db.ensure_auth_schema()
-        db.ensure_onboarding_schema()
-        db.ensure_calendar_schema()
-        db.ensure_intelligence_schema()
-        db.ensure_sql_migrations()
+        db.ensure_schema()
     assert db._sql_migrations_ready, "versioned SQL migrations failed to apply"
     return appmod.app
 
@@ -301,14 +294,12 @@ def use_ai(monkeypatch):
 
     ``use_ai(*replies, stream_events=..., stream_final=..., on_call=..., parse_fn=...)`` or
     ``use_ai(fake=FakeOpenAI(...))`` -> the fake (inspect ``fake.calls``)."""
-    import ai as ai_module
     import openai_client
     from support.fakes import FakeOpenAI
 
     def install(*replies, fake=None, **kw):
         fake = fake or FakeOpenAI(*replies, **kw)
         monkeypatch.setenv("OPENAI_API_KEY", "sk-test-key")
-        monkeypatch.setattr(ai_module, "OpenAI", lambda **_kw: fake)
         monkeypatch.setattr(openai_client, "get_client", lambda: fake)
         return fake
 

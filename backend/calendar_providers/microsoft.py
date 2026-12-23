@@ -14,34 +14,26 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import os
 import secrets
-from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode
 
-from .base import (Connection, Provider, ProviderError, PullResult, PushResult, RemoteConflict,
-                   RemoteEvent, RemoteGone, SyncTokenExpired, Window, all_day_bounds, guarded,
-                   http, naive_utc, parse_dt, sanitize_error, utc_str)
+import config
+from timezones import parse_utc, utc_text
+
+from .base import (OAuthProvider, ProviderError, PullResult, PushResult, RemoteConflict,
+                   RemoteEvent, RemoteGone, SyncTokenExpired, all_day_bounds, guarded,
+                   http, naive_utc, sanitize_error)
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 SCOPES = "offline_access User.Read Calendars.ReadWrite"
-REFRESH_SKEW = timedelta(seconds=120)
 PREFER_READ = 'outlook.timezone="UTC", odata.maxpagesize=100, outlook.body-content-type="text"'
 PREFER_WRITE = 'outlook.timezone="UTC"'
 SETUP_HINT = ("Outlook sync isn't set up on this server. An admin needs to set MS_CLIENT_ID and "
               "MS_CLIENT_SECRET (Azure app registration).")
 
 
-def configured() -> bool:
-    return bool(os.environ.get("MS_CLIENT_ID") and os.environ.get("MS_CLIENT_SECRET"))
-
-
-def _tenant() -> str:
-    return os.environ.get("MS_TENANT", "").strip() or "common"
-
-
 def _auth_url_base() -> str:
-    return f"https://login.microsoftonline.com/{_tenant()}/oauth2/v2.0"
+    return f"https://login.microsoftonline.com/{config.microsoft_tenant()}/oauth2/v2.0"
 
 
 def pkce_pair():
@@ -52,15 +44,14 @@ def pkce_pair():
 
 def authorization_url(state: str, redirect_uri: str, code_challenge: str) -> str:
     return _auth_url_base() + "/authorize?" + urlencode({
-        "client_id": os.environ["MS_CLIENT_ID"], "response_type": "code", "redirect_uri": redirect_uri,
+        "client_id": config.microsoft_client().client_id, "response_type": "code", "redirect_uri": redirect_uri,
         "response_mode": "query", "scope": SCOPES, "state": state, "prompt": "select_account",
         "code_challenge": code_challenge, "code_challenge_method": "S256"})
 
 
 def exchange_code(code: str, redirect_uri: str, verifier: str) -> dict:
     resp = guarded(lambda: http.request("POST", _auth_url_base() + "/token", data={
-        "client_id": os.environ["MS_CLIENT_ID"], "client_secret": os.environ["MS_CLIENT_SECRET"],
-        "code": code, "redirect_uri": redirect_uri, "grant_type": "authorization_code",
+        **config.microsoft_client()._asdict(), "code": code, "redirect_uri": redirect_uri, "grant_type": "authorization_code",
         "code_verifier": verifier, "scope": SCOPES}))
     if resp.status_code != 200:
         raise ProviderError("Microsoft didn't accept the sign-in. Please try connecting again.", "oauth", status=resp.status_code)
@@ -89,16 +80,16 @@ def _to_remote(item: dict) -> RemoteEvent:
         start_time = str(start.get("dateTime", ""))[:10]
         end_time = str(end.get("dateTime", ""))[:10] or start_time
     else:
-        s, e = parse_dt(start.get("dateTime")), parse_dt(end.get("dateTime"))
+        s, e = parse_utc(start.get("dateTime")), parse_utc(end.get("dateTime"))
         if s is None or e is None:
             return RemoteEvent(external_id=external_id, deleted=True)
-        is_all_day, start_time, end_time = 0, utc_str(s), utc_str(e)       # Prefer header pins UTC
+        is_all_day, start_time, end_time = 0, utc_text(s), utc_text(e)       # Prefer header pins UTC
     return RemoteEvent(
         external_id=external_id, title=(item.get("subject") or "(No title)")[:255],
         description=((item.get("body") or {}).get("content") or "")[:2000],
         location=((item.get("location") or {}).get("displayName") or "")[:255],
         start_time=start_time, end_time=end_time, is_all_day=is_all_day,
-        etag=item.get("@odata.etag"), modified_at=naive_utc(parse_dt(item.get("lastModifiedDateTime"))),
+        etag=item.get("@odata.etag"), modified_at=naive_utc(parse_utc(item.get("lastModifiedDateTime"))),
         category="Outlook",
         # showAs: free | tentative | busy | oof | workingElsewhere | unknown. Only "free" is free time.
         transparency="transparent" if str(item.get("showAs") or "").lower() == "free" else "opaque")
@@ -118,51 +109,16 @@ def _body(event: dict) -> dict:
     return body
 
 
-class MicrosoftProvider(Provider):
+class MicrosoftProvider(OAuthProvider):
     name = "microsoft"
     label = "Microsoft Outlook"
     supports_push = True
+    company = "Microsoft"
+    revoked = ("invalid_grant", "interaction_required", "invalid_client")
+    revoked_message = "Microsoft access expired. Please reconnect your calendar."
 
-    def _refresh(self, conn: Connection) -> None:
-        if not conn.refresh_token:
-            raise ProviderError("Microsoft needs you to reconnect your calendar.", "reauth", needs_reauth=True)
-        resp = guarded(lambda: http.request("POST", _auth_url_base() + "/token", data={
-            "client_id": os.environ.get("MS_CLIENT_ID", ""), "client_secret": os.environ.get("MS_CLIENT_SECRET", ""),
-            "refresh_token": conn.refresh_token, "grant_type": "refresh_token", "scope": SCOPES}))
-        if resp.status_code == 200:
-            data = resp.json()
-            conn.access_token = data["access_token"]
-            conn.token_expiry = naive_utc(datetime.now(timezone.utc) + timedelta(seconds=int(data.get("expires_in", 3600))))
-            conn.refresh_token = data.get("refresh_token") or conn.refresh_token
-            conn.granted_scope = data.get("scope") or conn.granted_scope
-            if conn.save_tokens:
-                conn.save_tokens(conn.access_token, conn.refresh_token, conn.token_expiry, conn.granted_scope)
-            return
-        try:
-            reason = resp.json().get("error", "")
-        except ValueError:
-            reason = ""
-        if resp.status_code in (400, 401) and reason in ("invalid_grant", "interaction_required", "invalid_client"):
-            raise ProviderError("Microsoft access expired. Please reconnect your calendar.", "reauth",
-                                needs_reauth=True, status=resp.status_code)
-        raise ProviderError("Couldn't refresh the Microsoft sign-in right now.", "refresh_failed",
-                            retryable=resp.status_code >= 500 or resp.status_code == 429, status=resp.status_code)
-
-    def _ensure_token(self, conn):
-        soon = datetime.now(timezone.utc).replace(tzinfo=None) + REFRESH_SKEW
-        if not conn.access_token or (conn.token_expiry and conn.token_expiry <= soon):
-            self._refresh(conn)
-
-    def _request(self, conn, method, url, *, params=None, json=None, headers=None):
-        self._ensure_token(conn)
-        for attempt in (1, 2):
-            merged = {"Authorization": f"Bearer {conn.access_token}", **(headers or {})}
-            resp = guarded(lambda: http.request(method, url, params=params, json=json, headers=merged))
-            if resp.status_code == 401 and attempt == 1:
-                self._refresh(conn)
-                continue
-            break
-        return self._classify(resp, conn)
+    def _renewal(self):
+        return _auth_url_base() + "/token", {**config.microsoft_client()._asdict(), "scope": SCOPES}
 
     @staticmethod
     def _classify(resp, conn):
@@ -200,8 +156,8 @@ class MicrosoftProvider(Provider):
             url, params = delta_link, None
         else:
             url = f"{GRAPH}{self._calendar_path(conn)}/calendarView/delta"
-            params = {"startDateTime": utc_str(window.start).replace(" ", "T") + "Z",
-                      "endDateTime": utc_str(window.end).replace(" ", "T") + "Z"}
+            params = {"startDateTime": utc_text(window.start).replace(" ", "T") + "Z",
+                      "endDateTime": utc_text(window.end).replace(" ", "T") + "Z"}
         events, token = [], None
         while url:
             data = self._request(conn, "GET", url, params=params, headers={"Prefer": PREFER_READ}).json()
@@ -223,7 +179,7 @@ class MicrosoftProvider(Provider):
     @staticmethod
     def _result(data):
         return PushResult(external_id=data["id"], etag=data.get("@odata.etag"),
-                          modified_at=naive_utc(parse_dt(data.get("lastModifiedDateTime"))))
+                          modified_at=naive_utc(parse_utc(data.get("lastModifiedDateTime"))))
 
     def push_create(self, conn, event):
         data = self._request(conn, "POST", f"{GRAPH}{self._calendar_path(conn)}/events",

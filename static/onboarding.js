@@ -4,7 +4,7 @@
  *   window.SPSample.clear(statusEl?)     POST /api/onboarding/clear-sample, then reload
  *
  * Choosing a card posts to /api/onboarding/complete (saves study_mode, seeds the sample
- * week server-side), flags the guided tour to start, and reloads so every server-rendered
+ * semester server-side), flags the guided tour to start, and reloads so every server-rendered
  * panel shows the new data.
  */
 (function () {
@@ -100,7 +100,7 @@
             setBusy(true, card);
             say(required() ? "Setting up your week…" : "Saving…");
             try {
-                var r = await post("/api/onboarding/complete", { study_mode: mode, skip_sample: !!skipSample });
+                var r = await post("/api/onboarding/complete", { study_mode: mode, skip_sample: !!skipSample, sample: "semester" });
                 if (!r.ok || !r.data.success) {
                     throw new Error(r.data.error || "Something went wrong. Please try again.");
                 }

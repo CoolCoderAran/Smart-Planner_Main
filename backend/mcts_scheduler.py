@@ -1,7 +1,9 @@
 """Monte Carlo Tree Search study-block scheduler (``rebalance``).
 
 Pure Python, no Flask/DB imports: everything arrives as plain dataclasses so
-the engine is deterministic for a given seed and fully unit-testable.
+the engine is deterministic for a given seed and fully unit-testable. To keep that true on
+another machine, the search avoids ``**`` and rounds ``log``/``tanh``: their last bit is up to
+the C library and the processor, and it can decide a tie.
 
 Model
 -----
@@ -36,9 +38,13 @@ Model
 import math
 import random
 import time as _time
-from dataclasses import dataclass, field
+from bisect import insort
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Optional, Sequence, Tuple
+
+import engine_client
+from timezones import utc_text
 
 DAY = 1440
 MIN_CHUNK = 15
@@ -252,9 +258,8 @@ def dst_unavailable(cfg: SchedulerConfig, day0: date):
     return out
 
 
-def free_intervals(cfg: SchedulerConfig, events: Sequence[CalendarEvent], day0: date):
-    """Free (abs start, abs end) intervals per day, after busy time, DST gaps and buffers."""
-    busy = busy_intervals(events, cfg, day0) + dst_unavailable(cfg, day0)
+def free_intervals(cfg: SchedulerConfig, busy, day0: date):
+    """Free (abs start, abs end) intervals per day: the working window minus busy time and buffers."""
     buf = cfg.buffer_minutes
     widened = sorted((s - buf, e + buf) for s, e in busy)
     now_abs = _to_abs(cfg.now, cfg, day0)
@@ -295,19 +300,19 @@ class _Task:
 
 
 class _State:
-    __slots__ = ("free", "load", "progress", "last_end", "placements", "dead")
+    __slots__ = ("free", "load", "progress", "last_end", "placements", "avail")
 
-    def __init__(self, free, load, progress, last_end, placements, dead):
+    def __init__(self, free, load, progress, last_end, placements, avail):
         self.free = free              # list[list[(a, b)]] per day
         self.load = load              # list[int] minutes scheduled per day
         self.progress = progress      # task_id -> chunks placed
         self.last_end = last_end      # task_id -> abs end of last placed chunk
         self.placements = placements  # list[(task_id, chunk_idx, start, end)]
-        self.dead = dead              # set of task ids that could not be (fully) placed
+        self.avail = avail            # task ids with a chunk that can go next, in problem order
 
     def copy(self):
         return _State([list(d) for d in self.free], list(self.load), dict(self.progress),
-                      dict(self.last_end), list(self.placements), set(self.dead))
+                      dict(self.last_end), list(self.placements), list(self.avail))
 
 
 class _Problem:
@@ -319,29 +324,51 @@ class _Problem:
         self.horizon_end = cfg.horizon_days * DAY
         self.total_minutes = sum(sum(t.chunks) for t in tasks.values())
         self.policy = None            # SymbolicPolicy when the user has active rules
+        self.day0 = None              # these three are what engine_client needs besides
+        self.busy = ()
+        self.rule_events = ()
         self.strategies = STRATEGIES
         self.peak_start, self.peak_end = _peak_window(cfg)
         self.dependents = {tid: [] for tid in tasks}
         for t in tasks.values():
-            for dep in t.deps:
+            for dep in dict.fromkeys(t.deps):
                 if dep in self.dependents:
                     self.dependents[dep].append(t.id)
+        self.position = {tid: i for i, tid in enumerate(tasks)}
+        self.urgency = {tid: i for i, tid in enumerate(sorted(tasks, key=self.urgency_key))}
 
     def initial_state(self):
-        return _State([list(d) for d in self.initial_free], [0] * self.cfg.horizon_days,
-                      {tid: 0 for tid in self.tasks}, {}, [], set())
+        progress = {tid: 0 for tid in self.tasks}
+        return _State([list(d) for d in self.initial_free], [0] * self.cfg.horizon_days, progress, {}, [],
+                      [tid for tid in self.tasks if self._unlocked(progress, tid)])
 
-    def _done(self, state, tid):
-        return state.progress[tid] >= len(self.tasks[tid].chunks)
+    def _done(self, progress, tid):
+        return progress[tid] >= len(self.tasks[tid].chunks)
 
-    def available(self, state):
-        avail = []
-        for tid, task in self.tasks.items():
-            if tid in state.dead or self._done(state, tid):
-                continue
-            if all(self._done(state, d) for d in task.deps if d in self.tasks):
-                avail.append(tid)
-        return avail
+    def _unlocked(self, progress, tid):
+        """Work left and every prerequisite fully placed."""
+        return not self._done(progress, tid) and all(self._done(progress, d) for d in self.tasks[tid].deps
+                                                     if d in self.tasks)
+
+    def commit(self, state, tid, day, idx, start, end):
+        """Put the next chunk of ``tid`` into free interval ``idx`` of ``day``."""
+        a, b = state.free[day][idx]
+        buf = self.cfg.buffer_minutes
+        rest = []
+        if start - buf - a >= MIN_CHUNK:
+            rest.append((a, start - buf))
+        if b - (end + buf) >= MIN_CHUNK:
+            rest.append((end + buf, b))
+        state.free[day][idx:idx + 1] = rest
+        state.load[day] += end - start
+        state.placements.append((tid, state.progress[tid], start, end))
+        state.progress[tid] += 1
+        state.last_end[tid] = end
+        if self._done(state.progress, tid):
+            state.avail.remove(tid)
+            for d in self.dependents[tid]:
+                if self._unlocked(state.progress, d):
+                    insort(state.avail, d, key=self.position.__getitem__)
 
     def urgency_key(self, tid):
         t = self.tasks[tid]
@@ -350,7 +377,7 @@ class _Problem:
         return (t.deadline if t.deadline is not None else 10 ** 9, t.priority, -t.hardness, tid)
 
     def actions(self, state):
-        avail = sorted(self.available(state), key=self.urgency_key)[: self.cfg.max_branching_tasks]
+        avail = sorted(state.avail, key=self.urgency.__getitem__)[: self.cfg.max_branching_tasks]
         return [(tid, s) for tid in avail for s in self.strategies]
 
     def ready_time(self, state, tid):
@@ -387,14 +414,14 @@ class _Problem:
         return None
 
     def place(self, state, tid, strategy):
-        """Place the next chunk of ``tid``. Returns False (and marks dead) if impossible."""
+        """Place the next chunk of ``tid``. Returns False (and gives the task up) if impossible."""
         t = self.tasks[tid]
         length = t.chunks[state.progress[tid]]
         ready = self.ready_time(state, tid)
         first_day = max(0, ready // DAY)
         n_days = self.cfg.horizon_days
         if first_day >= n_days:
-            state.dead.add(tid)
+            state.avail.remove(tid)
             return False
         deadline_day = n_days - 1
         if t.deadline is not None:
@@ -403,7 +430,7 @@ class _Problem:
         choice = None
         if strategy == RULES_STRATEGY and self.policy is not None:
             last_day = deadline_day if deadline_day >= first_day else n_days - 1
-            choice = self.policy.best_slot(self, state, tid, length, ready, first_day, last_day, t.deadline)
+            choice = self.policy.best_slot(state, tid, length, ready, first_day, last_day, t.deadline)
         elif strategy == "peak" and deadline_day >= first_day:
             for day in range(first_day, deadline_day + 1):
                 fit = self._fit_in_day(state, day, length, ready, peak=True, tid=tid)
@@ -427,23 +454,11 @@ class _Problem:
                     choice = (day, fit)
                     break
         if choice is None:
-            state.dead.add(tid)
+            state.avail.remove(tid)
             return False
 
         day, (idx, start) = choice
-        end = start + length
-        a, b = state.free[day][idx]
-        buf = self.cfg.buffer_minutes
-        replacement = []
-        if start - buf - a >= MIN_CHUNK:
-            replacement.append((a, start - buf))
-        if b - (end + buf) >= MIN_CHUNK:
-            replacement.append((end + buf, b))
-        state.free[day][idx:idx + 1] = replacement
-        state.load[day] += length
-        state.placements.append((tid, state.progress[tid], start, end))
-        state.progress[tid] += 1
-        state.last_end[tid] = end
+        self.commit(state, tid, day, idx, start, start + length)
         return True
 
     def apply(self, state, action):
@@ -451,7 +466,20 @@ class _Problem:
         self.place(state, tid, strategy)
 
     def terminal(self, state):
-        return not self.available(state)
+        return not state.avail
+
+    def rebuild(self, blocks):
+        """The state after placing ``(task id, start, end)`` blocks in that order. Raises ValueError for a
+        block no search would have placed: overlapping, too early, too much for a day, out of order."""
+        state = self.initial_state()
+        for tid, start, end in blocks:
+            day, length = start // DAY, end - start
+            idx = next((i for i, (a, b) in enumerate(state.free[day]) if a <= start and end <= b), None)
+            if (idx is None or tid not in state.avail or length != self.tasks[tid].chunks[state.progress[tid]]
+                    or start < self.ready_time(state, tid) or state.load[day] + length > self.cfg.max_daily_minutes):
+                raise ValueError(f"task {tid} can't be at {start}-{end}")
+            self.commit(state, tid, day, idx, start, end)
+        return state
 
 
 # ---------------------------------------------------------------------------
@@ -500,7 +528,8 @@ def evaluate(problem: _Problem, state: _State, weights, existing_blocks=()):
             late_minutes += e - s
     unscheduled = sum(sum(t.chunks) - placed_minutes[tid] for tid, t in tasks.items())
     miss_ratio = min(1.0, (late_minutes + unscheduled) / total)
-    deadline_score = (1.0 - miss_ratio) ** 3
+    done_ratio = 1.0 - miss_ratio
+    deadline_score = done_ratio * done_ratio * done_ratio
 
     # Prerequisite ordering: every chunk of a dependent starts after all
     # prerequisite chunks end (and prerequisites must be complete).
@@ -527,7 +556,7 @@ def evaluate(problem: _Problem, state: _State, weights, existing_blocks=()):
     energy = cfg.energy_curve
     for tid, _idx, s, e in state.placements:
         day = s // DAY
-        w = tasks[tid].hardness ** 2
+        w = tasks[tid].hardness * tasks[tid].hardness
         if energy:
             mid = ((s + e) // 2) % DAY
             frac = (energy[(s % DAY) // 60 % 24] + energy[mid // 60 % 24]) / 2.0
@@ -544,7 +573,7 @@ def evaluate(problem: _Problem, state: _State, weights, existing_blocks=()):
                  if problem.initial_free[d]]
         if len(loads) > 1:
             mean = sum(loads) / len(loads)
-            std = math.sqrt(sum((x - mean) ** 2 for x in loads) / len(loads))
+            std = math.sqrt(sum((x - mean) * (x - mean) for x in loads) / len(loads))
             balance_score = 1.0 / (1.0 + (std / mean if mean else 0.0))
         else:
             balance_score = 1.0
@@ -624,11 +653,11 @@ class _Node:
 
 
 def _rollout_policy(problem, state, rng, bias):
-    avail = problem.available(state)
+    avail = state.avail
     if not avail:
         return None
     if rng.random() < 0.75:
-        tid = min(avail, key=problem.urgency_key)
+        tid = min(avail, key=problem.urgency.__getitem__)
     else:
         tid = rng.choice(avail)
     if RULES_STRATEGY in problem.strategies and rng.random() < RULES_STRATEGY_SHARE:
@@ -643,16 +672,23 @@ def _rollout_policy(problem, state, rng, bias):
     return tid, strategy
 
 
-def _greedy(problem, strategy):
-    state = problem.initial_state()
-    while True:
-        avail = problem.available(state)
-        if not avail:
-            return state
-        problem.place(state, min(avail, key=problem.urgency_key), strategy)
+def _greedy(problem, strategy, state=None):
+    state = state or problem.initial_state()
+    while state.avail:
+        problem.place(state, min(state.avail, key=problem.urgency.__getitem__), strategy)
+    return state
 
 
-def _search(problem, profile, existing_blocks, iterations, deadline_at, rng):
+def _seeds(problem, existing_blocks):
+    """Deterministic greedy schedules: a sane floor for every profile. The profiles only score
+    schedules differently, so one set serves them all."""
+    states = [_greedy(problem, strategy) for strategy in problem.strategies]
+    if existing_blocks:
+        states.append(_keep_existing(problem, existing_blocks))
+    return states
+
+
+def _search(problem, profile, existing_blocks, iterations, deadline_at, rng, seeds):
     weights = dict(profile_meta(profile)["weights"])
     if problem.policy is not None and problem.policy.soft:
         weights["rules"] = RULES_WEIGHT
@@ -667,12 +703,8 @@ def _search(problem, profile, existing_blocks, iterations, deadline_at, rng):
             best_state, best_reward, best_components = state, reward, comps
         return reward
 
-    # Deterministic greedy seeds guarantee a sane floor.
-    for strategy in problem.strategies:
-        consider(_greedy(problem, strategy))
-    seeded = _keep_existing(problem, existing_blocks)
-    if seeded is not None:
-        consider(seeded)
+    for state in seeds:
+        consider(state)
 
     root_state = problem.initial_state()
     root = _Node(root_state, None, None, problem.actions(root_state), problem.terminal(root_state))
@@ -681,7 +713,7 @@ def _search(problem, profile, existing_blocks, iterations, deadline_at, rng):
         node = root
         # Selection (UCT)
         while not node.terminal and not node.untried and node.children:
-            log_n = math.log(node.visits)
+            log_n = round(math.log(node.visits), 12)
             c = problem.cfg.exploration
             node = max(
                 node.children,
@@ -715,8 +747,6 @@ def _search(problem, profile, existing_blocks, iterations, deadline_at, rng):
 
 def _keep_existing(problem, existing_blocks):
     """Seed: keep existing future blocks in place, then fill greedily."""
-    if not existing_blocks:
-        return None
     state = problem.initial_state()
     by_task = {}
     for tid, s, e in sorted(existing_blocks, key=lambda b: b[1]):
@@ -724,7 +754,7 @@ def _keep_existing(problem, existing_blocks):
     for tid in _topological(problem):
         task = problem.tasks[tid]
         # Only keep a dependent's blocks once its prerequisites are complete.
-        if any(not problem._done(state, d) for d in task.deps):
+        if any(not problem._done(state.progress, d) for d in task.deps):
             continue
         for s, e in by_task.get(tid, ()):
             idx = state.progress[tid]
@@ -740,23 +770,8 @@ def _keep_existing(problem, existing_blocks):
                 break
             if problem.policy is not None and not problem.policy.allows(state, tid, s, e):
                 break           # a hard rule now forbids this block: let the search re-place it
-            a, b = state.free[day][slot]
-            buf = problem.cfg.buffer_minutes
-            rep = []
-            if s - buf - a >= MIN_CHUNK:
-                rep.append((a, s - buf))
-            if b - (e + buf) >= MIN_CHUNK:
-                rep.append((e + buf, b))
-            state.free[day][slot:slot + 1] = rep
-            state.load[day] += e - s
-            state.placements.append((tid, idx, s, e))
-            state.progress[tid] += 1
-            state.last_end[tid] = e
-    while True:
-        avail = problem.available(state)
-        if not avail:
-            return state
-        problem.place(state, min(avail, key=problem.urgency_key), "earliest")
+            problem.commit(state, tid, day, slot, s, e)
+    return _greedy(problem, "earliest", state)
 
 
 def _topological(problem):
@@ -825,7 +840,7 @@ def build_problem(tasks: Sequence[TaskSpec], events: Sequence[CalendarEvent], cf
         raise ValueError("buffer_minutes must be at least 10")
     day0 = cfg.now.astimezone(cfg.tz).date()
     now_abs = _to_abs(cfg.now, cfg, day0)
-    free = free_intervals(cfg, events, day0)
+    busy = busy_intervals(events, cfg, day0) + dst_unavailable(cfg, day0)
 
     warnings = []
     internal = {}
@@ -849,25 +864,47 @@ def build_problem(tasks: Sequence[TaskSpec], events: Sequence[CalendarEvent], cf
     for t in internal.values():
         t.deps = tuple(d for d in t.deps if d in internal)
 
-    problem = _Problem(internal, cfg, free, now_abs)
+    problem = _Problem(internal, cfg, free_intervals(cfg, busy, day0), now_abs)
+    problem.day0, problem.busy = day0, busy
     if rules:
-        from symbolic_policy import SymbolicPolicy, index_events
+        from symbolic_policy import SymbolicPolicy, by_day, rule_events
+        problem.rule_events = rule_events(events, cfg, day0, _to_abs)
         problem.policy = SymbolicPolicy(rules, cfg=cfg, day0=day0, now_abs=now_abs, tasks=internal,
-                                        events_by_day=index_events(events, cfg, day0, _to_abs))
+                                        events_by_day=by_day(problem.rule_events, cfg.horizon_days))
         if problem.policy.soft:
             problem.strategies = STRATEGIES + (RULES_STRATEGY,)
     return problem, day0, now_abs, warnings
 
 
+def _solve(problem, existing_abs, started):
+    """Search with every profile in turn: ``(profile, state, reward, components, iterations)``. The next
+    search only starts when the last plan has been described, because both ask the same policy."""
+    cfg = problem.cfg
+    rng = random.Random(cfg.seed)
+    total_iterations = 0
+    seeds = _seeds(problem, existing_abs)
+    budget_s = cfg.time_budget_ms / 1000.0
+    for i, profile in enumerate(cfg.profiles):
+        remaining_profiles = len(cfg.profiles) - i
+        elapsed = _time.perf_counter() - started
+        slice_end = _time.perf_counter() + max(0.0, (budget_s - elapsed) / remaining_profiles)
+        iters = max(1, (cfg.iterations - total_iterations) // remaining_profiles)
+        state, reward, comps, done = _search(problem, profile, existing_abs, iters, slice_end, rng, seeds)
+        total_iterations += done
+        yield profile, state, reward, comps, done
+
+
 def optimize(tasks: Sequence[TaskSpec], events: Sequence[CalendarEvent], cfg: SchedulerConfig,
-             existing_blocks: Sequence[Tuple[int, datetime, datetime]] = (), rules=()):
+             existing_blocks: Sequence[Tuple[int, datetime, datetime]] = (), rules=(), solution=None):
     """Run MCTS for every configured profile and return a :class:`ScheduleResult`.
 
     ``existing_blocks`` are the user's current future study blocks as
     ``(task_id, start, end)``; they drive the churn penalty. ``rules`` are active
-    ``lisp_engine.RuleBinding`` objects (hard + soft symbolic rules).
+    ``lisp_engine.RuleBinding`` objects (hard + soft symbolic rules). The search itself runs in the Go
+    sidecar when there is one (engine_client.py); ``solution`` is a reply that already has the plans.
     """
     started = _time.perf_counter()
+    cfg = replace(cfg, profiles=tuple(p for p in cfg.profiles if p in PROFILES or p in RESCUE_PROFILES) or ("recommended",))
     problem, day0, now_abs, warnings = build_problem(tasks, events, cfg, rules)
     internal = problem.tasks
     existing_abs = [
@@ -875,17 +912,10 @@ def optimize(tasks: Sequence[TaskSpec], events: Sequence[CalendarEvent], cfg: Sc
         for tid, s, e in existing_blocks if tid in internal
     ]
 
-    profiles = [p for p in cfg.profiles if p in PROFILES or p in RESCUE_PROFILES] or ["recommended"]
-    rng = random.Random(cfg.seed)
     total_iterations = 0
     options = []
-    budget_s = cfg.time_budget_ms / 1000.0
-    for i, profile in enumerate(profiles):
-        remaining_profiles = len(profiles) - i
-        elapsed = _time.perf_counter() - started
-        slice_end = _time.perf_counter() + max(0.0, (budget_s - elapsed) / remaining_profiles)
-        iters = max(1, (cfg.iterations - total_iterations) // remaining_profiles)
-        state, reward, comps, done = _search(problem, profile, existing_abs, iters, slice_end, rng)
+    solved = engine_client.accept(problem, solution) if solution else engine_client.search(problem, existing_abs)
+    for profile, state, reward, comps, done in solved or _solve(problem, existing_abs, started):
         total_iterations += done
         options.append(_describe(problem, state, reward, comps, profile, day0, existing_abs))
 
@@ -948,8 +978,8 @@ def _describe(problem, state, reward, comps, profile, day0, existing_abs):
             "chunk_count": counts[tid],
             "start": start_dt.isoformat(),
             "end": end_dt.isoformat(),
-            "start_utc": start_dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
-            "end_utc": end_dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+            "start_utc": utc_text(start_dt),
+            "end_utc": utc_text(end_dt),
             "date": start_dt.date().isoformat(),
             "start_time": start_dt.strftime("%H:%M"),
             "end_time": end_dt.strftime("%H:%M"),

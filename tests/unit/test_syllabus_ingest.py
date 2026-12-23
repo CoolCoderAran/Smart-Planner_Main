@@ -2,6 +2,7 @@
 Structured Outputs payload (deterministic dates beat a wrong AI date, cycles are broken, unknown
 references dropped, warnings explain), the model call's anchor and refusals, and PDF text
 extraction."""
+import random
 from datetime import date
 
 import pytest
@@ -93,6 +94,36 @@ def test_text_is_extracted_from_a_real_pdf():
 def test_non_pdf_and_empty_uploads_are_rejected_cleanly(data):
     with pytest.raises(syllabus_ingest.IngestInputError):
         syllabus_ingest.extract_pdf_text(data)
+
+
+SHOW = b"BT /F1 12 Tf (aaaaaaaa) Tj ET\n"
+
+
+@pytest.mark.parametrize("data, seconds, why", [
+    (make_pdf(content=b"0" * 80_000_000), 90, "LimitReachedError"),                     # 78 KB that unpack to 80 MB
+    (make_pdf(content=SHOW * 140_000), 90, "LimitReachedError"),                        # 13 KB with 700,000 operations
+    (make_pdf(content=b"[1 1 1 1 1 1 1 1] TJ\n" * 20_000, pages=60), 0.3, "TooSlow"),   # one page 60 times
+    (make_pdf(["x"]).replace(b"/Kids [3 0 R ]", b"/Kids [2 0 R ]"), 90, "PdfReadError"), # a page tree that contains itself
+])
+def test_a_small_hostile_pdf_is_refused_soon(data, seconds, why, monkeypatch, caplog):
+    monkeypatch.setattr(syllabus_ingest, "PDF_SECONDS", seconds)
+    with pytest.raises(syllabus_ingest.IngestInputError, match="Couldn't read that PDF"):
+        syllabus_ingest.extract_pdf_text(data)
+    assert f"Unreadable PDF: {why}" in caplog.text
+
+
+def test_a_damaged_pdf_is_read_or_refused_never_a_crash():
+    good, rng, read = make_pdf(["Problem Set 1 due Friday"] * 20), random.Random(5), 0
+    for _ in range(300):
+        data = bytearray(good)
+        for _ in range(rng.choice((1, 3, 10))):
+            at = rng.randrange(8, len(data))
+            data[at:at + rng.randrange(6)] = rng.choice((b"", b"-1", b"9999999", b"<<", b"/Kids", b"3 0 R", bytes([rng.randrange(256)])))
+        try:
+            read += bool(syllabus_ingest.extract_pdf_text(bytes(data)))
+        except syllabus_ingest.IngestInputError:
+            pass
+    assert 0 < read < 300
 
 
 def test_the_strict_schema_rejects_unknown_fields():

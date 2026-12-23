@@ -86,3 +86,19 @@ def test_the_dependency_endpoint_rejects_cycles(client):
     assert r.status_code == 400 and r.get_json()["code"] == "CYCLE_DETECTED"
     r = client.post(f"/api/intelligence/tasks/{a}/dependencies", json={"depends_on": [a]})
     assert r.status_code == 400
+
+
+def test_dependencies_only_ever_join_two_of_my_own_live_tasks(client, make_client, sql):
+    def add(c, title):
+        return c.post("/planner/add", json={"title": title}).get_json()["task"]["id"]
+    essay, reading, gone, theirs = add(client, "Essay"), add(client, "Reading"), add(client, "Gone"), add(make_client(), "Theirs")
+    client.post(f"/planner/delete/{gone}")
+    url = f"/api/intelligence/tasks/{essay}/dependencies"
+    assert client.post(url, json={"depends_on": [reading, reading, str(reading)]}).get_json()["depends_on"] == [reading]
+    for bad, status, code in [([theirs], 404, "TASK_NOT_FOUND"), ([gone], 404, "TASK_NOT_FOUND"), ([reading, 2_000_000_000], 404, "TASK_NOT_FOUND"),
+                              ([essay], 400, "CYCLE_DETECTED"), (["the reading"], 400, "VALIDATION_ERROR"), (reading, 400, "VALIDATION_ERROR"),
+                              ({"id": reading}, 400, "VALIDATION_ERROR"), ([None], 400, "VALIDATION_ERROR")]:
+        r = client.post(url, json={"depends_on": bad})
+        assert (r.status_code, r.get_json()["code"]) == (status, code), bad
+    assert [d["title"] for d in client.get(url).get_json()["depends_on"]] == ["Reading"]    # every refusal left it alone
+    assert client.post(url, json={"depends_on": []}).status_code == 200 and client.get(url).get_json()["depends_on"] == []

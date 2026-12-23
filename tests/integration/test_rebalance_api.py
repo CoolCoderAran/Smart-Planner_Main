@@ -153,13 +153,14 @@ def test_no_open_tasks_is_a_friendly_empty_plan(client):
     assert r.status_code == 200 and r.get_json()["empty"] is True and r.get_json()["message"]
 
 
-def test_rebalance_is_rate_limited_and_old_previews_are_pruned(client, sql):
+def test_rebalance_is_rate_limited_and_old_previews_are_pruned(client, sql, quota_used):
     client.post("/planner/add", json={"title": "Essay", "estimated_minutes": 60, "due_date": soon(3)})
-    sql("INSERT INTO ai_proposals (user_id, kind, payload) SELECT %s, 'rebalance', '{}'::jsonb FROM generate_series(1, %s)",
-        client.user_id, intelligence.REBALANCE_PER_MINUTE)
+    quota_used(client.user_id, "rebalances", intelligence.REBALANCE_PER_MINUTE)
     r = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250})
     assert r.status_code == 429 and r.get_json()["code"] == "RATE_LIMITED"
-    sql("UPDATE ai_proposals SET created_at = now() - interval '3 days' WHERE user_id = %s", client.user_id)
+    sql("DELETE FROM auth_throttle")
+    sql("""INSERT INTO ai_proposals (user_id, kind, payload, created_at)
+           SELECT %s, 'rebalance', '{}'::jsonb, now() - interval '3 days' FROM generate_series(1, 5)""", client.user_id)
     r = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250})
     assert r.status_code == 200
     assert sql.scalar("SELECT COUNT(*) FROM ai_proposals WHERE user_id = %s", client.user_id) == 1
@@ -213,31 +214,86 @@ def test_a_drag_that_lands_mid_apply_is_never_overwritten(client, sql, monkeypat
     second = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
     blocks = [b["id"] for b in sql("SELECT id FROM events WHERE user_id = %s AND source = 'ai' AND is_deleted = 0 "
                                    "ORDER BY start_time", client.user_id)]
-    dragged = []
+    surplus, dragged = blocks[-1], []                                                # a block the new plan drops
 
-    def drag(event_id):
-        dragged.append(event_id)
+    def drag():
+        dragged.append(surplus)
         sql("UPDATE events SET title = 'Moved by me', start_time = '2031-06-01 20:00:00', end_time = '2031-06-01 21:00:00', "
-            "updated_at = CURRENT_TIMESTAMP WHERE id = %s", event_id)                 # commits on its own connection
+            "updated_at = CURRENT_TIMESTAMP WHERE id = %s", surplus)                  # commits on its own connection
 
     if moment == "before_the_write":
         original = revisions.RevisionRecorder.capture
 
-        def capture(self, entity_type, entity_id):
-            if entity_type == "event" and not dragged and entity_id in blocks:
-                drag(entity_id)
-            return original(self, entity_type, entity_id)
+        def capture(self, entity_type, entity_ids):
+            found = original(self, entity_type, entity_ids)
+            if entity_type == "event" and not dragged:
+                drag()
+            return found
         monkeypatch.setattr(revisions.RevisionRecorder, "capture", capture)
     else:
         original = rebalance._busy_now
 
         def busy_now(*args, **kwargs):
             if not dragged:
-                drag(blocks[-1])                                                     # a surplus block the plan drops
+                drag()
             return original(*args, **kwargs)
         monkeypatch.setattr(rebalance, "_busy_now", busy_now)
     r = client.post("/api/intelligence/rebalance/apply", json={"proposal_id": second["proposal_id"]})
     assert dragged, "the apply reached the injection point"
     assert r.status_code == 409 and r.get_json()["code"] == "PLAN_STALE"
-    assert sql.one("SELECT title, start_time, is_deleted FROM events WHERE id = %s", dragged[0]) == {
+    assert sql.one("SELECT title, start_time, is_deleted FROM events WHERE id = %s", surplus) == {
         "title": "Moved by me", "start_time": "2031-06-01 20:00:00", "is_deleted": 0}
+
+
+def test_applying_undoing_and_restoring_take_the_same_few_queries_for_any_size(client, app, sql, seed, statements):
+    """Regression: a plan of 88 blocks took 903 queries, its undo 1,076 and restoring it 1,132."""
+    def at(hours):
+        return utc(datetime(2031, 3, 3, tzinfo=timezone.utc) + timedelta(hours=hours))
+
+    def calendar():
+        return sql("SELECT planner_task_id, start_time FROM events WHERE user_id = %s AND is_deleted = 0 ORDER BY 1, 2", client.user_id)
+
+    queries = []
+    for third in (1, 12):                                       # a third is moved, a third removed, a third is new
+        sql("UPDATE events SET is_deleted = 1 WHERE user_id = %s", client.user_id)
+        tasks = [seed.task(client.user_id, f"Task {n}") for n in range(3 * third)]
+        for n, task in enumerate(tasks[:2 * third]):
+            seed.event(client.user_id, "Study", at(n), at(n + 1), source="ai", planner_task_id=task)
+        before = calendar()
+        plan = [{"task_id": task, "title": "Study", "start_utc": at(100 + n), "end_utc": at(101 + n),
+                 "start": at(100 + n) + "+00:00", "end": at(101 + n) + "+00:00"}
+                for n, task in enumerate(tasks[:third] + tasks[2 * third:])]
+        statements.clear()
+        with app.app_context():
+            done = rebalance.apply_option(db.get_db(), client.user_id, {"blocks": plan})
+            db.get_db().commit()
+        used, after = [len(statements)], calendar()
+        assert (done["moved"], done["removed"], done["created"], len(after)) == (third, third, third, 2 * third)
+        for step, expected in (("undo", before), ("restore", after)):
+            statements.clear()
+            r = client.post(f"/api/intelligence/revisions/{done['revision_id']}/{step}", json={})
+            used.append(len(statements))
+            assert r.get_json()["changed"] == 3 * third and calendar() == expected
+        queries.append(used)
+    assert queries[0] == queries[1]
+
+
+# --------------------------------------------------------------------------- preferences the optimizer can always work with
+@pytest.mark.parametrize("bad, message", [
+    ({"work_start": "8am"}, "work_start must be HH:MM"), ({"work_end": "24:00"}, "work_end must be HH:MM"),
+    ({"work_start": "09:00", "work_end": "09:20"}, "at least 30 minutes"), ({"work_start": "22:00", "work_end": "06:00"}, "at least 30 minutes"),
+    ({"peak_start": "15:00", "peak_end": "14:00"}, "Peak end must be after"), ({"work_days": []}, "at least one working day"),
+    ({"work_days": [0, 7]}, "at least one working day"), ({"work_days": "mon,tue"}, "weekday numbers"),
+    ({"horizon_days": 0}, "between 1 and 60"), ({"horizon_days": 9999}, "between 1 and 60"), ({"max_daily_minutes": 5}, "between 30 and 960"),
+    ({"block_minutes": "long"}, "whole number"), ({"semester_start_date": "2026-02-30"}, "YYYY-MM-DD"),
+    ({"semester_start_date": "9999-12-31"}, "YYYY-MM-DD"),
+])
+def test_preferences_that_would_break_the_optimizer_are_refused_and_nothing_changes(client, bad, message):
+    good = {"work_start": "08:00", "work_end": "20:00", "work_days": "0,2,4", "horizon_days": 10, "semester_start_date": "2026-01-12"}
+    before = client.post("/api/intelligence/preferences", json=good).get_json()["preferences"]
+    assert good.items() <= before.items()
+    r = client.post("/api/intelligence/preferences", json={"max_daily_minutes": 300, **bad})
+    assert r.status_code == 400 and message in r.get_json()["error"]
+    assert client.get("/api/intelligence/preferences").get_json()["preferences"] == before
+    cleared = client.post("/api/intelligence/preferences", json={"semester_start_date": "", "work_days": [6, 5]}).get_json()["preferences"]
+    assert cleared["semester_start_date"] is None and cleared["work_days"] == "5,6"

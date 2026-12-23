@@ -1,49 +1,30 @@
 from datetime import datetime, timedelta, timezone
 import re
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from flask import Blueprint, current_app, jsonify, render_template, request, redirect
+from psycopg import sql
 
 import achievements
 import settings_store
-from auth import require_auth, require_owned_row
+from api import api_error, json_body, wants_json, whole_number
+from auth import require_auth
 from db import get_db
+from timezones import parse_day, user_zone, utc_text
 
 planner_bp = Blueprint("planner", __name__, url_prefix="/planner")
 MAX_BATCH_TASKS = 100
+MAX_SUBTASK_LEVELS = 20
 MAX_TITLE_LENGTH = 255
 
 
-def _get_user_timezone(user_id):
-    row = get_db().execute(
-        "SELECT timezone FROM users WHERE id = %s",
-        (user_id,),
-    ).fetchone()
-    try:
-        return ZoneInfo(row["timezone"] if row and row["timezone"] else "UTC")
-    except ZoneInfoNotFoundError:
-        return timezone.utc
-
-
 def _user_today_date(user_id=None):
-    tz = _get_user_timezone(user_id) if user_id else timezone.utc
+    tz = user_zone(get_db(), user_id) if user_id else timezone.utc
     return datetime.now(tz).date()
-
-
-def _utc_today(user_id=None):
-    return _user_today_date(user_id).isoformat()
-
-
-def api_error(message, code, status):
-    return jsonify({"error": message, "code": code}), status
 
 
 def _check_achievements_safely(user_id):
     """Evaluate achievements without failing an already-committed task action."""
     try:
-        if hasattr(achievements, "check_achievements"):
-            achievements.check_achievements(user_id)
-        elif hasattr(achievements, "check_and_award"):
-            achievements.check_and_award(user_id)
+        achievements.check_achievements(user_id)
     except Exception:
         current_app.logger.exception(
             "Achievement evaluation failed after planner action; user_id=%s",
@@ -103,17 +84,15 @@ def validate_task_input(data, user_id=None):
     )
 
     # An explicit p1/p2/p3 shortcut typed in the title wins over the form default.
-    priority_map = {"1": 1, "2": 2, "3": 3, 1: 1, 2: 2, 3: 3}
+    priority_map = {"1": 1, "2": 2, "3": 3}
     if re.search(r'\b[pP][1-3]\b', raw_title):
         priority = parsed_prio
     else:
         fallback_priority = parsed_prio if "priority" in data else task_defaults["default_priority"]
-        priority = priority_map.get(data.get("priority", fallback_priority), fallback_priority)
+        priority = priority_map.get(str(data.get("priority", fallback_priority)), fallback_priority)
 
-    raw_minutes = data.get("estimated_minutes", task_defaults["default_task_minutes"])
-    try:
-        estimated_minutes = int(raw_minutes)
-    except (ValueError, TypeError):
+    estimated_minutes = whole_number(data.get("estimated_minutes", task_defaults["default_task_minutes"]))
+    if estimated_minutes is None:
         return None, "Estimated duration must be a valid integer."
     if estimated_minutes <= 0 or estimated_minutes > 1440:
         return None, "Estimated minutes must be between 1 and 1440."
@@ -123,7 +102,7 @@ def validate_task_input(data, user_id=None):
         due_date = None
     else:
         try:
-            due_date = datetime.strptime(raw_date, "%Y-%m-%d").date().isoformat()
+            due_date = parse_day(raw_date).isoformat()
         except ValueError:
             return None, "Invalid due date format. Expected YYYY-MM-DD."
 
@@ -152,20 +131,85 @@ def validate_task_input(data, user_id=None):
     }, None
 
 
-def _get_subtasks_recursive(conn, parent_id, user_id):
-    rows = conn.execute(
-        """SELECT * FROM planner_tasks
-           WHERE parent_id = %s AND user_id = %s AND is_deleted = 0
-           ORDER BY completed ASC, priority ASC, id ASC""",
-        (parent_id, user_id),
-    ).fetchall()
+def insert_task(conn, user_id, **columns):
+    """Add a task and return its id. Columns that are left out keep the table's default."""
+    columns["user_id"] = user_id
+    return conn.execute(
+        sql.SQL("INSERT INTO planner_tasks ({}) VALUES ({}) RETURNING id").format(
+            sql.SQL(", ").join(map(sql.Identifier, columns)), sql.SQL(", ").join(map(sql.Placeholder, columns))),
+        columns,
+    ).fetchone()["id"]
 
-    subtasks = []
-    for row in rows:
-        st = dict(row)
-        st["subtasks"] = _get_subtasks_recursive(conn, st["id"], user_id)
-        subtasks.append(st)
-    return subtasks
+
+def add_prerequisites(conn, user_id, edges):
+    """``edges``: pairs of a task and the task that has to be done before it."""
+    conn.cursor().executemany(
+        """INSERT INTO task_dependencies (user_id, task_id, depends_on_task_id)
+           VALUES (%s, %s, %s) ON CONFLICT (task_id, depends_on_task_id) DO NOTHING""",
+        [(user_id, task_id, needed_id) for task_id, needed_id in edges])
+
+
+def owned_task(conn, user_id, task_id):
+    """This student's task, or None."""
+    return conn.execute("SELECT * FROM planner_tasks WHERE id = %s AND user_id = %s AND is_deleted = 0",
+                        (task_id, user_id)).fetchone()
+
+
+def owned_ids(conn, user_id, task_ids):
+    """Which of these tasks exist and belong to this student."""
+    if not task_ids:
+        return set()
+    return {r["id"] for r in conn.execute(
+        "SELECT id FROM planner_tasks WHERE user_id = %s AND is_deleted = 0 AND id = ANY(%s)",
+        (user_id, list(task_ids)),
+    ).fetchall()}
+
+
+def _family(conn, user_id, task_ids):
+    """The ids of these tasks and of every live task below them, however deep."""
+    return [r["id"] for r in conn.execute(
+        """WITH RECURSIVE family AS (
+               SELECT id FROM planner_tasks
+                WHERE user_id = %(user)s AND is_deleted = 0 AND id = ANY(%(ids)s)
+               UNION
+               SELECT t.id FROM planner_tasks t JOIN family f ON t.parent_id = f.id
+                WHERE t.user_id = %(user)s AND t.is_deleted = 0)
+           SELECT id FROM family""",
+        {"user": user_id, "ids": list(task_ids)},
+    ).fetchall()]
+
+
+def _subtasks(conn, user_id, condition="TRUE", params=()):
+    """``{parent id: its subtasks}``, each of them with its own ``subtasks``."""
+    children = {}
+    for row in conn.execute(
+        f"""SELECT * FROM planner_tasks
+             WHERE user_id = %s AND is_deleted = 0 AND parent_id IS NOT NULL AND {condition}
+             ORDER BY completed ASC, priority ASC, id ASC""",
+        (user_id, *params),
+    ).fetchall():
+        task = dict(row, subtasks=children.setdefault(row["id"], []))
+        children.setdefault(row["parent_id"], []).append(task)
+    return children
+
+
+def set_completed(conn, user_id, task_ids, done=True):
+    """Tick (or untick) tasks and everything below them. What was done before keeps its time."""
+    completed_at = utc_text(datetime.now(timezone.utc)) if done else None
+    conn.execute(
+        """UPDATE planner_tasks
+           SET completed = %s, completed_at = %s, updated_at = CURRENT_TIMESTAMP
+           WHERE user_id = %s AND id = ANY(%s) AND completed IS DISTINCT FROM %s""",
+        (int(done), completed_at, user_id, _family(conn, user_id, task_ids), int(done)),
+    )
+
+
+def _delete(conn, user_id, task_ids):
+    """Delete tasks and everything below them."""
+    conn.execute(
+        "UPDATE planner_tasks SET is_deleted = 1, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s AND id = ANY(%s)",
+        (user_id, _family(conn, user_id, task_ids)),
+    )
 
 
 def _task_response(conn, task_id, user_id):
@@ -176,7 +220,8 @@ def _task_response(conn, task_id, user_id):
     if not row:
         return None
     result = dict(row)
-    result["subtasks"] = _get_subtasks_recursive(conn, task_id, user_id)
+    below = _subtasks(conn, user_id, "id = ANY(%s)", (_family(conn, user_id, [task_id]),))
+    result["subtasks"] = below.get(task_id, [])
     return result
 
 
@@ -194,7 +239,8 @@ def load_index_tasks(conn, user_id):
     ).fetchall()
 
     tasks = []
-    today = _utc_today(user_id)
+    subtasks = _subtasks(conn, user_id)
+    today = _user_today_date(user_id).isoformat()
     for task in raw_tasks:
         item = dict(task)
         item["is_overdue"] = bool(
@@ -202,7 +248,7 @@ def load_index_tasks(conn, user_id):
             and item.get("due_date")
             and item["due_date"] < today
         )
-        item["subtasks"] = _get_subtasks_recursive(conn, task["id"], user_id)
+        item["subtasks"] = subtasks.get(task["id"], [])
         tasks.append(item)
     return tasks
 
@@ -212,49 +258,23 @@ def load_index_tasks(conn, user_id):
 def planner_index(user_id):
     conn = get_db()
     tasks = load_index_tasks(conn, user_id)
-    today = _utc_today(user_id)
     if request.headers.get("X-Requested-With") == "XMLHttpRequest" or request.args.get("json") == "1":
         return jsonify({"tasks": tasks})
 
-    username_row = conn.execute("SELECT username FROM users WHERE id = %s", (user_id,)).fetchone()
-    username = username_row["username"] if username_row else ""
     import planner_view  # local import: planner_view builds on this module
-    return render_template(
-        "planner.html",
-        tasks=tasks,
-        username=username,
-        today_date=today,
-        view=planner_view.build_view(conn, user_id, tasks),
-    )
+    return render_template("planner.html", view=planner_view.build_view(conn, user_id, tasks))
 
 
 @planner_bp.route("/add", methods=["POST"])
 @require_auth
 def add_task(user_id):
-    payload = request.get_json(silent=True) or {}
+    payload = json_body()
     validated, error = validate_task_input(payload, user_id=user_id)
     if error:
         return api_error(error, "VALIDATION_ERROR", 400)
 
     conn = get_db()
-    cursor = conn.cursor()
-    cursor.execute(
-        """INSERT INTO planner_tasks
-           (user_id, title, subject, due_date, due_time, estimated_minutes, priority, notes, completed, is_deleted)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 0, 0)
-           RETURNING id""",
-        (
-            user_id,
-            validated["title"],
-            validated["subject"],
-            validated["due_date"],
-            validated["due_time"],
-            validated["estimated_minutes"],
-            validated["priority"],
-            validated["notes"] or "",
-        ),
-    )
-    task_id = cursor.fetchone()["id"]
+    task_id = insert_task(conn, user_id, **{**validated, "notes": validated["notes"] or ""})
     conn.commit()
 
     _check_achievements_safely(user_id)
@@ -264,18 +284,18 @@ def add_task(user_id):
 @planner_bp.route("/update/<int:task_id>", methods=["POST"])
 @require_auth
 def update_task(user_id, task_id):
-    payload = request.get_json(silent=True) or {}
+    payload = json_body()
     conn = get_db()
 
-    row = require_owned_row(conn, "planner_tasks", task_id, user_id)
-    if not row or row["is_deleted"]:
+    row = owned_task(conn, user_id, task_id)
+    if row is None:
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
 
     validated, error = validate_task_input(payload, user_id=user_id)
     if error:
         return api_error(error, "VALIDATION_ERROR", 400)
 
-    conn.execute(
+    changed = conn.execute(
         """UPDATE planner_tasks
            SET title = %s, subject = %s, due_date = %s, due_time = %s,
                estimated_minutes = %s, priority = %s, notes = COALESCE(%s, notes),
@@ -292,8 +312,10 @@ def update_task(user_id, task_id):
             task_id,
             user_id,
         ),
-    )
+    ).rowcount
     conn.commit()
+    if not changed:         # deleted in another tab since we looked
+        return api_error("Task not found.", "TASK_NOT_FOUND", 404)
     return jsonify({"success": True, "task": _task_response(conn, task_id, user_id)})
 
 
@@ -301,33 +323,19 @@ def update_task(user_id, task_id):
 @require_auth
 def toggle_task(user_id, task_id):
     conn = get_db()
-    row = require_owned_row(conn, "planner_tasks", task_id, user_id)
-    if not row or row["is_deleted"]:
+    row = owned_task(conn, user_id, task_id)
+    if row is None:
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
 
-    new_status = 0 if row["completed"] else 1
-    completed_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S") if new_status else None
-
-    conn.execute(
-        """UPDATE planner_tasks
-           SET completed = %s, completed_at = %s, updated_at = CURRENT_TIMESTAMP
-           WHERE id = %s AND user_id = %s AND is_deleted = 0""",
-        (new_status, completed_at, task_id, user_id),
-    )
-
-    conn.execute(
-        """UPDATE planner_tasks
-           SET completed = %s, completed_at = %s, updated_at = CURRENT_TIMESTAMP
-           WHERE parent_id = %s AND user_id = %s AND is_deleted = 0""",
-        (new_status, completed_at, task_id, user_id),
-    )
-    if new_status:
+    done = not row["completed"]
+    set_completed(conn, user_id, [task_id], done)
+    if done:
         _spawn_next_occurrence(conn, user_id, row)
 
     conn.commit()
     _check_achievements_safely(user_id)
 
-    if request.is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
+    if wants_json():
         return jsonify({"success": True, "task": _task_response(conn, task_id, user_id)})
 
     return redirect(request.referrer or "/dashboard")
@@ -352,42 +360,44 @@ def _spawn_next_occurrence(conn, user_id, row):
     ).fetchone()
     if exists:
         return None
-    return conn.execute(
-        """INSERT INTO planner_tasks (user_id, title, subject, due_date, due_time, estimated_minutes, priority,
-                                      notes, recurrence, sort_order, completed, is_deleted)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 0) RETURNING id""",
-        (user_id, row["title"], row["subject"], next_date, row["due_time"] or "23:59", row["estimated_minutes"],
-         row["priority"], row["notes"] or "", recurrence, row.get("sort_order")),
-    ).fetchone()["id"]
+    return insert_task(
+        conn, user_id, title=row["title"], subject=row["subject"], due_date=next_date,
+        due_time=row["due_time"] or "23:59", estimated_minutes=row["estimated_minutes"], priority=row["priority"],
+        notes=row["notes"] or "", recurrence=recurrence, sort_order=row.get("sort_order"))
 
 
 @planner_bp.route("/delete/<int:task_id>", methods=["POST", "DELETE"])
 @require_auth
 def delete_task(user_id, task_id):
     conn = get_db()
-    row = require_owned_row(conn, "planner_tasks", task_id, user_id)
-    if not row or row["is_deleted"]:
+    row = owned_task(conn, user_id, task_id)
+    if row is None:
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
 
-    conn.execute(
-        """UPDATE planner_tasks
-           SET is_deleted = 1, updated_at = CURRENT_TIMESTAMP
-           WHERE user_id = %s AND (id = %s OR parent_id = %s)""",
-        (user_id, task_id, task_id),
-    )
+    _delete(conn, user_id, [task_id])
     conn.commit()
     return jsonify({"success": True, "message": "Task deleted successfully."})
+
+
+def _level(conn, user_id, task_id):
+    """0 for a task of its own, 1 for its subtask, and so on (counted no further than the limit)."""
+    return conn.execute(
+        """WITH RECURSIVE up AS (
+               SELECT parent_id, 0 AS level FROM planner_tasks WHERE id = %(id)s AND user_id = %(user)s
+               UNION ALL
+               SELECT t.parent_id, up.level + 1 FROM planner_tasks t JOIN up ON t.id = up.parent_id
+                WHERE t.user_id = %(user)s AND up.level < %(most)s)
+           SELECT MAX(level) AS level FROM up""",
+        {"id": task_id, "user": user_id, "most": MAX_SUBTASK_LEVELS},
+    ).fetchone()["level"]
 
 
 @planner_bp.route("/subtask/add", methods=["POST"])
 @require_auth
 def add_subtask(user_id):
-    payload = request.get_json(silent=True) or {}
-    parent_id = payload.get("parent_id")
-
-    try:
-        parent_id = int(parent_id)
-    except (TypeError, ValueError):
+    payload = json_body()
+    parent_id = whole_number(payload.get("parent_id"))
+    if parent_id is None:
         return api_error("A valid parent task ID is required.", "INVALID_PARENT_ID", 400)
 
     title = str(payload.get("title", "")).strip()
@@ -395,13 +405,11 @@ def add_subtask(user_id):
         return api_error("Subtask title is required.", "TITLE_REQUIRED", 400)
 
     conn = get_db()
-    parent = conn.execute(
-        "SELECT id, subject, due_date, due_time, priority FROM planner_tasks WHERE id = %s AND user_id = %s AND is_deleted = 0",
-        (parent_id, user_id),
-    ).fetchone()
-
-    if not parent:
+    parent = owned_task(conn, user_id, parent_id)
+    if parent is None:
         return api_error("Parent task not found.", "PARENT_TASK_NOT_FOUND", 404)
+    if _level(conn, user_id, parent_id) >= MAX_SUBTASK_LEVELS:
+        return api_error(f"Subtasks can be nested {MAX_SUBTASK_LEVELS} levels deep.", "TOO_DEEP", 400)
 
     clean_title, priority, due_date, due_time = parse_natural_language_input(
         title, user_id=user_id
@@ -415,30 +423,18 @@ def add_subtask(user_id):
             400,
         )
 
-    cursor = conn.execute(
-        """INSERT INTO planner_tasks (
-            user_id, parent_id, title, subject, due_date, due_time,
-            estimated_minutes, priority, completed, is_deleted
-        ) VALUES (%s, %s, %s, %s, %s, %s, 15, %s, 0, 0)
-        RETURNING id""",
-        (
-            user_id,
-            parent_id,
-            clean_title,
-            parent["subject"],
-            due_date or parent["due_date"],
-            due_time or parent["due_time"],
-            priority,
-        ),
-    )
+    task_id = insert_task(
+        conn, user_id, parent_id=parent_id, title=clean_title, subject=parent["subject"],
+        due_date=due_date or parent["due_date"], due_time=due_time or parent["due_time"],
+        estimated_minutes=15, priority=priority)
     conn.commit()
-    return jsonify({"success": True, "task": _task_response(conn, cursor.fetchone()["id"], user_id)}), 201
+    return jsonify({"success": True, "task": _task_response(conn, task_id, user_id)}), 201
 
 
 @planner_bp.route("/batch", methods=["POST"])
 @require_auth
 def batch_tasks(user_id):
-    payload = request.get_json(silent=True) or {}
+    payload = json_body()
     action = str(payload.get("action", "")).strip().lower()
     task_ids = payload.get("task_ids", [])
 
@@ -457,32 +453,25 @@ def batch_tasks(user_id):
         return api_error("Task IDs must be integers.", "INVALID_TASK_IDS", 400)
 
     conn = get_db()
-    placeholders = ",".join("%s" for _ in task_ids)
-
     owned_rows = conn.execute(
-        f"SELECT id FROM planner_tasks WHERE user_id = %s AND is_deleted = 0 AND id IN ({placeholders})",
-        [user_id, *task_ids],
+        "SELECT * FROM planner_tasks WHERE user_id = %s AND is_deleted = 0 AND id = ANY(%s)",
+        (user_id, task_ids),
     ).fetchall()
 
     if len(owned_rows) != len(task_ids):
         return api_error("One or more tasks were not found.", "TASK_NOT_FOUND", 404)
 
-    now_utc_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-
     if action == "complete":
-        conn.execute(
-            f"UPDATE planner_tasks SET completed = 1, completed_at = %s, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s AND id IN ({placeholders})",
-            [now_utc_str, user_id, *task_ids],
-        )
+        set_completed(conn, user_id, task_ids)
+        for row in owned_rows:
+            if not row["completed"]:
+                _spawn_next_occurrence(conn, user_id, row)
     elif action == "delete":
-        conn.execute(
-            f"UPDATE planner_tasks SET is_deleted = 1, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s AND id IN ({placeholders})",
-            [user_id, *task_ids],
-        )
+        _delete(conn, user_id, task_ids)
     elif action == "shift_today":
         conn.execute(
-            f"UPDATE planner_tasks SET due_date = %s, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s AND id IN ({placeholders})",
-            [_utc_today(user_id), user_id, *task_ids],
+            "UPDATE planner_tasks SET due_date = %s, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s AND id = ANY(%s)",
+            (_user_today_date(user_id).isoformat(), user_id, task_ids),
         )
 
     conn.commit()

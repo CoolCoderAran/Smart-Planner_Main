@@ -90,12 +90,6 @@
         tip.style.top = top + "px";
     }
     function hideTip() { tip.hidden = true; }
-    function bindTip(node, text) {
-        node.addEventListener("mousemove", function (e) { showTip(text, e.clientX, e.clientY); });
-        node.addEventListener("mouseleave", hideTip);
-        node.addEventListener("focus", function () { var r = node.getBoundingClientRect(); showTip(text, r.left + r.width / 2, r.top); });
-        node.addEventListener("blur", hideTip);
-    }
 
     // ------------------------------------------------------------------ filters
     function setRange(range, opts) {

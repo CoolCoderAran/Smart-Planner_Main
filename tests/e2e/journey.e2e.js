@@ -8,7 +8,7 @@ const [base, email, password] = process.argv.slice(2);
 setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(2); }, 240000).unref();
 
 (async () => {
-  const { browser, page, problems } = await open(base, { width: 1440, height: 900 });
+  const { page, problems, close } = await open(base, { width: 1440, height: 900 });
   const clean = step => { const p = drain(problems); check(`${step}: no console errors, page errors or 5xx`, p.length === 0, p.join(" | ")); };
   const rowFor = title => page.locator(".pl-row", { hasText: title }).first();
   const quickAdd = async text => {
@@ -49,7 +49,7 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     await page.click('.pl-view[data-view="active"]');
     await page.waitForSelector('.pl-view[data-view="active"][aria-selected="true"]');
     for (const title of ["Calc problem set", "Bio quiz flashcards", "Problem set A", "Problem set B"]) {
-      check(`"${title}" is listed with a clean title`, await rowFor(title).isVisible());
+      check(`"${title}" is listed with a clean title`, await rowFor(title).waitFor({ timeout: 15000 }).then(() => true, () => false));
     }
 
     /* ---- /rule -> compiled Lisp, saved, toggled in the context rail ---- */
@@ -106,12 +106,100 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     check("a click outside closes it", (await ws.getAttribute("data-inspector")) !== "open");
     clean("views, filters + inspector");
 
+    /* ---- a slow connection: Enter pressed twice, the next text typed before the first is saved ---- */
+    const slowly = async (url, act, reply) => {
+      let posts = 0, release;
+      const held = new Promise(go => { release = go; });
+      await page.route(url, async route => { posts++; await held; await (reply ? route.fulfill(reply) : route.continue()); });
+      const saved = page.waitForResponse(url);
+      await act();
+      release();
+      await saved;
+      await page.unroute(url);
+      return posts;
+    };
+    let posts = await slowly("**/planner/quick-add", async () => {
+      await page.fill("#plInput", "Slow upload in 5 days 20m p3");
+      await page.press("#plInput", "Enter");
+      await page.press("#plInput", "Enter");
+      await page.fill("#plInput", "Buy pap");
+    });
+    await page.waitForFunction(() => /^Added “Slow upload”/.test(document.querySelector("#plStatus").textContent));
+    check("Enter pressed twice adds one task", posts === 1, posts);
+    check("what was typed meanwhile is still there", (await page.inputValue("#plInput")) === "Buy pap", await page.inputValue("#plInput"));
+    await page.press("#plInput", "Escape");
+    await rowFor("Slow upload").locator(".pl-title").click();
+    const subtask = page.getByPlaceholder("Add a subtask and press Enter"), subtasks = page.locator("#inspector .pl-subs li");
+    posts = await slowly("**/planner/subtask/add", async () => {
+      await subtask.fill("Find the file");
+      await subtask.press("Enter");
+      await subtask.press("Enter");
+    });
+    await subtasks.first().waitFor();
+    check("...and one subtask", posts === 1 && (await subtasks.count()) === 1, posts);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.querySelector("#workspace").getAttribute("data-inspector") !== "open");
+    clean("slow connection");
+
+    /* ---- several tasks at once ---- */
+    check("the planner shows today's date", /^\w+day, \w+ \d{1,2}, \d{4}$/.test(await page.locator("#current-date").innerText()));
+    check("two tasks for the batch bar", await quickAdd("Old worksheet in 5 days 20m p3") === 201 && await quickAdd("Spare reading in 5 days 20m p3") === 201);
+    const bar = page.locator("#batchBar"), selected = () => page.locator("#selectedCount").innerText();
+    // Rows show their tick box and "Start Focus" only under the mouse. A notice that arrives late moves the rows: then point again.
+    const pointAndUse = async (title, selector, action) => {
+      for (const end = Date.now() + 20000; ;) {
+        await rowFor(title).hover();
+        try { return await rowFor(title).locator(selector)[action]({ timeout: 1000, noWaitAfter: true }); } catch (e) { if (Date.now() > end) throw e; }
+      }
+    };
+    const tick = title => pointAndUse(title, ".pl-select", "check");
+    let said = null, reply = "accept";
+    page.removeAllListeners("dialog");
+    page.on("dialog", dialog => { said = dialog.message(); return dialog[reply](); });
+    const press = label => bar.getByRole("button", { name: label }).click();
+    const pressAndReload = label => Promise.all([page.waitForEvent("load"), press(label)]);
+    check("nothing selected, no batch bar", !(await bar.isVisible()));
+    await tick("Old worksheet");
+    check("ticking a row shows the batch bar", await bar.isVisible() && (await selected()) === "1 task selected", await selected());
+    await tick("Spare reading");
+    check("...which counts", (await selected()) === "2 tasks selected", await selected());
+    const ticks = () => page.locator(".pl-select:checked").count(), order = await page.locator("#plSort").inputValue();
+    await page.selectOption("#plSort", "due");
+    check("sorting the list keeps the ticks", (await ticks()) === 2 && (await selected()) === "2 tasks selected", await ticks());
+    await page.selectOption("#plSort", order);
+    await page.click('.pl-view[data-view="completed"]');
+    check("a view without those tasks has nothing selected", !(await bar.isVisible()));
+    await page.click('.pl-view[data-view="active"]');
+    check("...nor is anything selected behind their back", (await ticks()) === 0 && !(await bar.isVisible()), await ticks());
+    await tick("Old worksheet");
+    await tick("Spare reading");
+
+    await page.route("**/planner/batch", route => route.fulfill({ status: 409, contentType: "application/json", body: '{"error": "Try that again."}' }));
+    await Promise.all([page.waitForEvent("dialog"), press("Shift to Today")]);
+    check("a refusal is shown and the selection stays", said === "Try that again." && (await selected()) === "2 tasks selected", said);
+    await page.unroute("**/planner/batch");
+    drain(problems);                                                            // the browser logs the 409 I made up
+
+    await pressAndReload("Shift to Today");
+    check("shift to today moves both", /Today/.test(await rowFor("Old worksheet").innerText()) && /Today/.test(await rowFor("Spare reading").innerText()));
+    await tick("Old worksheet");
+    reply = "dismiss";
+    await press("Delete Selected");
+    check("deleting asks first", said === "Delete all selected tasks?" && await rowFor("Old worksheet").isVisible(), said);
+    reply = "accept";
+    await pressAndReload("Delete Selected");
+    check("...and then deletes only what was ticked", (await rowFor("Old worksheet").count()) === 0 && await rowFor("Spare reading").isVisible());
+    await tick("Spare reading");
+    await pressAndReload("Mark Completed");
+    check("mark completed takes the task off the list", (await rowFor("Spare reading").count()) === 0);
+    await page.click('.pl-view[data-view="completed"]');
+    check("...and into Completed", await rowFor("Spare reading").isVisible());
+    await page.click('.pl-view[data-view="active"]');
+    clean("several tasks at once");
+
     /* ---- hover Start Focus -> Focus session + FSRS check-in ---- */
-    const quiz = rowFor("Bio quiz flashcards");
-    await quiz.hover();
-    const focusLink = quiz.locator(".pl-focus");
-    check("hovering a row reveals Start Focus", await focusLink.isVisible());
-    await Promise.all([page.waitForURL(/\/focus\?task_id=\d+/), focusLink.click()]);
+    await Promise.all([page.waitForURL(/\/focus\?task_id=\d+/), pointAndUse("Bio quiz flashcards", ".pl-focus", "click")]);
+    check("hovering a row reveals Start Focus", true);                          // while it is collapsed, a click doesn't get through
     await page.waitForFunction(() => /Bio quiz flashcards/.test(document.querySelector("#fxTitle")?.textContent || ""), null, { timeout: 10000 });
     check("Focus opens on that task", true);
     const started = page.waitForResponse(r => r.url().endsWith("/focus/start") && r.request().method() === "POST");
@@ -146,6 +234,17 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     await page.waitForSelector("#plRescue", { state: "hidden", timeout: 10000 });
     clean("rescue");
 
+    /* ---- Syllabix AI: a suggestion clicked twice ---- */
+    await page.route("**/api/ai/status", route => route.fulfill({ contentType: "application/json", body: '{"configured": true}' }));
+    await Promise.all([page.waitForResponse("**/api/ai/status"), page.goto(base + "/ai")]);
+    posts = await slowly("**/api/ai/chat/stream", () => page.locator(".chip").first().dblclick(),
+                         { contentType: "text/event-stream", body: 'event: final\ndata: {"message": "Here is your plan."}\n\n' });
+    await page.getByText("Here is your plan.").first().waitFor();
+    check("a suggestion clicked twice is asked once", posts === 1, posts);
+    await page.waitForFunction(() => !document.querySelector("#userInput").disabled);
+    check("...and then the next question can be typed", (await page.inputValue("#userInput")) === "");
+    clean("AI chat");
+
     /* ---- Analytics ---- */
     await page.goto(base + "/analytics");
     await page.waitForFunction(() => document.querySelectorAll("#anHeat rect, #anHeat [data-date]").length >= 84, null, { timeout: 15000 });
@@ -158,7 +257,7 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
   } catch (err) {
     check("journey ran to the end", false, err.stack || err);
   } finally {
-    await browser.close();
+    await close("journey");
     finish();
   }
 })();

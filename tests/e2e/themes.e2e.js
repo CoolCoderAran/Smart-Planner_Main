@@ -11,7 +11,7 @@ const PAGES = ["/dashboard", "/planner", "/calendar", "/focus", "/ai", "/analyti
 
 (async () => {
   for (const [label, viewport, isMobile] of VIEWPORTS) {
-    const { browser, page, problems } = await open(base, viewport, { isMobile });
+    const { page, problems, close } = await open(base, viewport, { isMobile });
     try {
       await page.goto(base + "/login");
       await page.fill("#email", email);
@@ -38,7 +38,7 @@ const PAGES = ["/dashboard", "/planner", "/calendar", "/focus", "/ai", "/analyti
     } catch (err) {
       check(`${label}: matrix ran to the end`, false, err.stack || err);
     } finally {
-      await browser.close();
+      await close(`themes-${label}`);
     }
   }
   finish();

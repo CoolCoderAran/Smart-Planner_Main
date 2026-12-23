@@ -15,19 +15,26 @@ The original planner routes (planner.py: /planner, /add, /update, /toggle, /dele
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
 from typing import List, Optional
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, jsonify
 from pydantic import BaseModel, ConfigDict, Field
 
+import config
 import db
+import engine_client
 import openai_client
 import planner
 import planner_nlp
+import revisions
 import scheduling_data
 from ai_metrics import Timer, log_request
+from api import api_error, json_body, whole_number
 from auth import require_auth
+from lisp_engine import LispError, Now, Prefs, Slot, State, UserProfile
+from lisp_engine import Task as RuleTask
+from timezones import clock, parse_day, user_zone, utc_text
 
 planner_view_bp = Blueprint("planner_view", __name__, url_prefix="/planner")
 
@@ -37,21 +44,9 @@ BLOCK_WINDOW_DAYS = 14
 MAX_RULE_EVALS = 60_000
 
 
-def api_error(message, code, status, **extra):
-    return jsonify({"error": message, "code": code, **extra}), status
-
-
-def _json():
-    data = request.get_json(silent=True)
-    return data if isinstance(data, dict) else {}
-
-
 # ---------------------------------------------------------------------------
 # Time helpers
 # ---------------------------------------------------------------------------
-
-def _fmt_clock(dt):
-    return dt.strftime("%I:%M %p").lstrip("0")
 
 
 def _slot_label(start, end, today):
@@ -64,7 +59,7 @@ def _slot_label(start, end, today):
         head = start.strftime("%a")
     else:
         head = start.strftime("%b %d").replace(" 0", " ")
-    return f"{head} {_fmt_clock(start)}", f"{head} {_fmt_clock(start)}–{_fmt_clock(end)}"
+    return f"{head} {clock(start)}", f"{head} {clock(start)}–{clock(end)}"
 
 
 def _human_span(minutes):
@@ -92,14 +87,13 @@ def _descendants(children, tid):
 
 
 def _study_blocks(conn, user_id, tz, now, days):
-    now_utc = now.astimezone(timezone.utc)
     rows = conn.execute(
         """SELECT planner_task_id, start_time, end_time FROM events
             WHERE user_id = %s AND is_deleted = 0 AND source = ANY(%s) AND planner_task_id IS NOT NULL
               AND end_time >= %s AND start_time < %s
             ORDER BY start_time, id""",
-        (user_id, list(scheduling_data.STUDY_BLOCK_SOURCES), scheduling_data.utc_text(now_utc),
-         scheduling_data.utc_text(now_utc + timedelta(days=days))),
+        (user_id, list(scheduling_data.STUDY_BLOCK_SOURCES), utc_text(now),
+         utc_text(now + timedelta(days=days))),
     ).fetchall()
     out = []
     for r in rows:
@@ -112,12 +106,8 @@ def _study_blocks(conn, user_id, tz, now, days):
     return out
 
 
-def build_view(conn, user_id, tasks):
-    """Everything the Planner page needs beyond the task rows planner.py already loads."""
-    tz = scheduling_data.user_tz(conn, user_id)
-    now = datetime.now(tz)
-    today = now.date()
-    prefs = scheduling_data.get_prefs(conn, user_id)
+def _task_rows(conn, user_id, tasks, blocks, today):
+    """The Planner's rows for these top-level tasks, and ``{id: task}`` of all live tasks."""
     meta = {r["id"]: dict(r) for r in conn.execute(
         "SELECT id, title, completed, parent_id FROM planner_tasks WHERE user_id = %s AND is_deleted = 0",
         (user_id,),
@@ -127,17 +117,11 @@ def build_view(conn, user_id, tasks):
         if r["parent_id"] is not None:
             children.setdefault(r["parent_id"], []).append(r["id"])
     deps, unlocks = {}, {}
-    for r in conn.execute("SELECT task_id, depends_on_task_id FROM task_dependencies WHERE user_id = %s",
-                          (user_id,)).fetchall():
-        if r["task_id"] in meta and r["depends_on_task_id"] in meta:
-            deps.setdefault(r["task_id"], []).append(r["depends_on_task_id"])
-            unlocks.setdefault(r["depends_on_task_id"], []).append(r["task_id"])
-    actual = {r["task_id"]: int(r["minutes"] or 0) for r in conn.execute(
-        """SELECT task_id, SUM(duration_minutes) AS minutes FROM focus_sessions
-            WHERE user_id = %s AND status = 'completed' AND task_id IS NOT NULL GROUP BY task_id""",
-        (user_id,),
-    ).fetchall()}
-    blocks = _study_blocks(conn, user_id, tz, now, BLOCK_WINDOW_DAYS)
+    for tid, needed in scheduling_data.dependency_edges(conn, user_id):
+        if tid in meta and needed in meta:
+            deps.setdefault(tid, []).append(needed)
+            unlocks.setdefault(needed, []).append(tid)
+    actual = scheduling_data.logged_minutes(conn, user_id)
     blocks_by_task = {}
     for tid, s, e in blocks:
         blocks_by_task.setdefault(tid, []).append((s, e))
@@ -171,6 +155,17 @@ def build_view(conn, user_id, tasks):
             "unlocks": [ref(u) for u in unlock_ids],
             "actual_minutes": sum(actual.get(f, 0) for f in family),
         })
+    return rows, meta
+
+
+def build_view(conn, user_id, tasks):
+    """Everything the Planner page needs beyond the task rows planner.py already loads."""
+    tz = user_zone(conn, user_id)
+    now = datetime.now(tz)
+    today = now.date()
+    prefs = scheduling_data.get_prefs(conn, user_id)
+    blocks = _study_blocks(conn, user_id, tz, now, BLOCK_WINDOW_DAYS)
+    rows, meta = _task_rows(conn, user_id, tasks, blocks, today)
 
     day_minutes = {}
     for _tid, s, e in blocks:
@@ -218,14 +213,6 @@ def view_model(user_id):
 # Quick-add, parse, reorder, recurrence
 # ---------------------------------------------------------------------------
 
-def _owned_ids(conn, user_id, ids):
-    if not ids:
-        return set()
-    return {r["id"] for r in conn.execute(
-        "SELECT id FROM planner_tasks WHERE user_id = %s AND is_deleted = 0 AND id = ANY(%s)", (user_id, list(ids))
-    ).fetchall()}
-
-
 def _int_list(value, limit, what):
     if value in (None, ""):
         return [], None
@@ -240,7 +227,7 @@ def _int_list(value, limit, what):
 @planner_view_bp.route("/quick-add", methods=["POST"])
 @require_auth
 def quick_add(user_id):
-    data = _json()
+    data = json_body()
     title = " ".join(str(data.get("title") or "").split())
     if not title:
         return api_error("Give the task a title.", "VALIDATION_ERROR", 400)
@@ -261,22 +248,14 @@ def quick_add(user_id):
     if err:
         return api_error(err, "VALIDATION_ERROR", 400)
     conn = db.get_db()
-    if len(_owned_ids(conn, user_id, dep_ids)) != len(dep_ids):
+    if len(planner.owned_ids(conn, user_id, dep_ids)) != len(dep_ids):
         return api_error("A prerequisite task was not found.", "TASK_NOT_FOUND", 404)
     if recurrence and not validated["due_date"]:
         validated["due_date"] = planner_nlp.next_occurrence(recurrence, planner._user_today_date(user_id)).isoformat()
         validated["due_time"] = validated["due_time"] or "23:59"
-    task_id = conn.execute(
-        """INSERT INTO planner_tasks
-               (user_id, title, subject, due_date, due_time, estimated_minutes, priority, notes, recurrence,
-                completed, is_deleted)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 0, 0) RETURNING id""",
-        (user_id, title, validated["subject"], validated["due_date"], validated["due_time"],
-         validated["estimated_minutes"], validated["priority"], validated["notes"] or "", recurrence),
-    ).fetchone()["id"]
-    for dep in dep_ids:   # a brand-new task has no dependents, so these edges can't form a cycle
-        conn.execute("INSERT INTO task_dependencies (user_id, task_id, depends_on_task_id) VALUES (%s, %s, %s)",
-                     (user_id, task_id, dep))
+    task_id = planner.insert_task(conn, user_id, **{**validated, "title": title, "notes": validated["notes"] or "",
+                                                    "recurrence": recurrence})
+    planner.add_prerequisites(conn, user_id, [(task_id, dep) for dep in dep_ids])     # (a new task can't close a cycle)
     conn.commit()
     planner._check_achievements_safely(user_id)
     return jsonify({"success": True, "task": planner._task_response(conn, task_id, user_id),
@@ -284,7 +263,7 @@ def quick_add(user_id):
 
 
 def _parse_context(conn, user_id):
-    tz = scheduling_data.user_tz(conn, user_id)
+    tz = user_zone(conn, user_id)
     now = datetime.now(tz)
     prefs = scheduling_data.get_prefs(conn, user_id)
     sem = prefs.get("semester_start_date")
@@ -309,7 +288,7 @@ def _local_parse(text, ctx):
 @planner_view_bp.route("/parse", methods=["POST"])
 @require_auth
 def parse_text(user_id):
-    text = str(_json().get("text") or "")[:500]
+    text = str(json_body().get("text") or "")[:500]
     return jsonify({"success": True, "source": "local", "parsed": _local_parse(text, _parse_context(db.get_db(), user_id))})
 
 
@@ -390,7 +369,7 @@ def _clean_ai(parsed, ctx):
 def parse_text_ai(user_id):
     import ai  # local import keeps blueprint modules independent at import time
 
-    text = " ".join(str(_json().get("text") or "").split())
+    text = " ".join(str(json_body().get("text") or "").split())
     if not text:
         return api_error("Say or type the task first.", "TEXT_REQUIRED", 400)
     if len(text) > 500:
@@ -411,11 +390,11 @@ def parse_text_ai(user_id):
         result = openai_client.parse_structured(
             [{"role": "system", "content": _ai_prompt(ctx)}, {"role": "user", "content": text}], ParsedTask)
     except openai_client.AIRefusal as exc:
-        log_request(user_id, "planner_parse", "refused", model=openai_client.model_name(),
+        log_request(user_id, "planner_parse", "refused", model=config.openai_model(),
                     latency_ms=timer.ms, usage=exc.usage)
         return api_error(exc.refusal, "AI_REFUSED", 422, parsed=local, source="local")
     except openai_client.AIError as exc:
-        log_request(user_id, "planner_parse", "error", model=openai_client.model_name(),
+        log_request(user_id, "planner_parse", "error", model=config.openai_model(),
                     error_code=exc.code, latency_ms=timer.ms)
         return api_error(exc.message, exc.code, exc.status, parsed=local, source="local")
     log_request(user_id, "planner_parse", "ok", model=result.model, latency_ms=timer.ms, usage=result.usage)
@@ -425,7 +404,7 @@ def parse_text_ai(user_id):
 @planner_view_bp.route("/reorder", methods=["POST"])
 @require_auth
 def reorder(user_id):
-    data = _json()
+    data = json_body()
     ids, err = _int_list(data.get("ordered_ids"), 500, "ordered_ids")
     if err:
         return api_error(err, "VALIDATION_ERROR", 400)
@@ -434,18 +413,19 @@ def reorder(user_id):
         if int(v) not in ordered:
             ordered.append(int(v))
     conn = db.get_db()
-    if len(_owned_ids(conn, user_id, ordered)) != len(ordered):
+    if len(planner.owned_ids(conn, user_id, ordered)) != len(ordered):
         return api_error("One or more tasks were not found.", "TASK_NOT_FOUND", 404)
-    for i, tid in enumerate(ordered):
-        conn.execute("UPDATE planner_tasks SET sort_order = %s WHERE id = %s AND user_id = %s", ((i + 1) * 10, tid, user_id))
+    conn.execute(
+        """UPDATE planner_tasks t SET sort_order = o.place * 10
+             FROM unnest(%s::bigint[]) WITH ORDINALITY AS o(id, place)
+            WHERE t.id = o.id AND t.user_id = %s""", (ordered, user_id))
     moved = data.get("moved_id")
     changes = {}
     if moved not in (None, ""):
-        try:
-            moved = int(moved)
-        except (TypeError, ValueError):
+        moved = whole_number(moved)
+        if moved is None:
             return api_error("moved_id must be a task id.", "VALIDATION_ERROR", 400)
-        if not _owned_ids(conn, user_id, [moved]):
+        if not planner.owned_ids(conn, user_id, [moved]):
             return api_error("Task not found.", "TASK_NOT_FOUND", 404)
         if "priority" in data:
             if data["priority"] not in (1, 2, 3, "1", "2", "3"):
@@ -455,7 +435,7 @@ def reorder(user_id):
             raw = str(data["due_date"] or "").strip()
             if raw:
                 try:
-                    raw = date.fromisoformat(raw).isoformat()
+                    raw = parse_day(raw).isoformat()
                 except ValueError:
                     return api_error("due_date must be YYYY-MM-DD.", "VALIDATION_ERROR", 400)
             changes["due_date"] = raw or None
@@ -475,7 +455,7 @@ def reorder(user_id):
 @planner_view_bp.route("/recurrence/<int:task_id>", methods=["POST"])
 @require_auth
 def set_recurrence(user_id, task_id):
-    value = _json().get("recurrence") or None
+    value = json_body().get("recurrence") or None
     if value is not None and not RECURRENCE_RE.match(str(value)):
         return api_error("Recurrence must look like daily or weekly:mon,wed.", "VALIDATION_ERROR", 400)
     conn = db.get_db()
@@ -497,9 +477,7 @@ class _RuleContext:
     def __init__(self, conn, user_id):
         import mcts_scheduler
         import rules_api
-        from lisp_engine import Now, Prefs, State
-        from lisp_engine import Task as RuleTask
-        from symbolic_policy import index_events
+        from symbolic_policy import by_day, rule_events
 
         self.bindings, self.warnings = rules_api.active_rules(conn, user_id)
         self.tasks = {}
@@ -510,11 +488,11 @@ class _RuleContext:
         self.day0 = cfg.now.astimezone(cfg.tz).date()
         self.now_abs = mcts_scheduler._to_abs(cfg.now, cfg, self.day0)
         self.to_abs = lambda dt: mcts_scheduler._to_abs(dt, cfg, self.day0)
-        self.state = State(index_events(events, cfg, self.day0, mcts_scheduler._to_abs))
+        self.events = rule_events(events, cfg, self.day0, mcts_scheduler._to_abs)
+        self.state = State(by_day(self.events, cfg.horizon_days))
         self.prefs = Prefs(cfg.work_start, cfg.work_end, cfg.peak_start, cfg.peak_end, cfg.max_daily_minutes,
                            cfg.block_minutes)
         self.now = Now(self.now_abs)
-        from lisp_engine import UserProfile
         self.profile = cfg.user_profile if isinstance(cfg.user_profile, UserProfile) else UserProfile()
         self.load = {}
         for _tid, s, e in existing:
@@ -528,12 +506,26 @@ class _RuleContext:
     def values(self, task, start, end, own_block=False):
         """Rule inputs for ``task`` in [start, end). ``own_block``: the block is already scheduled,
         so it is not counted in its own day's load."""
-        from lisp_engine import Slot
         day = start // 1440
         load = self.load.get(day, 0) - ((end - start) if own_block else 0)
         slot = Slot(start, end, (self.day0.weekday() + day) % 7, max(0, load),
                     (self.day0 + timedelta(days=day)).isoformat())
         return (task, slot, self.state, None, self.prefs, self.now, self.profile)
+
+    def explain(self, row, start, end):
+        """``(rule, what it says)`` about a scheduled block of the planner row; without rules that fail on it."""
+        task = self.tasks.get(row["id"])
+        if task is None:        # not one that the scheduler plans now (a parent, say): the row's own fields count
+            due = scheduling_data.task_deadline(row.get("due_date"), row.get("due_time"), self.cfg.tz)
+            task = RuleTask(row["id"], row["title"], row.get("subject") or "", row.get("priority") or 2,
+                            2, row.get("estimated_minutes") or 0, self.to_abs(due) if due else None, ())
+        values = self.values(task, self.to_abs(start), self.to_abs(end), own_block=True)
+        for b in self.bindings:
+            try:
+                info = b.rule.explain(values)
+            except LispError:
+                continue
+            yield b, info
 
     def grid(self):
         cfg, out = self.cfg, []
@@ -552,10 +544,33 @@ class _RuleContext:
         return datetime.combine(d, time(0, 0)) + timedelta(minutes=abs_min % 1440)
 
 
+def _rule_findings(rc, tasks):
+    """What every rule makes of every task on a grid of candidate slots (hourly, working hours, next 7
+    days): ``(findings by task id, slots, whether MAX_RULE_EVALS cut it short)``. The Go sidecar does
+    the evaluating when there is one."""
+    grid, out = rc.grid(), {}
+    reply = engine_client.check_rules(rc.bindings, tasks, [rc.values(None, s, e) for s, e in grid], rc.events,
+                                      rc.cfg.horizon_days, MAX_RULE_EVALS)
+    if reply is None:
+        budget = [MAX_RULE_EVALS]
+        for task in tasks:
+            out[task.id] = _task_rule_findings(rc, task, grid, budget)
+        return out, len(grid), budget[0] <= 0
+    for x in reply["findings"]:
+        b, found = rc.bindings[x["rule"]], out.setdefault(tasks[x["task"]].id, [])
+        base = {"rule": b.name, "rule_id": b.id, "kind": b.kind, "checked": len(grid), "doc": b.rule.doc}
+        if "error" in x:
+            found.append(dict(base, error=x["error"]["message"]))
+        elif "slot" in x and b.kind == "hard":
+            found.append(dict(base, blocked=x["blocked"], message=x.get("message", "")))
+        elif "slot" in x:
+            found.append(dict(base, delta_min=float(x["min"]), delta_max=float(x["max"]), message=x.get("message", "")))
+    return out, len(grid), reply["evaluations"] >= MAX_RULE_EVALS
+
+
 def _task_rule_findings(rc, task, grid, budget):
-    """[{rule, kind, blocked | delta_min/delta_max, checked, message}] for one task, evaluated on a
-    grid of candidate slots (hourly, working hours, next 7 days). ``budget`` caps evaluations."""
-    from lisp_engine import LispError
+    """[{rule, kind, blocked | delta_min/delta_max, checked, message}] for one task. ``budget`` caps the
+    evaluations of all tasks together."""
     findings = []
     for b in rc.bindings:
         blocked, deltas, example, best = 0, [], None, 0.0
@@ -589,19 +604,6 @@ def _task_rule_findings(rc, task, grid, budget):
     return findings
 
 
-def _top_level_map(conn, user_id):
-    parent = {r["id"]: r["parent_id"] for r in conn.execute(
-        "SELECT id, parent_id FROM planner_tasks WHERE user_id = %s AND is_deleted = 0", (user_id,)).fetchall()}
-
-    def top(tid):
-        seen = set()
-        while parent.get(tid) is not None and tid not in seen:
-            seen.add(tid)
-            tid = parent[tid]
-        return tid
-    return top
-
-
 @planner_view_bp.route("/insights/rules", methods=["GET"])
 @require_auth
 def rules_insight(user_id):
@@ -610,16 +612,15 @@ def rules_insight(user_id):
     rules = [{"id": b.id, "name": b.name, "kind": b.kind, "doc": b.rule.doc} for b in rc.bindings]
     if not rc.bindings:
         return jsonify({"rules": [], "tasks": {}, "warnings": rc.warnings})
-    grid = rc.grid()
-    top = _top_level_map(conn, user_id)
-    budget = [MAX_RULE_EVALS]
+    parents = {r["id"]: r["parent_id"] for r in conn.execute(
+        "SELECT id, parent_id FROM planner_tasks WHERE user_id = %s AND is_deleted = 0", (user_id,)).fetchall()}
+    findings, slots, partial = _rule_findings(rc, list(rc.tasks.values()))
     by_row = {}
-    for tid, task in rc.tasks.items():
-        for f in _task_rule_findings(rc, task, grid, budget):
-            f["task_id"], f["task_title"] = tid, task.title
-            by_row.setdefault(str(top(tid)), []).append(f)
-    return jsonify({"rules": rules, "tasks": by_row, "slots_checked": len(grid), "partial": budget[0] <= 0,
-                    "warnings": rc.warnings})
+    for tid, found in findings.items():
+        for f in found:
+            f["task_id"], f["task_title"] = tid, rc.tasks[tid].title
+            by_row.setdefault(str(scheduling_data.top_level(parents, tid)), []).append(f)
+    return jsonify({"rules": rules, "tasks": by_row, "slots_checked": slots, "partial": partial, "warnings": rc.warnings})
 
 
 def _placement_reasons(rc, prefs, task_row, start, end, tz, constraining=None):
@@ -637,29 +638,15 @@ def _placement_reasons(rc, prefs, task_row, start, end, tz, constraining=None):
         reasons.append(f"Late: ends {_human_span(slack)} after the deadline." if slack < 0
                        else f"Finishes {_human_span(slack)} before the deadline.")
     if rc is not None and rc.bindings:
-        rt = rc.tasks.get(task_row["id"])
-        if rt is None:      # a parent task's block: evaluate with the parent's own fields
-            from lisp_engine import Task as RuleTask
-            dl = scheduling_data.task_deadline(task_row.get("due_date"), task_row.get("due_time"), tz)
-            rt = RuleTask(task_row["id"], task_row["title"], task_row.get("subject") or "", task_row.get("priority") or 2,
-                          2, task_row.get("estimated_minutes") or 0, rc.to_abs(dl) if dl else None, ())
-        if rt is not None:
-            from lisp_engine import LispError
-            s_abs, e_abs = rc.to_abs(start), rc.to_abs(end)
-            values = rc.values(rt, s_abs, e_abs, own_block=True)
-            for b in rc.bindings:
-                try:
-                    info = b.rule.explain(values)
-                except LispError:
-                    continue
-                if b.kind == "soft" and info.get("delta"):
-                    reasons.append(info["message"])
-                elif b.kind == "hard" and not info.get("allowed"):
-                    reasons.append(info["message"] + " (placed before this rule existed: rebalance to fix)")
-                elif b.kind == "hard" and b.name in constraining:
-                    f = constraining[b.name]
-                    reasons.append(f"Respects rule `{b.name}`, which rules out {f['blocked']} of {f['checked']} "
-                                   "candidate slots for this task.")
+        for b, info in rc.explain(task_row, start, end):
+            if b.kind == "soft" and info.get("delta"):
+                reasons.append(info["message"])
+            elif b.kind == "hard" and not info.get("allowed"):
+                reasons.append(info["message"] + " (placed before this rule existed: rebalance to fix)")
+            elif b.kind == "hard" and b.name in constraining:
+                f = constraining[b.name]
+                reasons.append(f"Respects rule `{b.name}`, which rules out {f['blocked']} of {f['checked']} "
+                               "candidate slots for this task.")
     return reasons
 
 
@@ -670,16 +657,16 @@ def task_details(user_id, task_id):
     task = planner._task_response(conn, task_id, user_id)
     if task is None or task.get("is_deleted"):
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
-    tz = scheduling_data.user_tz(conn, user_id)
+    tz = user_zone(conn, user_id)
     now = datetime.now(tz)
-    view = build_view(conn, user_id, [dict(task, is_overdue=False)])
-    row = view["tasks"][0]
-    family = {task_id}
-    stack = list(task["subtasks"])
+    planned = _study_blocks(conn, user_id, tz, now, BLOCK_WINDOW_DAYS)
+    rows, _all = _task_rows(conn, user_id, [task], planned, now.date())
+    by_id = {}
+    stack = [task]
     while stack:
-        st = stack.pop()
-        family.add(st["id"])
-        stack.extend(st.get("subtasks", []))
+        t = stack.pop()
+        by_id[t["id"]] = t
+        stack.extend(t["subtasks"])
     rc = None
     try:
         rc = _RuleContext(conn, user_id)
@@ -687,34 +674,24 @@ def task_details(user_id, task_id):
         current_app.logger.exception("Rule context failed for planner details")
     rules = []
     if rc is not None and rc.bindings:
-        grid = rc.grid()
-        budget = [MAX_RULE_EVALS]
-        for tid in sorted(family):
-            if tid in rc.tasks:
-                for f in _task_rule_findings(rc, rc.tasks[tid], grid, budget):
-                    rules.append(dict(f, task_id=tid, task_title=rc.tasks[tid].title))
+        findings, _slots, _partial = _rule_findings(rc, [rc.tasks[tid] for tid in sorted(by_id) if tid in rc.tasks])
+        rules = [dict(f, task_id=tid, task_title=rc.tasks[tid].title) for tid, found in findings.items() for f in found]
     prefs = scheduling_data.get_prefs(conn, user_id)
     blocks = []
-    by_id = {task_id: task}
-    stack = list(task["subtasks"])
-    while stack:
-        st = stack.pop()
-        by_id[st["id"]] = st
-        stack.extend(st.get("subtasks", []))
-    for tid, s, e in _study_blocks(conn, user_id, tz, now, BLOCK_WINDOW_DAYS):
-        if tid in family:
+    for tid, s, e in planned:
+        if tid in by_id:
             _short, full = _slot_label(s, e, now.date())
             constraining = {f["rule"]: f for f in rules if f.get("blocked")}
             blocks.append({"task_id": tid, "title": by_id[tid]["title"], "start": s.isoformat(), "end": e.isoformat(),
                            "label": full, "reasons": _placement_reasons(rc, prefs, by_id[tid], s, e, tz, constraining)})
     sessions = conn.execute(
         """SELECT COUNT(*) AS n FROM focus_sessions WHERE user_id = %s AND status = 'completed' AND task_id = ANY(%s)""",
-        (user_id, list(family)),
+        (user_id, list(by_id)),
     ).fetchone()["n"]
     cognitive = _cognitive_details(conn, user_id, task, tz)
     return jsonify({
-        "task": planner_jsonable(task),
-        "row": row,
+        "task": revisions.to_jsonable(task),
+        "row": rows[0],
         "calibration": cognitive["calibration"],
         "memory": cognitive["memory"],
         "blocks": blocks[:12],
@@ -744,16 +721,4 @@ def _cognitive_details(conn, user_id, task, tz):
     except Exception:  # noqa: BLE001 - optional inspector context
         conn.rollback()
         current_app.logger.exception("Cognitive details failed for task %s", task.get("id"))
-    return out
-
-
-def planner_jsonable(task):
-    out = {}
-    for k, v in task.items():
-        if k == "subtasks":
-            out[k] = [planner_jsonable(s) for s in v]
-        elif isinstance(v, (datetime, date)):
-            out[k] = v.isoformat()
-        else:
-            out[k] = v
     return out

@@ -14,13 +14,15 @@ Three hooks, all called from mcts_scheduler:
 Rule results are memoised per optimisation run. The key holds only what a rule can observe:
 ``(rule, task, start, end)`` plus the day load and/or previous task when the rule declared the
 ``state`` / ``prev-task`` parameters. A rule that errors (budget, type error...) is switched
-off for the rest of the run and reported as a warning instead of failing the rebalance.
+off for the rest of the run and reported as a warning instead of failing the rebalance. So is a
+rule that is merely slow: each evaluation is bounded, but a plan asks for tens of thousands.
 """
 import math
 from datetime import timedelta
 from operator import itemgetter
+from time import perf_counter
 
-from lisp_engine import BACK_TO_BACK_MINUTES, LispError, Now, Prefs, Slot, State, UserProfile
+from lisp_engine import BACK_TO_BACK_MINUTES, EvalTimeout, LispError, Now, Prefs, Slot, State, UserProfile
 from lisp_engine import Event as RuleEvent
 from lisp_engine import Task as RuleTask
 
@@ -28,6 +30,7 @@ DAY = 1440
 CACHE_LIMIT = 250_000
 SOFT_SCALE = 25.0          # average per-block delta that moves the rules score ~3/4 of the way
 MAX_SCAN = 1500            # candidate starts examined by the ``rules`` strategy per placement
+MIN_RUN_SECONDS = 2.0      # a run may take this long (or 3x its time budget) before slow rules are dropped
 _start = itemgetter(2)
 
 
@@ -58,6 +61,8 @@ class SymbolicPolicy:
         self.disabled = {}           # rule name -> error message
         self.pruned = {}             # (rule name, task id) -> [distinct candidates pruned, sample]
         self.evaluations = 0
+        self.spent = {}              # rule name -> seconds
+        self.deadline = perf_counter() + max(MIN_RUN_SECONDS, 3 * cfg.time_budget_ms / 1000)
 
     # -- inputs ---------------------------------------------------------------
     def _values(self, tid, start, end, load, prev_tid):
@@ -77,6 +82,25 @@ class SymbolicPolicy:
 
     def _disable(self, binding, exc):
         self.disabled.setdefault(binding.name, f"{type(exc).__name__}: {exc}")
+
+    def _evaluate(self, binding, values):
+        """The rule's verdict (hard) or score (soft); None once the rule had to be switched off."""
+        self.evaluations += 1
+        started = perf_counter()
+        try:
+            result = binding.rule.allows(values) if binding.kind == "hard" else binding.rule.score(values)
+        except LispError as exc:
+            self._disable(binding, exc)
+            return None
+        now = perf_counter()
+        self.spent[binding.name] = self.spent.get(binding.name, 0.0) + now - started
+        if now > self.deadline:
+            slow = max(self.spent.values()) / 4
+            for name in [name for name, spent in self.spent.items() if spent >= slow]:
+                self._disable(self.by_name[name], EvalTimeout("rule is too slow to check for every possible time"))
+            self.spent.clear()
+            self.deadline = now + MIN_RUN_SECONDS / 4
+        return result
 
     def _trim(self, cache):
         if len(cache) > CACHE_LIMIT:
@@ -102,11 +126,8 @@ class SymbolicPolicy:
             if ok is None:
                 if values is None:
                     values = self._values(tid, start, end, load, prev)
-                self.evaluations += 1
-                try:
-                    ok = r.allows(values)
-                except LispError as exc:
-                    self._disable(b, exc)
+                ok = self._evaluate(b, values)
+                if ok is None:
                     continue
                 self._trim(cache)
                 cache[key] = ok
@@ -134,11 +155,8 @@ class SymbolicPolicy:
             if d is None:
                 if values is None:
                     values = self._values(tid, start, end, load, prev)
-                self.evaluations += 1
-                try:
-                    d = r.score(values)
-                except LispError as exc:
-                    self._disable(b, exc)
+                d = self._evaluate(b, values)
+                if d is None:
                     continue
                 self._trim(cache)
                 cache[key] = d
@@ -157,21 +175,21 @@ class SymbolicPolicy:
     def soft_total(self, state):
         if not self.soft:
             return 0.0
-        return sum(self._soft(tid, s, e, load, prev) for tid, s, e, load, prev in self._walk(state))
+        return sum((self._soft(tid, s, e, load, prev) for tid, s, e, load, prev in self._walk(state)), 0.0)
 
     def rules_component(self, state):
         """Map the soft total to [0, 1] for the reward (0.5 = neutral)."""
         n = len(state.placements)
         if not n:
             return 0.5
-        return 0.5 + 0.5 * math.tanh(self.soft_total(state) / n / SOFT_SCALE)
+        return 0.5 + 0.5 * round(math.tanh(self.soft_total(state) / n / SOFT_SCALE), 9)
 
     def candidate_score(self, state, tid, start, end):
         load = state.load[start // DAY]
         prev = self._prev_in(state.placements, start) if self.soft_prev else None
         return self._soft(tid, start, end, load, prev)
 
-    def best_slot(self, problem, state, tid, length, ready, first_day, last_day, deadline):
+    def best_slot(self, state, tid, length, ready, first_day, last_day, deadline):
         """The ``rules`` strategy: highest soft score (ties -> earliest) among allowed slots."""
         cfg = self.cfg
         best = None
@@ -229,10 +247,13 @@ class SymbolicPolicy:
                         "example_slot": describe_slot(s), "pruned_candidates": count, "message": message})
         return out
 
+    def describe_rules(self, disabled):
+        return [{"id": b.id, "name": b.name, "kind": b.kind, "priority": b.priority, "disabled": b.name in disabled}
+                for b in self.by_name.values()]
+
     def summary(self, describe_slot):
         return {
-            "rules": [{"id": b.id, "name": b.name, "kind": b.kind, "priority": b.priority,
-                       "disabled": b.name in self.disabled} for b in self.by_name.values()],
+            "rules": self.describe_rules(self.disabled),
             "evaluations": self.evaluations,
             "pruned_candidates": sum(v[0] for v in self.pruned.values()),
             "trace": self.prune_trace(describe_slot),
@@ -240,10 +261,10 @@ class SymbolicPolicy:
         }
 
 
-def index_events(events, cfg, day0, to_abs):
-    """Calendar events by day index for ``day-events``. Movable study blocks are left out;
-    hidden and transparent events stay in (rules can test calendar-visible? / all-day-busy?)."""
-    by_day = {}
+def rule_events(events, cfg, day0, to_abs):
+    """Calendar events as rules see them. Movable study blocks are left out; hidden and transparent
+    events stay in (rules can test calendar-visible? / all-day-busy?)."""
+    out = []
     for ev in events:
         if ev.is_study_block:
             continue
@@ -258,9 +279,16 @@ def index_events(events, cfg, day0, to_abs):
             continue
         if end <= start:
             continue
-        item = RuleEvent(ev.title, start, end, all_day=ev.is_all_day,
-                         busy=(ev.transparency or "opaque").lower() != "transparent",
-                         visible=not ev.calendar_hidden)
-        for d in range(max(0, start // DAY), min(cfg.horizon_days, (end - 1) // DAY + 1)):
-            by_day.setdefault(d, []).append(item)
-    return {d: tuple(v) for d, v in by_day.items()}
+        out.append(RuleEvent(ev.title, start, end, all_day=ev.is_all_day,
+                             busy=(ev.transparency or "opaque").lower() != "transparent",
+                             visible=not ev.calendar_hidden))
+    return out
+
+
+def by_day(events, horizon_days):
+    """Rule events by day index, for ``day-events``."""
+    days = {}
+    for ev in events:
+        for d in range(max(0, ev.start // DAY), min(horizon_days, (ev.end - 1) // DAY + 1)):
+            days.setdefault(d, []).append(ev)
+    return {d: tuple(v) for d, v in days.items()}

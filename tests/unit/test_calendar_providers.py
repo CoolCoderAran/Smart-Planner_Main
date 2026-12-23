@@ -1,7 +1,10 @@
 """Calendar providers without a network or database: free/busy mapping from Google, Outlook and
-ICS, the Outlook OAuth URL (PKCE, scopes) and setup hints, the SSRF guard for ICS URLs, ICS
-parsing of hostile files, feed generation, and encryption at rest (secret_box)."""
-from datetime import datetime, timezone
+ICS, the Outlook OAuth URL (PKCE, scopes) and setup hints, renewing the sign-in at Google and
+Outlook, the SSRF guard for ICS URLs, ICS parsing of hostile files, feed generation, and
+encryption at rest (secret_box)."""
+import random
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
 import icalendar
@@ -9,10 +12,12 @@ import pytest
 from cryptography.fernet import Fernet
 
 import calendar_engine as eng
+import calendar_providers
 import secret_box
 from calendar_providers import google, ics, microsoft
-from calendar_providers.base import ProviderError, Window
+from calendar_providers.base import Connection, ProviderError, Window, http
 from support.calendar_fakes import vcal, vevent
+from support.fakes import FakeResp
 
 JUNE = Window(datetime(2030, 6, 1, tzinfo=timezone.utc), datetime(2030, 6, 30, tzinfo=timezone.utc))
 
@@ -66,6 +71,61 @@ def test_outlook_auth_url_uses_pkce_state_and_the_needed_scopes(monkeypatch):
     assert "client_secret" not in url and verifier not in url
 
 
+# --------------------------------------------------------------------------- renewing the sign-in (Google, Outlook)
+@pytest.fixture(params=["google", "microsoft"])
+def oauth(request, monkeypatch):
+    """``oauth.ask(minutes)`` sends one request with an access token that runs out in so many minutes.
+    ``oauth.sent``: what arrived at the server, which answers a renewal with ``oauth.renewal``."""
+    for name in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "MS_CLIENT_ID", "MS_CLIENT_SECRET"):
+        monkeypatch.setenv(name, "x")
+    o = SimpleNamespace(name=request.param, sent=[], saved=[],
+                        renewal=FakeResp(200, {"access_token": "new", "expires_in": 3600}))
+
+    def server(method, url, headers=None, data=None, **_kw):
+        o.sent.append(headers["Authorization"] if headers else f"renew with {data['refresh_token']}")
+        return FakeResp(200, {}) if headers else o.renewal
+
+    def ask(minutes, refresh_token="refresh"):
+        expiry = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=minutes)
+        calendar_providers.get_provider(o.name)._request(
+            Connection(1, 1, o.name, "primary", access_token="old", refresh_token=refresh_token, token_expiry=expiry,
+                       save_tokens=lambda *tokens: o.saved.append(tokens)), "GET", "https://calendar.test/events")
+    monkeypatch.setattr(http, "request", server)
+    o.ask = ask
+    return o
+
+
+def test_an_access_token_is_renewed_shortly_before_it_runs_out(oauth):
+    oauth.ask(minutes=5)
+    assert oauth.sent == ["Bearer old"] and not oauth.saved
+    for minutes in (1, -30):
+        oauth.sent.clear()
+        oauth.ask(minutes)
+        assert oauth.sent == ["renew with refresh", "Bearer new"]
+        access, refresh, _expiry, _scope = oauth.saved.pop()
+        assert (access, refresh) == ("new", "refresh")                      # the server sent no other refresh token
+
+
+@pytest.mark.parametrize("status, reason, connect_again, try_later", [
+    (400, "invalid_grant", True, False), (401, "invalid_client", True, False), (400, "own reason", True, False),
+    (400, "invalid_request", False, False), (429, "invalid_grant", False, True), (503, None, False, True)])
+def test_only_a_sign_in_that_was_withdrawn_asks_the_student_to_connect_again(oauth, status, reason, connect_again, try_later):
+    if reason == "own reason":
+        reason = {"google": "unauthorized_client", "microsoft": "interaction_required"}[oauth.name]
+    oauth.renewal = FakeResp(status, reason and {"error": reason})
+    with pytest.raises(ProviderError) as e:
+        oauth.ask(minutes=-30)
+    assert (e.value.needs_reauth, e.value.retryable, e.value.status) == (connect_again, try_later, status)
+    assert oauth.name in str(e.value).lower() and ("reconnect" in str(e.value)) == connect_again
+    assert oauth.sent == ["renew with refresh"] and not oauth.saved
+
+
+def test_without_a_refresh_token_nothing_is_sent_and_the_student_connects_again(oauth):
+    with pytest.raises(ProviderError) as e:
+        oauth.ask(minutes=-30, refresh_token=None)
+    assert e.value.needs_reauth and oauth.name in str(e.value).lower() and not oauth.sent
+
+
 def test_providers_list_offers_four_sources_with_setup_hints(monkeypatch):
     for key in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "MS_CLIENT_ID", "MS_CLIENT_SECRET"):
         monkeypatch.delenv(key, raising=False)
@@ -77,12 +137,23 @@ def test_providers_list_offers_four_sources_with_setup_hints(monkeypatch):
 # --------------------------------------------------------------------------- SSRF guard
 @pytest.mark.parametrize("url", ["http://127.0.0.1/a.ics", "http://169.254.169.254/latest", "https://user:pw@x.example/a.ics",
                                  "file:///etc/passwd", "https://x.example:22/a.ics", "gopher://x.example/a.ics",
-                                 "http://[::1]/a.ics", "http://0.0.0.0/a.ics", "https://10.1.2.3/feed.ics", ""])
+                                 "http://[::1]/a.ics", "http://0.0.0.0/a.ics", "https://10.1.2.3/feed.ics", "",
+                                 "http://100.64.0.1/a.ics", "http://[::ffff:10.0.0.5]/a.ics", "http://[::ffff:169.254.169.254]/a.ics",
+                                 "http://[2002:a9fe:a9fe::1]/a.ics", "http://[64:ff9b::a9fe:a9fe]/a.ics", "http://[fec0::1]/a.ics",
+                                 "http://224.0.0.1/a.ics", "http://x.example:99999/a.ics", "http://[::1", "https://\u2100.com/"])
 def test_the_ssrf_guard_blocks_private_odd_and_credentialed_urls(url, monkeypatch):
     monkeypatch.delenv("ICS_ALLOW_PRIVATE_HOSTS", raising=False)
     monkeypatch.setattr(ics.socket, "getaddrinfo", lambda host, port, **kw: [(2, 1, 6, "", ("93.184.216.34", port))])
-    with pytest.raises(ProviderError):
+    with pytest.raises(ProviderError) as info:
         ics.validate_public_url(url)
+    assert info.value.code == "bad_url"
+
+
+def test_a_name_that_cannot_be_looked_up_at_all_is_a_bad_link(monkeypatch):
+    monkeypatch.delenv("ICS_ALLOW_PRIVATE_HOSTS", raising=False)
+    with pytest.raises(ProviderError) as info:
+        ics.validate_public_url(f"https://{'a' * 71}.example/feed.ics")
+    assert info.value.code == "bad_url"
 
 
 def test_a_public_looking_name_that_resolves_to_a_private_ip_is_blocked(monkeypatch):
@@ -120,6 +191,79 @@ def test_one_malformed_vevent_does_not_sink_the_file():
     parsed, skipped = ics.parse_ics(vcal(vevent("ok@x", "Good one", "20300603T100000Z", "20300603T110000Z"),
                                          "BEGIN:VEVENT\r\nSUMMARY:no start\r\nEND:VEVENT\r\n"), timezone.utc, JUNE)
     assert [e.title for e in parsed] == ["Good one"] and skipped >= 1
+
+
+def every(rule, start="20300601T100000Z"):
+    return f"BEGIN:VEVENT\r\nUID:{rule}\r\nDTSTART:{start}\r\nDURATION:PT30M\r\nSUMMARY:x\r\nRRULE:{rule}\r\nEND:VEVENT\r\n"
+
+
+def zone(rule):
+    halves = "".join(f"BEGIN:{half}\r\nDTSTART:19700101T000000\r\nTZOFFSETFROM:+0137\r\nTZOFFSETTO:+0137\r\nRRULE:{rule}\r\n"
+                     f"END:{half}\r\n" for half in ("STANDARD", "DAYLIGHT"))
+    return f"BEGIN:VTIMEZONE\r\nTZID:Odd Zone\r\n{halves}END:VTIMEZONE\r\n"
+
+
+ALL_DAY_LONG = "BYHOUR={};BYMINUTE={};BYSECOND={}".format(*(",".join(map(str, range(n))) for n in (24, 60, 60)))
+
+
+@pytest.mark.parametrize("bomb", [
+    every("FREQ=SECONDLY"), every("FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30"), every("FREQ=HOURLY;BYMONTH=2;BYMONTHDAY=30"),
+    every("FREQ=HOURLY", start="10000101T000000Z"), every(f"FREQ=DAILY;{ALL_DAY_LONG}"), every(f"FREQ=YEARLY;{ALL_DAY_LONG}"),
+    zone("FREQ=SECONDLY") + vevent("z", "x", "", "20300603T110000Z").replace("DTSTART:", "DTSTART;TZID=Odd Zone:20300603T100000"),
+], ids=["every-second", "30-feb-daily", "30-feb-hourly", "since-1000", "each-second-of-the-day", "each-second-of-the-year", "time-zone"])
+def test_a_tiny_file_cannot_keep_the_server_busy(bomb, monkeypatch):
+    """178 bytes used to occupy a worker for minutes: the library follows a rule to the year 9999."""
+    monkeypatch.setattr(ics, "READ_SECONDS", 0.2)
+    with pytest.raises(ProviderError) as info:
+        ics.parse_ics(vcal(bomb), timezone.utc, JUNE)
+    assert info.value.code == "too_complex"
+
+
+def test_a_file_of_a_million_lines_is_refused_before_it_is_parsed(monkeypatch):
+    monkeypatch.setattr(ics, "_read_events", lambda *a: pytest.fail("parsed"))
+    with pytest.raises(ProviderError) as info:
+        ics.parse_ics(vcal("X:1\r\n" * (ics.MAX_LINES + 1)), timezone.utc, JUNE)
+    assert info.value.code == "too_large"
+
+
+def test_reading_stops_at_the_event_limit_and_counts_what_it_left_out(monkeypatch):
+    monkeypatch.setattr(ics, "MAX_EVENTS", 5)
+    parsed, skipped = ics.parse_ics(vcal(*(every(f"FREQ=DAILY;COUNT={n}") for n in (3, 4, 5, 6))), timezone.utc, JUNE)
+    assert len(parsed) == 5 and skipped == 3            # the rest of the second series, and two unopened ones
+
+
+def test_one_series_that_cannot_be_worked_out_does_not_sink_the_file():
+    endless = vevent("e", "From year 1 to 9999", "00010101T000000Z", "99991231T000000Z", "RRULE:FREQ=DAILY\r\n")
+    parsed, skipped = ics.parse_ics(vcal(endless, vevent("ok@x", "Good one", "20300603T100000Z", "20300603T110000Z")),
+                                    timezone.utc, JUNE)
+    assert [e.title for e in parsed] == ["Good one"] and skipped == 1
+
+
+def test_years_of_past_events_are_left_out_before_parsing_without_changing_the_result(monkeypatch):
+    rng, day = random.Random(7), timedelta(days=1)
+
+    def stamp(moment, whole_day):
+        return f";VALUE=DATE:{moment:%Y%m%d}" if whole_day else rng.choice((":{:%Y%m%dT%H%M%S}Z", ";TZID=America/New_York:{:%Y%m%dT%H%M%S}")).format(moment)
+
+    def one(number):
+        start = JUNE.start + timedelta(hours=rng.randrange(-24 * 400, 24 * 400))
+        whole_day, length = rng.random() < 0.3, rng.choice((day / 24, day, 5 * day, 60 * day))
+        end = rng.choice((f"DTEND{stamp(start + max(length, day) if whole_day else start + length, whole_day)}\r\n", "DURATION:P3D\r\n", ""))
+        extra = rng.choice(("", "", "", "RRULE:FREQ=WEEKLY;COUNT=30\r\n", "RDATE:20300610T100000Z\r\n", "DESCRIPTION:DTSTART:19990101\r\n"))
+        return f"BEGIN:VEVENT\r\nUID:{number}\r\nDTSTART{stamp(start, whole_day)}\r\n{end}{extra}SUMMARY:{number}\r\nEND:VEVENT\r\n"
+
+    shorter = 0
+    for _ in range(40):
+        text = vcal(*(one(n) for n in range(25)))
+        kept = ics._drop_far_events(text, JUNE)
+        shorter += len(text) - len(kept)
+        with monkeypatch.context() as unfiltered:
+            unfiltered.setattr(ics, "_drop_far_events", lambda whole, _window: whole)
+            everything = ics.parse_ics(text, timezone.utc, JUNE)
+        assert ics.parse_ics(text, timezone.utc, JUNE) == everything
+    assert shorter > 0
+    cut_off = vcal(vevent("old", "x", "20100603T100000Z", "20100603T110000Z")).split("END:VEVENT")[0]
+    assert ics._drop_far_events(cut_off, JUNE) == cut_off           # half a file must not turn into a whole one
 
 
 def test_control_characters_are_stripped_and_long_fields_capped():

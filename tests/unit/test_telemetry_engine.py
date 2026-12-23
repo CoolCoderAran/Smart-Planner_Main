@@ -90,8 +90,8 @@ def test_energy_curve_and_sustainable_load():
         sessions.append(sess(22, False, 15, 20, day, days_ago=10 - d))              # nights: abandoned, paused
         sessions.append(sess(14, True, 60 + 10 * (d % 3), 5, day, days_ago=10 - d))
     p = te.build_profile([], sessions, now=NOW)
-    assert p.energy_at(9) > p.energy_at(14) > p.energy_at(22)
-    assert p.energy_at(3) == te.ENERGY_PRIOR                                        # no data -> prior
+    assert p.energy[9] > p.energy[14] > p.energy[22]
+    assert p.energy[3] == te.ENERGY_PRIOR                                        # no data -> prior
     rel = p.relative_energy()
     assert rel is not None and rel[9] == 1.0 and rel[22] == 0.0
     assert te.profile_to_dict(p)["best_hours"][0] == 9
@@ -180,7 +180,7 @@ def test_zero_sample_fallbacks_reach_the_global_multiplier_then_one():
 
 def test_energy_curve_has_24_hours_and_prior_where_there_is_no_evidence():
     p = te.build_profile([], [sess(9, True, 50, 0, "2027-02-27", days_ago=2) for _ in range(6)], now=NOW)
-    curve = [p.energy_at(h) for h in range(24)]
+    curve = [p.energy[h] for h in range(24)]
     assert len(curve) == 24 and all(0.0 <= e <= 1.0 for e in curve)
     assert curve[3] == te.ENERGY_PRIOR and curve[9] > te.ENERGY_PRIOR
 

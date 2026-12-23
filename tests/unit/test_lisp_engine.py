@@ -405,11 +405,11 @@ def values(hour, load, prev):
     return (task, Slot(start, start + 50, 1, load, "2027-01-05"), State({}), prev, Prefs(), Now(0))
 inputs = [values(8 + (i % 13), (i * 17) % 300, Task(9, "x", "Art") if i % 2 else None) for i in range(1000)]
 best = float("inf")
-for _ in range(5):                      # best of 5 to ignore scheduler noise on shared CI machines
-    t0 = time.perf_counter()
+for _ in range(5):                      # best of 5, in CPU time: noise on shared CI machines doesn't count
+    t0 = time.process_time()
     for i, v in enumerate(inputs):
         (hard.allows if i % 2 else soft.score)(v)
-    best = min(best, time.perf_counter() - t0)
+    best = min(best, time.process_time() - t0)
 print(json.dumps({"best_ms": best * 1000}))
 """
 

@@ -13,7 +13,6 @@
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.0">
-    <link rel="stylesheet" href="{{ url_for('static', filename='planner.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='planner-workspace.css') }}?v=1.2">
 </head>
 <body class="ws-body planner-body pl-body">
@@ -115,11 +114,11 @@
                 </div>
             </div>
 
-            <div id="batchBar" class="batch-bar glass-card pl-batch" style="display: none;">
-                <span id="selectedCount">0 tasks selected</span>
-                <button class="glass-btn" onclick="batchSetStatus('completed')">Mark Completed</button>
-                <button class="glass-btn" onclick="batchSetDate('today')">Shift to Today</button>
-                <button class="glass-btn danger" onclick="batchDelete()">Delete Selected</button>
+            <div id="batchBar" class="pl-batch" hidden>
+                <span id="selectedCount"></span>
+                <button type="button" class="glass-btn" data-batch="complete">Mark Completed</button>
+                <button type="button" class="glass-btn" data-batch="shift_today">Shift to Today</button>
+                <button type="button" class="glass-btn danger" data-batch="delete">Delete Selected</button>
             </div>
 
             <section class="pl-risk" id="plRisk" aria-live="polite" hidden></section>
@@ -157,63 +156,11 @@
     </aside>
 </div>
 
-<!-- Classic task form (anything that calls openModal / editTask) -->
-<div id="taskModal" class="modal-overlay">
-    <div class="modal-content">
-        <button class="modal-close" onclick="closeModal()" aria-label="Close modal">&times;</button>
-        <h2 id="modalHeaderTitle">Task Details</h2>
-        <form id="addTaskForm">
-            <input type="hidden" id="modalTaskId" name="task_id" value="">
-            <div class="form-group">
-                <label for="modalTaskName">Task Title</label>
-                <input type="text" id="modalTaskName" class="glass-input" name="title" placeholder="e.g., Read Chapter 4 p1 tomorrow" required maxlength="255">
-            </div>
-            <div class="form-group">
-                <label for="modalSubject">Subject / Course</label>
-                <input type="text" id="modalSubject" class="glass-input" name="subject" placeholder="e.g., AP Computer Science">
-            </div>
-            <div class="form-group">
-                <label for="modalNotes">Notes (optional)</label>
-                <textarea id="modalNotes" class="glass-input" name="notes" rows="4" maxlength="5000" placeholder="Add instructions, reminders, or details for this task..."></textarea>
-            </div>
-            <div class="form-row">
-                <div class="form-group">
-                    <label for="modalDueDate">Due Date</label>
-                    <input type="date" id="modalDueDate" class="glass-input" name="due_date">
-                </div>
-                <div class="form-group">
-                    <label for="modalDueTime">Due Time</label>
-                    <input type="time" id="modalDueTime" class="glass-input" name="due_time" value="23:59">
-                </div>
-            </div>
-            <div class="form-row">
-                <div class="form-group">
-                    <label for="modalEstMinutes">Est. Duration (Mins)</label>
-                    <input type="number" id="modalEstMinutes" class="glass-input" name="estimated_minutes" min="1" max="1440" value="30" required>
-                </div>
-                <div class="form-group">
-                    <label for="modalPriority">Priority Level</label>
-                    <select id="modalPriority" class="glass-input" name="priority" required>
-                        <option value="1">High Priority (P1)</option>
-                        <option value="2" selected>Medium Priority (P2)</option>
-                        <option value="3">Low Priority (P3)</option>
-                    </select>
-                </div>
-            </div>
-            <div class="modal-actions">
-                <button type="button" class="glass-btn" onclick="closeModal()">Cancel</button>
-                <button type="submit" class="glass-btn primary">Save Task</button>
-            </div>
-        </form>
-    </div>
-</div>
-
 <script type="application/json" id="planner-data">{{ view | tojson }}</script>
 <script type="application/json" id="app-prefs">{{ user_prefs | tojson }}</script>
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <script src="{{ url_for('static', filename='prefs.js') }}"></script>
 <script src="{{ url_for('static', filename='shell.js') }}?v=1.0"></script>
-<script src="{{ url_for('static', filename='planner.js') }}"></script>
 <script src="{{ url_for('static', filename='planner_nlp.js') }}?v=1.0"></script>
 <script src="{{ url_for('static', filename='planner_app.js') }}?v=1.2"></script>
 </body>

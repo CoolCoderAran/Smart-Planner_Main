@@ -64,7 +64,8 @@ def test_each_migration_file_is_itself_rerunnable(empty_db, version):
 
 
 @pytest.mark.parametrize("table, columns", [
-    ("symbolic_rules", {"id", "user_id", "name", "kind", "source_nl", "lisp_code", "is_active", "priority", "version", "updated_at"}),
+    ("symbolic_rules", {"id", "user_id", "name", "kind", "source_nl", "lisp_code", "is_active", "priority", "version", "updated_at",
+                        "is_sample"}),
     ("planner_tasks", {"recurrence", "sort_order", "calibration_opt_out", "origin", "is_sample"}),
     ("user_velocity_profiles", {"scope_type", "scope_key", "multiplier", "sample_count"}),
     ("user_energy_curves", {"hour_bucket", "efficiency_score", "sample_count"}),
@@ -102,6 +103,17 @@ def test_init_db_is_idempotent_through_the_public_entry_point(scratch_database):
     assert out.returncode == 0, out.stderr[-800:]
     migrations, achievements = map(int, out.stdout.split())
     assert migrations == len(VERSIONS) and achievements >= 50
+
+
+def test_init_db_does_not_report_success_when_a_migration_failed(app, sql, monkeypatch, tmp_path):
+    """The first request may shrug and try again later. The command a deployment runs has to stop it."""
+    (tmp_path / "0998_fine.sql").write_text("CREATE TABLE half_done (id INT);")
+    (tmp_path / "0999_broken.sql").write_text("ALTER TABLE no_such_table ADD COLUMN x INT;")
+    monkeypatch.setattr(db, "_MIGRATIONS_DIR", str(tmp_path))
+    result = app.test_cli_runner().invoke(args=["init-db"])
+    assert result.exit_code != 0 and "no_such_table" in str(result.exception) and "initialized" not in result.output
+    assert sql.scalar("SELECT to_regclass('half_done')") is None
+    assert sql("SELECT version FROM schema_migrations WHERE version LIKE '099%%'") == []
 
 
 # --------------------------------------------------------------------------- constraints (session database)
@@ -330,3 +342,20 @@ def test_signup_on_a_database_missing_the_auth_columns_migrates_lazily(lock_db):
         print("status", r.status_code, "verified", row["email_verified"], "news", row["newsletter_subscribed"])
     """)
     assert "status 200 verified False news False" in out
+
+
+def test_every_foreign_key_can_be_checked_without_reading_the_whole_table(sql):
+    """PostgreSQL indexes only the side that is referred to. Deleting a row then reads the whole other
+    table, once per row, unless an index there starts with the referring column."""
+    missing = sql("""SELECT c.conrelid::regclass::text AS table, a.attname AS column
+                       FROM pg_constraint c JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+                      WHERE c.contype = 'f' AND c.confrelid <> 'achievements'::regclass     -- nobody deletes those
+                        AND NOT EXISTS (SELECT 1 FROM pg_index i
+                                         WHERE i.indrelid = c.conrelid AND i.indkey[0] = c.conkey[1]
+                                           AND (i.indpred IS NULL OR pg_get_expr(i.indpred, i.indrelid)
+                                                                     = format('(%I IS NOT NULL)', a.attname)))""")
+    assert missing == []
+
+
+def test_signing_in_finds_the_address_by_index(sql):
+    assert sql.scalar("SELECT COUNT(*) FROM pg_indexes WHERE tablename = 'users' AND indexdef LIKE '%(lower(email))'") == 1

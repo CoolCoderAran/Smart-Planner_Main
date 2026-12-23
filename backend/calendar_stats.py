@@ -8,13 +8,13 @@ drawer is alive during onboarding.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from bisect import bisect_left
+from datetime import datetime, timedelta
 
 import calendar_engine
 import dashboard_data
 import settings_store
-from calendar_providers.base import utc_str
+from timezones import to_local, user_zone, utc_text
 
 VISIBLE = "(e.connection_id IS NULL OR c.is_visible)"
 FROM_VISIBLE = "FROM events e LEFT JOIN calendar_connections c ON c.id = e.connection_id"
@@ -39,16 +39,34 @@ def _scheduled_hours(conn, user_id, start_dt, end_dt):
               {FROM_VISIBLE}
              WHERE e.user_id = %s AND e.is_deleted = 0 AND e.is_all_day = 0 AND {VISIBLE}
                AND e.start_time >= %s AND e.start_time < %s""",
-        (user_id, utc_str(start_dt), utc_str(end_dt))).fetchone()
+        (user_id, utc_text(start_dt), utc_text(end_dt))).fetchone()
     return float(row["hours"]), int(row["events"])
 
 
+def _pairs(events):
+    """How many pairs of (start, end) overlap. Sorted: each one overlaps the later ones that start before it ends."""
+    starts = [start for start, _end in events]
+    return sum(max(0, bisect_left(starts, end) - position) for position, (_start, end) in enumerate(events, 1))
+
+
+def _overlaps(conn, user_id, week_start, week_end):
+    """Pairs of overlapping events of which at least one starts this week."""
+    rows = conn.execute(
+        f"""WITH timed AS (
+                SELECT e.start_time::timestamp AS starts, e.end_time::timestamp AS ends,
+                       e.start_time >= %(from)s AND e.start_time < %(to)s AS this_week
+                  {FROM_VISIBLE}
+                 WHERE e.user_id = %(user)s AND e.is_deleted = 0 AND e.is_all_day = 0 AND {VISIBLE}
+                   AND e.end_time >= %(from)s)
+            SELECT * FROM timed WHERE starts <= (SELECT MAX(ends) FROM timed WHERE this_week)
+             ORDER BY starts, ends""",
+        {"user": user_id, "from": utc_text(week_start), "to": utc_text(week_end)}).fetchall()
+    return (_pairs([(r["starts"], r["ends"]) for r in rows])
+            - _pairs([(r["starts"], r["ends"]) for r in rows if not r["this_week"]]))
+
+
 def compute(conn, user_id, now=None):
-    user = conn.execute("SELECT timezone FROM users WHERE id = %s", (user_id,)).fetchone()
-    try:
-        tz = ZoneInfo(user["timezone"] if user and user["timezone"] else "UTC")
-    except ZoneInfoNotFoundError:
-        tz = timezone.utc
+    tz = user_zone(conn, user_id)
     now = (now or datetime.now(tz)).astimezone(tz)
     prefs = settings_store.get_settings(conn, user_id) or {}
     week_start = "sunday" if prefs.get("week_start") == "sunday" else "monday"
@@ -61,29 +79,20 @@ def compute(conn, user_id, now=None):
     last_hours, last_events = _scheduled_hours(conn, user_id, last_start, this_start)
     delta = None if last_hours == 0 else round((this_hours - last_hours) / last_hours * 100)
 
-    # ---- busiest day (PostgreSQL converts to the student's local calendar day) ----------------------
+    # ---- busiest day, counted between local midnights: PostgreSQL may not know the name of the student's zone ----
+    midnights = [this_start + timedelta(days=i) for i in range(7)]
     busiest = conn.execute(
-        f"""SELECT ((e.start_time::timestamp AT TIME ZONE 'UTC') AT TIME ZONE %s)::date AS day,
+        f"""SELECT width_bucket(e.start_time, %s::text[]) - 1 AS day,
                    SUM(EXTRACT(EPOCH FROM (e.end_time::timestamp - e.start_time::timestamp))) / 3600.0 AS hours
               {FROM_VISIBLE}
              WHERE e.user_id = %s AND e.is_deleted = 0 AND e.is_all_day = 0 AND {VISIBLE}
                AND e.start_time >= %s AND e.start_time < %s
              GROUP BY 1 ORDER BY hours DESC, day LIMIT 1""",
-        (getattr(tz, "key", "UTC"), user_id, utc_str(this_start), utc_str(this_end))).fetchone()
+        ([utc_text(m) for m in midnights], user_id, utc_text(this_start), utc_text(this_end))).fetchone()
+    busiest_day = midnights[busiest["day"]] if busiest else None
 
     # ---- overlapping (conflicting) events this week -----------------------------------------------------
-    overlaps = conn.execute(
-        f"""SELECT COUNT(*) AS n
-              FROM events a LEFT JOIN calendar_connections ca ON ca.id = a.connection_id
-              JOIN events b ON b.user_id = a.user_id AND b.id > a.id
-              LEFT JOIN calendar_connections cb ON cb.id = b.connection_id
-             WHERE a.user_id = %s AND a.is_deleted = 0 AND b.is_deleted = 0
-               AND a.is_all_day = 0 AND b.is_all_day = 0
-               AND (a.connection_id IS NULL OR ca.is_visible) AND (b.connection_id IS NULL OR cb.is_visible)
-               AND a.start_time >= %s AND a.start_time < %s
-               AND a.start_time::timestamp < b.end_time::timestamp
-               AND b.start_time::timestamp < a.end_time::timestamp""",
-        (user_id, utc_str(this_start), utc_str(this_end))).fetchone()["n"]
+    overlaps = _overlaps(conn, user_id, this_start, this_end)
 
     # ---- free focus windows (next 3 days, inside working hours) --------------------------------------------
     work_start = dashboard_data._minutes(prefs.get("work_start"), 8 * 60)
@@ -96,11 +105,10 @@ def compute(conn, user_id, now=None):
             f"""SELECT e.start_time, e.end_time {FROM_VISIBLE}
                  WHERE e.user_id = %s AND e.is_deleted = 0 AND e.is_all_day = 0 AND {VISIBLE}
                    AND e.start_time < %s AND e.end_time > %s ORDER BY e.start_time""",
-            (user_id, utc_str(day_start + timedelta(days=1)), utc_str(day_start))).fetchall()
+            (user_id, utc_text(day_start + timedelta(days=1)), utc_text(day_start))).fetchall()
         busy = []
         for r in rows:
-            s = datetime.strptime(r["start_time"][:19].replace("T", " "), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).astimezone(tz)
-            e = datetime.strptime(r["end_time"][:19].replace("T", " "), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).astimezone(tz)
+            s, e = to_local(r["start_time"], tz), to_local(r["end_time"], tz)
             busy.append((max((s - day_start).total_seconds() / 60, work_start), min((e - day_start).total_seconds() / 60, work_end)))
         cursor_min = max(work_start, (now - day_start).total_seconds() / 60 if offset == 0 else work_start)
         for s, e in sorted(busy):
@@ -143,7 +151,7 @@ def compute(conn, user_id, now=None):
             "start": this_start.date().isoformat(), "scheduled_hours": round(this_hours, 1), "events": this_events,
             "last_week_hours": round(last_hours, 1), "last_week_events": last_events, "delta_pct": delta,
         },
-        "busiest_day": ({"date": busiest["day"].isoformat(), "weekday": busiest["day"].strftime("%A"),
+        "busiest_day": ({"date": busiest_day.date().isoformat(), "weekday": busiest_day.strftime("%A"),
                          "hours": round(float(busiest["hours"]), 1)} if busiest else None),
         "overlap_conflicts": int(overlaps),
         "focus_windows": focus_longest,

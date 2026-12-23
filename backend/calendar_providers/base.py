@@ -18,6 +18,7 @@ from typing import Callable, Optional
 
 import requests
 
+REFRESH_SKEW = timedelta(seconds=120)      # an access token is renewed this long before it runs out
 DEFAULT_PAST_DAYS = 30
 DEFAULT_FUTURE_DAYS = 180
 HTTP_TIMEOUT = 20
@@ -74,7 +75,6 @@ class RemoteEvent:
     modified_at: Optional[datetime] = None      # naive UTC, as stored in the DB
     deleted: bool = False
     category: str = "General"
-    read_only: bool = False                     # e.g. one instance of a recurring series
     transparency: str = "opaque"                # "transparent" = free time (does not block study)
 
 
@@ -154,9 +154,13 @@ class Provider:
 # ---------------------------------------------------------------------------
 
 class _Transport:
-    def request(self, method, url, **kwargs):
+    def request(self, method, url, adapter=None, **kwargs):
         kwargs.setdefault("timeout", HTTP_TIMEOUT)
-        return requests.request(method, url, **kwargs)
+        with requests.Session() as session:
+            if adapter is not None:
+                session.mount("https://", adapter)
+                session.mount("http://", adapter)
+            return session.request(method, url, **kwargs)
 
 
 http = _Transport()
@@ -166,33 +170,63 @@ def guarded(call):
     """Run an HTTP call, turning network failures into retryable ProviderErrors."""
     try:
         return call()
-    except requests.RequestException as exc:
+    except requests.RequestException:
         raise ProviderError("Network error while contacting the calendar service.",
                             "network", retryable=True) from None
+
+
+class OAuthProvider(Provider):
+    """Google and Microsoft: every call carries an access token, which has to be renewed about once an hour."""
+    company = ""
+    revoked = ()                # reasons after which only a new sign-in helps ...
+    revoked_message = ""        # ... and what the student is told then
+
+    def _renewal(self) -> tuple:                                                # pragma: no cover
+        """Where to ask for a new access token, and what to send besides the refresh token."""
+        raise NotImplementedError
+
+    def _refresh(self, conn: Connection) -> None:
+        if not conn.refresh_token:
+            raise ProviderError(f"{self.company} needs you to reconnect your calendar.", "reauth", needs_reauth=True)
+        url, fields = self._renewal()
+        resp = guarded(lambda: http.request("POST", url, data={
+            **fields, "refresh_token": conn.refresh_token, "grant_type": "refresh_token"}))
+        if resp.status_code == 200:
+            data = resp.json()
+            conn.access_token = data["access_token"]
+            conn.token_expiry = naive_utc(datetime.now(timezone.utc) + timedelta(seconds=int(data.get("expires_in", 3600))))
+            conn.refresh_token = data.get("refresh_token") or conn.refresh_token    # it may have been replaced
+            conn.granted_scope = data.get("scope") or conn.granted_scope
+            if conn.save_tokens:
+                conn.save_tokens(conn.access_token, conn.refresh_token, conn.token_expiry, conn.granted_scope)
+            return
+        try:
+            reason = resp.json().get("error", "")
+        except ValueError:
+            reason = ""
+        if resp.status_code in (400, 401) and reason in self.revoked:
+            raise ProviderError(self.revoked_message, "reauth", needs_reauth=True, status=resp.status_code)
+        raise ProviderError(f"Couldn't refresh the {self.company} sign-in right now.", "refresh_failed",
+                            retryable=resp.status_code >= 500 or resp.status_code == 429, status=resp.status_code)
+
+    def _request(self, conn: Connection, method: str, url: str, *, params=None, json=None, headers=None):
+        """Authenticated call with silent refresh-on-401 and classified failures."""
+        soon = datetime.now(timezone.utc).replace(tzinfo=None) + REFRESH_SKEW
+        if not conn.access_token or (conn.token_expiry and conn.token_expiry <= soon):
+            self._refresh(conn)
+        for attempt in (1, 2):
+            merged = {"Authorization": f"Bearer {conn.access_token}", **(headers or {})}
+            resp = guarded(lambda: http.request(method, url, params=params, json=json, headers=merged))
+            if resp.status_code == 401 and attempt == 1:
+                self._refresh(conn)            # silent refresh, then retry once
+                continue
+            break
+        return self._classify(resp, conn)
 
 
 # ---------------------------------------------------------------------------
 # time helpers
 # ---------------------------------------------------------------------------
-
-def utc_str(dt: datetime) -> str:
-    """Aware datetime -> 'YYYY-MM-DD HH:MM:SS' UTC (the events-table format)."""
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-
-
-def parse_dt(text) -> Optional[datetime]:
-    """Parse an ISO-8601 / RFC 3339 timestamp (with 'Z', offsets, fractional seconds, or the
-    space-separated DB form) to an AWARE datetime. Naive input is assumed UTC."""
-    if not text:
-        return None
-    value = str(text).strip().replace("Z", "+00:00").replace(" ", "T")
-    # Graph returns 7 fractional digits; fromisoformat accepts at most 6.
-    value = re.sub(r"(\.\d{6})\d+", r"\1", value)
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
 
 
 def naive_utc(dt: Optional[datetime]) -> Optional[datetime]:

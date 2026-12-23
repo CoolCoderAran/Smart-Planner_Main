@@ -1,8 +1,14 @@
 """Integration layer: every test runs against the real Flask app on the session's fresh,
 fully-migrated PostgreSQL database (see tests/conftest.py)."""
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+import psycopg
 import pytest
 
+import throttle
 from support.dbtools import pool_in_use, wait_for_idle_pool
+from support.sidecar import binary
 
 
 @pytest.fixture(autouse=True)
@@ -26,3 +32,67 @@ def _no_hidden_500s(request, caplog):
     crashes = [r for r in caplog.get_records("call") if r.name == "app" and r.getMessage() == "Unexpected error"]
     assert not crashes, "the app answered 500 UNEXPECTED_ERROR:\n" + "\n\n".join(
         (r.exc_text or "") for r in crashes)
+
+
+@pytest.fixture(scope="session")
+def engine_binary(tmp_path_factory):
+    """The Go sidecar, built once (or named by GO_ENGINE_BIN)."""
+    return binary(str(tmp_path_factory.mktemp("engine") / "engine"))
+
+
+@pytest.fixture
+def quota_used(app, sql):
+    """``quota_used(user_id, "rebalances", 6, "2 hours")``: the student asked for six of them two hours ago."""
+    def use(user_id, what, n, age="0 seconds"):
+        with app.app_context():
+            key = throttle._digest(user_id)
+        sql("""INSERT INTO auth_throttle (bucket, key, created_at)
+               SELECT bucket, %s, (now() AT TIME ZONE 'UTC') - %s::interval
+                 FROM unnest(%s::text[]) AS bucket, generate_series(1, %s)""", key, age, [f"{what}/minute", f"{what}/day"], n)
+    return use
+
+
+@pytest.fixture
+def at_once():
+    """``at_once(f, g, ...)`` runs the calls in parallel threads and returns their results in order."""
+    def run(*calls):
+        with ThreadPoolExecutor(len(calls)) as pool:
+            return [future.result(60) for future in [pool.submit(call) for call in calls]]
+    return run
+
+
+@pytest.fixture
+def meet(monkeypatch):
+    """``meet(module, "name")`` makes a race certain instead of likely: two threads that call the
+    function leave it together, so both have finished that step before either goes on. ``when`` picks
+    the call if the function is used for other things too.
+
+    Where the fix for the race is a lock, the second thread can't get there. ``patience`` then says
+    how long the first one waits before it goes on alone (its only effect on correct code)."""
+    def install(module, name, patience=None, when=lambda *args: True):
+        real, barrier, seen = getattr(module, name), threading.Barrier(2), threading.local()
+
+        def together(*args, **kw):
+            result = real(*args, **kw)
+            if when(*args) and not getattr(seen, "done", False):
+                seen.done = True
+                try:
+                    barrier.wait(patience or 20)
+                except threading.BrokenBarrierError:
+                    if patience is None:
+                        raise
+            return result
+        monkeypatch.setattr(module, name, together)
+    return install
+
+
+@pytest.fixture
+def statements(monkeypatch):
+    """Every SQL statement sent since the test asked for this (clear the list to start again)."""
+    sent = []
+    for name in ("execute", "executemany"):
+        def record(self, query, *args, real=getattr(psycopg.Cursor, name), **kw):
+            sent.append(str(query))
+            return real(self, query, *args, **kw)
+        monkeypatch.setattr(psycopg.Cursor, name, record)
+    return sent

@@ -23,20 +23,22 @@ RESEND_API_KEY       Resend API key.
 RESEND_FROM_EMAIL    Sender, e.g. "Syllabix <hello@yourdomain.com>".
                      (``RESEND_FROM`` is accepted as a legacy alias.)
 RESEND_AUDIENCE_ID   Optional Resend audience for newsletter contacts.
-APP_BASE_URL         Public origin used in emailed links, e.g.
-                     "https://your-app.onrender.com".
+APP_BASE_URL         Public origin used in emailed links, e.g. "https://your-app.com".
+                     Needed in production (on Render, RENDER_EXTERNAL_URL is enough).
 EMAIL_SEND_SYNC=1    Run sends inline (tests only).
 """
 from __future__ import annotations
 
 import hashlib
 import logging
-import os
 import threading
 from typing import Callable, Optional, Tuple
 
 from flask import current_app, has_request_context, render_template, request
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+
+import config
+import throttle
 
 logger = logging.getLogger("syllabix.email")
 
@@ -57,31 +59,21 @@ _warned_unconfigured = False
 # Configuration
 # ---------------------------------------------------------------------------
 
-def _api_key() -> str:
-    return os.environ.get("RESEND_API_KEY", "").strip()
-
-
-def _from_address() -> str:
-    return (os.environ.get("RESEND_FROM_EMAIL", "").strip()
-            or os.environ.get("RESEND_FROM", "").strip())
-
 
 def is_configured() -> bool:
     """True only when both the API key and a sender address are set."""
-    return bool(_api_key() and _from_address())
-
-
-def _is_production() -> bool:
-    return os.environ.get("FLASK_ENV") == "production" or bool(os.environ.get("RENDER"))
+    return bool(config.resend_api_key() and config.resend_sender())
 
 
 def _base_url() -> str:
-    configured = os.environ.get("APP_BASE_URL", "").strip().rstrip("/")
-    if configured:
-        return configured
-    if has_request_context():
-        return request.url_root.rstrip("/")
-    return ""
+    """What every emailed link starts with. In production never the request's Host header: whoever asks for
+    a password reset chooses that, and the link goes to the owner of the account."""
+    base = config.base_url()
+    if not base and config.is_production():
+        raise RuntimeError("Set APP_BASE_URL: emails need links to this site.")
+    if not base and has_request_context():
+        base = request.url_root.rstrip("/")
+    return base
 
 
 def _resend():
@@ -91,7 +83,7 @@ def _resend():
     except ImportError:
         logger.warning("The 'resend' package is not installed; email is disabled.")
         return None
-    resend.api_key = _api_key()
+    resend.api_key = config.resend_api_key()
     resend.default_http_client = resend.RequestsClient(timeout=SEND_TIMEOUT_SECONDS)
     return resend
 
@@ -116,7 +108,7 @@ def _run_in_background(label: str, fn: Callable, *args) -> Optional[threading.Th
             with _pending_lock:
                 _pending.discard(threading.current_thread())
 
-    if os.environ.get("EMAIL_SEND_SYNC") == "1":
+    if config.send_mail_at_once():
         runner()
         return None
 
@@ -141,13 +133,13 @@ def wait_for_pending(timeout: float = 10.0) -> None:
 
 def _log_unconfigured(kind: str, to: str, link: Optional[str]) -> None:
     global _warned_unconfigured
-    missing = [n for n, v in (("RESEND_API_KEY", _api_key()),
-                              ("RESEND_FROM_EMAIL", _from_address())) if not v]
+    missing = [n for n, v in (("RESEND_API_KEY", config.resend_api_key()),
+                              ("RESEND_FROM_EMAIL", config.resend_sender())) if not v]
     if not _warned_unconfigured:
         logger.warning("Email is not configured (missing %s); messages are not sent.",
                        ", ".join(missing))
         _warned_unconfigured = True
-    if link and not _is_production():
+    if link and not config.is_production():
         # WARNING level on purpose: the default logging config hides INFO.
         logger.warning("DEV EMAIL (not sent) [%s] to=%s link=%s", kind, to, link)
 
@@ -166,7 +158,7 @@ def _queue_email(kind: str, to: str, subject: str, html: str, text: str, *,
         return False
 
     payload = {
-        "from": _from_address(),
+        "from": config.resend_sender(),
         "to": [to],
         "subject": subject,
         "html": html,
@@ -204,15 +196,9 @@ def _load(salt: str, token: str, max_age: Optional[int]):
         return "invalid", None
 
 
-# -- email verification (48h)
-
-def make_verification_token(email: str) -> str:
-    return _serializer(VERIFY_SALT).dumps({"email": email.strip().lower()})
-
-
-def read_verification_token(token: str) -> Tuple[str, Optional[str]]:
+def _read_address(salt: str, token: str, max_age: Optional[int]) -> Tuple[str, Optional[str]]:
     """Return ``(status, email)``; status is "ok", "expired" or "invalid"."""
-    status, payload = _load(VERIFY_SALT, token, VERIFY_MAX_AGE_SECONDS)
+    status, payload = _load(salt, token, max_age)
     if status != "ok":
         return status, None
     email = payload.get("email") if isinstance(payload, dict) else None
@@ -221,22 +207,38 @@ def read_verification_token(token: str) -> Tuple[str, Optional[str]]:
     return "ok", email.strip().lower()
 
 
+# -- email verification (48h)
+
+def make_verification_token(email: str) -> str:
+    return _serializer(VERIFY_SALT).dumps({"email": email.strip().lower()})
+
+
+def read_verification_token(token: str) -> Tuple[str, Optional[str]]:
+    return _read_address(VERIFY_SALT, token, VERIFY_MAX_AGE_SECONDS)
+
+
+def verification_wait(user_id: int) -> int:
+    """0 if this account may be sent a verification email now (which takes the slot), else the seconds to wait:
+    one a minute and five an hour."""
+    return throttle.acquire(("verify_resend_min", user_id, 1, 60), ("verify_resend", user_id, 5, 60 * 60))
+
+
 def verification_url(email: str) -> str:
     return f"{_base_url()}/verify-email/{make_verification_token(email)}"
 
 
 # -- password reset (1h, single use)
 
-def password_fingerprint(password_hash: str) -> str:
-    """Short keyed digest of the current hash: once the password changes, every
-    outstanding reset link stops matching, which makes links single-use."""
-    material = f"{current_app.secret_key}|pwreset|{password_hash}"
+def password_fingerprint(password_hash: str, email: str = "") -> str:
+    """Short keyed digest of the current hash and address: once either changes, every outstanding reset link
+    stops matching. That makes links single-use, and proof of control over exactly this address."""
+    material = f"{current_app.secret_key}|pwreset|{password_hash}|{(email or '').strip().lower()}"
     return hashlib.sha256(material.encode("utf-8")).hexdigest()[:20]
 
 
-def make_reset_token(user_id: int, password_hash: str) -> str:
+def make_reset_token(user_id: int, password_hash: str, email: str = "") -> str:
     return _serializer(RESET_SALT).dumps({"uid": int(user_id),
-                                          "fp": password_fingerprint(password_hash)})
+                                          "fp": password_fingerprint(password_hash, email)})
 
 
 def read_reset_token(token: str) -> Tuple[str, Optional[int], Optional[str]]:
@@ -252,8 +254,8 @@ def read_reset_token(token: str) -> Tuple[str, Optional[int], Optional[str]]:
         return "invalid", None, None
 
 
-def reset_url(user_id: int, password_hash: str) -> str:
-    return f"{_base_url()}/reset-password/{make_reset_token(user_id, password_hash)}"
+def reset_url(user_id: int, password_hash: str, email: str) -> str:
+    return f"{_base_url()}/reset-password/{make_reset_token(user_id, password_hash, email)}"
 
 
 # -- newsletter unsubscribe (no expiry: an old email must still opt out)
@@ -263,13 +265,7 @@ def make_unsubscribe_token(email: str) -> str:
 
 
 def read_unsubscribe_token(token: str) -> Tuple[str, Optional[str]]:
-    status, payload = _load(UNSUBSCRIBE_SALT, token, None)
-    if status != "ok":
-        return status, None
-    email = payload.get("email") if isinstance(payload, dict) else None
-    if not isinstance(email, str) or not email:
-        return "invalid", None
-    return "ok", email.strip().lower()
+    return _read_address(UNSUBSCRIBE_SALT, token, None)
 
 
 def unsubscribe_url(email: str) -> str:
@@ -311,7 +307,7 @@ def send_password_reset_email(user_email: str, user_id: int, password_hash: str)
         email = (user_email or "").strip().lower()
         if not email:
             return False
-        link = reset_url(user_id, password_hash)
+        link = reset_url(user_id, password_hash, email)
         html, text = _render("password_reset", cta_url=link)
         return _queue_email("password-reset", email,
                             "Reset your Syllabix password",
@@ -402,8 +398,7 @@ def remove_newsletter_contact(email: str) -> bool:
         if not is_configured():
             _log_unconfigured("contact-remove", email, None)
             return False
-        audience_id = os.environ.get("RESEND_AUDIENCE_ID", "").strip()
-        _run_in_background("contact-remove", _delete_contact, email, audience_id)
+        _run_in_background("contact-remove", _delete_contact, email, config.resend_audience())
         return True
     except Exception:  # noqa: BLE001
         logger.warning("Could not queue Resend contact removal.", exc_info=True)
@@ -419,8 +414,7 @@ def sync_newsletter_contact(email: str, subscribed: bool = True) -> bool:
         if not is_configured():
             _log_unconfigured("newsletter-contact", email, None)
             return False
-        audience_id = os.environ.get("RESEND_AUDIENCE_ID", "").strip()
-        _run_in_background("newsletter-contact", _post_contact, email, subscribed, audience_id)
+        _run_in_background("newsletter-contact", _post_contact, email, subscribed, config.resend_audience())
         return True
     except Exception:  # noqa: BLE001
         logger.warning("Could not queue newsletter contact sync.", exc_info=True)

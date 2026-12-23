@@ -29,9 +29,9 @@ from fractions import Fraction
 
 from .compiler import FORBIDDEN, SPECIAL_FORMS, Compiler, Scope, _check_name
 from .domain import Event, Now, Prefs, Slot, State, Task, UserProfile
-from .errors import (DepthLimitExceeded, LispCompileError, LispError, LispRuntimeError,
+from .errors import (DepthLimitExceeded, EvalTimeout, LispCompileError, LispError, LispRuntimeError,
                      LispTypeError)
-from .reader import Symbol, intern, pretty, read_all, to_str
+from .reader import Symbol, brief, intern, pretty, read_all, to_str
 from .runtime import BUILTINS, Ctx
 
 STANDARD_PARAMS = ("task", "slot", "state", "prev-task", "prefs", "now", "user-profile")
@@ -66,12 +66,20 @@ class CompiledRule:
         self.code_hash = code_hash(source)
 
     # ``values`` is the tuple (task, slot, state, prev_task, prefs, now, user_profile).
-    def run(self, values, trace=None, **budget):
+    def run(self, values, trace=None, *, again=True, **budget):
         ctx = Ctx(self.fns, trace=trace, **budget)
         frame = [values[i] for i in self.param_idx]
         frame.append(None)
         try:
             return self.body(frame, ctx)
+        except EvalTimeout:
+            # The clock also ran if Python collected garbage in the middle of this. That doesn't
+            # happen twice in a row, while a slow rule is slow every time.
+            if not again:
+                raise
+            if trace:
+                trace.clear()
+            return self.run(values, trace, again=False, **budget)
         except LispError:
             raise
         except RecursionError:
@@ -126,7 +134,7 @@ def _as_delta(v, name):
         if math.isnan(f):
             raise LispRuntimeError(f"soft rule {name} returned NaN")
         return max(-SOFT_CAP, min(SOFT_CAP, f))
-    raise LispRuntimeError(f"soft rule {name} must return a number or nil, got {to_str(v)}")
+    raise LispRuntimeError(f"soft rule {name} must return a number or nil, got {brief(v)}")
 
 
 def _fmt_delta(d):
@@ -185,9 +193,9 @@ def compile_program(source):
         raise LispCompileError("defrule syntax: (defrule name :hard|:soft [\"doc\"] (params...) body...)")
     name_sym, kind_sym = rule[1], rule[2]
     if type(name_sym) is not Symbol or not RULE_NAME.match(name_sym.name):
-        raise LispCompileError(f"rule name must be a kebab-case symbol like no-late-math, got {to_str(name_sym)}")
+        raise LispCompileError(f"rule name must be a kebab-case symbol like no-late-math, got {brief(name_sym)}")
     if type(kind_sym) is not Symbol or kind_sym.name not in KINDS:
-        raise LispCompileError(f"rule kind must be :hard or :soft, got {to_str(kind_sym)}")
+        raise LispCompileError(f"rule kind must be :hard or :soft, got {brief(kind_sym)}")
     rest = rule[3:]
     doc = ""
     if type(rest[0]) is str:
@@ -201,7 +209,7 @@ def compile_program(source):
     for p in params_form or ():
         if type(p) is not Symbol or p.name not in STANDARD_PARAMS:
             raise LispCompileError(
-                f"unknown rule parameter {to_str(p)}; use any of: {', '.join(STANDARD_PARAMS)}")
+                f"unknown rule parameter {brief(p)}; use any of: {', '.join(STANDARD_PARAMS)}")
         if p.name in params:
             raise LispCompileError(f"duplicate rule parameter {p.name}")
         params.append(p.name)
@@ -210,7 +218,7 @@ def compile_program(source):
     kind = KINDS[kind_sym.name]
     last = body_forms[-1]
     if kind == "soft" and (type(last) is str or last is True or (type(last) is Symbol and last.is_keyword)):
-        raise LispTypeError(f"soft rule {name_sym.name} must return a number, not {to_str(last)}")
+        raise LispTypeError(f"soft rule {name_sym.name} must return a number, not {brief(last)}")
     body = compiler.compile_body(body_forms, scope)
     return CompiledRule(name_sym.name, kind, doc, tuple(params), body, fns, tuple(forms), source)
 
@@ -272,8 +280,7 @@ _INFIX = {"=": "=", "/=": "/=", "<": "<", ">": ">", "<=": "<=", ">=": ">=", "eq"
 
 
 def _short(value, n=40):
-    s = to_str(value)
-    return s if len(s) <= n else s[: n - 1] + "…"
+    return to_str(value, n)
 
 
 def _is_literal(form):

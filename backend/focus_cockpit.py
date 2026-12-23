@@ -26,7 +26,9 @@ import planner
 import planner_view
 import scheduling_data
 import telemetry_engine
+from api import api_error, json_body, whole_number
 from auth import require_auth
+from timezones import clock, parse_utc, user_zone, utc_text
 
 focus_cockpit_bp = Blueprint("focus_cockpit", __name__, url_prefix="/focus")
 
@@ -37,50 +39,22 @@ REVIEW_WORDS = ("review", "revise", "revision")
 OUTCOMES = ("done", "progress", "followup")
 
 
-def api_error(message, code, status, **extra):
-    return jsonify({"error": message, "code": code, **extra}), status
-
-
-def _json():
-    data = request.get_json(silent=True)
-    return data if isinstance(data, dict) else {}
-
-
-def _int(value):
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _aware(value):
-    if value is None:
-        return None
-    if isinstance(value, str):
-        value = datetime.fromisoformat(value.replace("Z", "+00:00").replace(" ", "T"))
-    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-
-
-def _clock(dt):
-    return dt.strftime("%I:%M %p").lstrip("0")
-
-
 _SESSION_COLS = """id, task_id, started_at, paused_at, total_paused_seconds, planned_minutes, mode, status,
                    pause_count, extended_minutes, est_minutes, calibrated_minutes, duration_minutes, outcome"""
 
 
-def _session(conn, user_id, session_id):
+def _session(conn, user_id, session_id, lock=False):
     if session_id is None:
         return None
-    return conn.execute(f"SELECT {_SESSION_COLS} FROM focus_sessions WHERE id = %s AND user_id = %s",
-                        (session_id, user_id)).fetchone()
+    return conn.execute(f"SELECT {_SESSION_COLS} FROM focus_sessions WHERE id = %s AND user_id = %s"
+                        + (" FOR UPDATE" if lock else ""), (session_id, user_id)).fetchone()
 
 
 def timing(row, now):
     """(elapsed_seconds, planned_end or None, projected_end) of a session at ``now``."""
-    started = _aware(row["started_at"])
+    started = parse_utc(row["started_at"])
     paused = row["total_paused_seconds"] or 0
-    paused_at = _aware(row["paused_at"])
+    paused_at = parse_utc(row["paused_at"])
     if paused_at:
         paused += max(0, (now - paused_at).total_seconds())
     elapsed = max(0.0, (now - started).total_seconds() - paused)
@@ -112,22 +86,21 @@ def _due_label(task, tz, today):
         return "Overdue"
     head = "today" if local.date() == today else "tomorrow" if local.date() == today + timedelta(days=1) \
         else local.strftime("%a")
-    return f"Due {head} {_clock(local)}" if task.get("due_time") else f"Due {head}"
+    return f"Due {head} {clock(local)}" if task.get("due_time") else f"Due {head}"
 
 
-def next_up(conn, user_id, tz, now, open_tasks=None):
+def next_up(open_tasks, blocks, tz, now):
     """The MCTS "Next Up" queue: tasks with a study block now or later today/tomorrow, in block
     order, then the Planner's order (due date, priority) for the rest."""
-    open_tasks = open_tasks if open_tasks is not None else _open_tasks(conn, user_id)
     today = now.astimezone(tz).date()
     queue, seen = [], set()
-    for tid, s, e in planner_view._study_blocks(conn, user_id, tz, now, 2):
+    for tid, s, e in blocks:
         task = open_tasks.get(tid)
         if task is None or tid in seen:
             continue
         seen.add(tid)
         live = s <= now < e
-        label = f"Now · until {_clock(e)}" if live else planner_view._slot_label(s, e, today)[0]
+        label = f"Now · until {clock(e)}" if live else planner_view._slot_label(s, e, today)[0]
         queue.append({"task_id": tid, "title": task["title"], "subject": task["subject"] or "",
                       "estimated_minutes": task["estimated_minutes"], "label": label, "source": "mcts",
                       "start": s.isoformat(), "end": e.isoformat(), "live": live})
@@ -155,20 +128,8 @@ def _rule_chips(conn, user_id, task_row, start, end):
         return [], None
     if not rc.bindings:
         return [], rc
-    from lisp_engine import LispError
-    from lisp_engine import Task as RuleTask
-    rt = rc.tasks.get(task_row["id"])
-    if rt is None:
-        dl = scheduling_data.task_deadline(task_row.get("due_date"), task_row.get("due_time"), rc.cfg.tz)
-        rt = RuleTask(task_row["id"], task_row["title"], task_row.get("subject") or "", task_row.get("priority") or 2,
-                      2, task_row.get("estimated_minutes") or 0, rc.to_abs(dl) if dl else None, ())
-    values = rc.values(rt, rc.to_abs(start), rc.to_abs(end), own_block=True)
     chips = []
-    for b in rc.bindings:
-        try:
-            info = b.rule.explain(values)
-        except LispError:
-            continue
+    for b, info in rc.explain(task_row, start, end):
         if b.kind == "soft" and (info.get("delta") or 0) > 0:
             chips.append(f"Rule {b.name}")
         elif b.kind == "hard" and info.get("allowed"):
@@ -184,7 +145,7 @@ def why_now(conn, user_id, task, tz, now, blocks):
     chips, detail = [], []
     if block:
         s, e = block
-        chips.append(f"Scheduled block until {_clock(e)}" if s <= now else
+        chips.append(f"Scheduled block until {clock(e)}" if s <= now else
                      f"Scheduled {planner_view._slot_label(s, e, now.astimezone(tz).date())[0]}")
     at = (block[0] if block and block[0] > now else now).astimezone(tz)
     m = at.hour * 60 + at.minute
@@ -232,11 +193,12 @@ def memory_info(conn, user_id, task, now):
 @require_auth
 def cockpit(user_id):
     conn = db.get_db()
-    tz = scheduling_data.user_tz(conn, user_id)
+    tz = user_zone(conn, user_id)
     now = datetime.now(timezone.utc)
     open_tasks = _open_tasks(conn, user_id)
-    out = {"queue": next_up(conn, user_id, tz, now, open_tasks), "task": None, "timezone": str(tz)}
-    task_id = _int(request.args.get("task_id"))
+    blocks = planner_view._study_blocks(conn, user_id, tz, now, 2)
+    out = {"queue": next_up(open_tasks, blocks, tz, now), "task": None, "timezone": str(tz)}
+    task_id = whole_number(request.args.get("task_id"))
     if task_id is None:
         return jsonify(out)
     task = planner._task_response(conn, task_id, user_id)
@@ -245,7 +207,6 @@ def cockpit(user_id):
     import cognitive_api
     profile = telemetry_engine.get_profile(conn, user_id, tz=tz)
     conn.commit()
-    blocks = planner_view._study_blocks(conn, user_id, tz, now, 2)
     out["task"] = {
         "id": task["id"], "title": task["title"], "subject": task["subject"] or "",
         "estimated_minutes": task["estimated_minutes"], "notes": task["notes"] or "",
@@ -271,7 +232,7 @@ def _upcoming_today(conn, user_id, tz, now):
     end_of_day = datetime.combine(now.astimezone(tz).date() + timedelta(days=1), datetime.min.time(), tzinfo=tz)
     items = []
     for r in conn.execute(scheduling_data.VISIBLE_EVENT_SQL,
-                          (user_id, scheduling_data.utc_text(now), scheduling_data.utc_text(end_of_day))).fetchall():
+                          (user_id, utc_text(now), utc_text(end_of_day))).fetchall():
         if r["hidden"] or r["is_all_day"] or (r["transparency"] or "opaque") == "transparent":
             continue
         try:
@@ -294,7 +255,7 @@ def _slot(conn, user_id, row, tz, now):
     did not end before the session started."""
     if not row["task_id"]:
         return None
-    started = _aware(row["started_at"])
+    started = parse_utc(row["started_at"])
     best = None
     for tid, s, e in planner_view._study_blocks(conn, user_id, tz, started - timedelta(hours=12), 1):
         if tid == row["task_id"] and s <= now and e >= started - timedelta(minutes=10):
@@ -304,7 +265,7 @@ def _slot(conn, user_id, row, tz, now):
 
 def drift_for(conn, user_id, row, extended=False, now=None):
     now = now or datetime.now(timezone.utc)
-    tz = scheduling_data.user_tz(conn, user_id)
+    tz = user_zone(conn, user_id)
     _elapsed, planned_end, projected = timing(row, now)
     return focus_drift.detect(now, projected, _upcoming_today(conn, user_id, tz, now),
                               slot=_slot(conn, user_id, row, tz, now), planned_end=planned_end,
@@ -312,7 +273,7 @@ def drift_for(conn, user_id, row, extended=False, now=None):
 
 
 def _active_row(conn, user_id, data):
-    row = _session(conn, user_id, _int(data.get("session_id")))
+    row = _session(conn, user_id, whole_number(data.get("session_id")))
     if row is None:
         return None, api_error("Focus session not found.", "SESSION_NOT_FOUND", 404)
     if row["status"] != "active":
@@ -323,18 +284,19 @@ def _active_row(conn, user_id, data):
 @focus_cockpit_bp.route("/heartbeat", methods=["POST"])
 @require_auth
 def heartbeat(user_id):
-    data = _json()
+    data = json_body()
     conn = db.get_db()
     row, err = _active_row(conn, user_id, data)
     if err:
         return err
     now = datetime.now(timezone.utc)
-    active = _int(data.get("active_seconds"))
+    active = whole_number(data.get("active_seconds"))
     elapsed, _planned_end, _projected = timing(row, now)
     if active is not None:
         active = max(0, min(active, int(elapsed) + 5))
     conn.execute("UPDATE focus_sessions SET last_heartbeat_at = %s, client_active_seconds = COALESCE(%s, client_active_seconds) "
-                 "WHERE id = %s AND user_id = %s", (scheduling_data.utc_text(now), active, row["id"], user_id))
+                 "WHERE id = %s AND user_id = %s AND status = 'active'",
+                 (utc_text(now), active, row["id"], user_id))
     conn.commit()
     try:
         drift = drift_for(conn, user_id, row, now=now)
@@ -349,8 +311,8 @@ def heartbeat(user_id):
 @focus_cockpit_bp.route("/extend", methods=["POST"])
 @require_auth
 def extend(user_id):
-    data = _json()
-    minutes = _int(data.get("minutes"))
+    data = json_body()
+    minutes = whole_number(data.get("minutes"))
     if minutes is None or not 1 <= minutes <= MAX_EXTEND:
         return api_error(f"minutes must be between 1 and {MAX_EXTEND}.", "VALIDATION_ERROR", 400)
     conn = db.get_db()
@@ -395,19 +357,19 @@ def drift_shift(user_id):
     import intelligence
     import rebalance
     import rules_api
-    data = _json()
+    data = json_body()
     conn = db.get_db()
     row, err = _active_row(conn, user_id, data)
     if err:
         return err
-    rate = intelligence._rebalance_rate_error(conn, user_id)
-    if rate:
-        return api_error(rate, "RATE_LIMITED", 429)
     now = datetime.now(timezone.utc)
     elapsed, _planned_end, projected = timing(row, now)
     tasks, events, existing, cfg, meta = scheduling_data.load_inputs(conn, user_id, now=now)
     if not existing:
         return api_error("There are no study blocks to shift.", "NOTHING_TO_SHIFT", 409)
+    rate = intelligence.rebalance_rate_error(user_id)
+    if rate:
+        return api_error(rate, "RATE_LIMITED", 429)
     rules, rule_warnings = rules_api.active_rules(conn, user_id)
     session_minutes = int(round((elapsed + max(0.0, (projected - now).total_seconds())) / 60))
     try:
@@ -418,7 +380,7 @@ def drift_shift(user_id):
         return api_error("The scheduler hit an unexpected problem.", "SCHEDULER_ERROR", 500)
     payload = {"options": [plan["option"]], "best": plan["option"]["key"]}
     fsrs.remap_review_ids(payload, meta.get("review_map"))
-    since = scheduling_data.utc_text(now)
+    since = utc_text(now)
     fingerprint = scheduling_data.blocks_fingerprint(scheduling_data.study_blocks_since(conn, user_id, since))
     proposal_id = intelligence._store_proposal(conn, user_id, "rebalance", dict(
         payload, source="focus_drift", session_id=row["id"], blocks_since=since, blocks_fingerprint=fingerprint))
@@ -443,14 +405,10 @@ def drift_shift(user_id):
 def _complete_task(conn, user_id, task_id):
     """Mark a task (and its subtasks) done, like the Planner's checkbox; spawns the next
     occurrence of a recurring task."""
-    row = conn.execute("SELECT * FROM planner_tasks WHERE id = %s AND user_id = %s AND is_deleted = 0",
-                       (task_id, user_id)).fetchone()
+    row = planner.owned_task(conn, user_id, task_id)
     if row is None or row["completed"]:
         return False
-    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-    conn.execute("""UPDATE planner_tasks SET completed = 1, completed_at = %s, updated_at = CURRENT_TIMESTAMP
-                     WHERE user_id = %s AND is_deleted = 0 AND (id = %s OR parent_id = %s)""",
-                 (stamp, user_id, task_id, task_id))
+    planner.set_completed(conn, user_id, [task_id])
     planner._spawn_next_occurrence(conn, user_id, row)
     return True
 
@@ -466,7 +424,7 @@ def _velocity(profile, task):
 @focus_cockpit_bp.route("/checkin", methods=["POST"])
 @require_auth
 def checkin(user_id):
-    data = _json()
+    data = json_body()
     outcome = str(data.get("outcome") or "").strip().lower()
     if outcome not in OUTCOMES:
         return api_error("outcome must be done, progress or followup.", "VALIDATION_ERROR", 400)
@@ -477,7 +435,7 @@ def checkin(user_id):
     if rating not in (None, "") and fsrs_scheduler.parse_rating(rating) is None:
         return api_error("rating must be again, hard, good or easy.", "VALIDATION_ERROR", 400)
     conn = db.get_db()
-    row = _session(conn, user_id, _int(data.get("session_id")))
+    row = _session(conn, user_id, whole_number(data.get("session_id")), lock=True)      # one check-in at a time
     if row is None:
         return api_error("Focus session not found.", "SESSION_NOT_FOUND", 404)
     if row["status"] != "completed":
@@ -490,7 +448,7 @@ def checkin(user_id):
     ).fetchone() if row["task_id"] else None
     if task is None and (outcome != "progress" or rating not in (None, "")):
         return api_error("This session has no task to update.", "NO_TASK", 409)
-    tz = scheduling_data.user_tz(conn, user_id)
+    tz = user_zone(conn, user_id)
     before = _velocity(telemetry_engine.get_profile(conn, user_id, tz=tz), task)
     out = {"success": True, "session_id": row["id"], "outcome": outcome, "task_completed": False,
            "followup": None, "review": None}
@@ -502,13 +460,8 @@ def checkin(user_id):
              "estimated_minutes": 30}, user_id=user_id)
         if error:
             return api_error(error, "VALIDATION_ERROR", 400)
-        fid = conn.execute(
-            """INSERT INTO planner_tasks (user_id, title, subject, due_date, due_time, estimated_minutes, priority,
-                                          notes, completed, is_deleted)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 0, 0) RETURNING id""",
-            (user_id, validated["title"], validated["subject"], validated["due_date"], validated["due_time"],
-             validated["estimated_minutes"], validated["priority"], f"Follow-up from a focus session on “{task['title']}”."),
-        ).fetchone()["id"]
+        fid = planner.insert_task(conn, user_id, **{
+            **validated, "notes": f"Follow-up from a focus session on “{task['title']}”."})
         out["followup"] = {"id": fid, "title": validated["title"]}
     if outcome in ("done", "followup") and task is not None:
         out["task_completed"] = _complete_task(conn, user_id, task["id"])

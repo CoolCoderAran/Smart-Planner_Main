@@ -10,13 +10,15 @@ they are imported read-only with a '#<instance>' suffix: edits to those stay on 
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 import icalendar
 
+from timezones import parse_utc
+
 from . import ics as ics_module
-from .base import (Connection, Provider, ProviderError, PullResult, PushResult, RemoteConflict,
-                   RemoteEvent, RemoteGone, Window, all_day_bounds, naive_utc, parse_dt, utc_str)
+from .base import (Connection, Provider, ProviderError, PullResult, PushResult, RemoteGone, Window,
+                   all_day_bounds, naive_utc)
 from .caldav_client import CalDAVClient
 
 
@@ -30,10 +32,6 @@ def _client(conn: Connection) -> CalDAVClient:
 def discover(username: str, password: str):
     """Used by the connect form: validates the credentials and lists the account's calendars."""
     return CalDAVClient(username, password).discover_calendars()
-
-
-def _aware(text):
-    return datetime.strptime(str(text)[:19].replace("T", " "), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
 
 
 def _apply(vevent, event: dict):
@@ -56,8 +54,8 @@ def _apply(vevent, event: dict):
         put("DTSTART", datetime.strptime(start, "%Y-%m-%d").date())
         put("DTEND", datetime.strptime(end, "%Y-%m-%d").date())
     else:
-        put("DTSTART", _aware(event["start_time"]))
-        put("DTEND", _aware(event["end_time"]))
+        put("DTSTART", parse_utc(event["start_time"]))
+        put("DTEND", parse_utc(event["end_time"]))
     now = datetime.now(timezone.utc)
     put("DTSTAMP", now)
     put("LAST-MODIFIED", now)
@@ -81,7 +79,6 @@ class AppleProvider(Provider):
             for remote in parsed:
                 remote.external_id = resource_url if single else f"{resource_url}#{remote.external_id}"
                 remote.etag = etag or remote.etag
-                remote.read_only = not single
                 remote.category = "iCloud"
                 events.append(remote)
         return PullResult(events=events, next_sync_token=None, full=True)

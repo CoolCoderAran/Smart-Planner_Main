@@ -1,0 +1,117 @@
+# Every migration on an empty database, all tests, and at least 90 % of backend/ covered.
+# tests/README.md has the same commands for your own computer.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:                          # a newer push replaces the run before it
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DATABASE_URL: postgresql://sp:sp@localhost/syllabix
+
+jobs:
+  tests:
+    name: Migrations and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres: &postgres
+        image: postgres:16
+        env:
+          POSTGRES_USER: sp
+          POSTGRES_PASSWORD: sp
+          POSTGRES_DB: syllabix
+        ports: ["5432:5432"]
+        options: >-
+          --tmpfs /var/lib/postgresql/data
+          --health-cmd "pg_isready -U sp -d syllabix"
+          --health-interval 2s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: &python
+          python-version: "3.12"      # the oldest version the README promises
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - uses: actions/setup-go@v7     # the tests compare the sidecar's answers with Python's
+        with: &go
+          go-version-file: engine-go/go.mod
+          cache-dependency-path: engine-go/go.mod
+      - run: pip install -r requirements-dev.txt
+      - name: Every migration on an empty database, then once more
+        env:
+          SECRET_KEY: only-for-this-step
+        run: |
+          flask --app backend/app.py init-db
+          flask --app backend/app.py init-db
+      - name: Unit, property and integration tests
+        env:
+          HYPOTHESIS_PROFILE: ci
+        run: >-
+          pytest -m "not e2e" -n 4 --dist loadfile
+          --cov --cov-report=term-missing:skip-covered --cov-fail-under=90
+
+  browser:
+    name: Browser tests
+    needs: tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres: *postgres
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: *python
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: "**/package-lock.json"
+      - run: pip install -r requirements-dev.txt
+      - run: npm ci && npm ci --prefix tests/e2e
+      - run: |
+          npm install --global playwright@1.63.0
+          playwright install --with-deps --only-shell chromium
+      - run: pytest -m e2e
+        env:
+          E2E_TRACE: 1
+      - name: Keep pictures and recordings of what failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-failures
+          path: tests/e2e/.out/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 14
+
+  sidecar:
+    name: Go sidecar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: engine-go
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: *go
+      - run: test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
+      - run: go vet ./...
+      - run: go test -race ./...
+      - name: The image is smaller than 15 MB, starts and answers
+        run: |
+          docker build --tag engine .
+          test "$(docker image inspect engine --format '{{.Size}}')" -lt 15000000
+          docker run --detach --name engine --read-only --cap-drop ALL --memory 96m engine
+          timeout 20 sh -c 'until docker exec engine /engine -healthcheck; do sleep 0.2; done'

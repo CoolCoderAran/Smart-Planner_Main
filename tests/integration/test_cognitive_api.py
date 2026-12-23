@@ -9,7 +9,6 @@ import pytest
 
 import cognitive_api
 import revisions
-from crisis_recovery import validate_plan  # noqa: F401  (documents the invariant the plans obey)
 
 NOW = datetime.now(timezone.utc)
 
@@ -153,6 +152,17 @@ def test_an_overloaded_week_is_at_risk_cached_and_recomputed_on_change(client, s
     assert len(compact["top_risks"]) <= 3
 
 
+def test_the_forecast_counts_the_study_blocks_already_planned_on_the_students_own_days(make_client, seed):
+    c = make_client("America/New_York")
+    task = c.post("/planner/add", json={"title": "Lab report", "estimated_minutes": 600, "due_date": soon(6)}).get_json()["task"]["id"]
+    day = (NOW + timedelta(days=3)).replace(hour=0, minute=0, second=0, microsecond=0)
+    for hours, minutes in ((2, 60), (18, 90), (21, 30)):          # 02:00 UTC is still the evening before in New York
+        start = day + timedelta(hours=hours)
+        seed.event(c.user_id, "Study: Lab report", utc(start), utc(start + timedelta(minutes=minutes)), source="ai", planner_task_id=task)
+    planned = {d["date"]: d["planned_minutes"] for d in c.get("/api/risk/summary").get_json()["load"] if d["planned_minutes"]}
+    assert planned == {(day - timedelta(days=1)).date().isoformat(): 60, day.date().isoformat(): 120}
+
+
 def test_an_empty_account_is_on_track(client):
     assert client.get("/api/risk/summary").get_json()["summary"]["rescue_recommended"] is False
 
@@ -241,9 +251,8 @@ def test_bad_proposal_ids_and_other_students_proposals(crunch, make_client):
     assert crunch.post("/api/rescue/apply", json={"proposal_id": "x", "plan": "sprint"}).status_code == 400
 
 
-def test_rescue_is_rate_limited_and_an_empty_week_needs_no_rescue(crunch, sql, client):
-    sql("INSERT INTO rescue_proposals (user_id, payload) SELECT %s, '{}'::jsonb FROM generate_series(1, %s)",
-        crunch.user_id, cognitive_api.RESCUE_PER_MINUTE)
+def test_rescue_is_rate_limited_and_an_empty_week_needs_no_rescue(crunch, quota_used):
+    quota_used(crunch.user_id, "rescue plans", cognitive_api.RESCUE_PER_MINUTE)
     r = crunch.post("/api/rescue/propose", json={})
     assert r.status_code == 429 and r.get_json()["code"] == "RATE_LIMITED"
 

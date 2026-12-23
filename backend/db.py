@@ -1,29 +1,32 @@
 from __future__ import annotations
 
+import atexit
+import logging
 import os
+import re
 import threading
 
+import psycopg
 from flask import g
 from psycopg.pq import TransactionStatus
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
+
+import config
 
 
 _pool: ConnectionPool | None = None
 _pool_lock = threading.RLock()
 
 
-def _database_url() -> str:
-    """Return the configured PostgreSQL URL."""
-    url = os.environ.get("DATABASE_URL", "").strip()
-    if not url:
-        raise RuntimeError(
-            "DATABASE_URL is required. Configure a PostgreSQL connection URL; "
-            "SQLite is not supported."
-        )
-    if url.startswith("postgres://"):
-        url = "postgresql://" + url[len("postgres://"):]
-    return url
+def _check_connection(connection) -> None:
+    """Never hand out a connection that the server has closed. After a restart of the database all idle ones are dead;
+    they are replaced together here, because the pool waits 1, 2, 4, 8... seconds between one it finds and the next."""
+    try:
+        ConnectionPool.check_connection(connection)
+    except psycopg.Error:
+        _pool.check()
+        raise
 
 
 def init_pool(*, min_size: int = 1, max_size: int = 10) -> ConnectionPool:
@@ -35,10 +38,11 @@ def init_pool(*, min_size: int = 1, max_size: int = 10) -> ConnectionPool:
     with _pool_lock:
         if _pool is None:
             pool = ConnectionPool(
-                conninfo=_database_url(),
+                conninfo=config.database_url(),
                 min_size=min_size,
                 max_size=max_size,
                 kwargs={"row_factory": dict_row},
+                check=_check_connection,
                 open=False,
                 name="syllabix-postgres",
             )
@@ -65,14 +69,29 @@ def get_db():
     return g.db
 
 
+def lock(connection, what, key) -> None:
+    """Until the end of the transaction, make everyone else who locks the same thing wait."""
+    connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"{what}:{key}",))
+
+
 def lock_user_schedule(connection, user_id) -> None:
     """Serialize writers of one student's AI-managed schedule (rebalance apply, syllabus import,
     undo/restore) for the rest of the transaction. Two tabs applying two plans at once would
     otherwise both read the same blocks and both create replacements."""
-    connection.execute(
-        "SELECT pg_advisory_xact_lock(hashtextextended('syllabix-schedule:' || %s::text, 0))",
-        (user_id,),
-    )
+    lock(connection, "syllabix-schedule", user_id)
+
+
+def each(connection, sql, rows) -> list:
+    """Run one statement (with a RETURNING clause) for many rows of parameters in a single round trip.
+    Returns what each of them gave back: its first row, or None."""
+    results = []
+    if rows:
+        with connection.cursor() as cursor:
+            cursor.executemany(sql, rows, returning=True)
+            results.append(cursor.fetchone())
+            while cursor.nextset():
+                results.append(cursor.fetchone())
+    return results
 
 
 def release_db() -> None:
@@ -93,6 +112,8 @@ def close_db(exception=None) -> None:
     try:
         if connection.info.transaction_status != TransactionStatus.IDLE:
             connection.rollback()
+    except psycopg.Error:       # the database went away: the pool replaces the connection
+        logging.getLogger("syllabix.db").warning("Lost a database connection", exc_info=True)
     finally:
         if pool is not None:
             pool.putconn(connection)
@@ -100,9 +121,49 @@ def close_db(exception=None) -> None:
             connection.close()
 
 
-# Auth-related schema, applied by `flask init-db` AND lazily by
-# ensure_auth_schema() so a deploy that forgets to re-run init-db cannot break
-# sign-up. Every statement is idempotent.
+# ---------------------------------------------------------------------------
+# The schema. `flask init-db` applies all of it, and so does the first request (ensure_schema), so a deploy that
+# skips init-db cannot break pages. Every statement is idempotent.
+# ---------------------------------------------------------------------------
+
+def _run(connection, statements) -> None:
+    for statement in statements:
+        connection.execute(statement)
+
+
+def _bring_up(what, lock_id, complete, apply) -> bool:
+    """Make sure that one part of the schema is there. False, with a log entry, if that isn't possible right now: the
+    next request tries again.
+
+    IMPORTANT: this uses its OWN pooled connection. If it has to ALTER, it needs table locks
+    that the calling request's connection may already hold (a request that has run a query
+    keeps its ACCESS SHARE lock until it ends), which would deadlock the request against
+    itself. So it is run from a before_request hook, before any request connection exists;
+    ``complete`` reads only the catalogs, so in the steady state nothing takes a table lock; and
+    a lock_timeout makes a contended migration give up quickly instead of hanging the request."""
+    try:
+        with get_pool().connection() as connection:
+            if not complete(connection):
+                connection.execute("SET LOCAL lock_timeout = '5s'")
+                connection.execute("SELECT pg_advisory_xact_lock(%s)", (lock_id,))
+                apply(connection)
+        return True
+    except Exception:  # noqa: BLE001 - surface via normal query errors instead
+        logging.getLogger("syllabix.db").warning(
+            "Could not apply %s (will retry); run `flask init-db`.", what, exc_info=True
+        )
+        return False
+
+
+def ensure_schema() -> None:
+    """Every part a request relies on, once per process. The calendar part needs ``is_sample`` from the onboarding part."""
+    ensure_auth_schema()
+    ensure_onboarding_schema()
+    ensure_calendar_schema()
+    ensure_intelligence_schema()
+    ensure_sql_migrations()
+
+
 AUTH_SCHEMA_STATEMENTS = (
     "ALTER TABLE users "
     "ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE",
@@ -150,38 +211,12 @@ def _auth_schema_complete(connection) -> bool:
 
 
 def ensure_auth_schema() -> None:
-    """Apply AUTH_SCHEMA_STATEMENTS once per process (cheap, idempotent, race-safe).
-
-    Uses its OWN connection, so if it ever has to ALTER it needs table locks that the calling
-    request's connection may already hold; that would block the request against itself. Hence:
-    a lock-free catalog fast path (the steady state never issues an ALTER), a lock_timeout so a
-    contended migration fails fast instead of hanging, and a before_request hook that runs it
-    before the request opens its own connection (see ensure_onboarding_schema).
-    """
     global _auth_schema_ready
-    if _auth_schema_ready:
-        return
-    try:
-        with get_pool().connection() as connection:
-            if _auth_schema_complete(connection):
-                _auth_schema_ready = True
-                return
-            connection.execute("SET LOCAL lock_timeout = '5s'")
-            connection.execute("SELECT pg_advisory_xact_lock(741852963)")
-            for statement in AUTH_SCHEMA_STATEMENTS:
-                connection.execute(statement)
-        _auth_schema_ready = True
-    except Exception:  # noqa: BLE001 - surface via normal query errors instead
-        import logging
-        logging.getLogger("syllabix.db").warning(
-            "Could not apply auth schema (will retry); run `flask init-db`.", exc_info=True
-        )
+    _auth_schema_ready = _auth_schema_ready or _bring_up(
+        "auth schema", 741852963, _auth_schema_complete, lambda connection: _run(connection, AUTH_SCHEMA_STATEMENTS))
 
 
-# Cycle 4: onboarding + sample data. Applied by `flask init-db` AND lazily by
-# ensure_onboarding_schema() (called by the dashboard, onboarding API, Terra context and
-# anything that filters on is_sample), so a deploy that skips init-db cannot break pages.
-# Every statement is idempotent.
+# Cycle 4: onboarding + sample data.
 STUDY_MODES = ("finals_crunch", "daily_flow", "balanced")
 
 ONBOARDING_SCHEMA_STATEMENTS = (
@@ -225,8 +260,7 @@ def _apply_onboarding_schema(connection) -> None:
             WHERE table_schema = current_schema()
               AND table_name = 'users' AND column_name = 'onboarding_completed'"""
     ).fetchone()
-    for statement in ONBOARDING_SCHEMA_STATEMENTS:
-        connection.execute(statement)
+    _run(connection, ONBOARDING_SCHEMA_STATEMENTS)
     if not already_migrated:
         connection.execute("UPDATE users SET onboarding_completed = TRUE")
 
@@ -256,38 +290,13 @@ def _onboarding_schema_complete(connection) -> bool:
 
 
 def ensure_onboarding_schema() -> None:
-    """Apply the onboarding migration once per process (cheap, idempotent, race-safe).
-
-    IMPORTANT: this uses its OWN pooled connection. If it has to ALTER, it needs table locks
-    that the calling request's connection may already hold (a request that has run a query
-    keeps its ACCESS SHARE lock until it ends), which would deadlock the request against
-    itself. So it is also run from a before_request hook, before any request connection
-    exists, and the ALTER path uses a lock_timeout: if it can't get its locks quickly it
-    gives up and retries on the next request instead of hanging this one.
-    """
     global _onboarding_schema_ready
-    if _onboarding_schema_ready:
-        return
-    try:
-        with get_pool().connection() as connection:
-            if _onboarding_schema_complete(connection):
-                _onboarding_schema_ready = True
-                return
-            connection.execute("SET LOCAL lock_timeout = '5s'")
-            connection.execute("SELECT pg_advisory_xact_lock(741852963)")
-            _apply_onboarding_schema(connection)
-        _onboarding_schema_ready = True
-    except Exception:  # noqa: BLE001 - surface via normal query errors instead
-        import logging
-        logging.getLogger("syllabix.db").warning(
-            "Could not apply onboarding schema (will retry); run `flask init-db`.", exc_info=True
-        )
+    _onboarding_schema_ready = _onboarding_schema_ready or _bring_up(
+        "onboarding schema", 741852963, _onboarding_schema_complete, _apply_onboarding_schema)
 
 
 # ---------------------------------------------------------------------------
-# MegaCycle 1: multi-provider calendar sync. Same lock-free, idempotent, lazily applied
-# pattern as the onboarding migration above (catalog fast path -> lock_timeout -> advisory
-# lock), run from the before_request hook before a request opens its own connection.
+# MegaCycle 1: multi-provider calendar sync.
 # ---------------------------------------------------------------------------
 CALENDAR_SCHEMA_STATEMENTS = (
     # One row per connected calendar (Google, Microsoft, Apple, or an .ics source).
@@ -417,40 +426,15 @@ def _calendar_schema_complete(connection) -> bool:
     return (len(tables) == 3 and _CALENDAR_EVENT_COLUMNS <= columns and constraint is not None)
 
 
-def _apply_calendar_schema(connection) -> None:
-    for statement in CALENDAR_SCHEMA_STATEMENTS:
-        connection.execute(statement)
-
-
-_calendar_lock_id = 741852964
-
-
 def ensure_calendar_schema() -> None:
-    """Apply the calendar-sync migration once per process. See ensure_onboarding_schema for
-    why this uses its own connection, a lock-free fast path and a lock_timeout."""
     global _calendar_schema_ready
-    if _calendar_schema_ready:
-        return
-    try:
-        with get_pool().connection() as connection:
-            if _calendar_schema_complete(connection):
-                _calendar_schema_ready = True
-                return
-            connection.execute("SET LOCAL lock_timeout = '5s'")
-            connection.execute(f"SELECT pg_advisory_xact_lock({_calendar_lock_id})")
-            _apply_calendar_schema(connection)
-        _calendar_schema_ready = True
-    except Exception:  # noqa: BLE001
-        import logging
-        logging.getLogger("syllabix.db").warning(
-            "Could not apply calendar schema (will retry); run `flask init-db`.", exc_info=True
-        )
+    _calendar_schema_ready = _calendar_schema_ready or _bring_up(
+        "calendar schema", 741852964, _calendar_schema_complete, lambda connection: _run(connection, CALENDAR_SCHEMA_STATEMENTS))
 
 
 # ---------------------------------------------------------------------------
 # Syllabix Intelligence v2: scheduling prefs, prerequisite DAG, chat history, proposals,
-# revisions and metrics. Same lock-free, idempotent, lazily applied pattern as the calendar
-# migration above (catalog fast path -> lock_timeout -> advisory lock). Additive only.
+# revisions and metrics. Additive only.
 #
 # Not created here on purpose (the calendar migration already has them):
 #   * hidden calendars      -> calendar_connections.is_visible
@@ -602,7 +586,6 @@ _INTELLIGENCE_TABLES = {
 _INTELLIGENCE_COLUMNS = {("planner_tasks", "difficulty"), ("planner_tasks", "origin"),
                          ("ai_revision_items", "is_cascade")}
 _intelligence_schema_ready = False
-_intelligence_lock_id = 741852965
 
 
 def _intelligence_schema_complete(connection) -> bool:
@@ -628,46 +611,22 @@ def _intelligence_schema_complete(connection) -> bool:
             and constraint is not None)
 
 
-def _apply_intelligence_schema(connection) -> None:
-    for statement in INTELLIGENCE_SCHEMA_STATEMENTS:
-        connection.execute(statement)
-
-
 def ensure_intelligence_schema() -> None:
-    """Apply the Intelligence v2 migration once per process. See ensure_onboarding_schema
-    for why this uses its own connection, a lock-free fast path and a lock_timeout."""
     global _intelligence_schema_ready
-    if _intelligence_schema_ready:
-        return
-    try:
-        with get_pool().connection() as connection:
-            if _intelligence_schema_complete(connection):
-                _intelligence_schema_ready = True
-                return
-            connection.execute("SET LOCAL lock_timeout = '5s'")
-            connection.execute(f"SELECT pg_advisory_xact_lock({_intelligence_lock_id})")
-            _apply_intelligence_schema(connection)
-        _intelligence_schema_ready = True
-    except Exception:  # noqa: BLE001
-        import logging
-        logging.getLogger("syllabix.db").warning(
-            "Could not apply intelligence schema (will retry); run `flask init-db`.", exc_info=True
-        )
+    _intelligence_schema_ready = _intelligence_schema_ready or _bring_up(
+        "intelligence schema", 741852965, _intelligence_schema_complete,
+        lambda connection: _run(connection, INTELLIGENCE_SCHEMA_STATEMENTS))
 
 
 # ---------------------------------------------------------------------------
 # Versioned SQL migrations (backend/migrations/NNNN_name.sql), applied in order and recorded in
-# schema_migrations. Same pattern as the migrations above: lock-free fast path, then
-# lock_timeout + advisory lock, all in one transaction. Applied by `flask init-db` and lazily
-# from the before_request hook.
+# schema_migrations, all in one transaction.
 # ---------------------------------------------------------------------------
 _MIGRATIONS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "migrations")
 _sql_migrations_ready = False
-_sql_migration_lock_id = 741852966
 
 
 def _migration_files():
-    import re
     if not os.path.isdir(_MIGRATIONS_DIR):
         return []
     names = sorted(n for n in os.listdir(_MIGRATIONS_DIR) if re.fullmatch(r"\d{4}_[a-z0-9_]+\.sql", n))
@@ -704,23 +663,9 @@ def apply_sql_migrations(connection) -> list:
 
 def ensure_sql_migrations() -> None:
     global _sql_migrations_ready
-    if _sql_migrations_ready:
-        return
-    try:
-        with get_pool().connection() as connection:
-            files = _migration_files()
-            if {v for v, _ in files} <= _applied_migrations(connection):
-                _sql_migrations_ready = True
-                return
-            connection.execute("SET LOCAL lock_timeout = '5s'")
-            connection.execute(f"SELECT pg_advisory_xact_lock({_sql_migration_lock_id})")
-            apply_sql_migrations(connection)
-        _sql_migrations_ready = True
-    except Exception:  # noqa: BLE001
-        import logging
-        logging.getLogger("syllabix.db").warning(
-            "Could not apply SQL migrations (will retry); run `flask init-db`.", exc_info=True
-        )
+    _sql_migrations_ready = _sql_migrations_ready or _bring_up(
+        "SQL migrations", 741852966, lambda connection: {v for v, _ in _migration_files()} <= _applied_migrations(connection),
+        apply_sql_migrations)
 
 
 def _create_schema(connection) -> None:
@@ -885,22 +830,23 @@ def _create_schema(connection) -> None:
         "ON ai_request_log (user_id, requested_at DESC)",
     )
 
-    for statement in statements:
-        connection.execute(statement)
+    _run(connection, statements)
     _apply_onboarding_schema(connection)
-    _apply_calendar_schema(connection)
-    _apply_intelligence_schema(connection)
+    _run(connection, CALENDAR_SCHEMA_STATEMENTS)
+    _run(connection, INTELLIGENCE_SCHEMA_STATEMENTS)
 
 
 def init_db() -> None:
-    """Create the complete schema and seed canonical achievements."""
+    """Create the complete schema and seed canonical achievements. Raises an error if any part can't be applied."""
     pool = get_pool()
     with pool.connection() as connection:
         # Prevent concurrent application workers from initializing at once.
         connection.execute("SELECT pg_advisory_xact_lock(741852963)")
         _create_schema(connection)
         insert_achievements(connection)
-    ensure_sql_migrations()
+    with pool.connection() as connection:
+        connection.execute("SELECT pg_advisory_xact_lock(741852966)")
+        apply_sql_migrations(connection)
 
 
 def insert_achievements(conn) -> None:
@@ -986,5 +932,4 @@ def close_pool() -> None:
         pool.close()
 
 
-
-
+atexit.register(close_pool)     # or every worker that stops waits 20 seconds for the pool's threads

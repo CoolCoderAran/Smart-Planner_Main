@@ -2,6 +2,8 @@
 
 <p align="center"><b>Turn a messy syllabus into a conflict-free week.</b></p>
 
+<p align="center"><a href="https://github.com/CoolCoderAran/Smart-Planner_Main/actions/workflows/ci.yml"><img src="https://github.com/CoolCoderAran/Smart-Planner_Main/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a></p>
+
 > An intelligent, full-stack student productivity suite featuring natural language task shortcuts, automated study scheduling via Syllabix AI, custom focus sessions, and bidirectional Google Calendar integration. 
 
 ---
@@ -48,7 +50,7 @@ Managing academic deadlines, extra-curriculars, and study schedules can quickly 
 syllabix/
 ├── backend/
 │   ├── ai.py               # Syllabix Intelligence AI route handlers & prompt logic
-│   ├── intelligence.py     # /api/intelligence: rebalance, syllabus import, revisions, metrics
+│   ├── intelligence.py     # /api/intelligence: rebalance, syllabus import, revisions
 │   ├── mcts_scheduler.py   # MCTS (UCT) study-block optimizer (pure, no I/O)
 │   ├── scheduling_data.py  # Loads optimizer inputs from PostgreSQL; scheduling preferences
 │   ├── rebalance.py        # Applies a plan as one revision through the calendar outbox
@@ -56,11 +58,15 @@ syllabix/
 │   ├── syllabus_ingest.py  # Syllabus PDF/text -> tasks + prerequisite DAG
 │   ├── relative_dates.py   # Deterministic "due Friday" / "Week 3" resolver
 │   ├── task_dag.py         # DAG validation and cycle breaking
-│   ├── openai_client.py    # Structured Outputs wrapper and error mapping
+│   ├── openai_client.py    # Structured Outputs wrapper, streaming and error mapping
+│   ├── engine_client.py    # Client of the Go sidecar, with Python as the fallback
 │   ├── ai_metrics.py       # ai_request_metrics logging
 │   ├── app.py              # Flask app factory & core blueprint registration
+│   ├── api.py              # Reading requests and answering with errors, shared by all endpoints
 │   ├── auth.py             # User authentication & session management
+│   ├── config.py           # Every environment variable, typed (see .env.example)
 │   ├── db.py               # Canonical database schema & connection helper
+│   ├── sample_seeder.py    # The sample semester of new accounts and of `seed-demo`
 │   ├── focus.py            # Focus mode session management
 │   ├── planner.py          # Task CRUD & subtask recursive logic
 │   └── validator.py        # Schedule payload validation
@@ -69,10 +75,13 @@ syllabix/
 │   ├── shell.css           # Shared workspace shell (rail, topbar, drawers)
 │   ├── ai.js               # Syllabix Intelligence AI frontend chat controller (threads + SSE)
 │   ├── intelligence.js     # Rebalance / Syllabus / History panels
-│   ├── focus.js            # Focus session timer & audio controls
+│   ├── study.js            # Focus session timer & audio controls
 │   ├── hub.css             # Main stylesheet & theme definitions
-│   └── planner.js          # Task manager frontend controller
+│   └── planner_app.js      # Planner: task list, inspector, batch bar, quick add
 ├── templates/              # Jinja2 HTML layout templates
+├── engine-go/              # Optional Go sidecar: schedule search, rule checks, AI streaming
+├── tests/                  # pytest suite: unit, property, integration, e2e
+├── .github/workflows/      # CI: migrations on an empty database, all tests, coverage floor
 ├── .env.example            # Environment setup template
 ├── .gitignore              # Repository exclusions
 ├── build.sh                # Production build pipeline (compiles Tailwind)
@@ -115,7 +124,7 @@ syllabix/
 
 5. **Create a PostgreSQL database** and set `DATABASE_URL` to its connection URL. Then apply versioned schema migrations:
    ```bash
-   flask init-db
+   flask --app backend/app.py init-db
    ```
    The application requires PostgreSQL; there is no SQLite fallback. Back up and migrate any existing SQLite data before switching production traffic.
 
@@ -128,15 +137,23 @@ syllabix/
 
 7. **Run the development server:**
    ```bash
-   python app.py
+   python backend/app.py
    ```
    Navigate to `http://127.0.0.1:5000` in your web browser.
 
-8. **Run the tests** against a THROWAWAY PostgreSQL database:
+8. **Look around with a sample semester (optional).**
    ```bash
-   DATABASE_URL=postgresql://user:pw@localhost/syllabix_test bash tests/run_intelligence.sh # Intelligence v2 suites
-   DATABASE_URL=postgresql://user:pw@localhost/syllabix_test bash tests/run_megacycle1.sh   # calendar sync suites
+   flask --app backend/app.py seed-demo
    ```
+   This creates the account `demo@example.com`, prints its password once and fills it with everything the pages can show: four weeks of finished work and focus sessions, a research paper and a lab whose steps wait for each other, a week with more work than fits, three active Lisp rules, three exams in spaced repetition and study blocks for the next two days. A second run changes nothing; `--fresh` moves the semester to today, `--mode finals_crunch` is the busiest version, `--help` lists the rest. Students who sign up get the same semester when they answer the first question, and remove it with **Clear sample data & start fresh**.
+
+9. **Run the tests.** They create a database of their own on this server and drop it afterwards (see `tests/README.md`):
+   ```bash
+   pip install -r requirements-dev.txt
+   TEST_DATABASE_URL=postgresql://user:pw@localhost/postgres pytest -n 4 --dist loadfile
+   ```
+
+10. **Optional: the Go sidecar.** On a small server it makes Rebalance and Rescue 5 to 20 times faster and keeps every other page responsive meanwhile. Without it everything runs in Python. See [`engine-go/README.md`](engine-go/README.md).
 
 ---
 
@@ -151,7 +168,7 @@ syllabix/
 
 ## 📜 License
 
-Add a `LICENSE` file for the license you choose before publishing.
+GNU Affero General Public License v3, see [`LICENSE`](LICENSE).
 
 ## 🎨 Brand
 

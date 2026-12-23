@@ -36,9 +36,12 @@ import hashlib
 import json
 import math
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta, timezone
 
+import config
+import engine_client
 import mcts_scheduler as mcts
+from timezones import utc_text
 
 RHO = 0.5
 SPIKE_FACTOR = 1.3
@@ -194,12 +197,12 @@ def forecast(tasks, events, cfg, sustainable_minutes=None, planned_by_day=None):
 
     at_risk = [x for x in deadlines if x["level"] != "low"]
     spikes = [x for x in load if x["spike"]]
+    alerts = sum(1 for b in bottlenecks if b["severity"] == "alert")
     headline = ("On track: no deadline is at risk in the next %d days." % H) if not at_risk and not spikes else \
         "; ".join(filter(None, [
             f"{len(at_risk)} deadline{'s' if len(at_risk) != 1 else ''} at risk" if at_risk else None,
             f"{len(spikes)} overloaded day{'s' if len(spikes) != 1 else ''}" if spikes else None,
-            f"{sum(1 for b in bottlenecks if b['severity'] == 'alert')} bottleneck"
-            if any(b["severity"] == "alert" for b in bottlenecks) else None]))
+            f"{alerts} bottleneck{'s' if alerts != 1 else ''}" if alerts else None]))
     return {
         "horizon_days": H,
         "sustainable_daily_minutes": sustainable,
@@ -210,7 +213,7 @@ def forecast(tasks, events, cfg, sustainable_minutes=None, planned_by_day=None):
         "bottlenecks": bottlenecks,
         "summary": {"at_risk": len(at_risk), "high": sum(1 for x in at_risk if x["level"] == "high"),
                     "max_probability": max((x["probability"] for x in deadlines), default=0.0),
-                    "spike_days": len(spikes), "bottlenecks": sum(1 for b in bottlenecks if b["severity"] == "alert"),
+                    "spike_days": len(spikes), "bottlenecks": alerts,
                     "rescue_recommended": bool(at_risk or spikes), "headline": headline},
         "warnings": warnings,
     }
@@ -242,13 +245,15 @@ def fingerprint(tasks, events, existing, cfg, sustainable):
 # Rescue My Week
 # ---------------------------------------------------------------------------
 
-def _plan_metrics(option, existing, tasks_by_id):
+def _plan_metrics(option, existing, tasks_by_id, due):
+    """``due``: the ids of the tasks with a deadline in the days planned. Nothing is missed when other work gets no slot."""
     keep = {(b["task_id"], b["start_utc"]) for b in option["blocks"]}
     moved = sum(1 for tid, s, _e in existing
-                if (tid, s.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")) not in keep)
+                if (tid, utc_text(s)) not in keep)
     late_minutes = sum(b["minutes"] for b in option["blocks"] if b["late"])
-    missing = sum(u["minutes"] for u in option["unscheduled"])
-    broken = {b["task_id"] for b in option["blocks"] if b["late"]} | {u["task_id"] for u in option["unscheduled"]}
+    left = [u for u in option["unscheduled"] if u["task_id"] in due]
+    missing = sum(u["minutes"] for u in left)
+    broken = {b["task_id"] for b in option["blocks"] if b["late"]} | {u["task_id"] for u in left}
     p1_broken = [tid for tid in broken if tasks_by_id.get(tid) and tasks_by_id[tid].priority == 1]
     return {"missed_minutes": late_minutes + missing, "deadlines_missed": len(broken), "p1_missed": len(p1_broken),
             "moved_blocks": moved, "peak_daily_minutes": max((d["scheduled_minutes"] for d in option["day_metrics"]), default=0),
@@ -269,6 +274,8 @@ def propose(tasks, events, cfg, existing=(), rules=(), sustainable_minutes=None)
     """Three Rescue plans (dicts with ``option`` = an optimizer option ready for apply)."""
     base = replace(cfg, iterations=RESCUE_ITERATIONS, time_budget_ms=RESCUE_BUDGET_MS, priority_first=False)
     by_id = {t.id: t for t in tasks}
+    today, end = cfg.now.astimezone(cfg.tz).date(), cfg.horizon_days * mcts.DAY
+    due = {t.id for t in tasks if t.deadline is not None and mcts._to_abs(t.deadline, cfg, today) <= end}
     soft = [b for b in rules if b.kind == "soft"]
     hard = [b for b in rules if b.kind == "hard"]
     sustainable = sustainable_minutes or int(round(0.75 * cfg.max_daily_minutes))
@@ -283,13 +290,18 @@ def propose(tasks, events, cfg, existing=(), rules=(), sustainable_minutes=None)
         ("sprint", replace(base, profiles=("rescue_sprint",), priority_first=True), hard, [b.name for b in soft],
          "P1 work first; soft rules are relaxed until the crunch is over."),
     ]
+    solutions = {}
+    if config.use_go_engine():
+        problem, day0, _now, _warnings = mcts.build_problem(tasks, events, base, rules)
+        blocks = [(tid, mcts._to_abs(s, cfg, day0), mcts._to_abs(e, cfg, day0)) for tid, s, e in existing]
+        solutions = engine_client.rescue(problem, blocks, sustainable) or {}
     plans = []
     for key, run_cfg, run_rules, overridden, note in runs:
-        result = mcts.optimize(tasks, events, run_cfg, existing_blocks=existing, rules=run_rules)
+        result = mcts.optimize(tasks, events, run_cfg, existing_blocks=existing, rules=run_rules, solution=solutions.get(key))
         option = result.options[0]
         meta = mcts.profile_meta(run_cfg.profiles[0])
         plan = {"key": key, "label": meta["label"], "description": meta["description"], "note": note,
-                "option": option, "metrics": _plan_metrics(option, existing, by_id),
+                "option": option, "metrics": _plan_metrics(option, existing, by_id, due),
                 "overridden_rules": overridden, "warnings": result.warnings, "deferred": []}
         if key == "protected":
             plan["deferred"] = [
@@ -299,30 +311,3 @@ def propose(tasks, events, cfg, existing=(), rules=(), sustainable_minutes=None)
             ]
         plans.append(plan)
     return _pareto(plans)
-
-
-def validate_plan(option, tasks, events, cfg):
-    """Invariant checks used by tests and before apply: prerequisites respected, no overlap with
-    busy calendar time, nothing in the past. Returns a list of problems (empty = valid)."""
-    problems = []
-    blocks = sorted(option["blocks"], key=lambda b: b["start"])
-    ends, starts = {}, {}
-    for b in blocks:
-        s, e = datetime.fromisoformat(b["start"]), datetime.fromisoformat(b["end"])
-        starts.setdefault(b["task_id"], s)
-        ends[b["task_id"]] = max(ends.get(b["task_id"], e), e)
-        if s < cfg.now:
-            problems.append(f"{b['title']} starts in the past")
-    by_id = {t.id: t for t in tasks}
-    for tid, s in starts.items():
-        for dep in (by_id[tid].depends_on if tid in by_id else ()):
-            if dep in ends and ends[dep] > s:
-                problems.append(f"{by_id[tid].title} starts before its prerequisite finishes")
-    for b in blocks:
-        s, e = datetime.fromisoformat(b["start"]), datetime.fromisoformat(b["end"])
-        for ev in events:
-            if ev.calendar_hidden or ev.is_study_block or (ev.transparency or "opaque") == "transparent" or ev.is_all_day:
-                continue
-            if s < ev.end and ev.start < e:
-                problems.append(f"{b['title']} overlaps the calendar event {ev.title or ev.id}")
-    return problems

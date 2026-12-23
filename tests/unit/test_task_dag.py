@@ -1,7 +1,9 @@
 """Prerequisite DAG validation (backend/task_dag.py): topological order, cycle detection and
-reporting, and cycle breaking with an explanation for every dropped edge."""
+reporting, and cycle breaking with an explanation for every dropped edge. And the way from a
+subtask to the outermost task it belongs to."""
 import pytest
 
+from scheduling_data import top_level
 from task_dag import CycleError, break_cycles, find_cycle, validate_dag
 
 
@@ -37,6 +39,12 @@ def test_break_cycles_keeps_an_acyclic_graph_untouched():
     edges = [("b", "a"), ("c", "a"), ("d", "b"), ("d", "c")]
     kept, dropped = break_cycles(["a", "b", "c", "d"], edges)
     assert sorted(kept) == sorted(edges) and dropped == []
+
+
+def test_the_outermost_task_is_found_at_any_depth_and_a_loop_ends():
+    parents = {1: None, 2: 1, 3: 2, 8: 9, 9: 8}
+    assert [top_level(parents, task) for task in (1, 2, 3, 7)] == [1, 1, 1, 7]
+    assert top_level(parents, 8) in (8, 9)
 
 
 def test_duplicate_edges_do_not_count_as_cycles():

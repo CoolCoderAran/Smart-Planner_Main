@@ -8,21 +8,19 @@ by app.protect_state_changes). The original GET /api/analytics stays unchanged.
 """
 from __future__ import annotations
 
+import io
 import json
 from datetime import datetime, timezone
 
-from flask import Blueprint, Response, current_app, jsonify, request
+from flask import Blueprint, current_app, jsonify, request, send_file
 
 import achievements
 import analytics_engine
 import db
+from api import api_error, json_body
 from auth import require_auth
 
 analytics_bp = Blueprint("analytics_api", __name__, url_prefix="/api")
-
-
-def api_error(message, code, status):
-    return jsonify({"error": message, "code": code}), status
 
 
 def _range_arg():
@@ -71,8 +69,9 @@ def export(user_id):
         mimetype = "application/json"
     conn.commit()
     safe = "".join(c if c.isalnum() or c in "-_" else "-" for c in name)
-    return Response(body, mimetype=mimetype,
-                    headers={"Content-Disposition": f'attachment; filename="{safe}.{fmt}"', "Cache-Control": "no-store"})
+    response = send_file(io.BytesIO(body.encode()), mimetype, as_attachment=True, download_name=f"{safe}.{fmt}")
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @analytics_bp.route("/achievements", methods=["GET"])
@@ -92,8 +91,7 @@ def list_achievements(user_id):
 @analytics_bp.route("/achievements/seen", methods=["POST"])
 @require_auth
 def achievements_seen(user_id):
-    data = request.get_json(silent=True)
-    ids = data.get("ids") if isinstance(data, dict) else None
+    ids = json_body().get("ids")
     if not isinstance(ids, list) or len(ids) > len(achievements.MASTERY_IDS):
         return api_error("ids must be a list of badge ids.", "VALIDATION_ERROR", 400)
     conn = db.get_db()

@@ -1,26 +1,25 @@
+import logging
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
 import db
 import streaks
+from timezones import to_local, user_zone
 
 
-def unlock(conn, user_id, achievement_id):
-    """Grant an achievement idempotently using PostgreSQL ON CONFLICT."""
+def unlock(conn, user_id, achievement_ids):
+    """Grant achievements idempotently using PostgreSQL ON CONFLICT."""
     conn.execute(
         """INSERT INTO user_achievements (user_id, achievement_id, earned_at)
-           VALUES (%s, %s, %s)
+           SELECT %s, id, %s FROM unnest(%s::text[]) AS id
            ON CONFLICT (user_id, achievement_id) DO NOTHING""",
-        (user_id, achievement_id, datetime.now(timezone.utc).replace(tzinfo=None)),
+        (user_id, datetime.now(timezone.utc).replace(tzinfo=None), achievement_ids),
     )
 
 
-def _collect_stats(conn, user_id):
+def _collect_stats(conn, user_id, tz):
     """Gather every metric the achievement rules need with a handful of queries."""
-    tz = streaks.get_user_zone(user_id)
     # Sample-week rows (Cycle 4 onboarding) must never earn permanent badges.
-    db.ensure_onboarding_schema()
-
     sessions = conn.execute(
         """SELECT completed_at, duration_minutes, mode
              FROM focus_sessions
@@ -39,7 +38,7 @@ def _collect_stats(conn, user_id):
         total_minutes += minutes
         modes[row["mode"] or "pomodoro"] += 1
 
-        local = streaks.to_local_datetime(row["completed_at"], tz)
+        local = to_local(row["completed_at"], tz)
         if local is None:
             continue
         day = local.date()
@@ -64,7 +63,7 @@ def _collect_stats(conn, user_id):
         "SELECT created_at FROM users WHERE id = %s", (user_id,)
     ).fetchone()
     account_age_days = 0
-    created_local = streaks.to_local_datetime(created["created_at"], tz) if created else None
+    created_local = to_local(created["created_at"], tz) if created else None
     if created_local is not None:
         account_age_days = (today - created_local.date()).days
 
@@ -95,23 +94,20 @@ def check_achievements(user_id):
         definitions = conn.execute(
             "SELECT id, requirement_type, requirement_value FROM achievements"
         ).fetchall()
-        stats = _collect_stats(conn, user_id)
+        tz = user_zone(conn, user_id)
+        stats = _collect_stats(conn, user_id, tz)
 
-        for row in definitions:
-            metric = stats.get(row["requirement_type"])
-            if metric is not None and metric >= row["requirement_value"]:
-                unlock(conn, user_id, row["id"])
-
+        unlock(conn, user_id, [row["id"] for row in definitions
+                               if stats.get(row["requirement_type"], -1) >= row["requirement_value"]])
         conn.commit()
     except Exception:
         conn.rollback()
         raise
     try:
-        check_mastery(conn, user_id)
+        check_mastery(conn, user_id, collect_mastery_stats(conn, user_id, tz))
         conn.commit()
     except Exception:  # noqa: BLE001 - Mastery badges are additive; never fail the caller's action
         conn.rollback()
-        import logging
         logging.getLogger("syllabix.achievements").warning("Mastery evaluation failed", exc_info=True)
 
 
@@ -245,9 +241,18 @@ def evaluate(stats, earned=None, unseen=(), peak_label=None):
 
 
 def sync_catalog(conn):
-    """Upsert the Mastery definitions (needs migration 0005). Once per process."""
+    """Upsert the Mastery definitions (needs migration 0005). The caller's transaction may still be
+    rolled back, so they only count as stored when a later request finds them there."""
     global _catalog_synced
     if _catalog_synced:
+        return
+    definitions = [(bid, title, desc, icon, metric, target, cat, track, tier, i)
+                   for i, (bid, title, cat, track, tier, icon, metric, target, _unit, desc) in enumerate(MASTERY)]
+    stored = conn.execute(
+        """SELECT id, title, description, icon, requirement_type, requirement_value, category, track, tier, sort_order
+             FROM achievements WHERE id = ANY(%s) ORDER BY sort_order""", (list(MASTERY_IDS),)).fetchall()
+    if [tuple(row.values()) for row in stored] == definitions:
+        _catalog_synced = True
         return
     with conn.cursor() as cur:
         cur.executemany(
@@ -258,18 +263,15 @@ def sync_catalog(conn):
                    icon = EXCLUDED.icon, requirement_type = EXCLUDED.requirement_type,
                    requirement_value = EXCLUDED.requirement_value, category = EXCLUDED.category,
                    track = EXCLUDED.track, tier = EXCLUDED.tier, sort_order = EXCLUDED.sort_order""",
-            [(bid, title, desc, icon, metric, target, cat, track, tier, i)
-             for i, (bid, title, cat, track, tier, icon, metric, target, _unit, desc) in enumerate(MASTERY)],
+            definitions,
         )
-    _catalog_synced = True
 
 
-def collect_mastery_stats(conn, user_id, now=None):
+def collect_mastery_stats(conn, user_id, tz):
     """Metric values from PostgreSQL (sample-week rows never count)."""
     import analytics_engine
     import scheduling_data
-    tz = scheduling_data.user_tz(conn, user_id)
-    now = (now or datetime.now(timezone.utc)).astimezone(tz)
+    now = datetime.now(tz)
     prefs = scheduling_data.get_prefs(conn, user_id)
     peak_s = scheduling_data._hhmm_to_minutes(prefs["peak_start"])
     peak_e = scheduling_data._hhmm_to_minutes(prefs["peak_end"])
@@ -284,10 +286,8 @@ def collect_mastery_stats(conn, user_id, now=None):
     days = []
     for r in rows:
         minutes = int(r["duration_minutes"] or 0)
-        ended = streaks.to_local_datetime(r["completed_at"], tz)
-        started = streaks.to_local_datetime(r["started_at"], tz) or ended
-        if ended is None:
-            continue
+        ended = to_local(r["completed_at"], tz)
+        started = to_local(r["started_at"], tz) or ended
         if minutes > 0:
             days.append(ended.date())
         stats["longest_session"] = max(stats["longest_session"], minutes)
@@ -301,18 +301,18 @@ def collect_mastery_stats(conn, user_id, now=None):
         stats["calibrated_sessions"] += bool(cal) and abs(minutes - cal) <= CALIBRATED_TOLERANCE * cal
     stats["best_streak"] = analytics_engine.grace_streak(days, now.date())["best"]
     one = lambda sql: conn.execute(sql, (user_id,)).fetchone()["n"] or 0  # noqa: E731
-    stats["rules_created"] = one("SELECT COUNT(*) AS n FROM symbolic_rules WHERE user_id = %s")
+    stats["rules_created"] = one("SELECT COUNT(*) AS n FROM symbolic_rules WHERE user_id = %s AND NOT is_sample")
     stats["rescues_applied"] = one("SELECT COUNT(*) AS n FROM rescue_proposals WHERE user_id = %s AND consumed_at IS NOT NULL")
-    stats["reviews_done"] = one("SELECT COALESCE(SUM(reps), 0) AS n FROM fsrs_states WHERE user_id = %s")
+    stats["reviews_done"] = one("""SELECT COALESCE(SUM(s.reps), 0) AS n FROM fsrs_states s
+                                     JOIN planner_tasks t ON t.id = s.task_id WHERE s.user_id = %s AND NOT t.is_sample""")
     stats["peak_label"] = f"{prefs['peak_start']}–{prefs['peak_end']}"
     return stats
 
 
-def check_mastery(conn, user_id, stats=None):
+def check_mastery(conn, user_id, stats):
     """Unlock every Mastery badge the student has earned. Returns the newly unlocked ids.
     The caller commits."""
     sync_catalog(conn)
-    stats = stats or collect_mastery_stats(conn, user_id)
     earned = {r["achievement_id"] for r in conn.execute(
         "SELECT achievement_id FROM user_achievements WHERE user_id = %s AND achievement_id = ANY(%s)",
         (user_id, list(MASTERY_IDS)),
@@ -321,14 +321,15 @@ def check_mastery(conn, user_id, stats=None):
     for bid, *_rest in MASTERY:
         metric, target = _rest[5], _rest[6]
         if bid not in earned and int(stats.get(metric) or 0) >= target:
-            unlock(conn, user_id, bid)
             new.append(bid)
+    if new:
+        unlock(conn, user_id, new)
     return new
 
 
 def mastery_payload(conn, user_id):
     """Evaluate (unlocking anything newly earned) and return the badge list for the UI."""
-    stats = collect_mastery_stats(conn, user_id)
+    stats = collect_mastery_stats(conn, user_id, user_zone(conn, user_id))
     check_mastery(conn, user_id, stats)
     rows = conn.execute(
         """SELECT achievement_id, earned_at, seen_at FROM user_achievements

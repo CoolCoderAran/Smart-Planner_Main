@@ -1,10 +1,6 @@
 /* Syllabix Planner workspace (3-pane): smart views + filters (rail), one-line task rows with
- * micro-badges and drag-and-drop (center), slide-over inspector (right), and the unified
- * search / quick-add / voice bar.
- *
- * Builds on, never replaces, planner.js: openModal / editTask / toggleTaskSelection / batch* /
- * apiRequest keep working, and every write goes through the existing /planner routes or the small
- * additions in backend/planner_view.py. All user text is rendered with textContent.
+ * micro-badges and drag-and-drop (center), slide-over inspector (right), the batch bar and the
+ * unified search / quick-add / voice bar. All user text is rendered with textContent.
  */
 (function () {
     "use strict";
@@ -232,7 +228,7 @@
                              "aria-label": t.title + (t.completed ? ", completed" : "") },
             el("span", { class: "pl-grip", "aria-hidden": "true" }, "⋮⋮"),
             el("input", { type: "checkbox", class: "task-select-cb pl-select", value: t.id, "aria-label": "Select " + t.title,
-                          onchange: function (e) { window.toggleTaskSelection && window.toggleTaskSelection(t.id, e.target); list.classList.toggle("has-selection", $$(".pl-select:checked", list).length > 0); } }),
+                          onchange: updateBatchBar }),
             el("button", { type: "button", class: "pl-check", "data-action": "toggle", "aria-pressed": String(t.completed),
                            "aria-label": (t.completed ? "Mark not done: " : "Mark done: ") + t.title }, icon("check")),
             el("span", { class: "pl-title", title: t.title }, t.title),
@@ -245,6 +241,23 @@
         );
         return row;
     }
+
+    /* ------------------------------------------------------------------ several tasks at once */
+    var batchBar = $("#batchBar");
+    function ticked() { return $$(".pl-select:checked", list).map(function (box) { return Number(box.value); }); }
+    function updateBatchBar() {
+        var n = ticked().length;
+        batchBar.hidden = !n;
+        $("#selectedCount").textContent = n + " task" + (n === 1 ? "" : "s") + " selected";
+        list.classList.toggle("has-selection", n > 0);
+    }
+    batchBar.addEventListener("click", async function (e) {
+        var btn = e.target.closest("[data-batch]"), action = btn && btn.dataset.batch;
+        if (!action || (action === "delete" && !confirm("Delete all selected tasks?"))) return;
+        var res = await request("/planner/batch", "POST", { action: action, task_ids: ticked() });
+        if (res.ok) window.location.reload();
+        else alert(res.data.error || "Request failed (HTTP " + res.status + ").");
+    });
 
     /* ------------------------------------------------------------------ list render */
     function render() {
@@ -272,7 +285,10 @@
             if (!rows.length) ul.appendChild(el("li", { class: "pl-empty-row", text: state.view === "next7" ? "Nothing due — drop a task here to move its due date." : "Drop a task here." }));
             frag.appendChild(el("section", { class: "pl-group", "data-group": g.key }, head, ul));
         });
+        var keep = ticked();        // ticks survive a redraw; a task that is no longer shown is no longer selected
         list.replaceChildren(frag);
+        $$(".pl-select", list).forEach(function (box) { box.checked = keep.indexOf(Number(box.value)) >= 0; });
+        updateBatchBar();
         if (!shown && !groups.some(function (g) { return g.keepEmpty; })) {
             list.appendChild(emptyState());
         } else if (!shown && (state.query || anyFilter())) {
@@ -670,10 +686,13 @@
         });
         var add = el("input", { class: "glass-input", placeholder: "Add a subtask and press Enter", maxlength: "255" });
         add.addEventListener("keydown", async function (e) {
-            if (e.key !== "Enter" || !add.value.trim()) return;
+            if (e.key !== "Enter" || !add.value.trim() || add.readOnly) return;
             e.preventDefault();
+            add.readOnly = true;                                    // a second Enter must not add it twice
             var res = await request("/planner/subtask/add", "POST", { parent_id: t.id, title: add.value.trim() });
+            add.readOnly = false;
             if (!res.ok) { status(res.data.error || "Couldn’t add the subtask.", "error"); return; }
+            add.value = "";
             await refresh();
         });
         s.appendChild(ul);
@@ -867,17 +886,24 @@
     });
     $("#plAdd").addEventListener("click", submitBar);
     document.addEventListener("keydown", function (e) {
-        if (e.key === "/" && !e.target.closest("input:not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable]") && !document.querySelector(".modal-overlay.active")) {
+        if (e.key === "/" && !e.target.closest("input:not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable]")) {
             e.preventDefault();
             input.focus();
         }
     });
 
+    var sending = null;                                             // the text that is being saved or compiled right now
     async function submitBar() {
         var text = input.value.trim();
+        if (text && text === sending) return;                       // Enter pressed twice
+        sending = text;
+        await submitText(text);
+        if (sending === text) sending = null;
+    }
+    async function submitText(text) {
         if (!text) { input.focus(); status("Type a task, e.g. “Lab report fri 5pm p1 #bio 45m”.", "info"); return; }
         var local = parseLocal(text);
-        if (local.mode === "rule") { compileRule(local.rule_text); return; }
+        if (local.mode === "rule") return compileRule(local.rule_text);
         var p = state.aiParsed && state.aiText === text ? state.aiParsed : local;
         if (!p.title) { status("Add a title — the rest of the text became dates, tags or a priority.", "error"); return; }
         var deps = p.depends_on.filter(function (d) { return d.id; }).map(function (d) { return d.id; });
@@ -899,8 +925,10 @@
         status("Added “" + p.title + "”" + (bits.length ? " · " + bits.join(" · ") : "") +
                (missing.length ? ". Couldn’t find “" + missing.join("”, “") + "”, so it was added without that prerequisite." : "."),
                missing.length ? "warn" : "success");
-        input.value = "";
-        state.aiParsed = null;
+        if (input.value.trim() === text) {                          // otherwise the next task is being typed already
+            input.value = "";
+            state.aiParsed = null;
+        }
         onBarInput();
         await refresh();
         var row = $('.pl-row[data-id="' + res.data.task.id + '"]', list);
@@ -1121,7 +1149,8 @@
         if (!s.rescue_recommended && !s.bottlenecks) { riskEl.hidden = true; return; }
         var lines = [];
         (r.top_risks || []).filter(function (x) { return x.level !== "low"; }).slice(0, 2).forEach(function (x) {
-            lines.push(x.title + ": " + Math.round(x.probability * 100) + "% risk of missing " + fmtDay(x.due.slice(0, 10)));
+            lines.push(x.title + ": " + (new Date(x.due) < new Date() ? "overdue since " : Math.round(x.probability * 100) + "% risk of missing ") +
+                       fmtDay(x.due.slice(0, 10)));
         });
         if (r.next_spike) lines.push(fmtDay(r.next_spike.date) + " is " + Math.round(r.next_spike.ratio * 100) + "% of your sustainable load (" + fmtMinutes(r.next_spike.sustainable_minutes) + ")");
         if (r.top_bottleneck && r.top_bottleneck.severity === "alert") lines.push(r.top_bottleneck.message);
@@ -1170,7 +1199,7 @@
     document.addEventListener("keydown", function (e) {
         if (e.key !== "Escape") return;
         if (!filterMenu.hidden) { setFilterMenu(false); filterBtn.focus(); return; }
-        if (document.querySelector(".modal-overlay.active") || e.target === input) return;
+        if (e.target === input) return;
         if (ws.getAttribute("data-inspector") === "open") {
             var id = state.selectedId;
             closeInspector();
@@ -1181,13 +1210,14 @@
     document.addEventListener("click", function (e) {
         if (ws.getAttribute("data-inspector") !== "open") return;
         var inside = e.composedPath().some(function (n) {
-            return n.nodeType === 1 && (n.id === "inspector" || n.id === "inspectorToggle" || n.id === "taskModal" ||
-                   n.classList.contains("pl-row") || n.classList.contains("theme-pill") || n.classList.contains("fsrs-prompt"));
+            return n.nodeType === 1 && (n.id === "inspector" || n.id === "inspectorToggle" ||
+                   n.classList.contains("pl-row") || n.classList.contains("theme-pill"));
         });
         if (!inside) closeInspector();
     });
 
     /* ------------------------------------------------------------------ boot */
+    $("#current-date").textContent = new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
     renderCourseChips();
     render();
     var requested = Number(new URLSearchParams(location.search).get("task"));

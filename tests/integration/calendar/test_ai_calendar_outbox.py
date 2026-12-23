@@ -12,6 +12,7 @@ import db
 import rebalance
 from calendar_providers import google
 from support.calendar_fakes import RUN, RecordingProvider, unique_id
+from support.clock import days_ahead
 
 
 @pytest.fixture
@@ -36,6 +37,19 @@ def apply_blocks(c, *blocks):
 
 def ev(sql, event_id):
     return sql.one("SELECT * FROM events WHERE id = %s", event_id)
+
+
+def test_an_ai_schedule_takes_the_same_few_queries_for_any_size_and_links_own_tasks_only(client, make_client, sql, seed, statements):
+    foreign, queries = seed.task(make_client().user_id, "Not mine"), []
+    for size in (1, 12):
+        tasks = [seed.task(client.user_id, f"Task {n}") for n in range(size)]
+        statements.clear()
+        blocks = [{"task_id": task, "title": "Read", "date": "2031-05-01", "start_time": f"{hour:02d}:00", "end_time": f"{hour:02d}:45"}
+                  for hour, task in enumerate([*tasks, foreign, "essay"])]
+        ids, _rev = apply_blocks(client, *blocks)
+        queries.append(len(statements))
+        assert [ev(sql, i)["planner_task_id"] for i in ids] == [*tasks, None, None]
+    assert queries[0] == queries[1]
 
 
 @pytest.mark.parametrize("provider", ["google", "microsoft", "apple"])
@@ -99,9 +113,9 @@ def test_rebalance_moves_and_removes_synced_blocks_remotely(client, connected, s
 
 def test_undoing_a_task_also_deletes_its_synced_study_blocks_remotely(client, connected, sql):
     fake, _cid = connected(client, "google")
-    r = client.post("/planner/accept-proposal", json={"title": "Chem lab", "estimated_minutes": 60, "due_date": "2030-05-10"})
+    r = client.post("/planner/accept-proposal", json={"title": "Chem lab", "estimated_minutes": 60, "due_date": days_ahead(30)[:10]})
     task_id, task_rev = r.get_json()["task_id"], r.get_json()["revision_id"]
-    (block,), _rev = apply_blocks(client, {"task_id": task_id, "title": "Chem lab", "date": "2030-05-08", "start_time": "09:00",
+    (block,), _rev = apply_blocks(client, {"task_id": task_id, "title": "Chem lab", "date": days_ahead(28)[:10], "start_time": "09:00",
                                            "end_time": "10:00"})
     remote = ev(sql, block)["external_id"]
     r = client.post(f"/api/intelligence/revisions/{task_rev}/undo", json={})

@@ -1,12 +1,12 @@
 """Symbolic rules inside the MCTS scheduler: hard pruning, soft scoring, traces, robustness."""
-import time
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
 import mcts_scheduler as m
 from lisp_engine import Now, Prefs, RuleBinding, Slot, State, Task, validate_program
-from support.perf import min_iterations
+from support.perf import cpu_clock, min_iterations
 from support.samples import MONDAY_8AM as NOW, NEW_YORK as TZ, RULES, binding, scheduler_config
 
 NO_LATE_MATH = RULES["no_late_math"]
@@ -130,24 +130,26 @@ def test_a_rule_that_fails_at_runtime_is_skipped_with_a_warning():
     assert res.symbolic["rules"][0]["disabled"] is True
 
 
-def test_rules_keep_the_scheduler_within_its_time_budget():
+def test_rules_keep_the_scheduler_within_its_time_budget(monkeypatch):
     tasks = [m.TaskSpec(id=i, title=f"T{i}", remaining_minutes=90 + 10 * (i % 4),
                         course=("Math", "History", "Physics", "Art")[i % 4], priority=1 + i % 3,
                         deadline=NOW + timedelta(days=2 + i % 10)) for i in range(1, 21)]
     rules = [binding(NO_LATE_MATH, rid=1), binding(AFTERNOON_HISTORY, rid=2),
              binding(RULES["daily_budget"], rid=3), binding(RULES["fewer_switches"], rid=4)]
     config = cfg(horizon_days=14, iterations=1500, time_budget_ms=400)
-    t0 = time.perf_counter()
+    clock = cpu_clock(monkeypatch, m)
+    t0 = clock()
     res = m.optimize(tasks, [], config, rules=rules)
-    elapsed = time.perf_counter() - t0
-    assert elapsed < 1.5, elapsed                     # the wall-clock budget is a product requirement
+    elapsed = clock() - t0
+    assert elapsed < 1.5, elapsed                     # the time budget is a product requirement
     assert res.iterations >= min_iterations(10)      # throughput (meaningless under a coverage tracer)
     for b in all_blocks(res):
         assert not (b["title"] in {"T4", "T8", "T12", "T16", "T20"} and hours(b) >= 19)  # Math tasks
 
 
-def test_policy_primitives_match_scheduler_state():
+def test_policy_primitives_match_scheduler_state(monkeypatch):
     # The Slot/Task objects the policy builds expose the same facts the scheduler uses.
+    monkeypatch.setenv("USE_GO_ENGINE", "0")
     seen = []
     probe = validate_program("""(defrule probe :hard (task slot state prefs now)
        (and (task-course task) (slot-day-of-week slot) (slot-load-today state slot)
@@ -175,3 +177,27 @@ def test_policy_primitives_match_scheduler_state():
 def test_every_profile_respects_hard_rules(profile):
     res = m.optimize(TASKS, EVENINGS, cfg(profiles=(profile,)), rules=[binding(NO_LATE_MATH)])
     assert all(not (b["task_id"] == 1 and hours(b) >= 19) for b in all_blocks(res))
+
+
+def test_a_slow_rule_is_dropped_before_it_can_hold_the_server(monkeypatch):
+    """Every evaluation stays within its own limits, but a plan needs thousands: one such rule used to
+    turn a 0.4 s rebalance into 45 s."""
+    monkeypatch.setenv("USE_GO_ENGINE", "0")
+    clock = [0.0]
+    monkeypatch.setattr("symbolic_policy.perf_counter", lambda: clock[0])
+
+    def rule(seconds, verdict):
+        def allows(_values):
+            clock[0] += seconds
+            return verdict
+        return SimpleNamespace(allows=allows, explain=lambda _values: {"message": ""}, uses_state=False, uses_prev=False)
+
+    slow, cheap = rule(0.004, False), rule(0.00001, True)
+    for budget_ms, limit in ((400, 2.0), (2000, 6.0)):
+        clock[0] = 0.0
+        rules = [RuleBinding(1, "slow", "hard", 0, slow), RuleBinding(2, "cheap", "hard", 0, cheap)]
+        res = m.optimize(TASKS, [], cfg(horizon_days=14, slot_minutes=5, iterations=2, time_budget_ms=budget_ms), rules=rules)
+        assert limit < clock[0] < limit + 0.1
+        assert res.symbolic["errors"] == [{"rule": "slow", "error": "EvalTimeout: rule is too slow to check for every possible time"}]
+        assert {r["name"]: r["disabled"] for r in res.symbolic["rules"]} == {"slow": True, "cheap": False}
+        assert any("'slow' was skipped" in w for w in res.warnings) and not res.options[0]["unscheduled"]

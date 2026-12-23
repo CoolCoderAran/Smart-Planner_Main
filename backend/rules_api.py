@@ -19,12 +19,15 @@ import dataclasses
 from typing import List, Literal
 
 import psycopg
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, jsonify
 from pydantic import BaseModel, ConfigDict, Field
 
+import config
 import db
 import openai_client
+import throttle
 from ai_metrics import Timer, log_request
+from api import api_error, json_body, whole_number
 from auth import require_auth
 from lisp_engine import LispError, RuleBinding, compile_cached, rule_for, validate_program
 
@@ -38,17 +41,6 @@ DRY_RUN_BUDGET_MS = 1200
 DRY_RUN_PER_MINUTE = 6
 DRY_RUN_PER_DAY = 150
 _COLUMNS = "id, name, kind, source_nl, lisp_code, is_active, priority, version, created_at, updated_at"
-
-
-def api_error(message, code, status, **extra):
-    body = {"error": message, "code": code}
-    body.update(extra)
-    return jsonify(body), status
-
-
-def _json():
-    data = request.get_json(silent=True)
-    return data if isinstance(data, dict) else {}
 
 
 def _invalid(exc):
@@ -142,7 +134,7 @@ def list_rules(user_id):
 @rules_bp.route("", methods=["POST"])
 @require_auth
 def create_rule(user_id):
-    data = _json()
+    data = json_body()
     code = str(data.get("lisp_code") or "").strip()
     if not code:
         return api_error("lisp_code is required.", "VALIDATION_ERROR", 400)
@@ -177,7 +169,7 @@ def get_rule(user_id, rule_id):
 @rules_bp.route("/<int:rule_id>", methods=["POST", "PATCH"])
 @require_auth
 def update_rule(user_id, rule_id):
-    data = _json()
+    data = json_body()
     conn = db.get_db()
     row = _owned(conn, user_id, rule_id)
     if row is None:
@@ -362,7 +354,7 @@ def compile_natural_language(text):
 def compile_rules(user_id):
     import ai  # local import keeps blueprint modules independent at import time
 
-    data = _json()
+    data = json_body()
     text = " ".join(str(data.get("text") or "").split())
     if not text:
         return api_error("Describe the scheduling preference you want as a rule.", "TEXT_REQUIRED", 400)
@@ -379,11 +371,11 @@ def compile_rules(user_id):
     try:
         results, unsupported, usage, model = compile_natural_language(text)
     except openai_client.AIRefusal as exc:
-        log_request(user_id, "rules_compile", "refused", model=openai_client.model_name(),
+        log_request(user_id, "rules_compile", "refused", model=config.openai_model(),
                     latency_ms=timer.ms, usage=exc.usage)
         return api_error(exc.refusal, "AI_REFUSED", 422, refused=True)
     except openai_client.AIError as exc:
-        log_request(user_id, "rules_compile", "error", model=openai_client.model_name(),
+        log_request(user_id, "rules_compile", "error", model=config.openai_model(),
                     error_code=exc.code, latency_ms=timer.ms)
         return api_error(exc.message, exc.code, exc.status, retryable=exc.retryable)
 
@@ -413,21 +405,6 @@ def compile_rules(user_id):
 # ---------------------------------------------------------------------------
 # Dry run: how would this rule change my next 14 days?
 # ---------------------------------------------------------------------------
-
-def _dry_run_rate_error(conn, user_id):
-    counts = conn.execute(
-        """SELECT COUNT(*) FILTER (WHERE created_at >= now() - interval '1 minute') AS recent,
-                  COUNT(*) AS daily
-             FROM ai_request_metrics
-            WHERE user_id = %s AND endpoint = 'rules_dry_run' AND created_at >= now() - interval '1 day'""",
-        (user_id,),
-    ).fetchone()
-    if counts["daily"] >= DRY_RUN_PER_DAY:
-        return "You've previewed a lot of rules today. Try again tomorrow."
-    if counts["recent"] >= DRY_RUN_PER_MINUTE:
-        return "Too many previews in a short period. Please wait a moment and try again."
-    return None
-
 
 def _summary(result):
     opt = result.options[0]
@@ -468,13 +445,12 @@ def dry_run(user_id):
     import mcts_scheduler
     import scheduling_data
 
-    data = _json()
+    data = json_body()
     conn = db.get_db()
     baseline, warnings = active_rules(conn, user_id)
     if data.get("rule_id") not in (None, ""):
-        try:
-            rule_id = int(data["rule_id"])
-        except (TypeError, ValueError):
+        rule_id = whole_number(data["rule_id"])
+        if rule_id is None:
             return api_error("rule_id must be an integer.", "VALIDATION_ERROR", 400)
         row = _owned(conn, user_id, rule_id)
         if row is None:
@@ -498,18 +474,18 @@ def dry_run(user_id):
     else:
         return api_error("Send a rule_id or lisp_code to preview.", "VALIDATION_ERROR", 400)
 
-    rate_error = _dry_run_rate_error(conn, user_id)
-    if rate_error:
-        return api_error(rate_error, "RATE_LIMITED", 429)
     timer = Timer()
     tasks, events, existing, cfg, _meta = scheduling_data.load_inputs(
         conn, user_id, overrides={"horizon_days": DRY_RUN_HORIZON_DAYS})
-    db.release_db()   # CPU-bound from here on
     rule_info = candidate.rule.describe() | {"id": candidate.id, "priority": candidate.priority}
     if not tasks:
         log_request(user_id, "rules_dry_run", "empty", latency_ms=timer.ms)
         return jsonify({"success": True, "empty": True, "rule": rule_info,
                         "message": "No open tasks need study time, so there is nothing to preview."})
+    rate_error = throttle.quota_error("rule previews", user_id, DRY_RUN_PER_MINUTE, DRY_RUN_PER_DAY)
+    if rate_error:
+        return api_error(rate_error, "RATE_LIMITED", 429)
+    db.release_db()   # CPU-bound from here on
     # Fixed seed and an iteration (not wall-clock) bound, so both runs see the same search.
     cfg = dataclasses.replace(cfg, profiles=("recommended",), iterations=DRY_RUN_ITERATIONS,
                               time_budget_ms=DRY_RUN_BUDGET_MS)

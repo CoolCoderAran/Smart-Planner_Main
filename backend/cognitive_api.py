@@ -20,13 +20,17 @@ import calendar_engine
 import crisis_recovery
 import db
 import fsrs_scheduler
+import planner
 import rebalance
 import revisions
 import rules_api
 import scheduling_data
 import telemetry_engine
+import throttle
 from ai_metrics import Timer, log_request
+from api import api_error, json_body, whole_number
 from auth import require_auth
+from timezones import user_zone, utc_text
 
 cognitive_bp = Blueprint("cognitive", __name__, url_prefix="/api")
 
@@ -35,26 +39,6 @@ RISK_KEEP = 20
 RESCUE_TTL = timedelta(hours=6)
 RESCUE_PER_MINUTE = 4
 RESCUE_PER_DAY = 60
-
-
-def api_error(message, code, status, **extra):
-    return jsonify({"error": message, "code": code, **extra}), status
-
-
-def _json():
-    data = request.get_json(silent=True)
-    return data if isinstance(data, dict) else {}
-
-
-def _owned_task(conn, user_id, task_id):
-    try:
-        task_id = int(task_id)
-    except (TypeError, ValueError):
-        return None
-    return conn.execute(
-        "SELECT id, title, subject, estimated_minutes, calibration_opt_out, completed FROM planner_tasks "
-        "WHERE id = %s AND user_id = %s AND is_deleted = 0", (task_id, user_id),
-    ).fetchone()
 
 
 def calibration_for(profile, row):
@@ -76,12 +60,12 @@ def calibration_for(profile, row):
 @require_auth
 def telemetry_profile(user_id):
     conn = db.get_db()
-    tz = scheduling_data.user_tz(conn, user_id)
+    tz = user_zone(conn, user_id)
     profile = telemetry_engine.get_profile(conn, user_id, tz=tz, refresh=request.args.get("refresh") == "1")
     conn.commit()
     out = telemetry_engine.profile_to_dict(profile)
     task_id = request.args.get("task_id")
-    rows = [_owned_task(conn, user_id, task_id)] if task_id else conn.execute(
+    rows = [planner.owned_task(conn, user_id, whole_number(task_id))] if task_id else conn.execute(
         """SELECT id, title, subject, estimated_minutes, calibration_opt_out, completed FROM planner_tasks
             WHERE user_id = %s AND is_deleted = 0 AND completed = 0 ORDER BY id DESC LIMIT 200""",
         (user_id,),
@@ -95,15 +79,15 @@ def telemetry_profile(user_id):
 @cognitive_bp.route("/telemetry/override", methods=["POST"])
 @require_auth
 def telemetry_override(user_id):
-    data = _json()
+    data = json_body()
     conn = db.get_db()
-    row = _owned_task(conn, user_id, data.get("task_id"))
+    row = planner.owned_task(conn, user_id, whole_number(data.get("task_id")))
     if row is None:
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
     opt_out = data.get("use_my_estimate") in (True, 1, "1", "true")
     conn.execute("UPDATE planner_tasks SET calibration_opt_out = %s, updated_at = CURRENT_TIMESTAMP "
                  "WHERE id = %s AND user_id = %s", (opt_out, row["id"], user_id))
-    profile = telemetry_engine.get_profile(conn, user_id, tz=scheduling_data.user_tz(conn, user_id))
+    profile = telemetry_engine.get_profile(conn, user_id, tz=user_zone(conn, user_id))
     conn.commit()
     return jsonify({"success": True, "task_id": row["id"],
                     "calibration": calibration_for(profile, dict(row, calibration_opt_out=opt_out))})
@@ -119,8 +103,8 @@ def fsrs_units(user_id):
     conn = db.get_db()
     if request.method == "GET":
         return jsonify({"units": [fsrs_scheduler.state_to_dict(r) for r in fsrs_scheduler.list_states(conn, user_id)]})
-    data = _json()
-    row = _owned_task(conn, user_id, data.get("task_id"))
+    data = json_body()
+    row = planner.owned_task(conn, user_id, whole_number(data.get("task_id")))
     if row is None:
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
     if data.get("enabled", True) in (False, 0, "0", "false"):
@@ -141,9 +125,9 @@ def fsrs_units(user_id):
 @cognitive_bp.route("/fsrs/review", methods=["POST"])
 @require_auth
 def fsrs_review(user_id):
-    data = _json()
+    data = json_body()
     conn = db.get_db()
-    row = _owned_task(conn, user_id, data.get("task_id"))
+    row = planner.owned_task(conn, user_id, whole_number(data.get("task_id")))
     if row is None:
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
     if fsrs_scheduler.parse_rating(data.get("rating")) is None:
@@ -222,32 +206,19 @@ def risk_summary(user_id):
 # Rescue
 # ---------------------------------------------------------------------------
 
-def _rescue_rate_error(conn, user_id):
-    counts = conn.execute(
-        """SELECT COUNT(*) FILTER (WHERE created_at >= now() - interval '1 minute') AS recent, COUNT(*) AS daily
-             FROM rescue_proposals WHERE user_id = %s AND created_at >= now() - interval '1 day'""",
-        (user_id,),
-    ).fetchone()
-    if counts["daily"] >= RESCUE_PER_DAY:
-        return "You've asked for a lot of rescue plans today. Try again tomorrow."
-    if counts["recent"] >= RESCUE_PER_MINUTE:
-        return "Too many rescue plans in a short period. Please wait a moment."
-    return None
-
-
 @cognitive_bp.route("/rescue/propose", methods=["POST"])
 @require_auth
 def rescue_propose(user_id):
     import fsrs_scheduler as fsrs
     conn = db.get_db()
-    rate = _rescue_rate_error(conn, user_id)
-    if rate:
-        return api_error(rate, "RATE_LIMITED", 429)
     timer = Timer()
     now = datetime.now(timezone.utc)
     tasks, events, existing, cfg, meta = _inputs(conn, user_id, horizon=7)
     if not tasks:
         return jsonify({"success": True, "empty": True, "message": "Nothing to rescue: no open tasks need study time."})
+    rate_error = throttle.quota_error("rescue plans", user_id, RESCUE_PER_MINUTE, RESCUE_PER_DAY)
+    if rate_error:
+        return api_error(rate_error, "RATE_LIMITED", 429)
     bindings, rule_warnings = rules_api.active_rules(conn, user_id)
     risk = risk_summary_for(conn, user_id)
     try:
@@ -258,7 +229,7 @@ def rescue_propose(user_id):
         return api_error("The scheduler hit an unexpected problem.", "SCHEDULER_ERROR", 500)
     for p in plans:
         fsrs.remap_review_ids({"options": [p["option"]]}, meta.get("review_map"))
-    since = scheduling_data.utc_text(now)
+    since = utc_text(now)
     stored = {"plans": plans, "blocks_since": since,
               "blocks_fingerprint": scheduling_data.blocks_fingerprint(scheduling_data.study_blocks_since(conn, user_id, since))}
     proposal_id = conn.execute("INSERT INTO rescue_proposals (user_id, payload) VALUES (%s, %s) RETURNING id",
@@ -273,11 +244,10 @@ def rescue_propose(user_id):
 @cognitive_bp.route("/rescue/apply", methods=["POST"])
 @require_auth
 def rescue_apply(user_id):
-    data = _json()
+    data = json_body()
     conn = db.get_db()
-    try:
-        proposal_id = int(data.get("proposal_id"))
-    except (TypeError, ValueError):
+    proposal_id = whole_number(data.get("proposal_id"))
+    if proposal_id is None:
         return api_error("A valid proposal_id is required.", "INVALID_PROPOSAL", 400)
     row = conn.execute("SELECT payload, created_at, consumed_at FROM rescue_proposals WHERE id = %s AND user_id = %s",
                        (proposal_id, user_id)).fetchone()

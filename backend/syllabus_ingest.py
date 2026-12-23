@@ -15,19 +15,27 @@ Pipeline
 """
 
 import io
-import json
+import logging
 from datetime import date, datetime
 from enum import Enum
 from typing import List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+import cpu_limit
+import planner
 import relative_dates
 from task_dag import break_cycles, validate_dag
+from timezones import parse_day, plausible
+
+log = logging.getLogger("syllabix.ingest")
 
 MAX_SOURCE_CHARS = 60_000
 MAX_PDF_BYTES = 10 * 1024 * 1024
 MAX_PDF_PAGES = 60
+MAX_PDF_STREAM = 5_000_000      # bytes of one page, unpacked, and
+MAX_PDF_OPERATIONS = 500_000    # drawing operations on it (a page of text has a few thousand of either)
+PDF_SECONDS = 8                 # processor time
 MAX_ITEMS = 80
 
 
@@ -112,6 +120,22 @@ class IngestInputError(ValueError):
     pass
 
 
+def _read_pdf(data):
+    from pypdf import PdfReader
+    reader = PdfReader(io.BytesIO(data))
+    if reader.is_encrypted:
+        try:
+            reader.decrypt("")
+        except Exception as exc:  # noqa: BLE001
+            raise IngestInputError("This PDF is password-protected.") from exc
+    parts = []
+    for page in reader.pages[:MAX_PDF_PAGES]:
+        parts.append(page.extract_text() or "")
+        if sum(len(p) for p in parts) > MAX_SOURCE_CHARS:
+            break
+    return "\n".join(parts).strip()
+
+
 def extract_pdf_text(data: bytes) -> str:
     if not data:
         raise IngestInputError("The uploaded PDF is empty.")
@@ -120,27 +144,19 @@ def extract_pdf_text(data: bytes) -> str:
     if not data.lstrip()[:5] == b"%PDF-":
         raise IngestInputError("That file doesn't look like a PDF.")
     try:
-        from pypdf import PdfReader
-        from pypdf.errors import PdfReadError
+        import pypdf
     except ImportError as exc:  # pragma: no cover
         raise IngestInputError("PDF support is not installed on this server (pypdf).") from exc
     try:
-        reader = PdfReader(io.BytesIO(data))
-        if reader.is_encrypted:
-            try:
-                reader.decrypt("")
-            except Exception as exc:  # noqa: BLE001
-                raise IngestInputError("This PDF is password-protected.") from exc
-        parts = []
-        for page in reader.pages[:MAX_PDF_PAGES]:
-            parts.append(page.extract_text() or "")
-            if sum(len(p) for p in parts) > MAX_SOURCE_CHARS:
-                break
+        with pypdf.apply_configuration(stream_parsing_work_maximum_count=MAX_PDF_OPERATIONS, **{
+                f"{kind}_maximum_output_length": MAX_PDF_STREAM
+                for kind in ("zlib", "lzw", "run_length", "ascii85", "brotli", "array_based_stream")}):
+            text = cpu_limit.run(PDF_SECONDS, _read_pdf, data)
     except IngestInputError:
         raise
-    except (PdfReadError, ValueError, KeyError, TypeError) as exc:
+    except Exception as exc:  # noqa: BLE001 - a damaged or hostile file can fail anywhere in the library
+        log.warning("Unreadable PDF: %s: %s", type(exc).__name__, exc)
         raise IngestInputError("Couldn't read that PDF. Try pasting the text instead.") from exc
-    text = "\n".join(parts).strip()
     if not text:
         raise IngestInputError("No selectable text found in the PDF (it may be scanned). Paste the text instead.")
     return text[:MAX_SOURCE_CHARS]
@@ -182,7 +198,7 @@ _PRIORITY = {"high": 1, "medium": 2, "low": 3}
 
 def _valid_iso(value):
     try:
-        return date.fromisoformat(str(value)).isoformat() if value else None
+        return parse_day(value).isoformat() if value else None
     except ValueError:
         return None
 
@@ -197,7 +213,7 @@ def _valid_time(value):
 def _resolve(expression, model_iso, anchor, semester_start):
     """Deterministic resolution first; model ISO as fallback. Returns (iso, time, source)."""
     resolved = relative_dates.resolve_relative_date(expression, anchor, semester_start) if expression else None
-    if resolved:
+    if resolved and plausible(resolved.date):
         t = resolved.time.strftime("%H:%M") if resolved.time else None
         return resolved.date.isoformat(), t, f"rule:{resolved.rule}"
     iso = _valid_iso(model_iso)
@@ -314,55 +330,28 @@ def apply_ingest(conn, user_id, preview, selected_refs=None, subject=None):
 
     course = (subject or preview.get("course_name") or "General").strip()[:100] or "General"
     recorder = RevisionRecorder(conn, user_id, "ingest", f"Imported syllabus: {course}")
-    user = conn.execute("SELECT username FROM users WHERE id = %s", (user_id,)).fetchone()
-    username = user["username"] if user else None
     ref_to_id = {}
     created_tasks = 0
     for it in items:
-        task_id = conn.execute(
-            """INSERT INTO planner_tasks
-                   (user_id, username, title, subject, notes, due_date, due_time, estimated_minutes,
-                    priority, difficulty, origin, completed, is_deleted)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'syllabus', 0, 0)
-               RETURNING id""",
-            (
-                user_id, username, it["title"], course,
-                f"Imported from syllabus ({it.get('kind', 'item')})"
-                + (f" — due \"{it['due_expression']}\"" if it.get("due_expression") else ""),
-                it.get("due_date"), it.get("due_time") or ("23:59" if it.get("due_date") else None),
-                it["estimated_minutes"], it["priority"], it["difficulty"],
-            ),
-        ).fetchone()["id"]
+        common = {"subject": course, "priority": it["priority"], "difficulty": it["difficulty"], "origin": "syllabus"}
+        task_id = planner.insert_task(
+            conn, user_id, title=it["title"], due_date=it.get("due_date"),
+            due_time=it.get("due_time") or ("23:59" if it.get("due_date") else None),
+            estimated_minutes=it["estimated_minutes"],
+            notes=f"Imported from syllabus ({it.get('kind', 'item')})"
+                  + (f" — due \"{it['due_expression']}\"" if it.get("due_expression") else ""), **common)
         ref_to_id[it["ref"]] = task_id
         recorder.created("task", task_id)
         created_tasks += 1
         for st in it.get("subtasks", []):
-            sub_id = conn.execute(
-                """INSERT INTO planner_tasks
-                       (user_id, username, parent_id, title, subject, due_date, due_time,
-                        estimated_minutes, priority, difficulty, origin, completed, is_deleted)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'syllabus', 0, 0)
-                   RETURNING id""",
-                (
-                    user_id, username, task_id, st["title"], course, st.get("due_date"),
-                    "23:59" if st.get("due_date") else None, st["estimated_minutes"],
-                    it["priority"], it["difficulty"],
-                ),
-            ).fetchone()["id"]
+            sub_id = planner.insert_task(
+                conn, user_id, parent_id=task_id, title=st["title"], due_date=st.get("due_date"),
+                due_time="23:59" if st.get("due_date") else None, estimated_minutes=st["estimated_minutes"], **common)
             recorder.created("task", sub_id)
             created_tasks += 1
 
-    for task_ref, dep_ref in edges:
-        conn.execute(
-            """INSERT INTO task_dependencies (user_id, task_id, depends_on_task_id)
-               VALUES (%s, %s, %s) ON CONFLICT (task_id, depends_on_task_id) DO NOTHING""",
-            (user_id, ref_to_id[task_ref], ref_to_id[dep_ref]),
-        )
+    planner.add_prerequisites(conn, user_id, [(ref_to_id[ref], ref_to_id[needed]) for ref, needed in edges])
     summary = f"Imported {len(items)} item(s) ({created_tasks} tasks incl. subtasks) from syllabus: {course}"
     revision_id = recorder.finish(summary)
     return {"revision_id": revision_id, "created_tasks": created_tasks,
             "dependencies": len(edges), "task_ids": ref_to_id, "summary": summary}
-
-
-def preview_json(preview):
-    return json.dumps(preview, sort_keys=True)

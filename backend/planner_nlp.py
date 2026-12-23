@@ -26,27 +26,12 @@ Leading "add / create / new task" (spoken prompts) is dropped from the title.
 A time with no date means today, or tomorrow if that time has passed. A weekday written in all
 capitals ("SAT prep", "SUN") is treated as a word, not a date.
 """
-import calendar
 import math
 import re
 from datetime import date, timedelta
 
-WEEKDAYS = {
-    "monday": 0, "mon": 0, "tuesday": 1, "tues": 1, "tue": 1, "wednesday": 2, "weds": 2, "wed": 2,
-    "thursday": 3, "thurs": 3, "thur": 3, "thu": 3, "friday": 4, "fri": 4, "saturday": 5, "sat": 5,
-    "sunday": 6, "sun": 6,
-}
+from relative_dates import MAX_OFFSET_DAYS, MON, MONTHS, NUMBER_WORDS, WD, WEEKDAYS, add_months, end_of_month, week_monday
 DAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-MONTHS = {
-    "january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "mar": 3, "april": 4, "apr": 4,
-    "may": 5, "june": 6, "jun": 6, "july": 7, "jul": 7, "august": 8, "aug": 8, "september": 9,
-    "sept": 9, "sep": 9, "october": 10, "oct": 10, "november": 11, "nov": 11, "december": 12, "dec": 12,
-}
-NUMBER_WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
-                "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12}
-
-WD = r"(monday|mon|tuesday|tues|tue|wednesday|weds|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)"
-MON = r"(january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec)"
 NUMW = r"(\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
 PRE = r"(?:(?:due|by|on|before)\s+)?"
 END = r"(?![\w])"
@@ -108,19 +93,6 @@ def _iso(d):
     return d.isoformat()
 
 
-def _monday(d):
-    return d - timedelta(days=d.weekday())
-
-
-def _end_of_month(y, m):
-    return date(y, m, calendar.monthrange(y, m)[1])
-
-
-def _add_months(d, n):
-    m = d.month - 1 + n
-    return date(d.year + m // 12, m % 12 + 1, 1)
-
-
 def _num(token):
     token = token.lower()
     return int(token) if token.isdigit() else NUMBER_WORDS.get(token)
@@ -159,19 +131,19 @@ def _resolve_date(m, today, semester_start):
         return today + timedelta(days=1), None
     mm = re.fullmatch(r"in\s+" + NUMW + r"\s+(days?|weeks?)", body)
     if mm:
-        n = _num(mm.group(1))
-        return today + timedelta(days=n * (7 if mm.group(2).startswith("week") else 1)), None
+        days = _num(mm.group(1)) * (7 if mm.group(2).startswith("week") else 1)
+        return (today + timedelta(days=days) if days <= MAX_OFFSET_DAYS else None), None
     mm = re.fullmatch(r"end of (this |next |current )?(month|week)|(eow|eom)", body)
     if mm:
         which = (mm.group(1) or "").strip()
         unit = mm.group(2) or ("week" if mm.group(3) == "eow" else "month")
         if unit == "month":
-            base = _add_months(today, 1) if which == "next" else today
-            return _end_of_month(base.year, base.month), None
-        friday = _monday(today) + timedelta(days=(7 if which == "next" else 0) + 4)
+            base = add_months(today, 1) if which == "next" else today
+            return end_of_month(base.year, base.month), None
+        friday = week_monday(today) + timedelta(days=(7 if which == "next" else 0) + 4)
         return (friday if which == "next" else max(friday, today)), None
     if body == "next week":
-        return _monday(today) + timedelta(days=11), None
+        return week_monday(today) + timedelta(days=11), None
     mm = re.fullmatch(r"(?:" + WD + r"\s+(?:of\s+|in\s+)?)?week\s+(\d{1,2})(?:,?\s+" + WD + r")?", body)
     if mm:
         week = int(mm.group(2))
@@ -180,12 +152,12 @@ def _resolve_date(m, today, semester_start):
         if not 1 <= week <= 30:
             return None, None
         wd = mm.group(1) or mm.group(3)
-        return _monday(semester_start) + timedelta(weeks=week - 1, days=WEEKDAYS[wd] if wd else 4), None
+        return week_monday(semester_start) + timedelta(weeks=week - 1, days=WEEKDAYS[wd] if wd else 4), None
     mm = re.fullmatch(r"(this coming |this |next |coming )?" + WD, body)
     if mm:
         wd = WEEKDAYS[mm.group(2)]
         if (mm.group(1) or "").strip() == "next":
-            return _monday(today) + timedelta(days=7 + wd), None
+            return week_monday(today) + timedelta(days=7 + wd), None
         return today + timedelta(days=(wd - today.weekday()) % 7), None
     threshold = (semester_start or today) - timedelta(days=7)
     mm = (re.fullmatch(MON + r"\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?", body))

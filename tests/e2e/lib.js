@@ -5,7 +5,11 @@
  * and reported, so a run never depends on the network.
  *
  * Output protocol (parsed by tests/support/node.py): one "PASS name" / "FAIL name  [detail]" line per
- * check; exit code 1 if anything failed. */
+ * check; exit code 1 if anything failed.
+ *
+ * After a failure, tests/e2e/.out/ has a picture of the page. With E2E_TRACE=1 also a recording of every
+ * step before it: npx playwright show-trace tests/e2e/.out/<name>.zip */
+const path = require("path");
 const { chromium } = require("playwright");
 
 const LOCAL = [
@@ -39,7 +43,15 @@ async function open(base, viewport, { isMobile = false } = {}) {
   page.on("pageerror", e => problems.push("page error: " + e.message));
   page.on("response", r => { if (r.url().startsWith(base) && r.status() >= 500) problems.push(`HTTP ${r.status()} ${r.url()}`); });
   page.on("dialog", d => d.accept());
-  return { browser, context, page, problems };
+  const tracing = process.env.E2E_TRACE === "1", failedBefore = fail;
+  if (tracing) await context.tracing.start({ screenshots: true, snapshots: true });
+  async function close(name) {
+    const file = path.join(__dirname, ".out", name), failed = fail > failedBefore;
+    if (failed) await page.screenshot({ path: file + ".png", fullPage: true }).catch(e => console.log("no picture: " + e));
+    if (tracing) await context.tracing.stop(failed ? { path: file + ".zip" } : {});
+    await browser.close();
+  }
+  return { page, problems, close };
 }
 
 /** Problems collected since the last call (and clears them). */

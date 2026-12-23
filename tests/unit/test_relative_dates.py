@@ -33,7 +33,8 @@ def test_times_are_extracted_alongside_the_date():
 
 
 @pytest.mark.parametrize("expr, semester", [("Week 3", None), ("whenever you like", SEMESTER), ("Feb 30", SEMESTER),
-                                            ("", SEMESTER), ("   ", SEMESTER), ("13/45", SEMESTER), ("week 0", SEMESTER)])
+                                            ("", SEMESTER), ("   ", SEMESTER), ("13/45", SEMESTER), ("week 0", SEMESTER),
+                                            ("in 99999999999 days", SEMESTER), ("in 999999 weeks", SEMESTER)])
 def test_unresolvable_phrases_return_none(expr, semester):
     assert resolve_relative_date(expr, ANCHOR, semester) is None
 

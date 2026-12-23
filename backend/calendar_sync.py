@@ -1,47 +1,19 @@
-import os
-import secrets
 from datetime import datetime, timedelta, timezone
-from urllib.parse import quote, urlencode
 
-import requests
-from flask import Blueprint, render_template, request, jsonify, redirect, url_for, session, current_app
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from flask import Blueprint, jsonify, request
 
+from api import api_error, json_body, sent_fields, whole_number
 from auth import require_auth
 from validator import validate_schedule
 import calendar_engine
+import planner
 from revisions import RevisionRecorder
 import db
+from timezones import parse_utc, plausible, user_zone, utc_text
 
 
 calendar_bp = Blueprint("calendar", __name__, url_prefix="/api/calendar")
-
-
-def api_error(message, code, status):
-    return jsonify({
-        "error": message,
-        "code": code,
-    }), status
-
-
-def _user_timezone(conn, user_id):
-    row = conn.execute(
-        "SELECT timezone FROM users WHERE id = %s",
-        (user_id,),
-    ).fetchone()
-
-    try:
-        return ZoneInfo(
-            row["timezone"]
-            if row and row["timezone"]
-            else "UTC"
-        )
-    except ZoneInfoNotFoundError:
-        return timezone.utc
-
-
-def _format_utc(dt):
-    return dt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+MAX_DESCRIPTION_LENGTH = 5000
 
 
 def _feed_time(value, is_all_day):
@@ -49,32 +21,18 @@ def _feed_time(value, is_all_day):
     if is_all_day or not value or len(str(value)) == 10:
         return value
 
-    try:
-        parsed = datetime.fromisoformat(
-            str(value).replace("Z", "+00:00").replace(" ", "T")
-        )
-    except ValueError:
-        return value
-
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-
-    return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    moment = parse_utc(value)
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if moment else value
 
 
 def _request_boundary(value):
     try:
-        parsed = datetime.fromisoformat(
-            str(value).replace("Z", "+00:00")
-        )
-
-        if parsed.tzinfo is None:
-            return str(value)[:19].replace("T", " ")
-
-        return _format_utc(parsed)
-
-    except (TypeError, ValueError):
-        return str(value)[:19].replace("T", " ")
+        moment = datetime.fromisoformat(value)
+        if moment.tzinfo:
+            return utc_text(moment)
+    except (ValueError, OverflowError):
+        pass
+    return value[:19].replace("T", " ")
 
 
 def validate_event_input(data, *, user_tz=timezone.utc):
@@ -86,9 +44,9 @@ def validate_event_input(data, *, user_tz=timezone.utc):
     if len(title) > 255:
         return None, "Event title exceeds 255 characters."
 
-    description = str(data.get("description", "")).strip()
-    location = str(data.get("location", "")).strip()
-    category = str(data.get("category", "General")).strip() or "General"
+    description = str(data.get("description") or "").strip()[:MAX_DESCRIPTION_LENGTH]
+    location = str(data.get("location") or "").strip()[:255]
+    category = str(data.get("category") or "General").strip()[:100] or "General"
 
     is_all_day = (
         1
@@ -134,6 +92,9 @@ def validate_event_input(data, *, user_tz=timezone.utc):
             if end_dt <= start_dt:
                 return None, "End time must be after start time."
 
+        if not (plausible(start_dt) and plausible(end_dt)):
+            return None, "Check the year: events must lie between 1900 and 2199."
+
     except (TypeError, ValueError):
         return None, (
             "Invalid date/time format. "
@@ -144,8 +105,8 @@ def validate_event_input(data, *, user_tz=timezone.utc):
         start_out = start_dt.strftime("%Y-%m-%d")
         end_out = end_dt.strftime("%Y-%m-%d")
     else:
-        start_out = _format_utc(start_dt)
-        end_out = _format_utc(end_dt)
+        start_out = utc_text(start_dt)
+        end_out = utc_text(end_dt)
 
     return {
         "title": title,
@@ -161,13 +122,6 @@ def validate_event_input(data, *, user_tz=timezone.utc):
 # ---------------------------------------------------------------------------
 # Calendar page + feed
 # ---------------------------------------------------------------------------
-
-@calendar_bp.route("/calendar", methods=["GET"])
-@require_auth
-def calendar_view(user_id):
-    # The real calendar page (with task data) lives at /calendar.
-    return redirect(url_for("calendar_page", **request.args))
-
 
 @calendar_bp.route("/feed", methods=["GET"])
 @require_auth
@@ -187,7 +141,7 @@ def get_feed(user_id):
 
     conn = db.get_db()
     cursor = conn.cursor()
-    user_tz = _user_timezone(conn, user_id)
+    user_tz = user_zone(conn, user_id)
 
     cursor.execute(
         """
@@ -275,15 +229,13 @@ def get_feed(user_id):
                 f"{due_date} {due_time}",
                 "%Y-%m-%d %H:%M",
             ).replace(tzinfo=user_tz)
-        except ValueError:
+            end_local = start_local + timedelta(
+                minutes=task["estimated_minutes"] or 30
+            )
+            start_iso = utc_text(start_local)
+            end_iso = utc_text(end_local)
+        except (ValueError, OverflowError):
             continue
-
-        end_local = start_local + timedelta(
-            minutes=task["estimated_minutes"] or 30
-        )
-
-        start_iso = _format_utc(start_local)
-        end_iso = _format_utc(end_local)
 
         if not (
             start_iso < end_bound
@@ -327,16 +279,13 @@ def get_feed(user_id):
 @calendar_bp.route("/events/add", methods=["POST"])
 @require_auth
 def add_calendar_event(user_id):
-    payload = (
-        request.get_json(silent=True)
-        or request.form.to_dict()
-    )
+    payload = sent_fields()
 
     conn = db.get_db()
 
     data, error = validate_event_input(
         payload,
-        user_tz=_user_timezone(conn, user_id),
+        user_tz=user_zone(conn, user_id),
     )
 
     if error:
@@ -355,43 +304,20 @@ def add_calendar_event(user_id):
         planner_task_id = None
 
     else:
-        try:
-            planner_task_id = int(planner_task_id)
-        except (TypeError, ValueError):
+        planner_task_id = whole_number(planner_task_id)
+        if planner_task_id is None:
             return api_error(
                 "Invalid task_id.",
                 "VALIDATION_ERROR",
                 400,
             )
 
-        owned = conn.execute(
-            """
-            SELECT id
-            FROM planner_tasks
-            WHERE id = %s
-              AND user_id = %s
-              AND is_deleted = 0
-            """,
-            (planner_task_id, user_id),
-        ).fetchone()
-
-        if not owned:
+        if not planner.owned_ids(conn, user_id, [planner_task_id]):
             return api_error(
                 "Task not found or permission denied.",
                 "TASK_NOT_FOUND",
                 404,
             )
-
-    username_row = conn.execute(
-        "SELECT username FROM users WHERE id = %s",
-        (user_id,),
-    ).fetchone()
-
-    username = (
-        username_row["username"]
-        if username_row
-        else None
-    )
 
     cursor = conn.cursor()
 
@@ -399,7 +325,6 @@ def add_calendar_event(user_id):
         """
         INSERT INTO events (
             user_id,
-            username,
             planner_task_id,
             title,
             description,
@@ -410,11 +335,10 @@ def add_calendar_event(user_id):
             is_all_day,
             source
         )
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'calendar')
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'calendar')
 RETURNING id""",
         (
             user_id,
-            username,
             planner_task_id,
             data["title"],
             data["description"],
@@ -443,16 +367,13 @@ RETURNING id""",
 @calendar_bp.route("/events/update/<int:event_id>", methods=["POST"])
 @require_auth
 def update_calendar_event(user_id, event_id):
-    payload = (
-        request.get_json(silent=True)
-        or request.form.to_dict()
-    )
+    payload = sent_fields()
 
     conn = db.get_db()
 
     data, error = validate_event_input(
         payload,
-        user_tz=_user_timezone(conn, user_id),
+        user_tz=user_zone(conn, user_id),
     )
 
     if error:
@@ -572,7 +493,7 @@ def delete_calendar_event(user_id, event_id):
 @calendar_bp.route("/apply-schedule", methods=["POST"])
 @require_auth
 def apply_schedule(user_id):
-    payload = request.get_json(silent=True) or {}
+    payload = json_body()
     blocks = payload.get("blocks")
 
     valid, sanitized, error = validate_schedule(blocks)
@@ -593,102 +514,29 @@ def apply_schedule(user_id):
 
     conn = db.get_db()
 
-    user_tz = _user_timezone(conn, user_id)
+    user_tz = user_zone(conn, user_id)
 
-    username_row = conn.execute(
-        "SELECT username FROM users WHERE id = %s",
-        (user_id,),
-    ).fetchone()
-
-    username = (
-        username_row["username"]
-        if username_row
-        else None
-    )
-
-    created_ids = []
-    db.lock_user_schedule(conn, user_id)
-    recorder = RevisionRecorder(conn, user_id, "chat_apply", f"Syllabix AI added {len(sanitized)} study block(s)")
+    def moment(block, key):
+        return utc_text(datetime.strptime(f"{block['date']} {block[key]}", "%Y-%m-%d %H:%M").replace(tzinfo=user_tz))
 
     for block in sanitized:
-        task_id = block.get("task_id")
-
-        if task_id is not None:
-            try:
-                task_id = int(task_id)
-            except (TypeError, ValueError):
-                task_id = None
-            else:
-                owned = conn.execute(
-                    """
-                    SELECT id
-                    FROM planner_tasks
-                    WHERE id = %s
-                      AND user_id = %s
-                      AND is_deleted = 0
-                    """,
-                    (task_id, user_id),
-                ).fetchone()
-
-                if not owned:
-                    task_id = None
-
-        start_dt = datetime.strptime(
-            f"{block['date']} {block['start_time']}",
-            "%Y-%m-%d %H:%M",
-        ).replace(tzinfo=user_tz)
-
-        end_dt = datetime.strptime(
-            f"{block['date']} {block['end_time']}",
-            "%Y-%m-%d %H:%M",
-        ).replace(tzinfo=user_tz)
-
-        if end_dt <= start_dt:
-            return api_error(
-                "Schedule block end time must be after start time.",
-                "INVALID_BLOCK_TIME",
-                400,
-            )
-
-        start_time = _format_utc(start_dt)
-        end_time = _format_utc(end_dt)
-
-        cursor = conn.execute(
-            """
-            INSERT INTO events (
-                user_id,
-                username,
-                planner_task_id,
-                title,
-                description,
-                location,
-                category,
-                start_time,
-                end_time,
-                is_all_day,
-                source
-            )
-            VALUES (%s, %s, %s, %s, '', '', 'AI Schedule', %s, %s, 0, 'ai')
-RETURNING id""",
-            (
-                user_id,
-                username,
-                task_id,
-                block["title"],
-                start_time,
-                end_time,
-            ),
-        )
-
-        created_ids.append(cursor.fetchone()["id"])
-
-    queued_any = False
+        block["task_id"] = whole_number(block["task_id"])
+    db.lock_user_schedule(conn, user_id)
+    recorder = RevisionRecorder(conn, user_id, "chat_apply", f"Syllabix AI added {len(sanitized)} study block(s)")
+    owned = planner.owned_ids(conn, user_id, {block["task_id"] for block in sanitized} - {None})
+    created_ids = [row["id"] for row in db.each(
+        conn,
+        """INSERT INTO events (user_id, planner_task_id, title, category, start_time, end_time, source, is_sample)
+           VALUES (%s, %s, %s, 'AI Schedule', %s, %s, 'ai',
+                   EXISTS (SELECT 1 FROM planner_tasks WHERE id = %s AND is_sample)) RETURNING id""",
+        [(user_id, task_id, block["title"], moment(block, "start_time"), moment(block, "end_time"), task_id)
+         for block in sanitized for task_id in [block["task_id"] if block["task_id"] in owned else None]])]
     for new_id in created_ids:
         recorder.created("event", new_id)
-        queued_any = calendar_engine.after_local_change(conn, user_id, new_id, "create") or queued_any
+    queued = calendar_engine.after_local_change(conn, user_id, created_ids, "create")
     revision_id = recorder.finish()
     conn.commit()
-    if queued_any:
+    if queued:
         calendar_engine.schedule_push(user_id)
 
     return jsonify({

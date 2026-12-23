@@ -10,35 +10,38 @@
 from __future__ import annotations
 
 import hashlib
-import ipaddress
 import json
-import os
 import re
 import socket
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urljoin, urlsplit
 
 import icalendar
 import recurring_ical_events
 
+import config
+import cpu_limit
+from timezones import parse_utc, utc_text
+
 from .base import (Connection, Provider, ProviderError, PullResult, RemoteEvent, Window, http,
-                   naive_utc, utc_str)
+                   naive_utc)
+from .public_http import PublicAdapter, is_public
 
 MAX_ICS_BYTES = 5 * 1024 * 1024
 MAX_EVENTS = 5000
+MAX_LINES = 200_000             # 5 MB of ordinary events have 150,000
+READ_SECONDS = 3                # processor time for a small file, and as much again for each MB
 MAX_REDIRECTS = 3
-FETCH_TIMEOUT = 12
+FETCH_TIMEOUT = 12              # seconds without an answer
+FETCH_DEADLINE = 25             # seconds for a whole download
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_DAYS = re.compile(r"^DT(?:START|END)[^:\r\n]*:(\d{8})", re.M)
+_MORE_DATES = re.compile(r"^(?:RRULE|RDATE|RECURRENCE-ID|DURATION)", re.M)
 
 
 # ---------------------------------------------------------------------------
 # SSRF-guarded fetch
 # ---------------------------------------------------------------------------
-
-def _private_ip(ip) -> bool:
-    return (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast
-            or ip.is_reserved or ip.is_unspecified)
-
 
 def validate_public_url(url: str) -> str:
     """Return a normalised https/http URL or raise ProviderError. Blocks non-web schemes,
@@ -48,47 +51,49 @@ def validate_public_url(url: str) -> str:
         url = "https://" + url[9:]
     elif url.lower().startswith("webcals://"):
         url = "https://" + url[10:]
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname, parts.port
+    except ValueError:                      # "http://[::1" or port 99999
+        raise ProviderError("That link isn't a valid web address.", "bad_url") from None
+    if parts.scheme not in ("http", "https") or not host:
         raise ProviderError("Enter a link that starts with https:// or webcal://.", "bad_url")
     if parts.username or parts.password:
         raise ProviderError("Calendar links with a username or password aren't supported.", "bad_url")
-    if parts.port not in (None, 80, 443):
+    if port not in (None, 80, 443):
         raise ProviderError("That link uses an unsupported port.", "bad_url")
-    # Test-only escape hatch (never set in production): lets the suite use a local server.
-    if os.environ.get("ICS_ALLOW_PRIVATE_HOSTS") == "1":
+    if config.private_hosts_allowed():
         return url
     try:                                    # an IP literal is judged on its own value, never via DNS
-        literal = ipaddress.ip_address(parts.hostname.strip("[]"))
+        public = is_public(host)
     except ValueError:
-        literal = None
-    if literal is not None:
-        if _private_ip(literal):
-            raise ProviderError("That address isn't a public calendar link.", "bad_url")
-        return url
-    try:
-        resolved = {ai[4][0] for ai in socket.getaddrinfo(parts.hostname, parts.port or 443, type=socket.SOCK_STREAM)}
-    except socket.gaierror:
-        raise ProviderError("We couldn't find that calendar address.", "bad_url") from None
-    for address in resolved:
         try:
-            if _private_ip(ipaddress.ip_address(address.split("%")[0])):
-                raise ProviderError("That address isn't a public calendar link.", "bad_url")
-        except ValueError:
-            raise ProviderError("That address isn't a public calendar link.", "bad_url") from None
+            found = socket.getaddrinfo(host, port or 443, type=socket.SOCK_STREAM)
+        except (socket.gaierror, UnicodeError):
+            raise ProviderError("We couldn't find that calendar address.", "bad_url") from None
+        public = all(is_public(entry[4][0]) for entry in found)
+    if not public:
+        raise ProviderError("That address isn't a public calendar link.", "bad_url")
     return url
 
 
 def safe_fetch(url: str, max_bytes: int = MAX_ICS_BYTES) -> str:
-    """GET a calendar URL (redirects re-validated, size-capped). Returns decoded text."""
-    current = validate_public_url(url)
-    for _ in range(MAX_REDIRECTS + 1):
+    """GET a calendar URL (redirects re-validated; size and time are capped). Returns decoded text."""
+    url = validate_public_url(url)
+    with PublicAdapter(FETCH_DEADLINE) as adapter:
         try:
-            response = http.request("GET", current, timeout=FETCH_TIMEOUT, allow_redirects=False, stream=True,
-                                    headers={"Accept": "text/calendar, text/plain;q=0.8, */*;q=0.5",
-                                             "User-Agent": "Syllabix-Calendar/1.0"})
+            return _fetch(url, max_bytes, adapter)
+        except ProviderError:
+            raise
         except Exception:  # noqa: BLE001 - requests exceptions; never echo the URL (may hold a secret token)
             raise ProviderError("We couldn't reach that calendar link.", "network", retryable=True) from None
+
+
+def _fetch(current, max_bytes, adapter):
+    for _ in range(MAX_REDIRECTS + 1):
+        response = http.request("GET", current, adapter=adapter, timeout=FETCH_TIMEOUT, allow_redirects=False,
+                                stream=True, headers={"Accept": "text/calendar, text/plain;q=0.8, */*;q=0.5",
+                                                      "User-Agent": "Syllabix-Calendar/1.0"})
         if response.status_code in (301, 302, 303, 307, 308):
             current = validate_public_url(urljoin(current, response.headers.get("Location", "")))
             continue
@@ -105,6 +110,8 @@ def safe_fetch(url: str, max_bytes: int = MAX_ICS_BYTES) -> str:
             if total > max_bytes:
                 raise ProviderError("That calendar file is too large (5 MB limit).", "too_large")
             chunks.append(chunk)
+        if adapter.late:                    # what we have may be half a calendar
+            raise ProviderError("That calendar link takes too long to answer.", "network", retryable=True)
         return b"".join(chunks).decode("utf-8-sig", errors="replace")
     raise ProviderError("That calendar link redirects too many times.", "bad_url")
 
@@ -122,8 +129,34 @@ def _to_utc(value, user_tz):
     if isinstance(value, datetime):
         if value.tzinfo is None:
             value = value.replace(tzinfo=user_tz)
-        return utc_str(value), False
+        return utc_text(value), False
     return value.strftime("%Y-%m-%d"), True
+
+
+def _drop_far_events(text, window):
+    """An export holds years of events, and the parser takes as long for each one as for those we
+    want. Leaves out the single ones whose dates certainly lie outside the window."""
+    first = (window.start - timedelta(days=1)).strftime("%Y%m%d")
+    last = (window.end + timedelta(days=1)).strftime("%Y%m%d")
+    head, *events = re.split(r"^(?=BEGIN:VEVENT)", text, flags=re.M)
+    kept = [head]
+    for block in events:
+        event, end, rest = block.partition("END:VEVENT")
+        days = _DAYS.findall(event)
+        far = end and len(days) == 2 and (max(days) < first or min(days) > last) and not _MORE_DATES.search(event)
+        kept.append(rest.lstrip() if far else block)
+    return "".join(kept)
+
+
+def _occurrences(series, window):
+    """The events inside the window, one at a time so that the caller can stop at its limit.
+    None stands for a series that can't be worked out."""
+    for one in series:
+        try:
+            for occurrence in one.between(window.start, window.end):
+                yield occurrence.as_component(False)
+        except Exception:  # noqa: BLE001 - e.g. dates at the end of the calendar; the others are fine
+            yield None
 
 
 def parse_ics(text: str, user_tz=timezone.utc, window: Window = None):
@@ -133,12 +166,22 @@ def parse_ics(text: str, user_tz=timezone.utc, window: Window = None):
     series so each occurrence is its own row. The same UID in a later upload updates in place."""
     if not text or "BEGIN:VCALENDAR" not in text.upper():
         raise ProviderError("That doesn't look like an .ics calendar file.", "invalid_ics")
+    window = window or Window.default()
+    text = _drop_far_events(text, window)
+    if text.count("\n") > MAX_LINES:
+        raise ProviderError("That calendar file has too many entries.", "too_large")
+    try:
+        return cpu_limit.run(READ_SECONDS * (1 + len(text) / 1_000_000), _read_events, text, user_tz, window)
+    except cpu_limit.TooSlow:
+        raise ProviderError("That calendar is too complicated for us to read.", "too_complex") from None
+
+
+def _read_events(text, user_tz, window):
     try:
         calendar = icalendar.Calendar.from_ical(text)
     except Exception:  # noqa: BLE001 - the parser raises assorted exception types on bad input
         raise ProviderError("We couldn't read that calendar file.", "invalid_ics") from None
 
-    window = window or Window.default()
     # Real-world feeds contain VEVENTs with no DTSTART, and ONE of them makes the recurrence
     # expander reject the whole calendar. Drop those and keep importing everything else.
     usable = [c for c in calendar.subcomponents if not (c.name == "VEVENT" and c.get("DTSTART") is None)]
@@ -149,13 +192,16 @@ def parse_ics(text: str, user_tz=timezone.utc, window: Window = None):
         if c.get("RRULE") or c.get("RDATE") or c.get("RECURRENCE-ID")
     }
     try:
-        components = recurring_ical_events.of(calendar).between(window.start, window.end)
+        series = iter(recurring_ical_events.of(calendar).series)
     except Exception:  # noqa: BLE001
         raise ProviderError("We couldn't read the recurring events in that file.", "invalid_ics") from None
 
     events, skipped, seen = [], dropped, set()
-    for comp in components:
+    for comp in _occurrences(series, window):
         if len(events) >= MAX_EVENTS:
+            skipped += 1 + sum(1 for _unopened in series)
+            break
+        if comp is None:
             skipped += 1
             continue
         try:
@@ -202,7 +248,7 @@ def parse_ics(text: str, user_tz=timezone.utc, window: Window = None):
                 external_id=key[:500], title=summary, description=description, location=location,
                 start_time=start_text, end_time=end_text, is_all_day=1 if all_day else 0,
                 etag=fingerprint, modified_at=modified_at, deleted=(status == "CANCELLED"),
-                category="Calendar", read_only=True, transparency=transparency,
+                category="Calendar", transparency=transparency,
             ))
         except Exception:  # noqa: BLE001 - one malformed VEVENT must not sink the whole import
             skipped += 1
@@ -212,9 +258,6 @@ def parse_ics(text: str, user_tz=timezone.utc, window: Window = None):
 # ---------------------------------------------------------------------------
 # generation
 # ---------------------------------------------------------------------------
-
-def _aware_utc(text):
-    return datetime.strptime(str(text)[:19].replace("T", " "), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
 
 
 def build_ics(events, calendar_name="Syllabix") -> bytes:
@@ -243,8 +286,8 @@ def build_ics(events, calendar_name="Syllabix") -> bytes:
             vevent.add("DTSTART", start)
             vevent.add("DTEND", end)
         else:
-            vevent.add("DTSTART", _aware_utc(row["start_time"]))
-            vevent.add("DTEND", _aware_utc(row["end_time"]))
+            vevent.add("DTSTART", parse_utc(row["start_time"]))
+            vevent.add("DTEND", parse_utc(row["end_time"]))
         if row.get("description"):
             vevent.add("DESCRIPTION", row["description"])
         if row.get("location"):

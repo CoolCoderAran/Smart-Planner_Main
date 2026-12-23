@@ -14,6 +14,7 @@ The reader is a sandbox boundary: it rejects read-time evaluation (``#.``), ever
 symbols (``sb-ext:run-program``), and it caps size, token count and nesting depth.
 """
 import re
+import threading
 import weakref
 from fractions import Fraction
 
@@ -23,6 +24,9 @@ MAX_SOURCE_CHARS = 8000
 MAX_TOKENS = 4000
 MAX_DEPTH = 64
 MAX_FORMS = 32
+MAX_NUMBER_CHARS = 100
+MAX_PRINT_CHARS = 200      # how much of a value an error message quotes
+MAX_PRINT_DEPTH = 100
 
 
 class Symbol:
@@ -42,14 +46,18 @@ class Symbol:
 # Weak interning: symbols only live while some compiled program or datum references them, so
 # reading many distinct names over time can't grow memory without bound.
 _SYMBOLS = weakref.WeakValueDictionary()
+_INTERN_LOCK = threading.Lock()
 
 
 def intern(name):
     name = name.lower()
     sym = _SYMBOLS.get(name)
     if sym is None:
-        sym = Symbol(name)
-        _SYMBOLS[name] = sym
+        with _INTERN_LOCK:      # two threads must never end up with two symbols of the same name
+            sym = _SYMBOLS.get(name)
+            if sym is None:
+                sym = Symbol(name)
+                _SYMBOLS[name] = sym
     return sym
 
 
@@ -71,9 +79,9 @@ _TOKEN = re.compile(
     """,
     re.VERBOSE | re.DOTALL,
 )
-_INT = re.compile(r"[+-]?\d+\.?$")
-_RATIO = re.compile(r"[+-]?\d+/\d+$")
-_FLOAT = re.compile(r"[+-]?(\d+\.\d*|\.\d+|\d+)([eEdDfF][+-]?\d+)?$")
+_INT = re.compile(r"[+-]?[0-9]+\.?$")
+_RATIO = re.compile(r"[+-]?[0-9]+/[0-9]+$")
+_FLOAT = re.compile(r"[+-]?([0-9]+\.[0-9]*|\.[0-9]+|[0-9]+)([eEdDfF][+-]?[0-9]+)?$")
 _SYMBOL_OK = re.compile(r":?[a-zA-Z0-9!$%&*+\-./<=>?@^_~]+$")
 
 
@@ -104,6 +112,8 @@ def _tokens(text):
 
 
 def _atom(token):
+    if len(token) > MAX_NUMBER_CHARS and (_FLOAT.match(token) or _RATIO.match(token)):
+        raise LispSyntaxError(f"number is too long (max {MAX_NUMBER_CHARS} characters)")
     if _INT.match(token):
         return int(token.rstrip("."))
     if _RATIO.match(token):
@@ -112,7 +122,7 @@ def _atom(token):
             raise LispSyntaxError(f"division by zero in ratio {token}")
         value = Fraction(int(num), int(den))
         return value.numerator if value.denominator == 1 else value
-    if _FLOAT.match(token) and any(c.isdigit() for c in token):
+    if _FLOAT.match(token):
         return float(re.sub(r"[dDfF]", "e", token))
     if token.startswith("|"):
         raise LispSyntaxError("escaped |symbols| are not supported")
@@ -192,8 +202,46 @@ def _float_str(x):
     return s if ("." in s or "e" in s) else s + ".0"
 
 
-def to_str(x):
-    """Print a value the way a Lisp REPL would (lower-case symbols)."""
+def to_str(x, limit=None):
+    """Print a value the way a Lisp REPL would (lower-case symbols), cut to ``limit`` characters.
+    Lists can share their parts, so an unlimited print of a small runtime value may be endless:
+    only print values that came straight from the reader without a limit."""
+    out = []
+    _print(x, out, limit + 1 if limit is not None else float("inf"), 0)
+    text = "".join(out)
+    return text if limit is None or len(text) <= limit else text[:limit - 1] + "…"
+
+
+def brief(x):
+    """``x`` for an error message."""
+    return to_str(x, MAX_PRINT_CHARS)
+
+
+def _print(x, out, room, depth):
+    """Append the text of ``x`` to ``out`` until ``room`` characters are used; returns what is left."""
+    if type(x) is not tuple:
+        out.append(_print_atom(x))
+        return room - len(out[-1])
+    if depth >= MAX_PRINT_DEPTH:
+        out.append("...")
+        return room - 3
+    if len(x) == 2 and (x[0] is QUOTE or x[0] is FUNCTION):
+        out.append("'" if x[0] is QUOTE else "#'")
+        return _print(x[1], out, room - len(out[-1]), depth + 1)
+    out.append("(")
+    room -= 1
+    for i, item in enumerate(x):
+        if room <= 0:
+            return room
+        if i:
+            out.append(" ")
+            room -= 1
+        room = _print(item, out, room, depth + 1)
+    out.append(")")
+    return room - 1
+
+
+def _print_atom(x):
     if x is None:
         return "nil"
     if x is True:
@@ -209,12 +257,6 @@ def to_str(x):
         return _float_str(x)
     if t is Fraction:
         return f"{x.numerator}/{x.denominator}"
-    if t is tuple:
-        if len(x) == 2 and x[0] is QUOTE:
-            return "'" + to_str(x[1])
-        if len(x) == 2 and x[0] is FUNCTION:
-            return "#'" + to_str(x[1])
-        return "(" + " ".join(to_str(e) for e in x) + ")"
     describe = getattr(x, "lisp_repr", None)
     if describe is not None:
         return describe()

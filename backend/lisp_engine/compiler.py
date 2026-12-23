@@ -12,7 +12,7 @@
 from fractions import Fraction
 
 from .errors import ForbiddenSymbolError, LispCompileError, LispTypeError
-from .reader import FUNCTION, QUOTE, Symbol, intern, to_str
+from .reader import FUNCTION, QUOTE, Symbol, brief, intern, to_str
 from .runtime import BUILTINS, Closure
 from . import builtins as _builtins  # noqa: F401  (registers the standard library)
 from . import domain as _domain      # noqa: F401  (registers Syllabix primitives)
@@ -100,7 +100,7 @@ def _proper(form, what):
 
 def _check_name(sym, what):
     if type(sym) is not Symbol or sym.is_keyword:
-        raise LispCompileError(f"{what} must be a symbol, got {to_str(sym)}")
+        raise LispCompileError(f"{what} must be a symbol, got {brief(sym)}")
     if sym in FORBIDDEN:
         raise ForbiddenSymbolError(f"{sym.name} is not allowed")
     return sym
@@ -131,7 +131,7 @@ class Compiler:
             return self.compile_form(x, scope)
         if x is None or x is True or t in (int, float, str, Fraction):
             return _const(x)
-        raise _err(f"cannot compile {to_str(x)}")
+        raise _err(f"cannot compile {brief(x)}")
 
     def compile_body(self, forms, scope):
         forms = [f for f in forms if not (type(f) is tuple and f[0] is _DECLARE)]
@@ -172,7 +172,7 @@ class Compiler:
             fn = self._sf_lambda(head, head[1:], scope)
             argnodes = [self.compile(a, scope) for a in args]
             return lambda env, ctx: fn(env, ctx).invoke([a(env, ctx) for a in argnodes], ctx)
-        raise _err(f"illegal function call (head is {to_str(head)})", form)
+        raise _err(f"illegal function call (head is {brief(head)})", form)
 
     def _user_call(self, name, form, args, scope):
         nreq, rest = self.fn_arity[name]

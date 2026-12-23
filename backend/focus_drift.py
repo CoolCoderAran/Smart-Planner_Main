@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional, Sequence
 
 import mcts_scheduler as mcts
+from timezones import clock, utc_text
 
 DRIFT_MINUTES = 15
 SHIFT_ITERATIONS = 400
@@ -35,10 +36,6 @@ class Upcoming:
     end: datetime
     kind: str                     # "block" (Syllabix study block, movable) | "event" (calendar, fixed)
     task_id: Optional[int] = None
-
-
-def _clock(dt):
-    return dt.strftime("%I:%M %p").lstrip("0")
 
 
 def detect(now, projected_end, upcoming: Sequence[Upcoming], *, slot=None, planned_end=None,
@@ -72,7 +69,7 @@ def detect(now, projected_end, upcoming: Sequence[Upcoming], *, slot=None, plann
     }
     if not triggered or conflict is None:
         return out
-    when = _clock(conflict.start.astimezone(tz))
+    when = clock(conflict.start.astimezone(tz))
     out["conflict"] = {"title": conflict.title, "start": conflict.start.isoformat(), "kind": conflict.kind,
                        "task_id": conflict.task_id, "label": f"{when} {conflict.title}"}
     out["drift"] = True
@@ -105,7 +102,7 @@ def plan_shift(tasks, events, existing, cfg, *, busy_until, focus_task_id=None, 
     titles = {t.id: t.title for t in adjusted}
     moved, kept = [], 0
     for tid, s, e in existing:
-        key = (tid, s.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
+        key = (tid, utc_text(s))
         if key in planned:
             kept += 1
         else:

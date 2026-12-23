@@ -6,6 +6,7 @@ from openai.lib._parsing._completions import type_to_response_format_param
 from pydantic import ValidationError
 
 import ai
+import openai_client
 
 
 def task(title, **kw):
@@ -120,3 +121,40 @@ def test_the_payload_sanitizer_caps_dict_input_and_drops_nulls_and_junk():
 
 def test_the_legacy_single_proposed_task_is_still_understood():
     assert ai._validate_ai_payload({"message": "m", "proposed_task": task("Old")})["proposed_tasks"] == [{"title": "Old"}]
+
+
+# --------------------------------------------------------------------------- anything but the expected JSON object
+@pytest.mark.parametrize("payload", ["Study at 5", ["message"], 42, None])
+def test_a_reply_that_is_not_a_json_object_is_refused(payload):
+    with pytest.raises(ValueError, match="must be a JSON object"):
+        ai._validate_ai_payload(payload)
+
+
+def test_one_junk_field_never_costs_the_student_the_rest_of_the_reply():
+    out = ai._validate_ai_payload({"message": "Start with the essay.", "suggested_actions": "not a list",
+                                   "proposed_schedule": [{"title": "no times"}], "proposed_tasks": ["junk", None, {"title": "Read"}]})
+    assert out == {"message": "Start with the essay.", "suggested_actions": [], "proposed_schedule": [],
+                   "proposed_tasks": [{"title": "Read"}]}
+
+
+# --------------------------------------------------------------------------- client configuration
+@pytest.mark.parametrize("raw, seconds", [(None, 25.0), ("40", 40.0), ("0.01", 3.0), ("soon", 25.0)])
+def test_a_bad_timeout_setting_never_disables_the_timeout(monkeypatch, raw, seconds):
+    monkeypatch.delenv("AI_REQUEST_TIMEOUT_SECONDS", raising=False)
+    if raw is not None:
+        monkeypatch.setenv("AI_REQUEST_TIMEOUT_SECONDS", raw)
+    made = {}
+    monkeypatch.setenv("OPENAI_API_KEY", " sk-test-key ")
+    monkeypatch.setattr("openai.OpenAI", made.update)
+    openai_client.get_client()
+    assert made == {"api_key": "sk-test-key", "max_retries": 1, "timeout": seconds}
+
+
+@pytest.mark.parametrize("key", [None, "", "   ", "sk-proj-your_key_here"])
+def test_a_missing_or_placeholder_key_is_not_configured(monkeypatch, key):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    if key is not None:
+        monkeypatch.setenv("OPENAI_API_KEY", key)
+    with pytest.raises(openai_client.AIError) as error:
+        openai_client.get_client()
+    assert error.value.code == "AI_NOT_CONFIGURED" and error.value.status == 503

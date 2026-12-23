@@ -12,10 +12,11 @@ import json
 import math
 import re
 from datetime import date, datetime, time, timedelta, timezone
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import settings_store
+import telemetry_engine
 from mcts_scheduler import CalendarEvent, SchedulerConfig, TaskSpec
+from timezones import parse_day, user_zone
 
 # Event sources that are Syllabix-owned study blocks ('ai' is what this repo's AI schedule
 # writes). Only these are ever moved or deleted by the optimizer; every other event is the user's.
@@ -43,14 +44,6 @@ MAX_TASKS = 60
 # MCTS budget: 500-2000 iterations, 250-500 ms wall clock (whichever is hit first).
 MIN_ITERATIONS, MAX_ITERATIONS, DEFAULT_ITERATIONS = 500, 2000, 1500
 MIN_BUDGET_MS, MAX_BUDGET_MS, DEFAULT_BUDGET_MS = 250, 500, 400
-
-
-def user_tz(conn, user_id):
-    row = conn.execute("SELECT timezone FROM users WHERE id = %s", (user_id,)).fetchone()
-    try:
-        return ZoneInfo(row["timezone"] if row and row["timezone"] else "UTC")
-    except (ZoneInfoNotFoundError, ValueError):
-        return timezone.utc
 
 
 def _hhmm_to_minutes(value):
@@ -124,7 +117,7 @@ def validate_prefs(data, current=None):
             prefs["semester_start_date"] = None
         else:
             try:
-                prefs["semester_start_date"] = date.fromisoformat(str(raw)).isoformat()
+                prefs["semester_start_date"] = parse_day(raw).isoformat()
             except ValueError:
                 return None, "semester_start_date must be YYYY-MM-DD."
     return prefs, None
@@ -176,13 +169,13 @@ def focus_velocity(conn, user_id, lookback_days=120):
     # focus_sessions.completed_at is naive UTC (TIMESTAMP WITHOUT TIME ZONE).
     since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=lookback_days)
     rows = conn.execute(
-        """SELECT t.id, t.estimated_minutes AS est, SUM(f.duration_minutes) AS actual
+        f"""SELECT t.id, t.estimated_minutes AS est, SUM(f.duration_minutes) AS actual
              FROM planner_tasks t
              JOIN focus_sessions f ON f.task_id = t.id AND f.status = 'completed'
             WHERE t.user_id = %s AND t.completed = 1 AND t.is_deleted = 0
-              AND f.user_id = %s AND f.completed_at >= %s AND NOT f.is_sample
+              AND f.user_id = %s AND f.completed_at >= %s AND {telemetry_engine.COUNTED_SQL}
             GROUP BY t.id, t.estimated_minutes""",
-        (user_id, user_id, since),
+        (user_id, user_id, since, user_id),
     ).fetchall()
     logs = []
     for row in rows:
@@ -269,10 +262,6 @@ def blocks_fingerprint(blocks):
     return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
 
 
-def utc_text(moment):
-    return moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-
-
 def _clamp(value, lo, hi, default):
     try:
         value = int(value)
@@ -281,14 +270,37 @@ def _clamp(value, lo, hi, default):
     return max(lo, min(hi, value))
 
 
+def logged_minutes(conn, user_id):
+    """``{task id: minutes of finished focus sessions}``"""
+    return {r["task_id"]: int(r["minutes"] or 0) for r in conn.execute(
+        """SELECT task_id, SUM(duration_minutes) AS minutes FROM focus_sessions
+            WHERE user_id = %s AND status = 'completed' AND task_id IS NOT NULL GROUP BY task_id""",
+        (user_id,),
+    ).fetchall()}
+
+
+def top_level(parents, task_id):
+    """The outermost task that this one belongs to. ``parents``: {task id: id of its parent or None}"""
+    seen = set()
+    while parents.get(task_id) is not None and task_id not in seen:
+        seen.add(task_id)
+        task_id = parents[task_id]
+    return task_id
+
+
+def dependency_edges(conn, user_id):
+    """Pairs of a task and the task that has to be done before it (either may be deleted by now)."""
+    return [(r["task_id"], r["depends_on_task_id"]) for r in conn.execute(
+        "SELECT task_id, depends_on_task_id FROM task_dependencies WHERE user_id = %s", (user_id,)).fetchall()]
+
+
 def load_inputs(conn, user_id, now=None, overrides=None):
     """Build ``(tasks, events, existing_blocks, cfg, meta)`` for the optimizer."""
     overrides = overrides or {}
-    tz = user_tz(conn, user_id)
+    tz = user_zone(conn, user_id)
     now = (now or datetime.now(timezone.utc)).astimezone(tz)
     prefs = get_prefs(conn, user_id)
     velocity = focus_velocity(conn, user_id)
-    import telemetry_engine
     profile = telemetry_engine.get_profile(conn, user_id, tz=tz)
     horizon_days = int(overrides.get("horizon_days") or prefs["horizon_days"])
 
@@ -321,24 +333,8 @@ def load_inputs(conn, user_id, now=None, overrides=None):
             out.extend(leaves(k, seen))
         return out
 
-    logged = {
-        r["task_id"]: r["minutes"] or 0
-        for r in conn.execute(
-            """SELECT task_id, SUM(duration_minutes) AS minutes
-                 FROM focus_sessions
-                WHERE user_id = %s AND status = 'completed' AND task_id IS NOT NULL
-                GROUP BY task_id""",
-            (user_id,),
-        ).fetchall()
-    }
-
-    edges = [
-        (r["task_id"], r["depends_on_task_id"])
-        for r in conn.execute(
-            "SELECT task_id, depends_on_task_id FROM task_dependencies WHERE user_id = %s",
-            (user_id,),
-        ).fetchall()
-    ]
+    logged = logged_minutes(conn, user_id)
+    edges = dependency_edges(conn, user_id)
 
     def inherited_deadline(tid):
         cur = by_id.get(tid)

@@ -3,10 +3,12 @@ filter, heatmap, calibration, energy, wins, empty account), Mastery badges unloc
 telemetry (every tier exactly at its threshold, persisted, sample rows ignored, the unlock toast
 acknowledged once), CSV/JSON export, and the unchanged legacy /api/analytics."""
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote, unquote
 
 import pytest
 
 import achievements as ach
+import db
 
 NOW = datetime.now(timezone.utc).replace(second=0, microsecond=0)
 
@@ -76,6 +78,15 @@ def test_courses_calibration_energy_and_wins(history):
     assert cal["calc"]["estimate_minutes"] == 180 and cal["calc"]["actual_minutes"] == 225 + 60
     assert s["energy"]["peak"] and s["energy"]["peak"]["start"] <= 9 < s["energy"]["peak"]["end"]
     assert not s["wins"]["starter"] and any("best focus day" in w for w in s["wins"]["items"])
+
+
+def test_minutes_on_a_step_of_a_step_count_for_the_project(client, sql):
+    top = add_task(sql, client.user_id, "Project", "Art", 60, days_ago=1, completed=True)
+    step = sql.insert("planner_tasks", user_id=client.user_id, title="Step", subject="Art", parent_id=top)
+    detail = sql.insert("planner_tasks", user_id=client.user_id, title="Detail", subject="Art", parent_id=step)
+    add_session(sql, client.user_id, detail, 1, 45)
+    s = client.get("/api/analytics/summary?range=7d").get_json()
+    assert [(c["course"], c["estimate_minutes"], c["actual_minutes"]) for c in s["calibration"]["courses"]] == [("art", 60, 45)]
 
 
 def test_the_course_filter_applies_to_every_metric_but_the_streak_stays_global(history):
@@ -208,6 +219,15 @@ def test_csv_and_json_export(history):
     assert history.get("/api/analytics/export?format=xml").status_code == 400
 
 
+def test_the_download_of_a_course_with_accents_has_a_header_every_server_can_send(client, sql):
+    """HTTP headers are Latin-1 at best: the export of "Квантовая физика" was cut off by the web server."""
+    add_task(sql, client.user_id, "Problem set", "Квантовая физика", 60, days_ago=1, completed=True)
+    r = client.get("/api/analytics/export?format=csv&range=7d&course=" + quote("квантовая физика"))
+    header = r.headers["Content-Disposition"]
+    assert r.status_code == 200 and header.isascii() and header.startswith("attachment;")
+    assert "квантовая-физика" in unquote(header)
+
+
 def test_the_legacy_api_is_unchanged_and_the_page_renders_the_hub(history, anon):
     legacy = history.get("/api/analytics").get_json()
     assert legacy["success"] and "summary" in legacy["data"]
@@ -218,3 +238,36 @@ def test_the_legacy_api_is_unchanged_and_the_page_renders_the_hub(history, anon)
     xhr = {"X-Requested-With": "XMLHttpRequest"}
     assert anon.get("/api/analytics/summary", headers=xhr).status_code == 401
     assert anon.get("/api/achievements", headers=xhr).status_code == 401
+
+
+def test_badge_definitions_that_were_rolled_back_are_written_again(app, sql, monkeypatch):
+    """They used to count as stored right away, so after one failed request no badge could be unlocked."""
+    badge, title = ach.MASTERY[0][:2]
+    with app.app_context():
+        conn = db.get_db()
+        ach.sync_catalog(conn)
+        conn.commit()
+        sql("UPDATE achievements SET title = 'Old name' WHERE id = %s", badge)
+        monkeypatch.setattr(ach, "_catalog_synced", False)              # a new version of the app starts
+        ach.sync_catalog(conn)
+        conn.rollback()
+        ach.sync_catalog(conn)
+        conn.commit()
+    assert sql.scalar("SELECT title FROM achievements WHERE id = %s", badge) == title
+
+
+def test_saving_the_profile_and_the_badges_takes_a_handful_of_statements(client, sql, statements):
+    for n in range(12):
+        task = add_task(sql, client.user_id, f"Problem set {n}", f"Course {n % 4}", 60, days_ago=n, completed=True)
+        add_session(sql, client.user_id, task, n, 50)
+    client.get("/api/achievements")                                 # writes the badge definitions once per process
+    sql("DELETE FROM user_velocity_profiles WHERE user_id = %s", client.user_id)
+    sql("DELETE FROM user_achievements WHERE user_id = %s", client.user_id)
+    statements.clear()
+    client.get("/api/telemetry/profile")
+    client.post("/planner/add", json={"title": "One more"})
+    written = [s for s in statements if "INSERT INTO user_" in s]
+    assert len(written) <= 4, written
+    assert sql.scalar("SELECT COUNT(*) FROM user_energy_curves WHERE user_id = %s", client.user_id) == 24
+    assert sql.scalar("SELECT COUNT(*) FROM user_velocity_profiles WHERE user_id = %s AND scope_type = 'course'", client.user_id) == 4
+    assert sql.scalar("SELECT COUNT(*) FROM user_achievements WHERE user_id = %s", client.user_id) > 3

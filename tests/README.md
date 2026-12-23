@@ -11,24 +11,27 @@ tests/
   unit/                pure logic, no database (Lisp sandbox, MCTS, DAG, telemetry, FSRS, NLP, AI payloads ...)
   property/            Hypothesis property-based + fuzz tests (scheduler/rescue invariants, parsers, Lisp, engines)
   integration/         real Flask + PostgreSQL: every API, migrations, security matrix, calendar sync, edge cases
-  e2e/                 headless Chromium (Playwright) journeys + theme matrix, jsdom browser-logic suites
+  e2e/                 headless Chromium (Playwright): a student's journey, the first visit with the sample semester,
+                       theme matrix, stored XSS; jsdom browser-logic suites
 ```
 
 ## Running
 
 ```bash
-pip install -r requirements-dev.txt          # pytest, hypothesis, pytest-cov
+pip install -r requirements-dev.txt          # pytest, hypothesis, pytest-cov, pytest-xdist
 npm ci && npm ci --prefix tests/e2e          # tailwind (built CSS) + jsdom/alpine/lucide for the browser tests
 ```
 
 ```bash
-pytest                                       # everything: ~2,100 tests in ~2.5 min
+pytest -n 4 --dist loadfile                  # everything, in four processes: ~2,800 tests in ~1.5 min
+pytest                                       # the same, one after the other: ~4 min
 pytest -m unit                               # pure logic, seconds, no database
 pytest -m "unit or property"                 # + property tests
 pytest -m integration                        # needs PostgreSQL
 pytest -m e2e                                # needs node + Playwright Chromium
 pytest --cov --cov-report=term-missing       # coverage of backend/ (see .coveragerc)
-HYPOTHESIS_PROFILE=ci pytest -m property     # 200 derandomised examples per property
+HYPOTHESIS_PROFILE=ci pytest -m property     # 200 examples per property instead of 60 (same ones every run)
+HYPOTHESIS_PROFILE=explore pytest -m property  # 500 fresh random examples: hunt for new failures
 ```
 
 **PostgreSQL.** The session creates a brand-new database `syllabix_test_<pid>` on the server named by
@@ -39,7 +42,26 @@ with the reason.
 
 **Browsers.** Playwright comes from the environment (`npm i -g playwright && npx playwright install chromium`).
 The pages load Alpine.js, Lucide and Google Fonts from CDNs; the e2e harness (tests/e2e/lib.js) serves pinned
-local copies instead and fails on any other external request, so browser runs are hermetic.
+local copies instead and fails on any other external request, so browser runs are hermetic. A failed browser
+test leaves a picture of the page in `tests/e2e/.out/`; with `E2E_TRACE=1` also a recording of every step before
+it (`npx playwright show-trace tests/e2e/.out/<name>.zip`).
+
+## On GitHub
+
+`.github/workflows/ci.yml` runs on every pull request and every push to `main`:
+
+| job | what it checks |
+|---|---|
+| Migrations and tests | `flask init-db` on an empty PostgreSQL 16, twice; everything but the browser tests on Python 3.12, with at least 90 % of `backend/` covered |
+| Browser tests (once those pass) | `pytest -m e2e`; after a failure the pictures and recordings are attached to the run as `browser-failures` |
+| Go sidecar | `gofmt`, `go vet`, `go test -race`; the container image builds, stays under 15 MB and starts |
+
+A skipped test counts as a failure there (`CI` is set), so a missing browser can't pass for a green run. The same
+check on your own computer:
+
+```bash
+pytest -m "not e2e" -n 4 --dist loadfile --cov --cov-fail-under=90
+```
 
 ## Guards that run on every test
 
@@ -69,4 +91,4 @@ local copies instead and fails on any other external request, so browser runs ar
 | part2_dashboard.py | integration/test_dashboard.py, unit/test_static_contract.py |
 | part4_onboarding.py | integration/test_onboarding.py, unit/test_static_contract.py |
 | browser/*.test.js + dump_*.py | e2e/jsdom/*.test.js + e2e/test_jsdom_suites.py (fixtures generated per run), unit/js/planner_nlp.test.js |
-| (new) | property/*, unit/test_lisp_builtins.py, unit/test_validator.py, integration/test_security.py, integration/test_edge_cases.py, integration/test_settings_api.py, e2e/journey.e2e.js, e2e/themes.e2e.js |
+| (new) | property/*, unit/test_lisp_builtins.py, unit/test_validator.py, integration/test_security.py, integration/test_edge_cases.py, integration/test_settings_api.py, integration/test_sample_semester.py, e2e/journey.e2e.js, e2e/first_run.e2e.js, e2e/themes.e2e.js |

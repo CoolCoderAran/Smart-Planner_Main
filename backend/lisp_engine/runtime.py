@@ -2,18 +2,20 @@
 
 Budgets (per evaluation, enforced by :class:`Ctx`):
 
-* **steps**: one step per function application (builtin or user function). The dialect has
-  no looping special forms, so every unbounded computation goes through applications.
-* **time**: checked every ``CHECK_EVERY`` steps against a ``perf_counter`` deadline.
+* **steps**: one step per function application (builtin or user function), plus one per element a
+  builtin compares and one per 8 arguments of ``apply``. The dialect has no looping special
+  forms, so every unbounded computation goes through applications.
+* **time**: checked every ``CHECK_EVERY`` steps. It is this thread's CPU time: on a busy server the
+  wall clock runs on while the rule waits, and harmless rules would be switched off.
 * **depth**: user-function nesting (also bounds Python recursion).
 * **cells**: list/string/closure allocations, so a rule can't build huge structures.
 """
 from fractions import Fraction
-from time import perf_counter
+from time import thread_time
 
 from .errors import (DepthLimitExceeded, EvalTimeout, LispRuntimeError, MemoryLimitExceeded,
                      StepLimitExceeded)
-from .reader import Symbol, intern, to_str
+from .reader import Symbol, brief, intern
 
 MAX_STEPS = 10_000
 TIMEOUT_SECONDS = 0.005
@@ -33,7 +35,7 @@ class Ctx:
         self.steps = 0
         self.limit = max_steps
         self.check_at = CHECK_EVERY if CHECK_EVERY < max_steps else max_steps
-        self.deadline = perf_counter() + timeout
+        self.deadline = thread_time() + timeout
         self.depth = 0
         self.max_depth = max_depth
         self.cells = 0
@@ -44,10 +46,16 @@ class Ctx:
     def checkpoint(self):
         if self.steps > self.limit:
             raise StepLimitExceeded(f"rule exceeded the budget of {self.limit} evaluation steps")
-        if perf_counter() > self.deadline:
+        if thread_time() > self.deadline:
             raise EvalTimeout("rule exceeded its time budget")
         nxt = self.steps + CHECK_EVERY
         self.check_at = nxt if nxt < self.limit else self.limit
+
+    def charge(self, n):
+        """Count ``n`` steps for work a builtin does itself, without calling a function."""
+        self.steps += n
+        if self.steps > self.check_at:
+            self.checkpoint()
 
     def alloc(self, n):
         self.cells += n
@@ -108,8 +116,9 @@ class Closure:
             if n < self.nreq:
                 raise LispRuntimeError(f"{self.name}: expected at least {self.nreq} arguments, got {n}")
             frame = list(args[:self.nreq])
-            extra = args[self.nreq:]
-            frame.append(tuple(extra) if extra else None)
+            extra = list(args[self.nreq:])      # a copy: never the very list given to apply
+            ctx.alloc(len(extra))
+            frame.append(mk_list(extra))
         else:
             if n != self.nreq:
                 raise LispRuntimeError(f"{self.name}: expected {self.nreq} arguments, got {n}")
@@ -137,21 +146,19 @@ def apply_fn(f, args, ctx):
             raise LispRuntimeError(f"undefined function {f.name}")
         return apply_fn(target, args, ctx)
     if t is Builtin:
-        ctx.steps += 1
+        n = len(args)
+        ctx.steps += 1 + (n >> 3)
         if ctx.steps > ctx.check_at:
             ctx.checkpoint()
-        n = len(args)
         if n < f.min or (f.max is not None and n > f.max):
             raise LispRuntimeError(f"{f.name}: wrong number of arguments ({n})")
         return f.fn(ctx, *args) if f.ctx else f.fn(*args)
-    raise LispRuntimeError(f"{to_str(f)} is not a function")
+    raise LispRuntimeError(f"{brief(f)} is not a function")
 
 
 # ---------------------------------------------------------------------------
 # Value helpers used by builtins and domain primitives
 # ---------------------------------------------------------------------------
-
-NUMBER_TYPES = (int, float, Fraction)
 
 
 def lisp_bool(x):
@@ -168,29 +175,28 @@ def as_list(x, who):
         return ()
     if type(x) is tuple:
         return x
-    raise LispRuntimeError(f"{who}: {to_str(x)} is not a list")
-
-
-def as_number(x, who):
-    t = type(x)
-    if t is int or t is float or t is Fraction:
-        return x
-    raise LispRuntimeError(f"{who}: {to_str(x)} is not a number")
+    raise LispRuntimeError(f"{who}: {brief(x)} is not a list")
 
 
 def as_string(x, who):
     if type(x) is str:
         return x
-    raise LispRuntimeError(f"{who}: {to_str(x)} is not a string")
+    raise LispRuntimeError(f"{who}: {brief(x)} is not a string")
 
 
-def normalize(x):
-    if type(x) is Fraction and x.denominator == 1:
-        return x.numerator
-    return x
-
-
-def check_int(x, who):
-    if type(x) is int and (x > MAX_INT or x < -MAX_INT):
+def exact(x, who):
+    """The result of an arithmetic step, reduced and bounded. Exact numbers would otherwise grow
+    without limit (squaring 1/3 sixty times takes minutes) inside a handful of steps."""
+    t = type(x)
+    if t is Fraction:
+        if x.denominator == 1:
+            x = x.numerator
+        elif x.denominator > MAX_INT or not -MAX_INT <= x.numerator <= MAX_INT:
+            raise LispRuntimeError(f"{who}: ratio result is too large")
+        else:
+            return x
+    elif t is not int:
+        return x
+    if not -MAX_INT <= x <= MAX_INT:
         raise LispRuntimeError(f"{who}: integer result is too large")
     return x

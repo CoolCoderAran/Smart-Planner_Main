@@ -43,9 +43,10 @@ NUMBER_WORDS = {
     "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
     "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "a": 1, "an": 1,
 }
+MAX_OFFSET_DAYS = 3660          # "in 99999999 weeks" is not a due date
 
-_WD = r"(monday|mon|tuesday|tues|tue|wednesday|weds|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)"
-_MON = r"(january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec)"
+WD = r"(monday|mon|tuesday|tues|tue|wednesday|weds|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)"
+MON = r"(january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec)"
 
 
 @dataclass(frozen=True)
@@ -55,11 +56,11 @@ class ResolvedDate:
     rule: str
 
 
-def _end_of_month(year, month):
+def end_of_month(year, month):
     return date(year, month, calendar.monthrange(year, month)[1])
 
 
-def _add_months(d, months):
+def add_months(d, months):
     m = d.month - 1 + months
     return date(d.year + m // 12, m % 12 + 1, 1)
 
@@ -68,7 +69,7 @@ def _upcoming_weekday(anchor, weekday):
     return anchor + timedelta(days=(weekday - anchor.weekday()) % 7)
 
 
-def _week_monday(d):
+def week_monday(d):
     return d - timedelta(days=d.weekday())
 
 
@@ -153,6 +154,8 @@ def resolve_relative_date(expression, anchor, semester_start=None):
     if m and (text.startswith("in ") or "from now" in text or "later" in text):
         n = int(m.group(1)) if m.group(1).isdigit() else NUMBER_WORDS[m.group(1)]
         days = n * (7 if m.group(2).startswith("week") else 1)
+        if days > MAX_OFFSET_DAYS:
+            return None
         return done(anchor + timedelta(days=days), "offset")
 
     # end of (this|next) month / week
@@ -160,18 +163,18 @@ def resolve_relative_date(expression, anchor, semester_start=None):
     if m:
         which = (m.group(1) or "").strip()
         if m.group(2) == "month":
-            base = _add_months(anchor, 1) if which == "next" else anchor
-            return done(_end_of_month(base.year, base.month), "end_of_month")
-        monday = _week_monday(anchor) + (timedelta(days=7) if which == "next" else timedelta())
+            base = add_months(anchor, 1) if which == "next" else anchor
+            return done(end_of_month(base.year, base.month), "end_of_month")
+        monday = week_monday(anchor) + (timedelta(days=7) if which == "next" else timedelta())
         friday = monday + timedelta(days=4)
         return done(max(friday, anchor) if which != "next" else friday, "end_of_week")
 
     # next week (no weekday) -> Friday of next week
     if text == "next week":
-        return done(_week_monday(anchor) + timedelta(days=7 + 4), "next_week")
+        return done(week_monday(anchor) + timedelta(days=7 + 4), "next_week")
 
     # Week N [weekday] | weekday of week N | week N, weekday
-    m = re.fullmatch(r"(?:" + _WD + r" (?:of |in )?)?week (\d{1,2})(?:,? " + _WD + r")?", text)
+    m = re.fullmatch(r"(?:" + WD + r" (?:of |in )?)?week (\d{1,2})(?:,? " + WD + r")?", text)
     if m:
         if semester_start is None:
             return None
@@ -180,25 +183,25 @@ def resolve_relative_date(expression, anchor, semester_start=None):
             return None
         weekday_name = m.group(1) or m.group(3)
         weekday = WEEKDAYS[weekday_name] if weekday_name else 4
-        monday = _week_monday(semester_start) + timedelta(weeks=week - 1)
+        monday = week_monday(semester_start) + timedelta(weeks=week - 1)
         return done(monday + timedelta(days=weekday), "semester_week")
 
     # (this|next|coming) weekday
-    m = re.fullmatch(r"(this |next |coming |this coming )?" + _WD, text)
+    m = re.fullmatch(r"(this |next |coming |this coming )?" + WD, text)
     if m:
         qualifier = (m.group(1) or "").strip()
         weekday = WEEKDAYS[m.group(2)]
         if qualifier == "next":
-            return done(_week_monday(anchor) + timedelta(days=7 + weekday), "next_weekday")
+            return done(week_monday(anchor) + timedelta(days=7 + weekday), "next_weekday")
         return done(_upcoming_weekday(anchor, weekday), "upcoming_weekday")
 
     # Month day [year] | day Month [year]  (optional leading weekday)
-    text_md = re.sub(r"^" + _WD + r",? ", "", text)
-    m = re.fullmatch(_MON + r"\.? (\d{1,2})(?:,? (\d{4}))?", text_md) or None
+    text_md = re.sub(r"^" + WD + r",? ", "", text)
+    m = re.fullmatch(MON + r"\.? (\d{1,2})(?:,? (\d{4}))?", text_md) or None
     if m:
         month, day, year = MONTHS[m.group(1)], int(m.group(2)), m.group(3)
     else:
-        m2 = re.fullmatch(r"(\d{1,2}) " + _MON + r"\.?(?:,? (\d{4}))?", text_md)
+        m2 = re.fullmatch(r"(\d{1,2}) " + MON + r"\.?(?:,? (\d{4}))?", text_md)
         if m2:
             month, day, year = MONTHS[m2.group(2)], int(m2.group(1)), m2.group(3)
         else:

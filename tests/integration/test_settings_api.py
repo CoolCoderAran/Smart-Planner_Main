@@ -8,6 +8,7 @@ import io
 import json
 from datetime import datetime, timedelta, timezone
 
+import psycopg
 import pytest
 from werkzeug.security import generate_password_hash
 
@@ -60,6 +61,7 @@ def test_valid_values_are_normalised(user, key, raw, stored):
     ("reduce_motion", "maybe", "Choose on or off."), ("reduce_motion", 2, "Choose on or off."),
     ("sound_volume", True, "Enter a whole number."), ("sound_volume", "2.5", "Enter a whole number."),
     ("sound_volume", "loud", "Enter a whole number."), ("sound_volume", None, "Enter a whole number."),
+    ("sound_volume", "nan", "Enter a whole number."), ("sound_volume", "1e999", "Enter a whole number."),
     ("sound_volume", 101, "Enter a number from 0 to 100."), ("default_focus_mins", 0, "Enter a number from 1 to 240."),
     ("theme", "neon", "Pick one of the available options."), ("week_start", "", "Pick one of the available options."),
     ("default_due_time", "9:30", "Enter a time like 09:30."), ("default_due_time", "24:00", "Enter a time like 09:30."),
@@ -100,6 +102,40 @@ def test_email_changes_are_normalised_and_must_be_unique(user, make_user, sql):
     r = save(user, email="  New.Address@Example.COM ")
     assert r.status_code == 200 and r.get_json()["settings"]["email"] == "new.address@example.com"
     assert sql.scalar("SELECT email FROM users WHERE id = %s", other) == "taken@syllabix.test"
+
+
+def test_two_students_taking_one_address_at_the_same_moment_do_not_both_get_it(make_client, sql, meet, at_once):
+    a, b = make_client(), make_client()
+    a.get("/api/settings"), b.get("/api/settings")
+    meet(psycopg.Cursor, "execute", when=lambda _cursor, query, *_: "WHERE lower(email)" in str(query))     # both have seen that it is free
+    answers = at_once(*(lambda c=c: save(c, email="wanted@syllabix.test") for c in (a, b)))
+    assert sorted(r.status_code for r in answers) == [200, 400]
+    refused = next(r for r in answers if r.status_code == 400)
+    assert refused.get_json()["fields"] == {"email": "That email is already used by another account."}
+    assert sql.scalar("SELECT COUNT(*) FROM users WHERE email = 'wanted@syllabix.test'") == 1
+
+
+WRONG = [("/api/settings/password", {"current_password": "nope", "new_password": "N3w-Passw0rd-Here!", "confirm_password": "N3w-Passw0rd-Here!"}),
+         ("/api/settings/delete-account", {"confirmation": "DELETE", "password": "nope"})]
+
+
+def test_guessing_the_password_in_the_settings_is_limited_across_both_forms(user, sql):
+    """A browser left open must not be a way to find the password out."""
+    limit = settings_store.PASSWORD_FAILURES[0]
+    codes = [user.post(url, json=body).status_code for url, body in (WRONG * limit)[:limit + 2]]
+    assert codes == [403] * limit + [429] * 2
+    r = user.post("/api/settings/delete-account", json={"confirmation": "DELETE", "password": PW})      # the right one, too late
+    assert r.status_code == 429 and "Too many attempts" in r.get_json()["error"] and r.get_json()["retry_after"] > 0
+    assert sql.one("SELECT 1 AS x FROM users WHERE id = %s", user.user_id)
+
+
+def test_the_right_password_does_not_count_as_a_guess(user, sql):
+    limit, old = settings_store.PASSWORD_FAILURES[0], PW
+    for n in range(limit + 2):
+        new = f"Fr3sh-Passw0rd-{n}!"
+        r = user.post("/api/settings/password", json={"current_password": old, "new_password": new, "confirm_password": new})
+        assert r.status_code == 200, r.get_json()
+        old = new
 
 
 def test_clearing_the_display_name_stores_null(user, sql):

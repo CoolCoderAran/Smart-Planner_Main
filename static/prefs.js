@@ -1,6 +1,6 @@
 /* Applies the signed-in user's saved display preferences on every page.
  *
- * navbar.html renders the preferences as JSON in #app-prefs; this script
+ * Each page renders the preferences as JSON in #app-prefs; this script
  * exposes them as window.APP_PREFS and sets the data-* attributes that
  * hub.css reacts to. It also offers AppPrefs.save() so any page can persist a
  * change (the dashboard theme menu uses it).

@@ -4,16 +4,17 @@ and strings. Everything is pure: no I/O, no global state, no access to Python ob
 Semantics follow Common Lisp where it matters for rules: ``nil`` is the only false value
 (``0`` and ``""`` are true), ``(/ 1 2)`` is the ratio ``1/2``, ``=`` compares numbers only,
 ``eql`` is type-sensitive, ``equal`` compares lists and strings structurally. Functions that
-return multiple values in CL (``floor``, ``round``...) return their primary value.
+return multiple values in CL (``floor``, ``round``...) return their primary value. Strings
+can't be modified here, so ``eq`` and ``eql`` compare them by value (CL leaves that open).
 """
 import math
 from fractions import Fraction
-from functools import cmp_to_key
+from itertools import chain
 
-from .errors import LispRuntimeError
-from .reader import Symbol, intern, to_str
+from .errors import DepthLimitExceeded, LispRuntimeError
+from .reader import Symbol, brief, intern
 from .runtime import (Builtin, Closure, apply_fn, as_list, as_string, builtin,
-                      check_int, lisp_bool, mk_list, normalize)
+                      exact, lisp_bool, mk_list)
 
 _NUM = (int, float, Fraction)
 
@@ -21,7 +22,7 @@ _NUM = (int, float, Fraction)
 def _n(x, who):
     if type(x) in _NUM:
         return x
-    raise LispRuntimeError(f"{who}: {to_str(x)} is not a number")
+    raise LispRuntimeError(f"{who}: {brief(x)} is not a number")
 
 
 # ---------------------------------------------------------------------------
@@ -33,11 +34,11 @@ def _add(*args):
     if len(args) == 2:
         a, b = args
         if type(a) in _NUM and type(b) in _NUM:
-            return normalize(a + b)
+            return exact(a + b, "+")
     total = 0
     for a in args:
-        total += _n(a, "+")
-    return normalize(total)
+        total = exact(total + _n(a, "+"), "+")
+    return total
 
 
 @builtin("-", 1, None)
@@ -46,16 +47,16 @@ def _sub(*args):
     if len(args) == 1:
         return -first
     for a in args[1:]:
-        first -= _n(a, "-")
-    return normalize(first)
+        first = exact(first - _n(a, "-"), "-")
+    return first
 
 
 @builtin("*", 0, None)
 def _mul(*args):
     total = 1
     for a in args:
-        total *= _n(a, "*")
-    return check_int(normalize(total), "*")
+        total = exact(total * _n(a, "*"), "*")
+    return total
 
 
 def _div2(a, b):
@@ -63,7 +64,7 @@ def _div2(a, b):
         raise LispRuntimeError("/: division by zero")
     if type(a) is float or type(b) is float:
         return a / b
-    return normalize(Fraction(a) / Fraction(b))
+    return exact(Fraction(a) / Fraction(b), "/")
 
 
 @builtin("/", 1, None)
@@ -82,7 +83,10 @@ def _int_div(name, fn):
         a, b = _n(a, name), _n(b, name)
         if b == 0:
             raise LispRuntimeError(f"{name}: division by zero")
-        return int(fn(a / b if (type(a) is float or type(b) is float) else Fraction(a) / Fraction(b)))
+        q = a / b if (type(a) is float or type(b) is float) else Fraction(a) / Fraction(b)
+        if type(q) is float and not math.isfinite(q):
+            raise LispRuntimeError(f"{name}: the result is not a finite number")
+        return exact(int(fn(q)), name)
     impl.__name__ = name
     builtin(name, 1, 2)(impl)
 
@@ -90,15 +94,7 @@ def _int_div(name, fn):
 _int_div("floor", math.floor)
 _int_div("ceiling", math.ceil)
 _int_div("truncate", math.trunc)
-
-
-@builtin("round", 1, 2)
-def _round(a, b=1):
-    a, b = _n(a, "round"), _n(b, "round")
-    if b == 0:
-        raise LispRuntimeError("round: division by zero")
-    q = a / b if (type(a) is float or type(b) is float) else Fraction(a) / Fraction(b)
-    return int(round(q))  # Python rounds half to even, exactly like CL ROUND
+_int_div("round", round)        # Python rounds half to even, exactly like CL ROUND
 
 
 @builtin("mod", 2)
@@ -106,7 +102,7 @@ def _mod(a, b):
     a, b = _n(a, "mod"), _n(b, "mod")
     if b == 0:
         raise LispRuntimeError("mod: division by zero")
-    return normalize(a % b)
+    return exact(a % b, "mod")
 
 
 @builtin("rem", 2)
@@ -114,7 +110,11 @@ def _rem(a, b):
     a, b = _n(a, "rem"), _n(b, "rem")
     if b == 0:
         raise LispRuntimeError("rem: division by zero")
-    return normalize(math.fmod(a, b) if (type(a) is float or type(b) is float) else a - b * int(Fraction(a) / Fraction(b)))
+    if type(a) is not float and type(b) is not float:
+        return exact(a - b * int(Fraction(a) / Fraction(b)), "rem")
+    if math.isinf(a):
+        raise LispRuntimeError("rem: the result is not a finite number")
+    return math.fmod(a, b)
 
 
 @builtin("abs", 1)
@@ -134,12 +134,12 @@ def _max(*args):
 
 @builtin("1+", 1)
 def _inc(a):
-    return _n(a, "1+") + 1
+    return exact(_n(a, "1+") + 1, "1+")
 
 
 @builtin("1-", 1)
 def _dec(a):
-    return _n(a, "1-") - 1
+    return exact(_n(a, "1-") - 1, "1-")
 
 
 @builtin("expt", 2)
@@ -150,11 +150,16 @@ def _expt(a, b):
             raise LispRuntimeError("expt: exponent is too large")
         if a == 0 and b < 0:
             raise LispRuntimeError("expt: division by zero")
-        return check_int(normalize(Fraction(a) ** b), "expt")
+        return exact(Fraction(a) ** b, "expt")
     try:
-        return float(a) ** float(b)
-    except (OverflowError, ZeroDivisionError) as exc:
-        raise LispRuntimeError(f"expt: {exc}") from None
+        result = float(a) ** float(b)
+    except OverflowError:
+        raise LispRuntimeError("expt: result is too large") from None
+    except ZeroDivisionError:
+        raise LispRuntimeError("expt: division by zero") from None
+    if type(result) is complex:
+        raise LispRuntimeError("expt: root of a negative number (complex numbers are not supported)")
+    return result
 
 
 @builtin("sqrt", 1)
@@ -173,7 +178,10 @@ def _float(a):
 @builtin("signum", 1)
 def _signum(a):
     a = _n(a, "signum")
-    return (a > 0) - (a < 0) if type(a) is not float else math.copysign(1.0, a) if a else 0.0
+    sign = (a > 0) - (a < 0)
+    if type(a) is not float:
+        return sign
+    return float(sign) if a == a else a
 
 
 # ---------------------------------------------------------------------------
@@ -204,7 +212,7 @@ _chain(">=", lambda a, b: a >= b)
 
 @builtin("/=", 1, None, trace=True)
 def _neq(*args):
-    vals = [_n(a, "/=") for a in args]
+    vals = [a for a in args if _n(a, "/=") == a]        # NaN differs from everything, even itself
     return lisp_bool(len(set(vals)) == len(vals))
 
 
@@ -215,14 +223,14 @@ for _name, _pred in (("zerop", lambda a: a == 0), ("plusp", lambda a: a > 0), ("
 @builtin("evenp", 1, trace=True)
 def _evenp(a):
     if type(a) is not int:
-        raise LispRuntimeError(f"evenp: {to_str(a)} is not an integer")
+        raise LispRuntimeError(f"evenp: {brief(a)} is not an integer")
     return lisp_bool(a % 2 == 0)
 
 
 @builtin("oddp", 1, trace=True)
 def _oddp(a):
     if type(a) is not int:
-        raise LispRuntimeError(f"oddp: {to_str(a)} is not an integer")
+        raise LispRuntimeError(f"oddp: {brief(a)} is not an integer")
     return lisp_bool(a % 2 == 1)
 
 
@@ -247,39 +255,46 @@ builtin("identity", 1)(lambda x: x)
 
 
 def eql(a, b):
-    if a is b:
-        return True
-    ta = type(a)
-    return ta is type(b) and ta in (int, float, Fraction) and a == b
-
-
-def equal(a, b):
-    if eql(a, b):
-        return True
     ta = type(a)
     if ta is not type(b):
         return False
-    if ta is str:
-        return a == b
-    if ta is tuple:
-        return len(a) == len(b) and all(equal(x, y) for x, y in zip(a, b))
-    return False
+    return a == b if ta in (int, float, Fraction, str) else a is b
 
 
-def equalp(a, b):
+def equal(ctx, a, b, depth=0):
+    if type(a) is tuple and type(b) is tuple:
+        return a is b or _same_elements(ctx, equal, a, b, depth)
+    return eql(a, b)
+
+
+def equalp(ctx, a, b, depth=0):
     if type(a) in _NUM and type(b) in _NUM:
         return a == b
     if type(a) is str and type(b) is str:
         return a.lower() == b.lower()
     if type(a) is tuple and type(b) is tuple:
-        return len(a) == len(b) and all(equalp(x, y) for x, y in zip(a, b))
-    return equal(a, b)
+        return a is b or _same_elements(ctx, equalp, a, b, depth)
+    return eql(a, b)
+
+
+def _same_elements(ctx, same, a, b, depth):
+    """Compare two lists, paying for every pair: lists that share their parts can stand for
+    exponentially many elements."""
+    if len(a) != len(b):
+        return False
+    if depth >= ctx.max_depth:
+        raise DepthLimitExceeded(f"lists nested deeper than {ctx.max_depth} levels can't be compared")
+    for x, y in zip(a, b):
+        ctx.charge(1)
+        if not same(ctx, x, y, depth + 1):
+            return False
+    return True
 
 
 builtin("eq", 2, trace=True)(lambda a, b: lisp_bool(eql(a, b)))
 builtin("eql", 2, trace=True)(lambda a, b: lisp_bool(eql(a, b)))
-builtin("equal", 2, trace=True)(lambda a, b: lisp_bool(equal(a, b)))
-builtin("equalp", 2, trace=True)(lambda a, b: lisp_bool(equalp(a, b)))
+builtin("equal", 2, ctx=True, trace=True)(lambda ctx, a, b: lisp_bool(equal(ctx, a, b)))
+builtin("equalp", 2, ctx=True, trace=True)(lambda ctx, a, b: lisp_bool(equalp(ctx, a, b)))
 
 
 @builtin("string=", 2, trace=True)
@@ -297,7 +312,7 @@ def _designator(x, who):
         return x
     if type(x) is Symbol:
         return x.name.lstrip(":")
-    raise LispRuntimeError(f"{who}: {to_str(x)} is not a string")
+    raise LispRuntimeError(f"{who}: {brief(x)} is not a string")
 
 
 # ---------------------------------------------------------------------------
@@ -346,14 +361,14 @@ builtin("fourth", 1)(lambda x: _nth_of(3, x, "fourth"))
 @builtin("nth", 2)
 def _nth(i, x):
     if type(i) is not int or i < 0:
-        raise LispRuntimeError(f"nth: {to_str(i)} is not a valid index")
+        raise LispRuntimeError(f"nth: {brief(i)} is not a valid index")
     return _nth_of(i, x, "nth")
 
 
 @builtin("nthcdr", 2)
 def _nthcdr(i, x):
     if type(i) is not int or i < 0:
-        raise LispRuntimeError(f"nthcdr: {to_str(i)} is not a valid index")
+        raise LispRuntimeError(f"nthcdr: {brief(i)} is not a valid index")
     return as_list(x, "nthcdr")[i:] or None
 
 
@@ -377,11 +392,9 @@ def _length(x):
 
 @builtin("append", 0, None, ctx=True)
 def _append(ctx, *lists):
-    out = ()
-    for x in lists:
-        out += as_list(x, "append")
-    ctx.alloc(len(out))
-    return out or None
+    parts = [x for x in (as_list(x, "append") for x in lists) if x]
+    ctx.alloc(sum(map(len, parts)))         # before building it: the result may not fit in memory
+    return parts[0] if len(parts) == 1 else tuple(chain.from_iterable(parts)) or None
 
 
 @builtin("reverse", 1, ctx=True)
@@ -401,7 +414,7 @@ def _kwargs(args, nfixed, allowed, who):
     opts = {}
     for k, v in zip(rest[::2], rest[1::2]):
         if type(k) is not Symbol or k.name not in allowed:
-            raise LispRuntimeError(f"{who}: unknown keyword argument {to_str(k)}")
+            raise LispRuntimeError(f"{who}: unknown keyword argument {brief(k)}")
         opts[k.name] = v
     return args[:nfixed], opts
 
@@ -412,7 +425,10 @@ def _tester(ctx, opts):
     def keyed(x):
         return apply_fn(key, (x,), ctx) if key is not None else x
     if test is None:
-        return lambda item, x: eql(item, keyed(x))
+        def match(item, x):
+            ctx.charge(1)
+            return eql(item, keyed(x))
+        return match
     return lambda item, x: apply_fn(test, (item, keyed(x)), ctx) is not None
 
 
@@ -482,11 +498,14 @@ def _remove_duplicates(ctx, *args):
     items = as_list(lst, "remove-duplicates")
     keys = [apply_fn(key, (x,), ctx) if key is not None else x for x in items]
     if test is None:
-        same = eql
+        def same(a, b):
+            ctx.charge(1)
+            return eql(a, b)
     else:
         def same(a, b):
             return apply_fn(test, (a, b), ctx) is not None
-    out = [x for i, x in enumerate(items) if not any(same(keys[i], later) for later in keys[i + 1:])]
+    n = len(items)
+    out = [items[i] for i in range(n) if not any(same(keys[i], keys[j]) for j in range(i + 1, n))]
     ctx.alloc(len(out))
     return mk_list(out)
 
@@ -592,24 +611,27 @@ def _find_if(ctx, f, lst):
 
 @builtin("sort", 2, None, ctx=True)
 def _sort(ctx, *args):
+    """Stable. A binary insertion of its own rather than ``sorted``: the calls to the predicate (so the
+    steps, and the order a sloppy predicate like ``<=`` gives) must not depend on the Python version."""
     (lst, pred), opts = _kwargs(args, 2, {":key"}, "sort")
     key = opts.get(":key")
-    items = list(as_list(lst, "sort"))
+    items = as_list(lst, "sort")
     if len(items) > 500:
         raise LispRuntimeError("sort: list is too long to sort inside a rule")
     ctx.alloc(len(items))
-
-    def k(x):
-        return apply_fn(key, (x,), ctx) if key is not None else x
-
-    def cmp(a, b):
-        ka, kb = k(a), k(b)
-        if apply_fn(pred, (ka, kb), ctx) is not None:
-            return -1
-        if apply_fn(pred, (kb, ka), ctx) is not None:
-            return 1
-        return 0
-    return mk_list(sorted(items, key=cmp_to_key(cmp)))
+    out, keys = [], []
+    for x in items:
+        k = apply_fn(key, (x,), ctx) if key is not None else x
+        lo, hi = 0, len(out)
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if apply_fn(pred, (k, keys[mid]), ctx) is not None:
+                hi = mid
+            else:
+                lo = mid + 1
+        out.insert(lo, x)
+        keys.insert(lo, k)
+    return mk_list(out)
 
 
 # ---------------------------------------------------------------------------
@@ -631,15 +653,19 @@ def _string(x):
     return _designator(x, "string")
 
 
-@builtin("search", 2, trace=True)
-def _search(needle, haystack):
+@builtin("search", 2, ctx=True, trace=True)
+def _search(ctx, needle, haystack):
     """Index of ``needle`` in ``haystack`` (strings or lists), or nil."""
     if type(needle) is str and type(haystack) is str:
         i = haystack.find(needle)
         return i if i >= 0 else None
     n, h = as_list(needle, "search"), as_list(haystack, "search")
     for i in range(len(h) - len(n) + 1):
-        if all(eql(a, b) for a, b in zip(n, h[i:i + len(n)])):
+        for j, item in enumerate(n):
+            ctx.charge(1)
+            if not eql(item, h[i + j]):
+                break
+        else:
             return i
     return None
 
@@ -651,9 +677,9 @@ _STRING = intern("string")
 def _concatenate(ctx, kind, *parts):
     if kind is not _STRING:
         raise LispRuntimeError("concatenate: only 'string is supported")
-    out = "".join(as_string(p, "concatenate") for p in parts)
-    ctx.alloc(len(out))
-    return out
+    parts = [as_string(p, "concatenate") for p in parts]
+    ctx.alloc(sum(map(len, parts)))
+    return "".join(parts)
 
 
 @builtin("subseq", 2, 3)

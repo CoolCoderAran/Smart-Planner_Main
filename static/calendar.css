@@ -86,7 +86,7 @@
     background: var(--ev-bg); border: 0; border-left: 3px solid var(--ev-color, var(--cal-local)); border-radius: 7px; color: var(--text-primary); cursor: pointer;
     transition: box-shadow 0.15s, filter 0.15s;
 }
-@supports (background: color-mix(in srgb, red 10%, transparent)) { .ev, .mo-chip, .ag-item .dot-bar { --ev-bg: color-mix(in srgb, var(--ev-color, var(--cal-local)) 16%, var(--bg-surface)); } }
+@supports (background: color-mix(in srgb, red 10%, transparent)) { .ev, .mo-chip { --ev-bg: color-mix(in srgb, var(--ev-color, var(--cal-local)) 16%, var(--bg-surface)); } }
 .ev:hover { box-shadow: 0 0 0 1px var(--ev-color, var(--cal-local)); z-index: 3; }
 .ev:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 1px; z-index: 3; }
 .ev-title { font-size: 12.5px; font-weight: 600; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -161,8 +161,6 @@ button.wk-dayhead:hover { background: var(--bg-elevated); }
 .ag-sub { font-size: 12.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ag-empty { padding: 60px 0; text-align: center; color: var(--text-muted); }
 .ag-empty .ic { width: 28px; height: 28px; color: var(--accent-text); }
-.cal-loading { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; color: var(--text-muted); font-size: 13px; opacity: 0; transition: opacity 0.2s; }
-.cal-loading.is-on { opacity: 1; }
 
 /* -------------------------------------------------------------- inspector bits */
 .stat-row { display: flex; align-items: baseline; gap: 10px; }
@@ -223,7 +221,7 @@ textarea.f-input { resize: vertical; min-height: 64px; }
 /* ------------------------------------------------------------ responsive */
 @media (max-width: 1100px) { .cal-views button { padding: 0 10px; } }
 @media (max-width: 899px) {
-    .cal-topbar { flex-wrap: wrap; row-gap: 8px; }
+    .cal-topbar { row-gap: 8px; }
     .cal-nav { order: 2; flex-basis: 100%; }
     .cal-views { order: 3; }
     .wk-cols, .wk-allday, .wk-body { min-width: 640px; --days: 7; }
