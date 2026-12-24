@@ -197,11 +197,13 @@ def test_a_rule_that_runs_out_of_time_while_it_explains_itself_is_still_named(mo
 def test_remembered_rule_results_are_limited_and_forgetting_them_changes_nothing(monkeypatch):
     monkeypatch.setenv("USE_GO_ENGINE", "0")
     rules = [binding(NO_LATE_MATH, rid=1), binding(AFTERNOON_HISTORY, rid=2)]
-    plans = lambda r: [[(b["task_id"], b["start"]) for b in o["blocks"]] for o in r.options]  # noqa: E731
+    plans = lambda r: [[(b["task_id"], b["start"], b.get("rules")) for b in o["blocks"]] for o in r.options]  # noqa: E731
     before = m.optimize(TASKS, EVENINGS, cfg(), rules=rules)
-    monkeypatch.setattr(symbolic_policy, "CACHE_LIMIT", 20)
-    after = m.optimize(TASKS, EVENINGS, cfg(), rules=rules)
-    assert plans(before) == plans(after) and after.symbolic["evaluations"] > before.symbolic["evaluations"]
+    assert any(notes for plan in plans(before) for _task, _start, notes in plan)                # what a soft rule says about a block
+    for limit in (0, 3, 11, 21, 34, 20):
+        monkeypatch.setattr(symbolic_policy, "CACHE_LIMIT", limit)
+        after = m.optimize(TASKS, EVENINGS, cfg(), rules=rules)
+        assert plans(before) == plans(after) and after.symbolic["evaluations"] > before.symbolic["evaluations"]
     problem = m.build_problem(TASKS, EVENINGS, cfg(), rules)[0]
     for start in range(9 * 60, 21 * 60, 5):
         problem.policy.allows(problem.initial_state(), 1, start, start + 50)

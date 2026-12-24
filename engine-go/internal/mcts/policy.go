@@ -279,10 +279,8 @@ func (y *policy) score(c *candidate, start int) float64 {
 				y.show(c)
 				shown = true
 			}
-			y.evaluations++
-			var err error
-			if delta, err = y.machine.Score(b.rule, y.inputs); err != nil {
-				y.disable(b, err)
+			var ok bool
+			if delta, ok = y.judge(b); !ok {
 				continue
 			}
 			if y.softKnown > cacheLimit {
@@ -301,6 +299,16 @@ func (y *policy) score(c *candidate, start int) float64 {
 		y.total[key&y.softMask] = sum
 	}
 	return sum
+}
+
+// judge asks a soft rule about the candidate it was shown. A rule that breaks has no answer and is switched off.
+func (y *policy) judge(b *binding) (delta float64, ok bool) {
+	y.evaluations++
+	delta, err := y.machine.Score(b.rule, y.inputs)
+	if err != nil {
+		y.disable(b, err)
+	}
+	return delta, err == nil
 }
 
 // bestSpot is the "rules" strategy: the allowed slot with the highest score, the earliest of equals.
@@ -377,19 +385,22 @@ type Note struct {
 	Message string  `json:"message"`
 }
 
-// notes lists the soft rules that reward or penalise a block, from the scores the search has seen.
+// notes lists the soft rules that reward or penalise a block.
 func (y *policy) notes(s *state) []Note {
 	out := []Note{}
 	y.timeline(s, func(i int, c *candidate) {
-		key, shown := y.key(c), false
+		key := y.key(c)
+		y.show(c)
 		for _, b := range y.soft {
-			delta := b.score[key&b.mask]
-			if b.failure != nil || delta == 0 {
+			if b.failure != nil {
 				continue
 			}
-			if !shown {
-				y.show(c)
-				shown = true
+			delta, known := b.score[key&b.mask]
+			if !known { // forgotten since the search, see cacheLimit
+				delta, _ = y.judge(b)
+			}
+			if delta == 0 {
+				continue
 			}
 			message := "Rule `" + b.name + "` " + py.PlusG(delta)
 			if e, err := y.machine.Explain(b.rule, y.inputs); err == nil {

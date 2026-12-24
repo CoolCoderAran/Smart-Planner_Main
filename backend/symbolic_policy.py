@@ -211,17 +211,16 @@ class SymbolicPolicy:
         """``{(tid, start, end): [{"rule", "delta", "message"}]}`` for non-zero soft deltas."""
         notes = {}
         for tid, s, e, load, prev in self._walk(state):
-            values = None
-            for b in self.soft:
+            values = self._values(tid, s, e, load, prev)
+            for i, b in enumerate(self.soft):
                 if b.name in self.disabled:
                     continue
-                key = (self.soft.index(b), tid, s, e, load if b.rule.uses_state else None,
-                       prev if b.rule.uses_prev else None)
+                key = (i, tid, s, e, load if b.rule.uses_state else None, prev if b.rule.uses_prev else None)
                 d = self.soft_cache.get(key)
+                if d is None:                # forgotten since the search, see CACHE_LIMIT
+                    d = self._evaluate(b, values)
                 if not d:
                     continue
-                if values is None:
-                    values = self._values(tid, s, e, load, prev)
                 try:
                     info = b.rule.explain(values)
                 except LispError:

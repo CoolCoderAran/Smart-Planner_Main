@@ -343,6 +343,42 @@ func TestABrokenRuleIsSwitchedOffAndReported(t *testing.T) {
 	}
 }
 
+// Only so many answers are remembered. Whenever that is, forgetting them must cost time and nothing else.
+func TestForgettingAnswersChangesNothing(t *testing.T) {
+	search := func(remembered int) (*Solution, string) {
+		r := week(Task{ID: 1, Course: "Math", Minutes: 100}, Task{ID: 2, Course: "History", Minutes: 100}, Task{ID: 3, Course: "Physics", Minutes: 50, DependsOn: []int64{1}})
+		r.Rules = rules(noLateMath, afternoonHistory, fewerSwitches)
+		p, err := newProblem(t.Context(), r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.policy.hardKnown, p.policy.softKnown = remembered, remembered
+		out, err := p.solve(t.Context(), time.Now(), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, plan := range out.Plans { // the limit can be reached just before the plans are described
+			for _, b := range p.policy.soft {
+				clear(b.score)
+			}
+			p.policy.forgetTotals()
+			if notes := p.policy.notes(plan.state); !slices.Equal(notes, plan.Notes) {
+				t.Fatalf("%+v, want %+v", notes, plan.Notes)
+			}
+		}
+		return out, asJSON(t, out.Plans)
+	}
+	all, want := search(0)
+	if len(all.Plans[0].Notes) < 2 {
+		t.Fatalf("the soft rules have nothing to say: %+v", all.Plans[0])
+	}
+	for left := 0; left < all.Rules.Evaluations; left += 211 { // the memory is full after so many more
+		if out, got := search(cacheLimit - left); got != want {
+			t.Fatalf("after %d of %d answers:\n%s\nwant\n%s", left, out.Rules.Evaluations, got, want)
+		}
+	}
+}
+
 func TestWithoutTimeThereIsStillAPlan(t *testing.T) {
 	r := week(Task{ID: 1, Course: "Math", Minutes: 600}, Task{ID: 2, Minutes: 600, DependsOn: []int64{1}})
 	r.Rules = rules(noLateMath, fewerSwitches)
