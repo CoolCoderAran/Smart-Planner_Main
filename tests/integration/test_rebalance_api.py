@@ -209,6 +209,16 @@ def test_a_prerequisite_is_planned_even_if_the_list_is_too_long_for_it(make_user
     assert {t.id for t in tasks} == {*urgent, late, later} and next(t for t in tasks if t.id == urgent[0]).depends_on == (late,)
 
 
+def test_the_dice_are_the_same_for_a_whole_day(same_dice, make_user, app):
+    """Whoever presses Rebalance twice gets the same plan twice."""
+    ada, ben, morning = make_user(), make_user(), datetime(2027, 1, 4, 9, tzinfo=timezone.utc)
+    with app.app_context():
+        def dice(user, when):
+            return same_dice(db.get_db(), user, now=when)[3].seed
+        assert dice(ada, morning) == dice(ada, morning + timedelta(hours=9))
+        assert len({dice(ada, morning), dice(ada, morning + timedelta(days=1)), dice(ben, morning)}) == 3
+
+
 def test_an_event_that_nobody_can_read_does_not_stop_the_planning(client, seed):
     client.post("/planner/add", json={"title": "Essay", "estimated_minutes": 60, "due_date": soon(3)})
     seed.event(client.user_id, "Odd", f"{soon(1)} soon", f"{soon(1)} later", source="calendar")
