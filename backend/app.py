@@ -60,6 +60,7 @@ import planner_view
 import cognitive_api
 import safe_json
 import sample_seeder
+import task_export
 import terra_context
 import settings_store
 import streaks
@@ -161,6 +162,7 @@ app.register_blueprint(onboarding.onboarding_bp)
 app.register_blueprint(intelligence.intelligence_bp)
 app.register_blueprint(rules_api.rules_bp)
 app.register_blueprint(planner_view.planner_view_bp)
+app.register_blueprint(task_export.task_export_bp)
 app.register_blueprint(cognitive_api.cognitive_bp)
 app.register_blueprint(guide.guide_bp)
 app.register_blueprint(health.health_bp)
