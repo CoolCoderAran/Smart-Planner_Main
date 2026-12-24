@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+import planner_view
 import sample_seeder
 from support.clock import noon_zone
 from support.samples import RULES
@@ -123,6 +124,15 @@ def test_the_focus_cockpit_without_its_rules(student, times_out, caplog):
     times_out(RULE_QUERY)
     assert why()["chips"][0].startswith("Scheduled block until") and "Respects anything-goes" not in why()["chips"]
     assert why()["detail"] and "Rule context failed for the focus cockpit" in caplog.text
+
+
+def test_the_focus_cockpit_without_its_explanation(student, monkeypatch, caplog):
+    def broken(*_args, **_kw):
+        raise KeyError("a bug of ours")
+    monkeypatch.setattr(planner_view, "_placement_reasons", broken)
+    why = student.get(f"/focus/cockpit?task_id={student.essay}").get_json()["task"]["why"]
+    assert why["detail"] == [] and why["block"] and any(chip.startswith("Scheduled block until") for chip in why["chips"])
+    assert "Placement reasons failed" in caplog.text
 
 
 def test_a_heartbeat_and_an_extension_count_even_if_the_calendar_cannot_be_read(student, sql, session, times_out, caplog):

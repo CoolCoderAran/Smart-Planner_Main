@@ -169,8 +169,6 @@ def _resolve_date(m, today, semester_start):
             month, day, year = MONTHS[mm.group(2)], int(mm.group(1)), mm.group(3)
         else:
             mm = re.fullmatch(r"(\d{1,2})/(\d{1,2})(?:/(\d{2}|\d{4}))?", body)
-            if not mm:
-                return None, None
             month, day, year = int(mm.group(1)), int(mm.group(2)), mm.group(3)
             if year and len(year) == 2:
                 year = "20" + year
@@ -197,8 +195,6 @@ def _resolve_time(m):
             hour += 12
         if mer == "am" and hour == 12:
             hour = 0
-    if not (0 <= hour <= 23 and 0 <= minute <= 59):
-        return None
     return f"{hour:02d}:{minute:02d}"
 
 
@@ -216,9 +212,7 @@ def _resolve_duration(m):
             minutes = float(g[0]) * 60 + (int(g[2]) if len(g) > 2 and g[2] else 0)
             return int(math.floor(minutes + 0.5))   # half-up, like Math.round in the JS twin
         return int(g[0])
-    n = NUMBER_WORDS.get(g[0])
-    if n is None:
-        return None
+    n = NUMBER_WORDS[g[0]]
     return n * 60 if g[1].startswith("hour") else n
 
 

@@ -94,11 +94,9 @@ def checksum(snap):
 
 
 def _matches(current, expected):
-    """Does the live row equal an expected snapshot? ``None`` = absent/deleted."""
+    """Does the live row equal an expected snapshot? ``None`` = deleted."""
     if expected is None:
-        return current is None or bool(current.get("is_deleted"))
-    if current is None:
-        return False
+        return bool(current.get("is_deleted"))
     return checksum(current) == checksum(expected)
 
 

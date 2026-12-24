@@ -1,6 +1,7 @@
 """Connecting a calendar, and every way that can end: not set up on this server, cancelled, expired, a server that
 answers nonsense, permission withheld. Then the small routes around a connection, and calendar files that are too large."""
 import io
+import json
 import time
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
@@ -103,15 +104,16 @@ def test_a_server_that_does_not_give_us_access(sign_in, answer, reason):
     assert r.status_code == 302 and f"{ERROR[sign_in.name]}={reason}" in r.headers["Location"] and sign_in.connections() == []
 
 
-def test_the_name_of_the_account_is_a_nicety(sign_in, monkeypatch):
+@pytest.mark.parametrize("answer", [FakeResp(403, {"error": {"message": "no"}}), FakeResp(200, []), requests.Timeout()], ids=["refused", "odd", "slow"])
+def test_the_name_of_the_account_is_a_nicety(sign_in, monkeypatch, answer):
     server = base.http.request
 
     def nameless(method, url, **kw):
-        if url.endswith("/calendars/primary"):
-            return FakeResp(403, {"error": {"message": "no"}})
-        if url.endswith("/me"):
-            raise requests.Timeout
-        return server(method, url, **kw)
+        if not url.endswith(("/calendars/primary", "/me")):
+            return server(method, url, **kw)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
     monkeypatch.setattr(base.http, "request", nameless)
     assert sign_in.returns("code=abc").status_code == 302 and sign_in.connections()[0]["account_label"] == ""
 
@@ -207,8 +209,26 @@ def test_a_calendar_file_that_is_too_large(client):
     whole = client.post(url, json={}, environ_overrides={"CONTENT_LENGTH": str(7 * 1024 * 1024)})            # refused unread
     upload = client.raw.post(url, data={"file": (io.BytesIO(b"x" * (limit + 1)), "big.ics")}, headers={"X-CSRF-Token": client.csrf},
                              content_type="multipart/form-data")
-    pasted = client.post(url, json={"text": "ä" * (limit // 2 + 1)})                                        # in bytes, not in letters
+    text = json.dumps({"text": "ä" * (limit // 2 + 1)}, ensure_ascii=False).encode()                        # in bytes, not in letters
+    pasted = client.raw.post(url, data=text, headers={"X-CSRF-Token": client.csrf}, content_type="application/json")
     assert [(r.status_code, r.get_json()["code"]) for r in (whole, upload, pasted)] == [(413, "TOO_LARGE")] * 3
+
+
+def test_following_a_link_that_does_not_work_says_why(client, monkeypatch, sql):
+    monkeypatch.setenv("ICS_ALLOW_PRIVATE_HOSTS", "1")
+    monkeypatch.setattr(base.http, "request", lambda *a, **kw: FakeResp(404))
+    r = client.post("/api/calendar/ics/import", json={"url": "https://school.example/typo.ics", "subscribe": True, "name": "School"})
+    assert (r.status_code, r.get_json()["code"]) == (400, "ICS_FETCH_FAILED") and "wasn't found" in r.get_json()["error"]
+    assert sql.scalar("SELECT status FROM calendar_connections WHERE user_id = %s", client.user_id) == "error"        # it can be tried again
+
+
+def test_the_private_link_is_shown_again_with_when_it_was_last_used(client, anon):
+    link = client.post("/api/calendar/subscription/enable").get_json()["url"]
+    before = client.get("/api/calendar/subscription").get_json()
+    assert (before["enabled"], before["url"], before["last_accessed_at"]) == (True, link, None)
+    assert anon.get(urlparse(link).path).status_code == 200
+    after = client.get("/api/calendar/subscription").get_json()
+    assert after["url"] == link and after["last_accessed_at"].endswith("Z")
 
 
 def test_importing_and_guessing_feed_addresses_is_limited(client, anon):

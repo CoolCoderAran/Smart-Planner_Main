@@ -171,6 +171,19 @@ def test_an_event_deleted_there_while_it_was_edited_here_goes_with_a_note(linked
     assert linked.sync()["status"] == "ok" and linked.event(rid)["is_deleted"] == 1
 
 
+def test_an_event_cancelled_at_google_while_it_was_edited_here_goes_with_a_note(connect):
+    """Google keeps cancelled events for a while, so the answer is "it has changed" and not "it is gone"."""
+    linked = connect("google")
+    rid = linked.seed("Lab")
+    linked.sync()
+    linked.service.remote_cancel(rid)
+    linked.rename(linked.event(rid)["id"], "Lab (mine)")
+    linked.push()
+    event = linked.event(rid)
+    assert (event["is_deleted"], event["conflict_note"]) == (1, "Deleted on Google Calendar; your edit was discarded.")
+    assert linked.titles_there() == []
+
+
 def test_a_conflict_far_ahead_does_not_delete_the_event(linked):
     """iCloud answers with the whole event, and only the next 180 days used to be read from it."""
     rid = linked.seed("Graduation", day=3)
@@ -281,6 +294,18 @@ def test_an_event_can_become_a_whole_day_and_an_hour_again(linked):
 
 
 # --------------------------------------------------------------------------- iCloud's own formats
+def test_one_class_of_an_icloud_series_is_hidden_here_only(connect):
+    linked = connect("apple")
+    rid = linked.seed("Weekly class", extra="RRULE:FREQ=WEEKLY;COUNT=3\r\n")
+    linked.sync()
+    first, *others = [r["id"] for r in linked.sql("SELECT id FROM events WHERE connection_id = %s ORDER BY start_time", linked.cid)]
+    assert len(others) == 2 and linked.client.post(f"/api/calendar/events/delete/{first}").status_code == 200
+    linked.sync()
+    rows = {r["id"]: r for r in linked.sql("SELECT id, is_deleted, sync_status FROM events WHERE connection_id = %s", linked.cid)}
+    assert rows[first]["is_deleted"] == 1 and {rows[i]["is_deleted"] for i in others} == {0} and rows[first]["sync_status"] == "synced"
+    assert linked.title_there(rid) == "Weekly class"
+
+
 def test_an_icloud_event_with_a_duration_can_be_edited(connect):
     """An event has an end or a duration. With both it is invalid, and the next sync would drop it."""
     linked = connect("apple")

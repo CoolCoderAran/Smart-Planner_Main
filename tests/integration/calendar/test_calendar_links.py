@@ -6,11 +6,13 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+import requests
 from flask import g
 
 import calendar_engine as engine
 from calendar_providers import base, ics
 from calendar_providers.base import ProviderError, PullResult
+from calendar_providers.public_http import PublicAdapter
 from support.calendar_fakes import vcal, vevent
 from support.fakes import FakeResp
 
@@ -83,6 +85,23 @@ def test_a_name_that_turns_private_after_the_check_gets_no_request(server, monke
     with pytest.raises(ProviderError) as info:
         ics.safe_fetch("http://rebind.example/latest/meta-data")
     assert info.value.code == "network" and server.seen == []
+
+
+def test_a_proxy_in_the_own_network_is_no_private_address(server, monkeypatch):
+    """Many servers reach the internet only through one. The address it is asked for has been checked before."""
+    monkeypatch.delenv("no_proxy")
+    monkeypatch.setenv("http_proxy", f"http://127.0.0.1:{server.server_port}")
+    resolve(monkeypatch, (PUBLIC, None), ("127.0.0.1", server.server_port))
+    assert ics.safe_fetch("http://school.example/feed.ics") == FEED and server.seen == ["http://school.example/feed.ics"]
+
+
+def test_no_new_connection_is_opened_once_the_time_is_up(server, monkeypatch):
+    monkeypatch.setenv("ICS_ALLOW_PRIVATE_HOSTS", "1")
+    with PublicAdapter(60) as adapter:
+        adapter._too_late()
+        with pytest.raises(requests.ConnectionError):
+            base.http.request("GET", f"http://127.0.0.1:{server.server_port}/feed.ics", adapter=adapter)
+    assert server.seen == []
 
 
 def test_an_ordinary_server_is_read_and_a_broken_redirect_is_a_clean_error(server, monkeypatch):

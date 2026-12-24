@@ -366,6 +366,15 @@ def test_details_explain_block_placement_and_rule_traces(inspected):
     assert any(f.get("blocked") and f["message"].startswith("Blocked by rule `no-late-math`") for f in det["rules"])
 
 
+def test_a_block_in_the_best_hours_says_so(inspected):
+    def reasons():
+        return inspected.get(f"/planner/task/{inspected.ids['main']}/details").get_json()["blocks"][0]["reasons"]
+    inspected.post("/api/intelligence/preferences", json={"peak_start": "14:00", "peak_end": "15:00"})                # it begins at 2 PM
+    assert "In your peak focus window (14:00–15:00)." in reasons()
+    inspected.post("/api/intelligence/preferences", json={"peak_start": "12:00", "peak_end": "14:00"})
+    assert not any("peak focus window" in reason for reason in reasons())
+
+
 def test_a_block_is_judged_without_its_own_minutes_in_the_load_of_its_day(inspected):
     inspected.post("/api/rules", json={"lisp_code": "(defrule empty-day :soft (state slot) (if (= (slot-load-today state slot) 0) 7 0))"})
     block = inspected.get(f"/planner/task/{inspected.ids['main']}/details").get_json()["blocks"][0]

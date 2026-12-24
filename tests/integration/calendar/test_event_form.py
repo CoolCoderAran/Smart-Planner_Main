@@ -60,6 +60,13 @@ def test_a_page_has_to_say_which_days_it_shows(client, event, seed):
         assert len(feed) == found, (start, end)
 
 
+def test_a_task_with_a_study_block_is_not_shown_twice(client, seed):
+    essay, _lab = seed.task(client.user_id, "Essay", due_date="2030-01-05"), seed.task(client.user_id, "Lab report", due_date="2030-01-05")
+    client.post("/api/calendar/events/add", json={**FINE, "title": "Study: Essay", "task_id": essay})
+    feed = client.get("/api/calendar/feed?start=2030-01-05&end=2030-01-07").get_json()["feed"]
+    assert sorted((e["entity_type"], e["title"]) for e in feed) == [("event", "Study: Essay"), ("task", "Lab report")]
+
+
 @pytest.mark.parametrize("blocks, code", [
     ([], "EMPTY_SCHEDULE"), (None, "EMPTY_SCHEDULE"), ("monday", "VALIDATION_ERROR"), (["monday"], "VALIDATION_ERROR"), ([{}] * 51, "VALIDATION_ERROR"),
     ([{"date": "2030-01-05", "start_time": "10:00", "end_time": "09:00"}], "VALIDATION_ERROR"), ([{"date": "2030-02-30", "start_time": "10:00", "end_time": "11:00"}], "VALIDATION_ERROR"),

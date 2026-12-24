@@ -12,7 +12,7 @@ import db
 import rebalance
 from calendar_providers import google
 from support.calendar_fakes import RUN, RecordingProvider, unique_id
-from support.clock import days_ahead
+from support.clock import days_ahead, noon_zone
 
 
 @pytest.fixture
@@ -122,6 +122,22 @@ def test_a_rescue_moves_synced_blocks_remotely(client, connected, sql):
     changed = [(op, ext) for op, ext, _start in fake.calls if op != "create"]
     assert changed in ([("update", remote)], [("delete", remote)])                      # never a second copy next to the old one
     assert sql("SELECT 1 AS x FROM events WHERE user_id = %s AND sync_status <> 'synced'", client.user_id) == []
+
+
+def test_a_shift_from_focus_mode_moves_the_block_remotely(make_client, connected, sql, seed):
+    c = make_client(noon_zone())
+    fake, _cid = connected(c, "google")
+    now = datetime.now(timezone.utc)
+    lab = seed.task(c.user_id, "Lab report", estimated_minutes=30)
+    session = c.post("/focus/start", json={"task_id": seed.task(c.user_id, "Essay"), "planned_minutes": 60}).get_json()["session_id"]
+    block = sql.insert("events", user_id=c.user_id, title="Study: Lab report", source="ai", planner_task_id=lab, provider="google", connection_id=_cid,
+                       external_id="g1", google_event_id=unique_id("g1"), etag="e0", sync_status="synced",
+                       start_time=(now + timedelta(minutes=20)).strftime("%Y-%m-%d %H:%M:%S"), end_time=(now + timedelta(minutes=50)).strftime("%Y-%m-%d %H:%M:%S"))
+    r = c.post("/focus/drift/shift", json={"session_id": session})
+    moved = ev(sql, block)
+    assert r.status_code == 200 and r.get_json()["shifted"][0]["task_id"] == lab and "needs_push" not in r.get_json()
+    assert ("update", "g1", moved["start_time"]) in fake.calls and moved["sync_status"] == "synced"
+    assert fake.ops().count("update") == 1 and "delete" not in fake.ops()                # (the rest of the essay may get a new block)
 
 
 def test_undoing_a_task_also_deletes_its_synced_study_blocks_remotely(client, connected, sql):
