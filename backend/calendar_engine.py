@@ -51,6 +51,7 @@ MANUAL_SYNC_SECONDS = 30                 # after this the rest goes on in the ba
 BACKGROUND_SYNCS = 4                     # at a time; each keeps one of the 10 database connections
 FEED_PAST_DAYS = 120
 COMPARE_FIELDS = ("title", "description", "location", "start_time", "end_time", "is_all_day", "transparency")
+SENT_FIELDS = ("title", "description", "location", "start_time", "end_time", "is_all_day", "is_deleted")
 LOCAL_ORIGIN_SOURCES = ("calendar", "ai")     # events Syllabix itself created
 
 
@@ -403,7 +404,19 @@ def _apply_all(conn, user_id, c_row, remotes, now, tz):
         done.add(remote.external_id)
 
 
-def _apply_pull(conn, user_id, c_row, c, result, window, stats):
+def _expected(conn, connection_id, window):
+    """``{event id: remote id}``: what a full list of the other calendar has to contain. To be read before we ask for the
+    list. An event that is sent there in the meantime can't be in it, and must not count as deleted."""
+    rows = conn.execute(
+        """SELECT id, external_id FROM events
+            WHERE connection_id = %s AND is_deleted = 0 AND sync_status IN ('synced', 'conflict')
+              AND start_time >= %s AND start_time < %s""",
+        (connection_id, utc_text(window.start), utc_text(window.end))).fetchall()
+    conn.commit()
+    return {r["id"]: r["external_id"] for r in rows}
+
+
+def _apply_pull(conn, user_id, c_row, c, result, expected, stats):
     now, tz = _now(), c.user_tz
     for outcome in _apply_all(conn, user_id, c_row, result.events, now, tz):
         if outcome in ("created", "updated"):
@@ -414,18 +427,14 @@ def _apply_pull(conn, user_id, c_row, c, result, window, stats):
             stats["conflicts"] += 1
     if result.full:
         present = {r.external_id for r in result.events if not r.deleted}
-        stale = conn.execute(
-            """SELECT id, external_id FROM events
-                WHERE connection_id = %s AND is_deleted = 0 AND sync_status IN ('synced', 'conflict')
-                  AND start_time >= %s AND start_time < %s""",
-            (c_row["id"], utc_text(window.start), utc_text(window.end))).fetchall()
-        missing = [r["id"] for r in stale if r["external_id"] not in present
-                   and r["external_id"].split("#")[0] not in result.unreadable]
+        missing = [event for event, remote in expected.items()
+                   if remote not in present and remote.split("#")[0] not in result.unreadable]
         # A feed that suddenly returns nothing is more likely broken than deliberately emptied.
-        if missing and not (not present and len(stale) >= 5 and c_row["provider"] in ("ics", "apple")):
-            conn.execute("UPDATE events SET is_deleted = 1, deleted_at = %s, last_synced_at = %s, updated_at = %s "
-                         "WHERE id = ANY(%s)", (now, now, now, missing))
-            stats["deleted"] += len(missing)
+        if missing and not (not present and len(expected) >= 5 and c_row["provider"] in ("ics", "apple")):
+            stats["deleted"] += conn.execute(
+                """UPDATE events SET is_deleted = 1, deleted_at = %s, last_synced_at = %s, updated_at = %s
+                    WHERE id = ANY(%s) AND is_deleted = 0 AND sync_status IN ('synced', 'conflict')""",
+                (now, now, now, missing)).rowcount
     conn.commit()
 
 
@@ -458,27 +467,34 @@ def after_local_change(conn, user_id, event_ids, op):
     return any(row["push"] for row in rows)
 
 
-def _synced(conn, ev_id, res, provider, c_id, now, note=None):
+def _synced(conn, ev, res, provider, c_id, now, note=None):
+    """``ev`` has arrived in the other calendar as ``res``. If the student has changed or deleted it since we read it,
+    it stays in the queue: sending takes a second, and that is about the time to adjust what was just dragged."""
     conn.execute(
-        """UPDATE events SET provider = %s, connection_id = %s, external_id = %s, etag = %s,
-                  remote_modified_at = %s, sync_status = 'synced', last_synced_at = %s, sync_error = NULL,
+        f"""UPDATE events SET provider = %s, connection_id = %s, external_id = %s, etag = %s,
+                  remote_modified_at = %s, last_synced_at = %s, sync_error = NULL,
+                  sync_status = CASE WHEN ({", ".join(SENT_FIELDS)}) IS NOT DISTINCT FROM ({", ".join(["%s"] * len(SENT_FIELDS))})
+                                     THEN 'synced' ELSE sync_status END,
                   conflict_note = COALESCE(%s, conflict_note),
                   google_event_id = CASE WHEN %s = 'google' THEN %s ELSE google_event_id END
             WHERE id = %s""",
-        (provider, c_id, res.external_id, res.etag, res.modified_at, now, note, provider, res.external_id, ev_id))
+        (provider, c_id, res.external_id, res.etag, res.modified_at, now, *(ev[f] for f in SENT_FIELDS), note,
+         provider, res.external_id, ev["id"]))
 
 
-def _link_created(conn, ev_id, res, provider_name, connection_id, now):
+def _link_created(conn, ev, res, provider_name, connection_id, now):
     """Write a freshly created remote id back onto the local event. If a concurrent pull already
     imported that very remote event as a separate row, the unique index rejects the write-back;
-    that imported copy IS this event, so drop it and link ours (never leave a duplicate)."""
+    that imported copy IS this event, so drop it (and the task it came with) and link ours."""
     try:
         with conn.transaction():
-            _synced(conn, ev_id, res, provider_name, connection_id, now)
+            _synced(conn, ev, res, provider_name, connection_id, now)
     except pg_errors.UniqueViolation:
-        conn.execute("DELETE FROM events WHERE connection_id = %s AND external_id = %s AND id <> %s",
-                     (connection_id, res.external_id, ev_id))
-        _synced(conn, ev_id, res, provider_name, connection_id, now)
+        conn.execute("""WITH copy AS (DELETE FROM events WHERE connection_id = %s AND external_id = %s AND id <> %s
+                                      RETURNING planner_task_id)
+                        DELETE FROM planner_tasks WHERE id IN (SELECT planner_task_id FROM copy)""",
+                     (connection_id, res.external_id, ev["id"]))
+        _synced(conn, ev, res, provider_name, connection_id, now)
 
 
 def _resolve_push_conflict(conn, provider, c_row, c, ev, now, stats):
@@ -492,15 +508,41 @@ def _resolve_push_conflict(conn, provider, c_row, c, ev, now, stats):
     local_ts = ev["local_modified_at"] or ev["updated_at"]
     if remote.modified_at is None or (local_ts and local_ts >= remote.modified_at):
         res = provider.push_update(c, {**ev, "etag": remote.etag})        # retry once with the fresh etag
-        _synced(conn, ev["id"], res, c_row["provider"], c_row["id"], now,
+        _synced(conn, ev, res, c_row["provider"], c_row["id"], now,
                 f"Changed on {label} too; your newer edit was kept.")
         stats["pushed"] += 1
     else:
         _take_remote(conn, ev["id"], remote, now, f"A newer change on {label} replaced your unsynced edit.")
 
 
+@contextlib.contextmanager
+def _only_sender(conn, user_id):
+    """One at a time sends a student's changes, in whatever thread or process: two would find the same new event in
+    the queue and create it twice. False if the other one takes too long (the queue stays, for the next sync)."""
+    key = f"syllabix-outbox:{user_id}"
+    try:        # held until we give it back, not until the next commit: every event is a transaction of its own
+        conn.execute(f"SET LOCAL lock_timeout = '{MANUAL_SYNC_SECONDS}s'")
+        conn.execute("SELECT pg_advisory_lock(hashtextextended(%s, 0))", (key,))
+        conn.commit()
+    except pg_errors.LockNotAvailable:
+        conn.rollback()
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        conn.rollback()
+        conn.execute("SELECT pg_advisory_unlock(hashtextextended(%s, 0))", (key,))
+        conn.commit()
+
+
 def push_pending(conn, user_id, only_connection_id=None, trigger="push"):
     """Push queued local changes, never sample rows (invariant 4). Returns {connection_id: stats}."""
+    with _only_sender(conn, user_id) as ours:
+        return _push_queue(conn, user_id, only_connection_id, trigger) if ours else {}
+
+
+def _push_queue(conn, user_id, only_connection_id, trigger):
     default = conn.execute("SELECT id FROM calendar_connections WHERE user_id = %s AND is_default_target AND can_write",
                            (user_id,)).fetchone()
     rows = conn.execute(
@@ -531,13 +573,13 @@ def push_pending(conn, user_id, only_connection_id=None, trigger="push"):
                     else:
                         conn.execute("UPDATE events SET sync_status = 'local' WHERE id = %s", (ev["id"],))
                 elif not ev["external_id"]:
-                    _link_created(conn, ev["id"], provider.push_create(c, ev), c_row["provider"], target_id, now)
+                    _link_created(conn, ev, provider.push_create(c, ev), c_row["provider"], target_id, now)
                     stats["pushed"] += 1
                 elif c_row["provider"] == "apple" and "#" in ev["external_id"]:       # one of a series: imported read-only
                     conn.execute("UPDATE events SET sync_status = 'local', conflict_note = %s WHERE id = %s",
                                  ("Edits to this event stay on Syllabix.", ev["id"]))
                 else:
-                    _synced(conn, ev["id"], provider.push_update(c, ev), c_row["provider"], target_id, now)
+                    _synced(conn, ev, provider.push_update(c, ev), c_row["provider"], target_id, now)
                     stats["pushed"] += 1
                 conn.commit()
             except RemoteConflict:
@@ -616,8 +658,9 @@ def sync_connection(conn, user_id, connection_id, trigger="manual"):
     stats, started, error, status, needs_reauth, can_write = _new_stats(), time.monotonic(), None, "ok", False, None
     window = Window.default()
     try:
+        expected = _expected(conn, connection_id, window)
         result = provider.pull(c, window)
-        _apply_pull(conn, user_id, c_row, c, result, window, stats)
+        _apply_pull(conn, user_id, c_row, c, result, expected, stats)
         _mark_connection(conn, connection_id, ok=True, sync_token=result.next_sync_token,
                          set_token=result.next_sync_token is not None)
         if c_row["can_write"]:
@@ -711,22 +754,17 @@ def _push_worker(user_id):
             _dirty.add(user_id)
             return
         _running.add(user_id)
-    try:
-        while True:
-            try:
-                with _background, db.get_pool().connection() as conn:
-                    push_pending(conn, user_id, trigger="push")
-            except Exception:  # noqa: BLE001
-                logger.exception("Background calendar push failed (user %s)", user_id)
-            with _state_lock:
-                if user_id in _dirty:
-                    _dirty.discard(user_id)
-                    continue
-                _running.discard(user_id)
-                return
-    finally:
+    while True:
+        try:
+            with _background, db.get_pool().connection() as conn:
+                push_pending(conn, user_id, trigger="push")
+        except Exception:  # noqa: BLE001
+            logger.exception("Background calendar push failed (user %s)", user_id)
         with _state_lock:
-            _running.discard(user_id)
+            if user_id not in _dirty:
+                _running.discard(user_id)       # once, and only here: from now on the next worker may have signed on
+                return
+            _dirty.discard(user_id)
 
 
 def schedule_push(user_id):

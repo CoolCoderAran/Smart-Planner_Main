@@ -71,10 +71,11 @@ class AppleProvider(Provider):
         events, unreadable = [], set()
         for resource_url, etag, ics_text in client.query_events(conn.external_calendar_id, window.start, window.end):
             try:
-                parsed, _ = ics_module.parse_ics(ics_text, conn.user_tz, Window(window.start, window.end))
+                parsed, skipped = ics_module.parse_ics(ics_text, conn.user_tz, Window(window.start, window.end))
             except ProviderError:
+                parsed, skipped = [], 1
+            if skipped:
                 unreadable.add(resource_url)                  # doesn't block the rest
-                continue
             single = len(parsed) == 1 and "#" not in parsed[0].external_id
             for remote in parsed:
                 remote.external_id = resource_url if single else f"{resource_url}#{remote.external_id}"
@@ -115,9 +116,11 @@ class AppleProvider(Provider):
         except RemoteGone:
             return None
         for window in (Window.default(), ALL_TIME):         # beyond the days that are synced it is not gone
-            parsed, _ = ics_module.parse_ics(text, conn.user_tz, window)
+            parsed, skipped = ics_module.parse_ics(text, conn.user_tz, window)
             if parsed:
                 remote = parsed[0]
                 remote.external_id, remote.etag = external_id, etag or remote.etag
                 return remote
+        if skipped:
+            raise ProviderError("That iCloud event couldn't be read.", "bad_response")
         return None

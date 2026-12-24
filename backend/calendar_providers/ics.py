@@ -159,8 +159,9 @@ def _occurrences(series, window):
             yield None
 
 
-def parse_ics(text: str, user_tz=timezone.utc, window: Window = None):
+def parse_ics(text: str, user_tz=timezone.utc, window: Window = None, unreadable: set = None):
     """Parse untrusted .ics text. Returns (events, skipped). Raises ProviderError if unparseable.
+    ``unreadable``: a set that gets the UIDs of events that are in the text but can't be read.
 
     De-dup key (RemoteEvent.external_id): the UID, or UID#<start> for instances of a recurring
     series so each occurrence is its own row. The same UID in a later upload updates in place."""
@@ -171,32 +172,56 @@ def parse_ics(text: str, user_tz=timezone.utc, window: Window = None):
     if text.count("\n") > MAX_LINES:
         raise ProviderError("That calendar file has too many entries.", "too_large")
     try:
-        return cpu_limit.run(READ_SECONDS * (1 + len(text) / 1_000_000), _read_events, text, user_tz, window)
+        return cpu_limit.run(READ_SECONDS * (1 + len(text) / 1_000_000), _read_events, text, user_tz, window,
+                             set() if unreadable is None else unreadable)
     except cpu_limit.TooSlow:
         raise ProviderError("That calendar is too complicated for us to read.", "too_complex") from None
 
 
-def _read_events(text, user_tz, window):
+def _readable(event):
+    alone = icalendar.Calendar()
+    alone.add_component(event)
+    try:
+        return bool(recurring_ical_events.of(alone).series)
+    except Exception:  # noqa: BLE001 - it raises whatever the broken part leads to
+        return False
+
+
+def _series(calendar):
+    """``(the events, one entry for each series; the broken ones)``. Real-world feeds contain events without a start,
+    with two ends or an unreadable rule, and ONE of them makes the library reject the whole calendar."""
+    broken = []
+
+    def keep(usable):
+        parts, calendar.subcomponents = calendar.subcomponents, []
+        for part in parts:
+            (calendar.subcomponents if part.name != "VEVENT" or usable(part) else broken).append(part)
+    keep(lambda event: event.get("DTSTART") is not None)
+    try:
+        series = recurring_ical_events.of(calendar).series
+    except Exception:  # noqa: BLE001
+        keep(_readable)
+        series = recurring_ical_events.of(calendar).series
+    return iter(series), broken
+
+
+def _uid(event):
+    return _clean(event.get("UID"), 255)
+
+
+def _read_events(text, user_tz, window, unreadable):
     try:
         calendar = icalendar.Calendar.from_ical(text)
+        series, broken = _series(calendar)
     except Exception:  # noqa: BLE001 - the parser raises assorted exception types on bad input
         raise ProviderError("We couldn't read that calendar file.", "invalid_ics") from None
-
-    # Real-world feeds contain VEVENTs with no DTSTART, and ONE of them makes the recurrence
-    # expander reject the whole calendar. Drop those and keep importing everything else.
-    usable = [c for c in calendar.subcomponents if not (c.name == "VEVENT" and c.get("DTSTART") is None)]
-    dropped = len(calendar.subcomponents) - len(usable)
-    calendar.subcomponents = usable
+    unreadable.update(map(_uid, broken))
     recurring_uids = {
         str(c.get("UID")) for c in calendar.walk("VEVENT")
         if c.get("RRULE") or c.get("RDATE") or c.get("RECURRENCE-ID")
     }
-    try:
-        series = iter(recurring_ical_events.of(calendar).series)
-    except Exception:  # noqa: BLE001
-        raise ProviderError("We couldn't read the recurring events in that file.", "invalid_ics") from None
 
-    events, skipped, seen = [], dropped, set()
+    events, skipped, seen = [], len(broken), set()
     for comp in _occurrences(series, window):
         if len(events) >= MAX_EVENTS:
             skipped += 1 + sum(1 for _unopened in series)
@@ -221,7 +246,7 @@ def _read_events(text, user_tz, window):
             busy_status = str(comp.get("X-MICROSOFT-CDO-BUSYSTATUS") or "").upper()
             transparency = ("transparent" if transp == "TRANSPARENT" or (not transp and busy_status == "FREE")
                             else "opaque")
-            uid = _clean(comp.get("UID"), 255) or hashlib.sha1(f"{summary}|{start_text}".encode()).hexdigest()
+            uid = _uid(comp) or hashlib.sha1(f"{summary}|{start_text}".encode()).hexdigest()
             key = f"{uid}#{start_text}" if uid in recurring_uids else uid
             if key in seen:                 # duplicate inside the same file
                 skipped += 1
@@ -243,6 +268,7 @@ def _read_events(text, user_tz, window):
             ))
         except Exception:  # noqa: BLE001 - one malformed VEVENT must not sink the whole import
             skipped += 1
+            unreadable.add(_uid(comp))
     return events, skipped
 
 
@@ -299,6 +325,6 @@ class IcsProvider(Provider):
     def pull(self, conn: Connection, window: Window) -> PullResult:
         if not conn.source_url:
             raise ProviderError("This calendar has no link to refresh from.", "no_source")
-        text = safe_fetch(conn.source_url)
-        events, _skipped = parse_ics(text, conn.user_tz, window)
-        return PullResult(events=events, next_sync_token=None, full=True)
+        unreadable = set()
+        events, _skipped = parse_ics(safe_fetch(conn.source_url), conn.user_tz, window, unreadable)
+        return PullResult(events=events, next_sync_token=None, full=True, unreadable=unreadable)

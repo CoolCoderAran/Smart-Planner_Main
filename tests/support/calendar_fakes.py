@@ -275,8 +275,13 @@ def multistatus(body):
     return f'<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">{body}</d:multistatus>'
 
 
-def _ok(prop):
-    return f"<d:propstat><d:prop>{prop}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>"
+def _ok(properties):
+    return f"<d:propstat><d:prop>{properties}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>"
+
+
+def prop(href, properties):
+    """What a CalDAV server says about one address."""
+    return f"<d:response><d:href>{href}</d:href>{_ok(properties)}</d:response>"
 
 
 class FakeICloud:
