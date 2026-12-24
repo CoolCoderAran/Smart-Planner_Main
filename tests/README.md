@@ -67,7 +67,7 @@ it (`npx playwright show-trace tests/e2e/.out/<name>.zip`).
 
 | job | what it checks |
 |---|---|
-| Migrations and tests | `flask init-db` on an empty PostgreSQL 16, twice; everything but the browser tests on Python 3.12, with at least 90 % of `backend/` covered |
+| Migrations and tests | `flask init-db` on an empty PostgreSQL 16, twice; everything but the browser tests on Python 3.12, with at least 99 % of `backend/` covered |
 | Browser tests (once those pass) | `pytest -m e2e`; after a failure the pictures and recordings are attached to the run as `browser-failures` |
 | Go sidecar | `gofmt`, `go vet`, `go test -race`; the container image builds, stays under 15 MB and starts |
 
@@ -75,7 +75,7 @@ A skipped test counts as a failure there (`CI` is set), so a missing browser can
 check on your own computer:
 
 ```bash
-pytest -m "not e2e" -n 4 --dist loadfile --cov --cov-fail-under=90
+pytest -m "not e2e" -n 4 --dist loadfile --cov --cov-fail-under=99
 ```
 
 ## Guards that run on every test
