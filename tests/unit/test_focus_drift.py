@@ -51,6 +51,9 @@ def test_extend_triggers_the_check_and_ignores_the_tasks_own_blocks():
     assert d["drift"] and d["reason"] == "extended" and d["conflict"]["title"] == "Lecture"
     assert not d["can_shift"]                       # only the session's own block is movable today
     assert d["message"] == "Runs into Lecture at 2:20 PM."
+    later = block("Chem Reading", NOW + timedelta(minutes=100), 50, 2)
+    d = fd.detect(NOW, NOW + timedelta(minutes=30), [own, lecture, later], extended=True, focus_task_id=1, tz=TZ)
+    assert d["can_shift"] and d["message"] == "Runs into Lecture at 2:20 PM. Shift the rest of today's study blocks?"
 
 
 def cfg(**kw):

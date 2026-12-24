@@ -32,6 +32,21 @@ def test_times_are_extracted_alongside_the_date():
     assert resolve_relative_date("Mar 5 by noon", ANCHOR, SEMESTER).time == time(12, 0)
 
 
+@pytest.mark.parametrize("expr, day, clock", [
+    ("Friday midnight", date(2026, 1, 16), time(23, 59)), ("Friday, 12 a.m.", date(2026, 1, 16), time(0, 0)),
+    ("tomorrow 12:30 pm", date(2026, 1, 15), time(12, 30)), ("Jan 30 at 17:05", date(2026, 1, 30), time(17, 5)),
+    ("08:00 next Monday", date(2026, 1, 19), time(8, 0)), ("2/14/26", date(2026, 2, 14), None), ("2/14/2027 9pm", date(2027, 2, 14), time(21, 0)),
+])
+def test_every_way_to_write_a_time_or_a_year(expr, day, clock):
+    r = resolve_relative_date(expr, ANCHOR, SEMESTER)
+    assert (r.date, r.time) == (day, clock)
+
+
+@pytest.mark.parametrize("expr", ["Friday 13 pm", "Friday 0am", "Friday at 10:75 pm", "2/30/2026", "30 Feb 2026", "Dec 25 0000"])
+def test_a_date_or_time_that_does_not_exist_is_not_guessed(expr):
+    assert resolve_relative_date(expr, ANCHOR, SEMESTER) is None
+
+
 @pytest.mark.parametrize("expr, semester", [("Week 3", None), ("whenever you like", SEMESTER), ("Feb 30", SEMESTER),
                                             ("", SEMESTER), ("   ", SEMESTER), ("13/45", SEMESTER), ("week 0", SEMESTER),
                                             ("in 99999999999 days", SEMESTER), ("in 999999 weeks", SEMESTER)])

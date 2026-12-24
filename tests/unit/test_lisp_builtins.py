@@ -58,7 +58,7 @@ CORE = [
     ("(count 1 '(1 2 1 1))", "3"), ("(count 'x '())", "0"), ("(count 2 '((2) (3) (2)) :key #'car)", "2"),
     ("(find-if #'evenp '(1 3 4 6))", "4"), ("(find-if #'evenp '(1 3))", "nil"),
     ("(count-if #'evenp '(1 2 3 4))", "2"), ("(count-if #'evenp '())", "0"),
-    ("(search \"z\" \"abc\")", "nil"),
+    ("(search \"z\" \"abc\")", "nil"), ("(search '(2 3) '(1 2 3))", "1"), ("(search '(9) '(1 2 3))", "nil"),
     # filtering
     ("(remove 1 '(1 2 1 3))", "(2 3)"), ("(remove 1 '(1 1))", "nil"), ("(remove 3 '(1 2 3 4) :test #'<)", "(1 2 3)"),
     ("(remove-if #'evenp nil)", "nil"), ("(remove-if-not #'stringp '(1 \"a\" b))", "(\"a\")"),
@@ -103,7 +103,8 @@ CORE_ERRORS = [
     ("(reduce #'+ 5)", "reduce: 5 is not a list"), ("(apply #'+ 1)", "apply: 1 is not a list"),
     ("(sort '(1 \"a\") #'<)", "<: \"a\" is not a number"), ("(string-upcase 5)", "string-upcase: 5 is not a string"),
     ("(string-trim 1 \"x\")", "string-trim: 1 is not a string"), ("(string-trim \" \" 5)", "string-trim: 5 is not a string"),
-    ("(concatenate 'list '(1) '(2))", "concatenate"), ("(expt 2.0 2000)", "expt"),
+    ("(concatenate 'list '(1) '(2))", "concatenate"), ("(expt 2.0 2000)", "expt"), ("(expt 0 -1)", "expt: division by zero"),
+    ("(expt 0.0 -1)", "expt: division by zero"), ("(sort '(" + "1 " * 501 + ") #'<)", "sort: list is too long"),
 ]
 
 
@@ -199,7 +200,7 @@ def test_domain_edge_cases(values, src, expected):
 
 
 @pytest.mark.parametrize("body", ["(task-course slot)", "(slot-hour task)", "(prefs-work-start now)", "(task-due-in-hours task slot)",
-                                  "(user-velocity prefs)", "(day-events slot state)"])
+                                  "(user-velocity prefs)", "(day-events slot state)", "(slot-hour nil)", "(day-events state nil)"])
 def test_domain_types_are_checked_at_compile_time(body):
     with pytest.raises(LispCompileError):
         validate_program(f"(defrule probe :hard {PARAMS} {body})")

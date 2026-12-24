@@ -185,6 +185,19 @@ def test_energy_curve_has_24_hours_and_prior_where_there_is_no_evidence():
     assert curve[3] == te.ENERGY_PRIOR and curve[9] > te.ENERGY_PRIOR
 
 
+def test_a_student_who_is_equally_good_all_day_has_no_energy_curve():
+    """A flat line would otherwise be stretched into "best" and "worst" hours by dividing by nothing."""
+    always = te.build_profile([], [sess(h) for h in range(24)], now=NOW)
+    assert len(set(always.energy)) == 1 and always.energy_sessions == 24 and always.relative_energy() is None
+    mornings = te.build_profile([], [sess(9) for _ in range(24)], now=NOW).relative_energy()
+    assert mornings[9] == 1.0 and set(mornings) == {0.0, 1.0}
+
+
+def test_a_session_without_any_time_says_nothing_about_the_hour():
+    empty = te.build_profile([], [sess(9, active=0, paused=0)] * 8, now=NOW)
+    assert empty.energy_samples == [0] * 24 and empty.relative_energy() is None
+
+
 def test_old_evidence_counts_for_much_less_than_fresh_evidence():
     """45-day half-life: 20 sessions from 7 months ago barely move the estimate; the same 20 from
     yesterday dominate it. (LOOKBACK_DAYS is applied when sessions are loaded from PostgreSQL.)"""

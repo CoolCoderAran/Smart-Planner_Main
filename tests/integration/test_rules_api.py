@@ -7,6 +7,7 @@ from datetime import datetime
 import pytest
 
 import rules_api
+from support.clock import days_ahead, noon_zone
 from support.fakes import FakeOpenAI, completion
 from support.samples import RULES
 
@@ -76,6 +77,15 @@ def test_toggle_update_version_bump_and_list(student):
     assert [x["id"] for x in listed] == [rid] and listed[0]["version"] == 3
 
 
+def test_two_rules_cannot_get_the_same_name(student):
+    other = create(student, RULES["no_late_math"]).get_json()["rule"]
+    r = student.post(f"/api/rules/{other['id']}", json={"lisp_code": NO_MORNING_MATH, "priority": 9})
+    assert r.status_code == 409 and r.get_json()["code"] == "RULE_EXISTS"
+    listed = {x["id"]: x for x in student.get("/api/rules").get_json()["rules"]}
+    assert (listed[other["id"]]["name"], listed[other["id"]]["version"], listed[other["id"]]["priority"]) == ("no-late-math", 1, other["priority"])
+    assert student.post(f"/api/rules/{other['id']}", json={"is_active": False}).status_code == 200                # still usable
+
+
 def test_rules_are_private(student, make_client):
     other, rid = make_client(), student.rule_id
     assert other.get(f"/api/rules/{rid}").status_code == 404
@@ -121,6 +131,20 @@ def test_dry_run_of_a_stored_inactive_rule_compares_before_and_after(student, sq
     assert body["changes"]["moved"] and any("no-morning-math" in w for m in body["changes"]["moved"] for w in m["why"])
     assert body["rule"]["canonical"].startswith("(defrule no-morning-math")
     assert sql.scalar("SELECT is_active FROM symbolic_rules WHERE id = %s", student.rule_id) is False   # unchanged
+
+
+def test_dry_run_shows_what_drops_out_of_a_full_week_and_what_takes_its_place(make_client, seed):
+    """One free hour in two weeks: without the rule it goes to Math, with it to History."""
+    c = make_client(noon_zone())
+    c.post("/api/intelligence/preferences", json={"work_start": "09:00", "work_end": "10:00", "block_minutes": 60})
+    seed.event(c.user_id, "Field trip", days_ahead(2)[:10], days_ahead(20)[:10], is_all_day=1, source="calendar")      # today's hour is over
+    math = seed.task(c.user_id, "Problem set", subject="Math", estimated_minutes=60, priority=1)
+    history = seed.task(c.user_id, "Reading", subject="History", estimated_minutes=60, priority=3)
+    changes = c.post("/api/rules/dry-run", json={"lisp_code": RULES["never_math"]}).get_json()["changes"]
+    assert changes["moved"] == [] and [x["task_id"] for x in changes["added"]] == [history]
+    (gone,) = changes["removed"]
+    assert gone["task_id"] == math and gone["from"] == changes["added"][0]["to"]
+    assert gone["why"][0].startswith("Blocked by rule `never-math`: ")
 
 
 def test_dry_run_of_unsaved_code_shows_soft_notes_and_records_metrics(student, sql):

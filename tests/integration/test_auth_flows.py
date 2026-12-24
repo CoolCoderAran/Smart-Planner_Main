@@ -13,6 +13,8 @@ import urllib.parse
 import uuid
 
 import pytest
+import requests
+from psycopg_pool import PoolTimeout
 from werkzeug.security import generate_password_hash
 
 import app as appmod
@@ -20,6 +22,7 @@ import db
 import email_service
 import password_reset
 import throttle
+from support.fakes import FakeResp
 
 PW = "Str0ng-Passw0rd!"
 BASE = "https://sp.example.com"
@@ -129,11 +132,31 @@ def test_odd_email_local_parts_get_sane_usernames(app, sql, local, check):
 
 @pytest.mark.parametrize("data, status, needle", [
     ({"password": "short"}, 400, "12+"), ({"email": "not-an-email", "password": PW}, 400, None),
+    ({"email": "  ", "password": PW}, 400, "fill in all fields"), ({"password": ""}, 400, "fill in all fields"),
+    ({"password": PW, "confirm_password": PW + "x"}, 400, "do not match"),
+    ({"password": PW, "username": "x" * 51}, 400, "50 characters"),
 ])
 def test_signup_validation(app, data, status, needle):
     body = {"email": unique("weak"), **data}
     r = post(fresh(app), "/signup", body)
     assert r.status_code == status and (needle is None or needle in r.get_json()["error"])
+
+
+def test_an_older_app_may_still_choose_the_username(app, sql):
+    name, email, late = f"Ada-{uuid.uuid4().hex[:8]}", unique("ada"), unique("late")
+    signup(app, email, username=f" {name} ", confirm_password=PW)
+    assert sql.scalar("SELECT username FROM users WHERE email = %s", email) == name
+    r = post(fresh(app), "/signup", {"email": late, "password": PW, "username": name})
+    assert (r.status_code, r.get_json()["code"]) == (409, "USER_EXISTS") and "username is already taken" in r.get_json()["error"]
+    assert sql.one("SELECT 1 AS x FROM users WHERE email = %s", late) is None
+
+
+def test_signing_up_and_out_without_javascript(app):
+    c = fresh(app)
+    r = post(c, "/signup", {"email": unique("plain"), "password": PW}, ajax=False, ip="10.8.0.3")
+    assert r.status_code == 302 and r.headers["Location"].endswith("/dashboard") and c.get("/dashboard").status_code == 200
+    r = post(c, "/logout", ajax=False)
+    assert r.status_code == 302 and r.headers["Location"].endswith("/login") and c.get("/dashboard").status_code == 302
 
 
 def test_duplicate_emails_are_rejected_case_insensitively(app):
@@ -237,6 +260,36 @@ def test_resend_with_mail_unconfigured_is_an_honest_503(app, monkeypatch, sql):
     sql("DELETE FROM auth_throttle")
     r = post(c, "/resend-verification")
     assert r.status_code == 503 and r.get_json()["code"] == "EMAIL_UNAVAILABLE"
+
+
+def test_asking_for_another_verification_link_without_javascript(app, sql, mail_configured, monkeypatch):
+    email = unique("plain")
+    c = signup(app, email)
+    mail_configured.clear()
+
+    def ask():
+        r = post(c, "/resend-verification", ajax=False)
+        return r.status_code, re.search(r'<h1 class="auth-title">(.+?)</h1>', r.get_data(as_text=True)).group(1), r.headers
+    assert ask()[:2] == (200, "Check your inbox") and [m["to"] for m in mail_configured.emails] == [[email]]
+    status, title, headers = ask()
+    assert (status, title) == (429, "Please wait a bit") and 0 < int(headers["Retry-After"]) <= 60
+    sql("DELETE FROM auth_throttle")
+    with monkeypatch.context() as unconfigured:
+        unconfigured.delenv("RESEND_API_KEY")
+        assert ask()[:2] == (200, "We couldn’t send that")
+    sql("UPDATE users SET email_verified = TRUE WHERE email = %s", email)
+    assert ask()[:2] == (200, "Email verified") and post(c, "/resend-verification").get_json()["verified"] is True
+    assert len(mail_configured.emails) == 1                                              # only the very first one was sent
+
+
+def test_a_verification_link_needs_an_account_with_an_address(app, login, make_user, mail_configured):
+    nameless = login(make_user(email=None))
+    r = nameless.post("/resend-verification")
+    assert (r.status_code, r.get_json()["code"]) == (400, "NO_EMAIL")
+    r = nameless.post("/resend-verification", xhr=False)
+    assert r.status_code == 400 and "This link isn’t valid" in r.get_data(as_text=True)
+    r = post(fresh(app), "/resend-verification", ajax=False)                               # nobody is signed in
+    assert r.status_code == 302 and r.headers["Location"].endswith("/login") and mail_configured.emails == []
 
 
 def test_a_resend_outage_never_breaks_signup(app, mail_configured):
@@ -597,6 +650,69 @@ def test_a_callback_without_a_flow_is_rejected(app, google):
     assert app.test_client().get("/auth/google/callback?code=a&state=b").headers["Location"].endswith("/login")
 
 
+@pytest.fixture
+def return_from_google(app, google):
+    """``return_from_google(**query)``: a browser that started to sign in and now comes back with this address.
+    Returns the browser and what the login page tells the student."""
+    def back(c=None, **query):
+        c = c or app.test_client()
+        started = c.get("/auth/google").headers["Location"]
+        state = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(started).query))["state"]
+        r = c.get("/auth/google/callback", query_string=query or {"code": "abc", "state": state})
+        assert r.status_code == 302 and r.headers["Location"].endswith("/login"), r.status_code
+        return c, c.get("/login").get_data(as_text=True)
+    return back
+
+
+def id_token(payload):
+    """An ID token with this text as its middle part."""
+    return "e30." + base64.urlsafe_b64encode(payload.encode()).rstrip(b"=").decode() + ".sig"
+
+
+@pytest.mark.parametrize("answer", [
+    FakeResp(400, {"error": "invalid_grant"}), FakeResp(503, text="busy"), requests.ConnectionError(), requests.Timeout(),
+    FakeResp(200, text="<html>Sign in to the school network</html>"), FakeResp(200, {}), FakeResp(200, []),
+    FakeResp(200, {"id_token": None}), FakeResp(200, {"id_token": "not-a-token"}), FakeResp(200, {"id_token": "a.%%%.c"}),
+    FakeResp(200, {"id_token": id_token("[1, 2]")}), FakeResp(200, {"id_token": id_token('{"aud": "cid.apps.googleusercontent.com", "iss": "accounts.google.com", "exp": "soon"}')}),
+], ids=["refused", "busy", "offline", "timeout", "captive-portal", "empty", "list", "null", "no-dots", "not-base64", "claims-are-a-list", "odd-expiry"])
+def test_a_sign_in_that_google_does_not_complete_ends_on_the_login_page(return_from_google, monkeypatch, answer):
+    def token_endpoint(*_args, **_kw):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    monkeypatch.setattr(appmod.requests, "post", token_endpoint)
+    c, page = return_from_google()
+    assert "We couldn&#39;t complete Google sign-in. Please try again." in page and c.get("/dashboard").status_code == 302
+
+
+def test_the_login_page_says_why_google_sign_in_did_not_happen(app, return_from_google, monkeypatch):
+    assert "Google sign-in was cancelled" in return_from_google(error="access_denied")[1]
+    monkeypatch.setattr(appmod, "GOOGLE_SIGNIN_ATTEMPTS", (1, 900))
+    return_from_google()                                                                # the one attempt that is allowed
+    assert "Too many attempts. Please try again in 15 minutes." in return_from_google()[1]
+    c = app.test_client()
+    state = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(c.get("/auth/google").headers["Location"]).query))["state"]
+    monkeypatch.delenv("GOOGLE_CLIENT_SECRET")                                          # switched off while the student was at Google
+    for path in (f"/auth/google/callback?code=abc&state={state}", "/auth/google"):
+        assert c.get(path).headers["Location"].endswith("/login")
+        assert "Google sign-in isn&#39;t available right now." in c.get("/login").get_data(as_text=True), path
+
+
+def test_somebody_who_is_signed_in_does_not_sign_in_again(app, google):
+    c = signup(app, unique("in"))
+    assert c.get("/auth/google").headers["Location"].endswith("/dashboard")
+
+
+def test_a_google_account_without_a_free_username_is_not_half_created(app, google, sql, monkeypatch, make_user):
+    taken = f"taken{uuid.uuid4().hex[:8]}"
+    make_user(username=taken)
+    monkeypatch.setattr(appmod, "_username_candidate", lambda email, suffix="": taken)
+    email = unique("unlucky")
+    cc, _, _, r = google(email, f"sub-{uuid.uuid4().hex}")
+    assert r.headers["Location"].endswith("/login") and "We couldn&#39;t create your account." in cc.get("/login").get_data(as_text=True)
+    assert sql.one("SELECT 1 AS x FROM users WHERE email = %s", email) is None and cc.get("/dashboard").status_code == 302
+
+
 # --------------------------------------------------------------------------- newsletter
 def test_the_newsletter_endpoints(app, sql, mail_configured):
     c = fresh(app)
@@ -630,6 +746,49 @@ def test_the_landing_page_subscribe_form_keeps_its_contract(app, sql, mail_confi
         c.get("/")
     c.post("/subscribe", data={"email": unique("over"), "csrf_token": token(c)}, headers={"X-Forwarded-For": "13.13.13.13"})
     assert "Too many attempts" in c.get("/").get_data(as_text=True)
+
+
+@pytest.mark.parametrize("trouble", ["disk full", "no connection"])
+def test_a_subscription_that_cannot_be_stored_is_not_confirmed(app, sql, refuses_writes, monkeypatch, mail_configured, trouble):
+    def no_connection():
+        raise PoolTimeout("couldn't get a connection after 30.00 sec")
+    c, email = fresh(app), unique("lost")
+    if trouble == "disk full":
+        refuses_writes("newsletter_subscribers")
+    else:
+        monkeypatch.setattr(db, "get_db", no_connection)
+    r = post(c, "/api/newsletter", {"email": email})
+    assert (r.status_code, r.get_json()["code"]) == (500, "NEWSLETTER_FAILED")
+    assert post(c, "/subscribe", {"email": email}, ajax=False).headers["Location"].endswith("/#updates")
+    page = c.get("/").get_data(as_text=True)
+    assert "We couldn&#39;t save your subscription. Please try again." in page and "Thanks for subscribing" not in page
+    assert mail_configured.contacts == mail_configured.emails == []
+    assert sql.one("SELECT 1 AS x FROM newsletter_subscribers WHERE email = %s", email) is None
+
+
+def test_the_landing_page_refuses_something_that_is_no_address(app, mail_configured):
+    c = fresh(app)
+    post(c, "/subscribe", {"email": "nope"}, ajax=False)
+    assert "Please enter a valid email address." in c.get("/").get_data(as_text=True) and mail_configured.contacts == []
+
+
+def test_an_unsubscribe_that_fails_says_so_and_changes_nothing(app, sql, refuses_writes, mail_configured):
+    email = unique("stay")
+    signup(app, email, newsletter="true")
+    mail_configured.clear()
+    with app.app_context():
+        url = f"/unsubscribe/{email_service.make_unsubscribe_token(email)}"
+
+    def subscribed():
+        return (sql.scalar("SELECT newsletter_subscribed FROM users WHERE email = %s", email),
+                sql.scalar("SELECT COUNT(*) FROM newsletter_subscribers WHERE email = %s", email), mail_configured.updates)
+    disk_has_space = refuses_writes("newsletter_subscribers")
+    r = app.test_client().post(url)
+    assert r.status_code == 500 and "We couldn’t do that" in r.get_data(as_text=True) and subscribed() == (True, 1, [])
+    disk_has_space()
+    r = app.test_client().post(url)
+    assert r.status_code == 200 and "You’re unsubscribed" in r.get_data(as_text=True)
+    assert subscribed() == (False, 0, [{"email": email, "unsubscribed": True, "audience_id": "aud_123"}])
 
 
 # --------------------------------------------------------------------------- account deletion

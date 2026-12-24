@@ -98,6 +98,15 @@
     {"text": "Lab 25h", "expect": {"title": "Lab 25h"}},
     {"text": "p4 task", "expect": {"title": "p4 task"}},
     {"text": "Study 🧪 chem #bio p1", "expect": {"title": "Study 🧪 chem", "priority": 1, "subject": "Biology", "tags": ["#bio"]}},
-    {"text": "Lab report P1 #Bio 30M", "expect": {"title": "Lab report", "priority": 1, "estimated_minutes": 30, "subject": "Biology", "tags": ["#Bio"]}}
+    {"text": "Lab report P1 #Bio 30M", "expect": {"title": "Lab report", "priority": 1, "estimated_minutes": 30, "subject": "Biology", "tags": ["#Bio"]}},
+    {"text": "Quiz 12/5/27", "expect": {"title": "Quiz", "due_date": "2027-12-05"}},
+    {"text": "Quiz 2/30/2027 review", "expect": {"title": "Quiz 2/30/2027 review"}},
+    {"text": "Exam 31 apr 2027", "expect": {"title": "Exam 31 apr 2027"}},
+    {"text": "Lab at 24:00", "expect": {"title": "Lab at 24:00"}},
+    {"text": "Worksheet #AP-Physics", "expect": {"title": "Worksheet", "subject": "AP Physics", "tags": ["#AP-Physics"]}},
+    {"text": "Summarise today's lecture", "expect": {"title": "Summarise today's lecture"}},
+    {"text": "Tomorrow’s homework p1", "expect": {"title": "Tomorrow’s homework", "priority": 1}},
+    {"text": "Revise Friday's notes tomorrow", "expect": {"title": "Revise Friday's notes", "due_date": "2027-01-07"}},
+    {"text": "an hour's reading by fri", "expect": {"title": "an hour's reading", "due_date": "2027-01-08"}}
   ]
 }

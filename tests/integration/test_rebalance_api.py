@@ -10,6 +10,7 @@ import pytest
 
 import db
 import intelligence
+import mcts_scheduler
 import rebalance
 import scheduling_data
 
@@ -92,6 +93,34 @@ def test_a_block_moved_by_hand_after_the_preview_makes_the_plan_stale_and_stays_
     assert sql.scalar("SELECT consumed_at FROM ai_proposals WHERE id = %s", plan["proposal_id"]) is None   # retryable
 
 
+def test_a_block_dragged_while_the_plan_is_being_made_makes_it_stale_and_stays_put(client, sql, monkeypatch):
+    """The optimizer takes up to two seconds, and there may be a second tab."""
+    client.post("/planner/add", json={"title": "Essay", "estimated_minutes": 120, "due_date": soon(5)})
+    first = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
+    client.post("/api/intelligence/rebalance/apply", json={"proposal_id": first["proposal_id"]})
+    mine = sql.scalar("SELECT id FROM events WHERE user_id = %s AND source = 'ai' AND is_deleted = 0 ORDER BY id LIMIT 1", client.user_id)
+    real = mcts_scheduler.optimize
+
+    def optimize(*args, **kw):
+        plan = real(*args, **kw)
+        sql("UPDATE events SET start_time = '2031-06-01 20:00:00', end_time = '2031-06-01 21:00:00' WHERE id = %s", mine)
+        return plan
+    monkeypatch.setattr(mcts_scheduler, "optimize", optimize)
+    plan = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
+    r = client.post("/api/intelligence/rebalance/apply", json={"proposal_id": plan["proposal_id"]})
+    assert (r.status_code, r.get_json()["code"]) == (409, "PLAN_STALE")
+    assert sql.scalar("SELECT start_time FROM events WHERE id = %s", mine) == "2031-06-01 20:00:00"
+
+
+def test_a_task_finished_after_the_preview_makes_the_plan_stale(client, sql):
+    tasks = [client.post("/planner/add", json={"title": t, "estimated_minutes": 30}).get_json()["task"]["id"] for t in ("Essay", "Lab")]
+    plan = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
+    client.post(f"/planner/toggle/{tasks[0]}")
+    r = client.post("/api/intelligence/rebalance/apply", json={"proposal_id": plan["proposal_id"]})
+    assert (r.status_code, r.get_json()["code"], r.get_json()["details"]) == (409, "PLAN_STALE", [tasks[0]])
+    assert sql.scalar("SELECT COUNT(*) FROM events WHERE user_id = %s", client.user_id) == 0
+
+
 def test_a_plan_whose_blocks_already_started_is_stale(make_user, seed, app):
     uid = make_user()
     tid = seed.task(uid, "Old plan")
@@ -164,6 +193,27 @@ def test_rebalance_is_rate_limited_and_old_previews_are_pruned(client, sql, quot
     r = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250})
     assert r.status_code == 200
     assert sql.scalar("SELECT COUNT(*) FROM ai_proposals WHERE user_id = %s", client.user_id) == 1
+
+
+def test_a_prerequisite_is_planned_even_if_the_list_is_too_long_for_it(make_user, seed, sql, app):
+    """Only the most urgent tasks are planned at once. Without what has to come first, their order would be wrong."""
+    uid = make_user()
+    late, gone = (seed.task(uid, title, due_date="2030-12-31") for title in ("Read the book", "Old outline"))
+    urgent = [seed.task(uid, f"Essay {n}", due_date="2030-01-05") for n in range(scheduling_data.MAX_TASKS)]
+    seed.task(uid, "Not urgent", due_date="2030-06-01")
+    for needed in (late, gone):
+        sql("INSERT INTO task_dependencies (user_id, task_id, depends_on_task_id) VALUES (%s, %s, %s)", uid, urgent[0], needed)
+    sql("UPDATE planner_tasks SET is_deleted = 1 WHERE id = %s", gone)
+    with app.app_context():
+        tasks = scheduling_data.load_inputs(db.get_db(), uid)[0]
+    assert {t.id for t in tasks} == {*urgent, late} and next(t for t in tasks if t.id == urgent[0]).depends_on == (late,)
+
+
+def test_an_event_that_nobody_can_read_does_not_stop_the_planning(client, seed):
+    client.post("/planner/add", json={"title": "Essay", "estimated_minutes": 60, "due_date": soon(3)})
+    seed.event(client.user_id, "Odd", f"{soon(1)} soon", f"{soon(1)} later", source="calendar")
+    r = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250})
+    assert r.status_code == 200 and len(r.get_json()["options"][0]["blocks"]) == 1
 
 
 def test_load_inputs_clamps_the_search_budget(make_user, app):

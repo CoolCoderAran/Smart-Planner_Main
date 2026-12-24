@@ -346,21 +346,23 @@ def apply_remote(conn, user_id, c_row, remote: RemoteEvent, now, tz, known=None)
         return "conflict" if _soft_delete_remote(conn, ex, remote, now, label) else "deleted"
 
     if ex is None:
-        task_id = _create_google_task(conn, user_id, remote, tz) if provider == "google" else None
         row = conn.execute(
-            """INSERT INTO events (user_id, planner_task_id, title, description, location, category, start_time,
+            """INSERT INTO events (user_id, title, description, location, category, start_time,
                                    end_time, is_all_day, source, google_event_id, provider, connection_id,
                                    external_id, etag, sync_status, last_synced_at, remote_modified_at, is_sample,
                                    transparency)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'synced', %s, %s, FALSE, %s)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'synced', %s, %s, FALSE, %s)
                ON CONFLICT (connection_id, external_id)
                    WHERE connection_id IS NOT NULL AND external_id IS NOT NULL DO NOTHING
                RETURNING id""",
-            (user_id, task_id, remote.title or "(No title)", remote.description, remote.location,
+            (user_id, remote.title or "(No title)", remote.description, remote.location,
              remote.category, remote.start_time, remote.end_time, remote.is_all_day, provider,
              remote.external_id if provider == "google" else None, provider, c_row["id"], remote.external_id,
              remote.etag, now, remote.modified_at, remote.transparency)).fetchone()
         if row is not None:
+            if provider == "google":            # only now: the loser of a race must not leave a second task
+                conn.execute("UPDATE events SET planner_task_id = %s WHERE id = %s",
+                             (_create_google_task(conn, user_id, remote, tz), row["id"]))
             return "created"
         ex = _linked_events(conn, c_row["id"], [remote.external_id])[remote.external_id]    # lost a race: fall through
 
@@ -417,7 +419,8 @@ def _apply_pull(conn, user_id, c_row, c, result, window, stats):
                 WHERE connection_id = %s AND is_deleted = 0 AND sync_status IN ('synced', 'conflict')
                   AND start_time >= %s AND start_time < %s""",
             (c_row["id"], utc_text(window.start), utc_text(window.end))).fetchall()
-        missing = [r["id"] for r in stale if r["external_id"] not in present]
+        missing = [r["id"] for r in stale if r["external_id"] not in present
+                   and r["external_id"].split("#")[0] not in result.unreadable]
         # A feed that suddenly returns nothing is more likely broken than deliberately emptied.
         if missing and not (not present and len(stale) >= 5 and c_row["provider"] in ("ics", "apple")):
             conn.execute("UPDATE events SET is_deleted = 1, deleted_at = %s, last_synced_at = %s, updated_at = %s "
@@ -685,9 +688,13 @@ def _spawn(target, *args):
         target(*args)
         return
     thread = threading.Thread(target=target, args=args, daemon=True, name="calendar-sync")
+    try:
+        thread.start()
+    except RuntimeError:                # no thread to spare. What is queued is marked in the database and goes out later
+        logger.warning("Could not start a calendar sync right now")
+        return
     with _state_lock:
         _threads[:] = [t for t in _threads if t.is_alive()] + [thread]
-    thread.start()
 
 
 def wait_for_pending(timeout=10.0):

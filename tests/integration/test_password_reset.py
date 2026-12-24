@@ -182,6 +182,11 @@ def test_no_log_line_has_a_token_or_the_mail_password(app, account, outbox, sql,
     assert [t for t in tokens if t in everything] == []
 
 
+def test_the_development_servers_log_hides_the_token(app, caplog):
+    logging.getLogger("werkzeug").warning('%s - "%s" %s -', "127.0.0.1", "GET /reset-password/s3cret-t0ken?x=1 HTTP/1.1", 200)
+    assert '127.0.0.1 - "GET /reset-password/...?x=1 HTTP/1.1" 200 -' in caplog.text and "s3cret" not in caplog.text
+
+
 # --------------------------------------------------------------------------- links that don't work
 def test_an_expired_link(app, account, sql):
     uid, address = account()

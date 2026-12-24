@@ -111,6 +111,19 @@ def test_rebalance_moves_and_removes_synced_blocks_remotely(client, connected, s
         {"external_id": pushed["update"][1], "start_time": "2030-04-03 14:00:00"}]
 
 
+def test_a_rescue_moves_synced_blocks_remotely(client, connected, sql):
+    fake, _cid = connected(client, "microsoft")
+    task = client.post("/planner/add", json={"title": "Essay", "estimated_minutes": 90, "due_date": days_ahead(4)[:10]}).get_json()["task"]["id"]
+    (block,), _rev = apply_blocks(client, {"task_id": task, "title": "Essay", "date": days_ahead(12)[:10], "start_time": "09:00", "end_time": "09:40"})
+    remote = ev(sql, block)["external_id"]
+    proposal = client.post("/api/rescue/propose", json={}).get_json()["proposal_id"]
+    r = client.post("/api/rescue/apply", json={"proposal_id": proposal, "plan": "protected"})
+    assert r.status_code == 200 and "needs_push" not in r.get_json()
+    changed = [(op, ext) for op, ext, _start in fake.calls if op != "create"]
+    assert changed in ([("update", remote)], [("delete", remote)])                      # never a second copy next to the old one
+    assert sql("SELECT 1 AS x FROM events WHERE user_id = %s AND sync_status <> 'synced'", client.user_id) == []
+
+
 def test_undoing_a_task_also_deletes_its_synced_study_blocks_remotely(client, connected, sql):
     fake, _cid = connected(client, "google")
     r = client.post("/planner/accept-proposal", json={"title": "Chem lab", "estimated_minutes": 60, "due_date": days_ahead(30)[:10]})

@@ -17,7 +17,7 @@ from timezones import parse_utc, utc_iso, utc_text
 
 from .base import (Connection, OAuthProvider, ProviderError, PullResult, PushResult, RemoteConflict,
                    RemoteEvent, RemoteGone, SyncTokenExpired, Window, all_day_bounds, guarded,
-                   http, naive_utc, sanitize_error)
+                   http, naive_utc, sanitize_error, tokens_from)
 
 API = "https://www.googleapis.com/calendar/v3"
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -51,9 +51,7 @@ def exchange_code(code: str, redirect_uri: str) -> dict:
     resp = guarded(lambda: http.request("POST", TOKEN_URL, data={
         **config.google_client()._asdict(), "code": code,
         "redirect_uri": redirect_uri, "grant_type": "authorization_code"}))
-    if resp.status_code != 200:
-        raise ProviderError("Google didn't accept the sign-in. Please try connecting again.", "oauth", status=resp.status_code)
-    return resp.json()
+    return tokens_from(resp, "Google")
 
 
 def primary_calendar_label(access_token: str) -> str:
@@ -193,8 +191,11 @@ class GoogleProvider(OAuthProvider):
 
     def push_update(self, conn, event):
         headers = {"If-Match": event["etag"]} if event.get("etag") else None
+        body = _body(event)
+        for edge in ("start", "end"):       # a PATCH is merged: without the nulls a whole day would keep its date next to a time
+            body[edge] = {"date": None, "dateTime": None, "timeZone": None, **body[edge]}
         data = self._request(conn, "PATCH", self._events_url(conn, event["external_id"]),
-                             params={"sendUpdates": "none"}, json=_body(event), headers=headers).json()
+                             params={"sendUpdates": "none"}, json=body, headers=headers).json()
         return self._result(data)
 
     def push_delete(self, conn, event):

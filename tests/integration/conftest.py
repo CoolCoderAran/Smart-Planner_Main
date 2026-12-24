@@ -1,11 +1,13 @@
 """Integration layer: every test runs against the real Flask app on the session's fresh,
 fully-migrated PostgreSQL database (see tests/conftest.py)."""
+import itertools
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import psycopg
 import pytest
 
+import auth
 import throttle
 from support.dbtools import pool_in_use, wait_for_idle_pool
 from support.sidecar import binary
@@ -84,6 +86,52 @@ def meet(monkeypatch):
             return result
         monkeypatch.setattr(module, name, together)
     return install
+
+
+@pytest.fixture
+def times_out(monkeypatch):
+    """``times_out("FROM focus_sessions")``: the database is too slow for every query with this text (``after=1``:
+    from the second one on). PostgreSQL really cancels it, so the transaction is aborted and nothing works any
+    more until somebody rolls back."""
+    def install(text, after=0):
+        real, seen = psycopg.Cursor.execute, itertools.count()
+
+        def execute(self, query, *args, **kw):
+            if text in str(query) and next(seen) >= after:
+                real(self, "SET LOCAL statement_timeout = 1")
+                real(self, "SELECT count(*) FROM generate_series(1, 1000000000)")
+            return real(self, query, *args, **kw)
+        monkeypatch.setattr(psycopg.Cursor, "execute", execute)
+    return install
+
+
+@pytest.fixture
+def refuses_writes(sql):
+    """``refuses_writes("events")``: from now on PostgreSQL fails every write to this table, as on a full disk.
+    Returns a function that ends that."""
+    def accept():
+        sql("DROP FUNCTION IF EXISTS test_full_disk() CASCADE")
+
+    def install(table):
+        sql("""CREATE FUNCTION test_full_disk() RETURNS trigger LANGUAGE plpgsql AS
+               $$ BEGIN RAISE EXCEPTION USING ERRCODE = 'disk_full', MESSAGE = 'could not extend file'; END $$""")
+        sql(f"""CREATE TRIGGER test_full_disk BEFORE INSERT OR UPDATE OR DELETE ON {table}
+                FOR EACH ROW EXECUTE FUNCTION test_full_disk()""")
+        return accept
+    yield install
+    accept()
+
+
+@pytest.fixture
+def account_deleted_meanwhile(monkeypatch, sql):
+    """From now on every account vanishes (deleted in another tab) right after a request has checked its session."""
+    real = auth.get_authenticated_user_id
+
+    def checked():
+        user_id = real()
+        sql("DELETE FROM users WHERE id = %s", user_id)
+        return user_id
+    monkeypatch.setattr(auth, "get_authenticated_user_id", checked)
 
 
 @pytest.fixture

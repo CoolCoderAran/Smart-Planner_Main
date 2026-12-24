@@ -91,9 +91,7 @@ def _tokens(text):
     out = []
     pos = 0
     while pos < len(text):
-        m = _TOKEN.match(text, pos)
-        if m is None:  # pragma: no cover - the atom alternative matches everything else
-            raise LispSyntaxError(f"unexpected character at offset {pos}")
+        m = _TOKEN.match(text, pos)         # never None: the atom alternative takes everything the others don't
         kind = m.lastgroup
         if kind == "hash":
             raise ForbiddenSymbolError(

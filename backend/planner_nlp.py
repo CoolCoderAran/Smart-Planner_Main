@@ -34,7 +34,7 @@ from relative_dates import MAX_OFFSET_DAYS, MON, MONTHS, NUMBER_WORDS, WD, WEEKD
 DAY_KEYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 NUMW = r"(\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
 PRE = r"(?:(?:due|by|on|before)\s+)?"
-END = r"(?![\w])"
+END = r"(?!\w|['’]s\b)"          # "today's lecture" is a title, not a due date
 
 # (kind, pattern). Order matters; see the module docstring.
 PATTERNS = [

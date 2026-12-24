@@ -75,6 +75,8 @@ def test_next_occurrence():
     assert planner_nlp.next_occurrence("daily", wed) == wed
     assert planner_nlp.next_occurrence("weekly:mon,fri", wed) == date(2027, 1, 8)
     assert planner_nlp.next_occurrence("weekly:wed", wed) == wed
+    assert planner_nlp.next_occurrence(None, wed) == planner_nlp.next_occurrence("weekly", wed) == wed
+    assert planner_nlp.next_occurrence("weekly:someday", wed) == wed                     # an old row nobody can read
 
 
 @pytest.mark.parametrize("text", ["", "   ", "!!!!", "#", "after \"", "12/45", "2027-02-30", "every", "week 99", "p0",

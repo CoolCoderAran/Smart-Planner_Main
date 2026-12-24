@@ -117,6 +117,29 @@ def test_init_db_does_not_report_success_when_a_migration_failed(app, sql, monke
     assert sql("SELECT version FROM schema_migrations WHERE version LIKE '099%%'") == []
 
 
+def test_the_command_can_be_run_on_a_database_in_use(app, sql):
+    def rows():
+        return sql.one("SELECT (SELECT COUNT(*) FROM achievements) AS badges, (SELECT COUNT(*) FROM schema_migrations) AS migrations")
+    before = rows()
+    result = app.test_cli_runner().invoke(args=["init-db"])
+    assert result.exit_code == 0 and "schema initialized" in result.output and rows() == before
+
+
+def test_the_first_request_after_an_update_applies_what_the_new_version_brings(client, sql, monkeypatch):
+    version, index = "0006_foreign_key_indexes", "idx_chat_messages_user"
+    sql(f"DROP INDEX {index}")
+    sql("DELETE FROM schema_migrations WHERE version = %s", version)
+    monkeypatch.setattr(db, "_sql_migrations_ready", False)
+    assert client.get("/planner/view").status_code == 200 and db._sql_migrations_ready
+    assert sql.scalar("SELECT to_regclass(%s)::text", index) == index
+    assert sql.scalar("SELECT COUNT(*) FROM schema_migrations WHERE version = %s", version) == 1
+
+
+def test_a_database_from_before_the_migrations_counts_as_having_none(scratch_database):
+    with connect(scratch_database("bare")) as conn:
+        assert db._applied_migrations(conn) == set()
+
+
 # --------------------------------------------------------------------------- constraints (session database)
 def _rejects(sql_text, *args):
     with db.get_pool().connection() as conn:

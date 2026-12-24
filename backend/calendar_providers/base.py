@@ -83,8 +83,10 @@ class PullResult:
     events: list = field(default_factory=list)
     next_sync_token: Optional[str] = None
     # True when ``events`` is the COMPLETE set inside the window (a full listing). The engine
-    # then treats a previously-synced local event that is absent from it as deleted remotely.
+    # then treats a previously-synced local event that is absent from it as deleted remotely ...
     full: bool = False
+    # ... except these (ids, for a series without the "#instance"): they are there, but can't be read.
+    unreadable: set = field(default_factory=set)
 
 
 @dataclass
@@ -160,6 +162,17 @@ def guarded(call):
     except requests.RequestException:
         raise ProviderError("Network error while contacting the calendar service.",
                             "network", retryable=True) from None
+
+
+def tokens_from(resp, company):
+    """What Google or Microsoft gives for the code of a sign-in, as a dict."""
+    try:
+        tokens = resp.json() if resp.status_code == 200 else None
+    except ValueError:
+        tokens = None
+    if not isinstance(tokens, dict):
+        raise ProviderError(f"{company} didn't accept the sign-in. Please try connecting again.", "oauth", status=resp.status_code)
+    return tokens
 
 
 class OAuthProvider(Provider):

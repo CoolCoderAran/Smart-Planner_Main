@@ -321,6 +321,8 @@ def extend(user_id):
         (minutes, minutes, row["id"], user_id),
     ).fetchone()
     conn.commit()
+    if updated is None:                 # it ended in another tab since the check above
+        return api_error("This focus session has already ended.", "SESSION_NOT_ACTIVE", 409)
     try:
         drift = drift_for(conn, user_id, updated, extended=minutes >= 15)
     except Exception:  # noqa: BLE001
@@ -355,6 +357,7 @@ def drift_shift(user_id):
         return err
     now = datetime.now(timezone.utc)
     elapsed, _planned_end, projected = timing(row, now)
+    seen = scheduling_data.blocks_seen(conn, user_id, now)
     tasks, events, existing, cfg, meta = scheduling_data.load_inputs(conn, user_id, now=now)
     if not existing:
         return api_error("There are no study blocks to shift.", "NOTHING_TO_SHIFT", 409)
@@ -371,14 +374,12 @@ def drift_shift(user_id):
         return api_error("The scheduler hit an unexpected problem.", "SCHEDULER_ERROR", 500)
     payload = {"options": [plan["option"]], "best": plan["option"]["key"]}
     fsrs_scheduler.remap_review_ids(payload, meta["review_map"])
-    since = utc_text(now)
-    fingerprint = scheduling_data.blocks_fingerprint(scheduling_data.study_blocks_since(conn, user_id, since))
     proposal_id = intelligence._store_proposal(conn, user_id, "rebalance", dict(
-        payload, source="focus_drift", session_id=row["id"], blocks_since=since, blocks_fingerprint=fingerprint))
+        payload, source="focus_drift", session_id=row["id"], **seen))
     intelligence._consume(conn, user_id, proposal_id, "rebalance")
     try:
-        summary = rebalance.apply_option(conn, user_id, plan["option"], fingerprint=fingerprint,
-                                         fingerprint_since=since, now=now, verb="Shifted")
+        summary = rebalance.apply_option(conn, user_id, plan["option"], fingerprint=seen["blocks_fingerprint"],
+                                         fingerprint_since=seen["blocks_since"], now=now, verb="Shifted")
     except rebalance.StalePlanError as exc:
         conn.rollback()
         return api_error(str(exc) + " Try again.", "PLAN_STALE", 409, details=exc.details)

@@ -2,6 +2,7 @@
 wherever it is, and nothing is left behind for the code that runs afterwards."""
 import sys
 import threading
+import time
 from datetime import datetime
 
 import pytest
@@ -45,6 +46,20 @@ def test_ordinary_work_returns_its_value_or_raises_its_own_error():
     assert cpu_limit.run(5, divmod, 17, 5) == (3, 2)
     with pytest.raises(ZeroDivisionError):
         cpu_limit.run(5, divmod, 17, 0)
+
+
+def test_a_step_is_stopped_only_in_a_thread_that_is_late():
+    """What Python calls before every step once the time is up (coverage can't see it at work there)."""
+    me = threading.get_ident()
+    assert cpu_limit._check() is None                                       # this thread has no limit
+    try:
+        cpu_limit._ends[me] = time.thread_time() + 60
+        assert cpu_limit._check() is None
+        cpu_limit._ends[me] = 0
+        with pytest.raises(cpu_limit._Stop):
+            cpu_limit._check()
+    finally:
+        cpu_limit._ends.pop(me)
 
 
 def test_waiting_does_not_count_only_computing_does():

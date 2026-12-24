@@ -263,6 +263,15 @@ def test_chat_still_answers_when_the_live_context_cannot_be_built(client, use_ai
     assert "LIVE CONTEXT" not in fake.calls[0]["messages"][0]["content"]
 
 
+def test_a_request_that_outlives_the_pool_closes_its_connection_itself(app, monkeypatch):
+    pool = db.get_pool()
+    with app.app_context():
+        connection = db.get_db()
+        monkeypatch.setattr(db, "_pool", None)                                          # what close_pool() leaves when a worker stops
+    assert connection.closed
+    pool.putconn(connection)                                                            # (the other tests still need the pool to be complete)
+
+
 # --------------------------------------------------------------------------- the database restarts under us
 def hang_up_on(sql, connections):
     pids = [c.info.backend_pid for c in connections]

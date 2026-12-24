@@ -5,9 +5,11 @@ off the request thread (proved with a held send, not timing), and the verify ban
 the never-run backend/mail_engine_smoke.py."""
 import logging
 import re
+import threading
 import uuid
 
 import pytest
+import resend
 from flask import render_template_string, session
 
 import email_service
@@ -80,6 +82,14 @@ def test_tokens_round_trip_and_are_purpose_separated(app):
         assert email_service.read_verification_token(v[:-2] + "xx")[0] == "invalid"
         assert email_service.read_unsubscribe_token("junk")[0] == "invalid"
         assert email_service.read_unsubscribe_token(v)[0] == "invalid" and email_service.read_verification_token(u)[0] == "invalid"
+
+
+@pytest.mark.parametrize("content", [{}, {"email": ""}, {"email": 5}, "ada@example.com", ["ada@example.com"], None])
+def test_a_link_we_signed_without_an_address_opens_nothing(app, content):
+    with app.app_context():
+        token = email_service._serializer(email_service.VERIFY_SALT).dumps(content)
+        assert email_service.read_verification_token(token) == ("invalid", None)
+    assert app.test_client().get(f"/verify-email/{token}").status_code == 400
 
 
 def test_token_lifetimes(app, monkeypatch):
@@ -202,6 +212,36 @@ def test_forgot_password_answers_before_a_slow_provider_delivers(app, configured
     gate.set()
     email_service.wait_for_pending(10)
     assert len(mail.emails) == 2                                                         # the two real accounts' links
+
+
+def test_a_server_without_a_free_thread_loses_the_mail_not_the_sign_up(app, sql, configured, monkeypatch, mail, caplog):
+    def no_thread(_self):
+        raise RuntimeError("can't start new thread")
+    email, reader = unique("busy"), unique("reader")
+    with monkeypatch.context() as busy:
+        busy.delenv("EMAIL_SEND_SYNC")
+        busy.setattr(threading.Thread, "start", no_thread)
+        c = fresh(app)
+        assert post(c, "/signup", {"email": email, "password": PW, "newsletter": "true"}, ip="4.4.0.1").status_code == 200
+        assert post(fresh(app), "/api/newsletter", {"email": reader}, ip="4.4.0.2").status_code == 200
+    assert c.get("/dashboard").status_code == 200 and sql.one("SELECT 1 AS x FROM newsletter_subscribers WHERE email = %s", reader)
+    assert mail.emails == mail.contacts == []
+    for lost in ("welcome/verification email", "newsletter welcome email", "change of the Resend contacts"):
+        assert any(lost in line for line in log_lines(caplog)), lost
+    email_service.wait_for_pending(10)                                                   # nobody waits for a thread that never ran
+
+
+def test_the_contact_list_may_know_less_than_we_do(app, configured, monkeypatch, mail, caplog):
+    def unknown(*_args, **_kw):
+        raise RuntimeError("Contact not found")
+    monkeypatch.setattr(resend.Contacts, "update", staticmethod(unknown))
+    monkeypatch.setattr(resend.Contacts, "remove", staticmethod(unknown))
+    with app.app_context():
+        assert email_service.sync_newsletter_contact("ada@example.com", subscribed=False)
+        assert email_service.remove_newsletter_contact("ada@example.com")
+    assert mail.contacts == [{"email": "ada@example.com", "unsubscribed": True}]          # an opt-out counts all the same
+    lines = [(r.levelname, r.getMessage()) for r in caplog.records if r.name == "syllabix.email"]
+    assert lines == [("INFO", "No Resend contact to remove for a deleted account.")]
 
 
 def test_a_provider_failure_inside_the_background_thread_is_logged_not_raised(app, configured, monkeypatch, mail, caplog):

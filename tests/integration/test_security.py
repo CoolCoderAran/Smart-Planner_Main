@@ -109,6 +109,30 @@ def test_a_deleted_account_session_is_cleared(client, sql):
     assert client.raw.get("/dashboard").status_code == 302
 
 
+@pytest.mark.parametrize("method, url, body, status, code", [
+    ("GET", "/api/settings", None, 404, "NOT_FOUND"), ("POST", "/api/settings", {"changes": {"theme": "glass"}}, 400, "VALIDATION_FAILED"),
+    ("POST", "/api/onboarding/complete", {"study_mode": "balanced"}, 404, "USER_NOT_FOUND"),
+    ("POST", "/api/onboarding/clear-sample", {}, 404, "USER_NOT_FOUND"),
+])
+def test_an_account_deleted_in_another_tab_while_a_request_is_on_its_way(client, account_deleted_meanwhile, method, url, body, status, code):
+    r = client.get(url) if method == "GET" else client.post(url, json=body)
+    assert (r.status_code, r.get_json()["code"]) == (status, code)
+
+
+def test_the_settings_page_of_an_account_that_has_just_been_deleted(client, account_deleted_meanwhile):
+    r = client.raw.get("/settings")
+    assert r.status_code == 302 and r.headers["Location"].endswith("/login")
+    with client.raw.session_transaction() as s:
+        assert "user_id" not in s
+
+
+def test_sample_data_for_an_account_that_is_gone(make_user, sql):
+    import sample_seeder
+    uid = make_user()
+    sql("DELETE FROM users WHERE id = %s", uid)
+    assert sample_seeder.seed_sample_week(uid, "balanced") == {"seeded": False, "reason": "no_user"}
+
+
 def test_revoking_other_sessions_bumps_the_session_version(client, sql):
     other = client.other_device()
     r = client.post("/api/settings/sessions/revoke", json={})
@@ -298,10 +322,11 @@ def owned(make_client, seed, sql, use_ai):
                                                      "end_time": "2030-01-05T11:00"}).get_json()["event_id"]
     a.post("/api/calendar/ics/import", json={"text": vcal(vevent("a@x", "A's feed event", "20300106T100000Z", "20300106T110000Z"))})
     connection = sql.scalar("SELECT id FROM calendar_connections WHERE user_id = %s", uid)
+    writable = sql.insert("calendar_connections", user_id=uid, provider="google", display_name="A's Google", can_write=True)
     rescue = sql.insert("rescue_proposals", user_id=uid, payload=json.dumps({"plans": []}))
     proposal = sql.insert("ai_proposals", user_id=uid, kind="rebalance", payload=json.dumps({"options": []}))
     ids = dict(task=task, sub=sub, rule=rule, session=session, thread=thread, revision=revision, event=event,
-               connection=connection, rescue=rescue, proposal=proposal)
+               connection=connection, writable=writable, rescue=rescue, proposal=proposal)
 
     def snapshot():
         out = {}
@@ -338,13 +363,15 @@ ATTACKS = [
     ("DELETE", "/api/ai/threads/{thread}", None), ("POST", "/api/ai/chat", {"query": "hi", "thread_id": "{thread}"}),
     ("GET", "/api/intelligence/revisions/{revision}/check", None), ("POST", "/api/intelligence/revisions/{revision}/undo", {}),
     ("POST", "/api/intelligence/revisions/{revision}/restore", {}),
+    ("POST", "/api/calendar/events/add", {"title": "pwned", "start_time": "2030-01-05T10:00", "end_time": "2030-01-05T11:00", "task_id": "{task}"}),
     ("POST", "/api/calendar/events/update/{event}", {"title": "pwned", "start_time": "2030-01-05T10:00", "end_time": "2030-01-05T11:00"}),
     ("POST", "/api/calendar/events/delete/{event}", None), ("DELETE", "/api/calendar/events/delete/{event}", None),
     ("POST", "/api/calendar/events/{event}/dismiss-conflict", None),
     ("PATCH", "/api/calendar/connections/{connection}", {"visible": False}),
     ("POST", "/api/calendar/connections/{connection}", {"visible": False}), ("DELETE", "/api/calendar/connections/{connection}", None),
-    ("POST", "/api/calendar/connections/{connection}/sync", None), ("POST", "/api/calendar/default-target", {"connection_id": "{connection}"}),
-    ("POST", "/api/intelligence/calendars/{connection}", {"is_visible": False}),
+    ("POST", "/api/calendar/connections/{writable}/sync", None), ("POST", "/api/calendar/default-target", {"connection_id": "{writable}"}),
+    ("PATCH", "/api/calendar/connections/{writable}", {"is_default_target": True}),
+    ("POST", "/api/intelligence/calendars/{connection}", {"is_hidden": True}),
     ("POST", "/api/rescue/apply", {"proposal_id": "{rescue}", "plan": "sprint"}),
     ("POST", "/api/intelligence/rebalance/apply", {"proposal_id": "{proposal}"}),
     ("POST", "/api/intelligence/ingest/apply", {"proposal_id": "{proposal}"}),

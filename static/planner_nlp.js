@@ -31,7 +31,7 @@
     var MAX_OFFSET_DAYS = 3660;                  // "in 99999999 weeks" is not a due date
     var NUMW = "(\\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)";
     var PRE = "(?:(?:due|by|on|before)\\s+)?";
-    var END = "(?![\\w])";
+    var END = "(?!\\w|['’]s\\b)";          // "today's lecture" is a title, not a due date
 
     var PATTERNS = [
         ["depends", "\\bafter\\s+[\"“'‘]([^\"”'’]+)[\"”'’]"],

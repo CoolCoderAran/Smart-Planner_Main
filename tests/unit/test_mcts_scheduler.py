@@ -48,6 +48,20 @@ def test_prerequisites_finish_before_dependents_start_even_when_the_dependent_is
         assert not option["unscheduled"]
 
 
+def test_a_plan_in_the_wrong_order_gets_no_points_for_order():
+    """The search never makes such a plan. Should it ever, the score has to say so."""
+    problem = mcts_scheduler.build_problem([TaskSpec(1, "Read", 120), TaskSpec(2, "Exam prep", 60, depends_on=(1,))], [], cfg())[0]
+    problem.tasks[2].deps += (99,)                      # not part of this plan: doesn't count
+
+    def points(*hours):
+        state = problem.initial_state()
+        state.placements = [(task, 0, hour * 60, hour * 60 + 60) for task, hour in hours]
+        return mcts_scheduler.evaluate(problem, state, mcts_scheduler.PROFILES["recommended"]["weights"])[1]["prereq"]
+    assert points((1, 9), (1, 11), (2, 13)) == 1.0
+    assert points((1, 9), (2, 11), (1, 13)) == 0.0      # before the second half is done
+    assert points((1, 9), (2, 11)) == 0.0               # the second half has no time at all
+
+
 def test_a_dependency_cycle_never_hangs_and_leaves_both_tasks_unscheduled():
     result = optimize([TaskSpec(1, "A", 60, depends_on=(2,)), TaskSpec(2, "B", 60, depends_on=(1,))], [],
                       cfg(horizon_days=3))
@@ -83,6 +97,15 @@ def test_opaque_all_day_events_block_the_day_but_transparent_ones_do_not():
     assert at(1, 0).date() not in days_used
     assert metrics[at(1, 0).date().isoformat()]["capacity_minutes"] == 0
     assert metrics[at(2, 0).date().isoformat()]["capacity_minutes"] > 0
+
+
+def test_an_all_day_event_without_an_end_takes_one_day():
+    """Some calendars send the same day as start and end."""
+    project = [TaskSpec(1, "Project", 600, deadline=at(6, 18), priority=2)]
+    exam = CalendarEvent(1, start=at(1, 0), end=at(1, 0), is_all_day=True)
+    result = optimize(project, [exam], cfg(max_daily_minutes=120))
+    days = {start.date() for start, _end in spans(result.options[0])}
+    assert at(1, 0).date() not in days and {at(0, 0).date(), at(2, 0).date()} <= days
 
 
 def test_a_fully_booked_calendar_schedules_nothing_and_says_so():
@@ -155,6 +178,15 @@ def test_minimal_churn_keeps_an_existing_near_block_where_it_is():
     rec = next(o for o in kept.options if o["key"] == "recommended")
     assert rec["moved_near_blocks"] == 0
     assert (rec["blocks"][0]["start"], rec["blocks"][0]["end"]) == (at(0, 15).isoformat(), at(0, 16).isoformat())
+
+
+def test_blocks_from_before_a_lower_daily_limit_are_spread_out_again():
+    tasks = [TaskSpec(i, f"Task {i}", 60) for i in (1, 2, 3)]
+    today = [(1, at(0, 9), at(0, 10)), (2, at(0, 11), at(0, 12)), (3, at(0, 13), at(0, 14))]
+    result = optimize(tasks, [], cfg(max_daily_minutes=120), existing_blocks=today)
+    for option in result.options:
+        per_day = [sum(b["minutes"] for b in option["blocks"] if b["start"][:10] == at(d, 0).date().isoformat()) for d in range(7)]
+        assert max(per_day) <= 120 and sum(per_day) == 180
 
 
 def test_release_time_is_respected():

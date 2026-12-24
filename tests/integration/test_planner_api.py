@@ -111,9 +111,29 @@ def test_titles_at_the_limit_unicode_and_long_notes_round_trip(client, sql):
     assert any(t["title"] == title for t in listed)
 
 
+@pytest.mark.parametrize("typed, title, days", [
+    ("Read chapter 4 today p1", "Read chapter 4", 0), ("Tomorrow: pack the lab kit", ": pack the lab kit", 1),
+    ("Summarise today's lecture", "Summarise today's lecture", None), ("Tomorrow’s homework", "Tomorrow’s homework", None),
+    ("Finish today's worksheet tomorrow", "Finish today's worksheet", 1),
+])
+def test_a_day_in_the_title_becomes_the_due_date_unless_it_belongs_to_the_next_word(client, typed, title, days):
+    task = client.post("/planner/add", json={"title": typed}).get_json()["task"]
+    assert (task["title"], task["due_date"]) == (title, None if days is None else d(days))
+    step = client.post("/planner/subtask/add", json={"parent_id": task["id"], "title": typed}).get_json()["task"]
+    assert (step["title"], step["due_date"]) == (task["title"], task["due_date"])
+
+
 def test_a_leap_day_due_date_is_accepted(client, sql):
     task = client.post("/planner/add", json={"title": "Leap essay", "due_date": "2028-02-29"}).get_json()["task"]
     assert sql.scalar("SELECT due_date FROM planner_tasks WHERE id = %s", task["id"]) == "2028-02-29"
+
+
+def test_a_subtask_needs_a_title_that_fits(client, sql):
+    parent = add(client, title="Essay")[1]["id"]
+    for title, code in (("today p1", "TITLE_REQUIRED"), ("x" * 256, "TITLE_TOO_LONG")):
+        r = client.post("/planner/subtask/add", json={"parent_id": parent, "title": title})
+        assert (r.status_code, r.get_json()["code"]) == (400, code)
+    assert sql.scalar("SELECT COUNT(*) FROM planner_tasks WHERE parent_id = %s", parent) == 0
 
 
 @pytest.mark.parametrize("body, status, code", [
@@ -218,6 +238,28 @@ def test_ai_parse_uses_structured_outputs_and_the_deterministic_date(prereq, use
     assert TODAY.isoformat() in system and "Data cleaning" in system
 
 
+@pytest.mark.parametrize("reply, wanted, warnings", [
+    ({"due_expression": "tomorrow at 5pm", "due_time": "08:00"}, {"due_date": d(1), "due_time": "17:00"}, 0),             # the words count
+    ({"due_expression": "before the break", "due_date": d(9), "due_time": "08:00"}, {"due_date": d(9), "due_time": "08:00"}, 0),
+    ({"due_date": "2027-02-30", "due_time": "25:00"}, {"due_date": None, "due_time": None}, 1),
+    ({"recurrence": "weekly:tue,thu", "notes": "  Bring goggles.  "}, {"recurrence": "weekly:tue,thu", "notes": "Bring goggles."}, 0),
+    ({"recurrence": "every other week", "priority": 9, "estimated_minutes": 100_000}, {"recurrence": None, "priority": None, "estimated_minutes": None}, 0),
+])
+def test_what_the_model_says_is_checked_before_it_is_shown(client, use_ai, reply, wanted, warnings):
+    fields = dict.fromkeys(("subject", "due_expression", "due_date", "due_time", "estimated_minutes", "priority", "recurrence", "notes"))
+    use_ai(completion(parsed=planner_view.ParsedTask(**{**fields, "title": " Lab \n report ", "depends_on_titles": [], **reply}), usage=(10, 5)))
+    parsed = client.post("/planner/parse/ai", json={"text": "lab report"}).get_json()["parsed"]
+    assert parsed["title"] == "Lab report" and {k: parsed[k] for k in wanted} == wanted and len(parsed["warnings"]) == warnings
+
+
+def test_a_dictated_novel_is_not_sent_to_the_model(client, use_ai):
+    fake = use_ai()
+    for text, code in (("  \n ", "TEXT_REQUIRED"), ("word " * 200, "TEXT_TOO_LONG")):
+        r = client.post("/planner/parse/ai", json={"text": text})
+        assert (r.status_code, r.get_json()["code"]) == (400, code)
+    assert fake.calls == []
+
+
 def test_an_ai_parse_refusal_falls_back_to_the_local_parse(client, use_ai):
     use_ai(completion(refusal="I can't help with that."))
     r = client.post("/planner/parse/ai", json={"text": "something odd"})
@@ -237,6 +279,19 @@ def test_reorder_saves_order_priority_and_dropped_day(client, sql, make_client):
     _, foreign = add(make_client(), title="Not yours")
     assert client.post("/planner/reorder", json={"ordered_ids": [foreign["id"]]}).status_code == 404
     assert client.post("/planner/reorder", json={"ordered_ids": [t1["id"]], "moved_id": t1["id"], "priority": 7}).status_code == 400
+
+
+def test_a_drop_that_is_refused_moves_nothing(client, sql, make_client):
+    one, two = (add(client, title=t, due_date=d(1), priority=2)[1]["id"] for t in ("One", "Two"))
+    client.post("/planner/reorder", json={"ordered_ids": [one, two]})
+    foreign = add(make_client(), title="Not yours")[1]["id"]
+    before = sql("SELECT sort_order, priority, due_date FROM planner_tasks WHERE user_id = %s ORDER BY id", client.user_id)
+    for change, status in (({"moved_id": "one"}, 400), ({"moved_id": foreign, "priority": 1}, 404), ({"moved_id": two, "due_date": "soon"}, 400)):
+        r = client.post("/planner/reorder", json={"ordered_ids": [two, one], **change})
+        assert r.status_code == status, change
+    assert sql("SELECT sort_order, priority, due_date FROM planner_tasks WHERE user_id = %s ORDER BY id", client.user_id) == before
+    client.post("/planner/reorder", json={"ordered_ids": [two, one], "moved_id": two, "due_date": ""})                   # dropped on "No date"
+    assert sql.scalar("SELECT due_date FROM planner_tasks WHERE id = %s", two) is None
 
 
 def test_completing_a_recurring_task_adds_the_next_occurrence_once(client, sql):
@@ -325,6 +380,29 @@ def test_a_block_of_a_task_that_the_scheduler_does_not_plan_now_is_judged_by_the
                                                     '(= (task-priority-level task) 2) (< 0 (task-due-in-hours task now) 96)) 9 0))'})
     blocks = inspected.get(f"/planner/task/{main}/details").get_json()["blocks"]
     assert {b["task_id"]: any("Rule `big-and-soon` +9" in x for x in b["reasons"]) for b in blocks} == {main: True, inspected.ids["sub"]: False}
+
+
+def test_a_block_from_before_a_rule_says_how_to_fix_it_and_a_broken_rule_says_nothing(inspected):
+    main = f"/planner/task/{inspected.ids['main']}/details"
+    inspected.post("/api/rules", json={"lisp_code": RULES["never_math"]})
+    # Passes the check when it is saved, but fails for a task with exactly this title.
+    inspected.post("/api/rules", json={"lisp_code": '(defrule bug :soft (task) (if (string-equal (task-title task) "Problems 1-5") (car 5) 0))'})
+    det = inspected.get(main).get_json()
+    reasons = det["blocks"][0]["reasons"]
+    assert any(x.startswith("Blocked by rule `never-math`") and x.endswith("(placed before this rule existed: rebalance to fix)") for x in reasons)
+    assert not any("bug" in x for x in reasons) and any(f["rule"] == "bug" and "car: 5 is not a list" in f["error"] for f in det["rules"])
+
+
+def test_rules_are_checked_on_working_days_only_and_up_to_a_limit(inspected, monkeypatch):
+    def insights():
+        return inspected.get("/planner/insights/rules").get_json()
+    whole = insights()
+    day = (TODAY + timedelta(days=3)).weekday()
+    inspected.post("/api/intelligence/preferences", json={"work_days": [day], "work_start": "08:00", "work_end": "12:00", "block_minutes": 60})
+    one_day = insights()
+    assert not whole["partial"] and one_day["slots_checked"] == 4 < whole["slots_checked"]
+    monkeypatch.setattr(planner_view, "MAX_RULE_EVALS", 3)
+    assert insights()["partial"] is True
 
 
 def test_rule_insights_roll_subtask_findings_up_to_their_row(inspected):

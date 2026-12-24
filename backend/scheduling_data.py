@@ -16,7 +16,7 @@ from datetime import date, datetime, time, timedelta, timezone
 import settings_store
 import telemetry_engine
 from mcts_scheduler import CalendarEvent, SchedulerConfig, TaskSpec
-from timezones import minutes_of_day, parse_day, parse_utc, user_zone
+from timezones import minutes_of_day, parse_day, parse_utc, user_zone, utc_text
 
 # Event sources that are Syllabix-owned study blocks ('ai' is what this repo's AI schedule
 # writes). Only these are ever moved or deleted by the optimizer; every other event is the user's.
@@ -251,6 +251,13 @@ def blocks_fingerprint(blocks):
         for b in blocks
     )
     return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
+
+
+def blocks_seen(conn, user_id, now):
+    """What a plan has to remember of the study blocks from ``now`` on. Ask before reading the plan's inputs:
+    a block that is moved while the plan is being made then counts as a change, too."""
+    since = utc_text(now)
+    return {"blocks_since": since, "blocks_fingerprint": blocks_fingerprint(study_blocks_since(conn, user_id, since))}
 
 
 def _clamp(value, lo, hi, default):

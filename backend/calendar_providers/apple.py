@@ -21,6 +21,8 @@ from .base import (Connection, Provider, ProviderError, PullResult, PushResult, 
                    all_day_bounds, naive_utc)
 from .caldav_client import CalDAVClient
 
+ALL_TIME = Window(datetime(1900, 1, 1, tzinfo=timezone.utc), datetime(2200, 1, 1, tzinfo=timezone.utc))
+
 
 def _client(conn: Connection) -> CalDAVClient:
     creds = conn.credentials or {}
@@ -49,6 +51,7 @@ def _apply(vevent, event: dict):
         put("LOCATION", event["location"])
     elif "LOCATION" in vevent:
         del vevent["LOCATION"]
+    vevent.pop("DURATION", None)            # an event has either that or an end
     if event.get("is_all_day"):
         start, end = all_day_bounds(event)
         put("DTSTART", datetime.strptime(start, "%Y-%m-%d").date())
@@ -65,19 +68,20 @@ def _apply(vevent, event: dict):
 class AppleProvider(Provider):
     def pull(self, conn: Connection, window: Window) -> PullResult:
         client = _client(conn)
-        events = []
+        events, unreadable = [], set()
         for resource_url, etag, ics_text in client.query_events(conn.external_calendar_id, window.start, window.end):
             try:
                 parsed, _ = ics_module.parse_ics(ics_text, conn.user_tz, Window(window.start, window.end))
             except ProviderError:
-                continue                                      # one unreadable resource doesn't block the rest
+                unreadable.add(resource_url)                  # doesn't block the rest
+                continue
             single = len(parsed) == 1 and "#" not in parsed[0].external_id
             for remote in parsed:
                 remote.external_id = resource_url if single else f"{resource_url}#{remote.external_id}"
                 remote.etag = etag or remote.etag
                 remote.category = "iCloud"
                 events.append(remote)
-        return PullResult(events=events, next_sync_token=None, full=True)
+        return PullResult(events=events, next_sync_token=None, full=True, unreadable=unreadable)
 
     def push_create(self, conn: Connection, event: dict) -> PushResult:
         client = _client(conn)
@@ -110,9 +114,10 @@ class AppleProvider(Provider):
             text, etag = _client(conn).get(external_id.split("#")[0])
         except RemoteGone:
             return None
-        parsed, _ = ics_module.parse_ics(text, conn.user_tz, Window.default())
-        if not parsed:
-            return None
-        remote = parsed[0]
-        remote.external_id, remote.etag = external_id, etag or remote.etag
-        return remote
+        for window in (Window.default(), ALL_TIME):         # beyond the days that are synced it is not gone
+            parsed, _ = ics_module.parse_ics(text, conn.user_tz, window)
+            if parsed:
+                remote = parsed[0]
+                remote.external_id, remote.etag = external_id, etag or remote.etag
+                return remote
+        return None

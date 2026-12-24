@@ -97,6 +97,18 @@ def test_the_course_filter_applies_to_every_metric_but_the_streak_stays_global(h
     assert bio["kpis"]["streak"]["current"] == k["streak"]["current"]
 
 
+def test_memory_units_follow_the_course_filter_and_leave_with_the_task(history, sql):
+    units = {}
+    for title, subject in (("Bio vocab", "Biology"), ("Calc formulas", "Calc"), ("Bio lab terms", "Biology")):
+        units[title] = add_task(sql, history.user_id, title, subject, 30)
+        history.post("/api/fsrs/units", json={"task_id": units[title], "enabled": True})
+    sql("UPDATE planner_tasks SET completed = 1 WHERE id = %s", units["Bio lab terms"])
+
+    def shown(query=""):
+        return {u["title"] for u in history.get("/api/analytics/summary" + query).get_json()["retention"]["units"]}
+    assert shown() == {"Bio vocab", "Calc formulas"} and shown("?course=Biology") == {"Bio vocab"}
+
+
 def test_all_time_term_and_unknown_inputs(history):
     allr = history.get("/api/analytics/summary?range=all").get_json()
     assert allr["range"]["key"] == "all" and allr["kpis"]["focus"]["delta_pct"] is None
@@ -124,6 +136,16 @@ def test_badges_unlock_from_telemetry_persist_and_the_toast_shows_once(history, 
     r = history.post("/api/achievements/seen", json={"ids": ids})
     assert r.status_code == 200 and r.get_json()["marked"] == len(ids)
     assert history.get("/api/achievements").get_json()["new"] == []
+
+
+def test_early_and_late_are_early_and_late_where_the_student_lives(make_client, seed, sql):
+    def earned(zone, finished):
+        c = make_client(zone)
+        seed.focus_session(c.user_id, duration_minutes=25, started_at=f"2027-01-05 {finished}", completed_at=f"2027-01-05 {finished}")
+        c.post("/planner/toggle/%d" % seed.task(c.user_id, "Tick"))                       # any finished work evaluates the badges
+        return {r["achievement_id"] for r in sql("SELECT achievement_id FROM user_achievements WHERE user_id = %s", c.user_id)} & {"early_1", "night_1"}
+    assert earned("America/New_York", "12:59:00") == {"early_1"} and earned("America/New_York", "13:00:00") == set()      # 7:59 and 8 AM
+    assert earned("Asia/Kolkata", "16:30:00") == {"night_1"} and earned("UTC", "16:30:00") == set()                       # 10 PM in India
 
 
 def test_neuro_symbolic_badges_and_unlocks_that_survive_a_broken_streak(history, sql):
@@ -180,7 +202,7 @@ def _seed_metric(sql, uid, metric, n):
     elif metric == "reviews_done":
         task = sql.insert("planner_tasks", user_id=uid, title="Flashcards")
         sql("INSERT INTO fsrs_states (user_id, task_id, reps) VALUES (%s, %s, %s)", uid, task, n)
-    else:                                                                              # pragma: no cover
+    else:
         raise AssertionError(metric)
 
 

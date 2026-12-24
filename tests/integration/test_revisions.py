@@ -341,6 +341,21 @@ def test_a_parent_that_is_gone_for_good_does_not_stop_undo_or_restore(client, ap
         "title": "My step" if direction is undo else "Renamed by AI", "parent_id": None}
 
 
+@pytest.mark.parametrize("direction", [undo, restore])
+def test_a_change_to_a_task_that_is_gone_for_good_leaves_nothing_to_decide(client, app, sql, seed, direction):
+    """Clearing the sample data deletes rows that the AI has changed. "Keep mine or overwrite?" is no question then."""
+    gone, kept = seed.task(client.user_id, "Sample essay"), seed.task(client.user_id, "My essay")
+    revs = [ai_rename(app, client.user_id, task, "Renamed by AI") for task in (gone, kept)]
+    sql("UPDATE ai_revision_items SET revision_id = %s WHERE revision_id = %s", revs[0], revs[1])         # one change of both
+    if direction is restore:
+        assert undo(client, revs[0]).status_code == 200
+    sql("DELETE FROM planner_tasks WHERE id = %s", gone)
+    r = direction(client, revs[0])
+    assert r.status_code == 200 and r.get_json()["changed"] == 1
+    assert sql("SELECT id, title FROM planner_tasks WHERE user_id = %s", client.user_id) == [
+        {"id": kept, "title": "My essay" if direction is undo else "Renamed by AI"}]
+
+
 def test_a_block_whose_task_is_gone_for_good_can_still_be_undone(client, app, sql, seed):
     task_id = seed.task(client.user_id, "Essay")
     event = seed.event(client.user_id, "Study: Essay", "2030-01-10 10:00:00", "2030-01-10 11:00:00", planner_task_id=task_id)

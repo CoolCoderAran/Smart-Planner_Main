@@ -19,7 +19,7 @@ from timezones import parse_utc, utc_iso, utc_text
 
 from .base import (OAuthProvider, ProviderError, PullResult, PushResult, RemoteConflict,
                    RemoteEvent, RemoteGone, SyncTokenExpired, all_day_bounds, guarded,
-                   http, naive_utc, sanitize_error)
+                   http, naive_utc, sanitize_error, tokens_from)
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 SCOPES = "offline_access User.Read Calendars.ReadWrite"
@@ -44,9 +44,7 @@ def exchange_code(code: str, redirect_uri: str, verifier: str) -> dict:
     resp = guarded(lambda: http.request("POST", _auth_url_base() + "/token", data={
         **config.microsoft_client()._asdict(), "code": code, "redirect_uri": redirect_uri, "grant_type": "authorization_code",
         "code_verifier": verifier, "scope": SCOPES}))
-    if resp.status_code != 200:
-        raise ProviderError("Microsoft didn't accept the sign-in. Please try connecting again.", "oauth", status=resp.status_code)
-    return resp.json()
+    return tokens_from(resp, "Microsoft")
 
 
 def account_label(access_token: str) -> str:

@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import cognitive_api
+import crisis_recovery
 import revisions
 
 NOW = datetime.now(timezone.utc)
@@ -114,6 +115,25 @@ def test_memory_units_reviews_and_review_blocks(bio, sql):
 def test_bad_ratings_are_400(bio, rating):
     bio.post("/api/fsrs/units", json={"task_id": bio.bio, "enabled": True})
     assert bio.post("/api/fsrs/review", json={"task_id": bio.bio, "rating": rating}).status_code == 400
+
+
+@pytest.mark.parametrize("retention, status", [("a lot", 400), (None, 400), ([0.9], 400), ("nan", 400), (0.69, 400), (1, 400), (0.7, 200), ("0.99", 200)])
+def test_the_share_a_student_wants_to_remember(bio, sql, retention, status):
+    r = bio.post("/api/fsrs/units", json={"task_id": bio.bio, "desired_retention": retention})
+    assert r.status_code == status and (status == 200 or r.get_json()["code"] == "VALIDATION_ERROR")
+    stored = sql.scalar("SELECT desired_retention FROM fsrs_states WHERE task_id = %s", bio.bio)
+    assert stored == (pytest.approx(float(retention)) if status == 200 else None)
+
+
+def test_nothing_is_reviewed_once_the_exam_is_over_or_the_task_is_done(bio, sql):
+    def add(title, **fields):
+        task = bio.post("/planner/add", json={"title": title, "estimated_minutes": 30, **fields}).get_json()["task"]["id"]
+        bio.post("/api/fsrs/units", json={"task_id": task, "enabled": True})
+        return task
+    ahead, _over, done = add("Chem final", due_date=soon(9)), add("Physics final", due_date=soon(-1)), add("Spanish vocab")
+    sql("UPDATE planner_tasks SET completed = 1 WHERE id = %s", done)
+    plan = bio.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
+    assert [b["task_id"] for b in plan["options"][0]["blocks"] if b.get("kind") == "review"] == [ahead] and plan["reviews"] == 1
 
 
 def test_memory_units_are_private(bio, make_client):
@@ -237,6 +257,22 @@ def test_a_schedule_change_after_proposing_is_stale_and_writes_nothing(crunch, s
     r = crunch.post("/api/rescue/apply", json={"proposal_id": fresh["proposal_id"], "plan": "protected"})
     assert r.status_code == 409 and r.get_json()["code"] == "PLAN_STALE"
     assert study_count(sql, crunch.user_id) == 1                                         # just the manual block
+
+
+def test_a_block_dragged_while_the_rescue_is_being_planned_stays_there(crunch, sql, seed, monkeypatch):
+    block = seed.event(crunch.user_id, "Study: Data cleaning", utc(NOW + timedelta(hours=30)), utc(NOW + timedelta(hours=31)),
+                       source="ai", planner_task_id=crunch.ids[0])
+    real, dragged = crisis_recovery.propose, utc(NOW + timedelta(hours=40))
+
+    def propose(*args, **kw):
+        plans = real(*args, **kw)
+        sql("UPDATE events SET start_time = %s, end_time = %s WHERE id = %s", dragged, utc(NOW + timedelta(hours=41)), block)
+        return plans
+    monkeypatch.setattr(crisis_recovery, "propose", propose)
+    proposal = crunch.post("/api/rescue/propose", json={}).get_json()["proposal_id"]
+    r = crunch.post("/api/rescue/apply", json={"proposal_id": proposal, "plan": "protected"})
+    assert (r.status_code, r.get_json()["code"]) == (409, "PLAN_STALE")
+    assert sql.one("SELECT start_time, is_deleted FROM events WHERE id = %s", block) == {"start_time": dragged, "is_deleted": 0}
 
 
 @pytest.mark.parametrize("body", [{"plan": "yolo"}, {"plan": None}, {}])

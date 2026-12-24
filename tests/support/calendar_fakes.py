@@ -129,7 +129,12 @@ class FakeGoogle:
                 return FakeResp(404, {"error": {"message": "nf"}})
             if headers.get("If-Match") and headers["If-Match"] != self.items[gid]["etag"]:
                 return FakeResp(412, {"error": {"message": "precondition"}})
-            self.items[gid].update({k: json[k] for k in ("summary", "description", "location", "start", "end")})
+            # Patch semantics: ``start`` and ``end`` are merged into what is there, and null clears a field.
+            times = {k: {f: v for f, v in {**self.items[gid][k], **json[k]}.items() if v is not None} for k in ("start", "end")}
+            for name, value in times.items():
+                if "date" in value and "dateTime" in value:
+                    return FakeResp(400, {"error": {"errors": [{"reason": "invalid"}], "message": f"Invalid {name} time."}})
+            self.items[gid].update({k: json[k] for k in ("summary", "description", "location")}, **times)
             self._bump(self.items[gid])
             return FakeResp(200, self._clean(self.items[gid]))
         if method == "DELETE":
@@ -248,6 +253,8 @@ class FakeGraph:
         gid = m.group(1)
         if method == "PATCH":
             self.writes.append(("PATCH", json, headers.get("If-Match")))
+            if gid not in self.items:
+                return FakeResp(404, {"error": {"code": "ErrorItemNotFound"}})
             if headers.get("If-Match") and headers["If-Match"] != self.items[gid]["@odata.etag"]:
                 return FakeResp(412, {"error": {"code": "ErrorIrresolvableConflict"}})
             self.items[gid].update(json)
