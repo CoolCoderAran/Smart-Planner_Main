@@ -118,7 +118,7 @@
     var state = {
         view: VIEWS.indexOf(saved) >= 0 ? saved : "week",
         cursor: ws.getAttribute("data-today") || todayKey(),
-        events: [], connections: [], providers: [], stats: null, sub: null, refreshing: false,
+        events: [], connections: [], providers: [], stats: null, sub: null, copied: null, refreshing: false,
         token: 0, loaded: false
     };
 
@@ -204,6 +204,10 @@
         return left + " – " + utcDateLabel(last, { month: "short", day: "numeric", year: "numeric" });
     }
 
+    /** Where a moment is in the column of a day: by the clock on the wall, like the labels beside it. Not by the hours since
+     *  midnight, because a day on which the clocks change has 23 or 25 of them (or, in some countries, no midnight). */
+    function hourOf(ms, key) { var day = keyOf(ms), p = parts(ms); return day < key ? 0 : day > key ? 24 : p.h + p.mi / 60; }
+
     function renderTimeGrid(days) {
         var today = todayKey(), n = days.length;
         var head = '<div class="wk-head"><div class="wk-cols" style="--days:' + n + '"><div></div>' + days.map(function (k) {
@@ -223,20 +227,19 @@
         var gutter = '<div class="wk-gutter">' + Array.apply(null, Array(24)).map(function (_, h) { return h === 0 ? "" : '<span style="top:' + h * HOUR_PX + 'px">' + hourLabel(h) + "</span>"; }).join("") + "</div>";
         var nowMs = Date.now();
         var cols = days.map(function (k) {
-            var dayStart = dayStartMs(k);
             var items = eventsOn(k).filter(function (x) { return !x.seg.allDay; }).map(function (x) {
-                return { ev: x.ev, start: x.seg.start, end: x.seg.end };
+                return { ev: x.ev, start: hourOf(x.seg.start, k), end: hourOf(x.seg.end, k) };
             });
             layoutLanes(items);
             var html = items.map(function (it) {
-                var top = (it.start - dayStart) / 3600000 * HOUR_PX;
-                var height = Math.max((it.end - it.start) / 3600000 * HOUR_PX - 2, 20);
+                var top = it.start * HOUR_PX;
+                var height = Math.max((it.end - it.start) * HOUR_PX - 2, 20);
                 var ev = it.ev;
                 var time = timeLabel(ev.start) + " – " + timeLabel(ev.end);
                 return '<button type="button" class="ev ' + providerClass(ev) + (ev.kind === "task" ? " is-task" : "") + (ev.sample ? " is-sample" : "") + (ev.done ? " is-done" : "") + '" data-id="' + ev.id + '" data-kind="' + ev.kind + '" aria-label="' + esc(evLabel(ev)) + '" style="top:' + top.toFixed(1) + "px;height:" + height.toFixed(1) + "px;left:calc(" + (it.lane / it.lanes * 100).toFixed(2) + "% + 2px);width:calc(" + (100 / it.lanes).toFixed(2) + '% - 4px)">' +
                     '<span class="ev-title">' + esc(ev.title) + "</span>" + (height >= 34 ? '<span class="ev-time">' + esc(time) + badgesFor(ev, height < 52) + "</span>" : "") + "</button>";
             }).join("");
-            var now = (k === today) ? '<div class="wk-now" style="top:' + ((nowMs - dayStart) / 3600000 * HOUR_PX).toFixed(1) + 'px" aria-hidden="true"></div>' : "";
+            var now = (k === today) ? '<div class="wk-now" style="top:' + (hourOf(nowMs, k) * HOUR_PX).toFixed(1) + 'px" aria-hidden="true"></div>' : "";
             return '<div class="wk-col' + (k === today ? " is-today" : "") + '" data-day="' + k + '">' + html + now + "</div>";
         }).join("");
         return '<div class="wk' + (n === 1 ? " is-day" : "") + '">' + head + '<div class="wk-body" style="--days:' + n + '">' + gutter + cols + "</div></div>";
@@ -419,6 +422,9 @@
             }).join("") + "</ul>" : '<p class="insp-note">No syncs yet.</p>') + "</section>";
     }
 
+    /* A refresh in the background replaces the button at any moment, so what was copied is remembered here and not on it. */
+    function copyLabel() { return state.copied === state.sub.url ? " Copied" : " Copy"; }
+    function sayCopied(url) { state.copied = url; var b = $('[data-action="copy-feed"]'); if (b) b.lastChild.textContent = copyLabel(); }
     function renderConnectPanel() {
         var el = $("#inspConnect"); if (!el) return;
         var writable = state.connections.filter(function (c) { return c.can_write; });
@@ -429,7 +435,7 @@
         }).join("");
         var sub = state.sub;
         var feed = sub && sub.enabled
-            ? '<div class="copy-row"><input id="feedUrl" readonly value="' + esc(sub.url) + '" aria-label="Private calendar link"><button type="button" class="btn btn-ghost btn-sm" data-action="copy-feed"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-copy"/></svg> Copy</button></div>' +
+            ? '<div class="copy-row"><input id="feedUrl" readonly value="' + esc(sub.url) + '" aria-label="Private calendar link"><button type="button" class="btn btn-ghost btn-sm" data-action="copy-feed"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-copy"/></svg>' + copyLabel() + '</button></div>' +
               '<p class="insp-note">Paste this into Apple Calendar, Google Calendar or Outlook (“subscribe from URL”). It’s read-only and private to you. <button type="button" class="link link-btn" data-action="regen-feed">Create a new link</button> (the old one stops working) · <button type="button" class="link link-btn" data-action="disable-feed">Turn off</button></p>'
             : '<button type="button" class="btn btn-ghost btn-block" data-action="enable-feed"><svg class="ic" aria-hidden="true"><use href="#i-rss"/></svg> Create a private subscription link</button>';
         el.innerHTML = '<section class="insp-section" data-stat="connect"><div class="insp-title"><h3>Calendars</h3></div>' +
@@ -655,7 +661,7 @@
         var item = e.target.closest("[data-id]");
         if (item) { var it = findItem(+item.getAttribute("data-id"), item.getAttribute("data-kind")); if (it) openEditor({ item: it }); return; }
         var cell = e.target.closest(".mo-cell");
-        if (cell) { var day = cell.getAttribute("data-day"); var base = dayStartMs(day) + 9 * 3600000; openEditor({ date: day, start: base, end: base + 3600000 }); }
+        if (cell) { var day = cell.getAttribute("data-day"), k = keyParts(day), base = zonedToMs(k[0], k[1], k[2], 9, 0); openEditor({ date: day, start: base, end: base + 3600000 }); }
     });
 
     /* drag (or click) on an empty column to create */
@@ -723,7 +729,7 @@
         if (a === "copy-feed") {
             var input = $("#feedUrl");
             try { await navigator.clipboard.writeText(input.value); } catch (err) { input.select(); if (document.execCommand) document.execCommand("copy"); }
-            act.lastChild.textContent = " Copied"; setTimeout(function () { act.lastChild.textContent = " Copy"; }, 1800);
+            sayCopied(input.value); setTimeout(function () { sayCopied(null); }, 1800);
         }
     });
     $("#inspector").addEventListener("change", async function (e) {

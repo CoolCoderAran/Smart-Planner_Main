@@ -4,7 +4,7 @@
 const { open, check, drain, settled, finish } = require("./lib");
 const audit = require("./audit");
 const [mode, base, student, newcomer, password] = process.argv.slice(2);
-setTimeout(() => { console.log("FAIL watchdog: the accessibility checks hung"); process.exit(2); }, 150000).unref();
+setTimeout(() => { console.log("FAIL watchdog: the accessibility checks hung"); process.exit(2); }, 300000).unref();         // the themes take a minute on GitHub
 
 const THEMES = ["obsidian", "modern", "glass", "midnight"];
 const PHONE = { width: 375, height: 812 }, TABLET = { width: 768, height: 1024 }, DESKTOP = { width: 1440, height: 900 };

@@ -20,7 +20,7 @@ rule that is merely slow: each evaluation is bounded, but a plan asks for tens o
 import math
 from datetime import timedelta
 from operator import itemgetter
-from time import perf_counter
+from time import thread_time
 
 from lisp_engine import BACK_TO_BACK_MINUTES, EvalTimeout, LispError, Now, Prefs, Slot, State, UserProfile
 from lisp_engine import Event as RuleEvent
@@ -30,7 +30,7 @@ DAY = 1440
 CACHE_LIMIT = 250_000
 SOFT_SCALE = 25.0          # average per-block delta that moves the rules score ~3/4 of the way
 MAX_SCAN = 1500            # candidate starts examined by the ``rules`` strategy per placement
-MIN_RUN_SECONDS = 2.0      # a run may take this long (or 3x its time budget) before slow rules are dropped
+MIN_RUN_SECONDS = 2.0      # processor time of a run (or 3x its time budget) before slow rules are dropped: waiting isn't their fault
 _start = itemgetter(2)
 
 
@@ -62,7 +62,7 @@ class SymbolicPolicy:
         self.pruned = {}             # (rule name, task id) -> [distinct candidates pruned, sample]
         self.evaluations = 0
         self.spent = {}              # rule name -> seconds
-        self.deadline = perf_counter() + max(MIN_RUN_SECONDS, 3 * cfg.time_budget_ms / 1000)
+        self.deadline = thread_time() + max(MIN_RUN_SECONDS, 3 * cfg.time_budget_ms / 1000)
 
     # -- inputs ---------------------------------------------------------------
     def _values(self, tid, start, end, load, prev_tid):
@@ -86,13 +86,13 @@ class SymbolicPolicy:
     def _evaluate(self, binding, values):
         """The rule's verdict (hard) or score (soft); None once the rule had to be switched off."""
         self.evaluations += 1
-        started = perf_counter()
+        started = thread_time()
         try:
             result = binding.rule.allows(values) if binding.kind == "hard" else binding.rule.score(values)
         except LispError as exc:
             self._disable(binding, exc)
             return None
-        now = perf_counter()
+        now = thread_time()
         self.spent[binding.name] = self.spent.get(binding.name, 0.0) + now - started
         if now > self.deadline:
             slow = max(self.spent.values()) / 4
