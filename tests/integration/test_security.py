@@ -27,7 +27,7 @@ from support.fakes import completion
 
 PUBLIC = {"home", "about", "login", "signup", "forgot_password", "reset_password", "verify_email", "terms", "privacy",
           "contact", "favicon", "static", "google_signin", "google_signin_callback", "subscribe", "unsubscribe",
-          "api_newsletter", "calendar_feed.private_feed", "logout"}
+          "api_newsletter", "calendar_feed.private_feed", "logout", "health.healthz"}
 CSRF_EXEMPT = {"unsubscribe"}                    # RFC 8058 one-click: the signed token in the URL is the credential
 SAMPLE_ARGS = {"int": "999999", "default": "x", "path": "x"}
 

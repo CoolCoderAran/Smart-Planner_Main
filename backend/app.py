@@ -49,6 +49,7 @@ import email_service
 import focus
 import focus_cockpit
 import guide
+import health
 import analytics_api
 import intelligence
 import rules_api
@@ -80,6 +81,7 @@ app = Flask(
 
 logging.getLogger("werkzeug").addFilter(password_reset.hide_links)      # the development server logs every address
 
+app.debug = config.debug()          # Flask would take FLASK_DEBUG at its word
 app.secret_key = config.secret_key()
 app.permanent_session_lifetime = timedelta(days=30)
 
@@ -97,8 +99,14 @@ ai_metrics.init_app(app)
 
 @app.cli.command("init-db")
 def init_db_command():
-    """Create the PostgreSQL schema and seed canonical achievements."""
-    db.init_db()
+    """Create the PostgreSQL schema and seed canonical achievements. Exit code 75: the database can't be reached now."""
+    try:
+        db.init_db()
+    except psycopg.Error as exc:
+        if not db.unreachable(exc):
+            raise
+        click.echo(f"The database can't be reached: {exc}", err=True)
+        raise SystemExit(75) from None
     print("Syllabix PostgreSQL schema initialized.")
 
 
@@ -155,6 +163,7 @@ app.register_blueprint(rules_api.rules_bp)
 app.register_blueprint(planner_view.planner_view_bp)
 app.register_blueprint(cognitive_api.cognitive_bp)
 app.register_blueprint(guide.guide_bp)
+app.register_blueprint(health.health_bp)
 
 # 25 MB cap for syllabus PDF uploads (the ingest service enforces 10 MB per PDF); JSON gets less (below).
 app.config.setdefault("MAX_CONTENT_LENGTH", 25 * 1024 * 1024)
@@ -220,7 +229,7 @@ def csrf_token():
 def bring_schema_up_to_date():
     """Lazy migrations, once per process, BEFORE this request opens its own DB connection
     (see db._bring_up for why the order matters)."""
-    if request.endpoint != "static":
+    if request.endpoint not in ("static", "health.healthz"):
         db.ensure_schema()
 
 
@@ -279,6 +288,7 @@ _ERROR_COPY = {
     405: ("That didn't work", "This page can't be used that way. Head back and try again."),
     429: ("Slow down a little", "You're making requests faster than we can keep up with. Wait a moment and try again."),
     500: ("Something went wrong", "That one's on us. Your work is safe. Try again in a moment, and tell us if it keeps happening."),
+    503: ("Back in a moment", "We can't reach our database right now. Your work is safe. Try again in a few seconds."),
 }
 
 
@@ -311,6 +321,12 @@ def handle_unexpected_error(e):
         if wants_json():
             return api_error("One of the values isn't valid.", "INVALID_VALUE", 400)
         return _error_page(400), 400
+
+    if db.unreachable(e):
+        app.logger.warning("The database can't be reached: %s", str(e).strip().split("\n")[0])
+        answer = make_response(api_error(_ERROR_COPY[503][1], "DATABASE_UNAVAILABLE", 503) if wants_json() else (_error_page(503), 503))
+        answer.headers["Retry-After"] = "5"
+        return answer
 
     app.logger.exception("Unexpected error")
     if wants_json():

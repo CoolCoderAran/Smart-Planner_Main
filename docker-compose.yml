@@ -1,0 +1,46 @@
+# Syllabix on one machine with half a processor, with its own PostgreSQL:   docker compose up -d --build
+# It reads .env (copy .env.example). SECRET_KEY and POSTGRES_PASSWORD have to be in there; RELEASE_CHECKLIST.md has the rest.
+#
+#   USE_GO_ENGINE=0 docker compose up -d web     back to Python alone, in seconds and without a build
+name: syllabix
+
+services:
+  web:
+    build: .
+    image: syllabix
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    env_file: [{ path: .env, required: false }]
+    environment:                # these are the same for everybody, or depend on this file
+      SECRET_KEY: ${SECRET_KEY:?Put SECRET_KEY into .env}
+      DATABASE_URL: postgresql://syllabix:${POSTGRES_PASSWORD:?Put POSTGRES_PASSWORD into .env}@db:5432/syllabix
+      FLASK_ENV: ${FLASK_ENV:-production}
+      USE_GO_ENGINE: ${USE_GO_ENGINE:-1}
+      GO_ENGINE_URL: http://127.0.0.1:8088          # inside the container, where nobody else can reach it
+      PORT: 8000
+    ports: ["127.0.0.1:${WEB_PORT:-8000}:8000"]     # for the reverse proxy on this machine that adds HTTPS
+    cpus: ${WEB_CPUS:-0.5}
+    mem_limit: ${WEB_MEMORY:-512m}
+    stop_grace_period: 35s
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  db:                           # no port: only web can reach it
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: syllabix
+      POSTGRES_DB: syllabix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Put POSTGRES_PASSWORD into .env}
+    volumes: ["data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U syllabix -d syllabix"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  data:

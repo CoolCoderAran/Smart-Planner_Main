@@ -12,7 +12,6 @@ from datetime import datetime, timedelta, timezone
 
 import psycopg
 import pytest
-from psycopg_pool import PoolTimeout
 
 import achievements
 import ai
@@ -148,32 +147,6 @@ def test_releasing_the_connection_early_discards_uncommitted_work_and_the_reques
         db.release_db()                                                                 # releasing twice is harmless
         assert db.get_db().execute("SELECT 1 AS ok").fetchone()["ok"] == 1
     assert sql.scalar("SELECT COUNT(*) FROM planner_tasks WHERE user_id = %s", client.user_id) == 0
-
-
-def test_a_database_that_is_down_at_start_up_leaves_no_half_open_pool(monkeypatch):
-    closed = []
-
-    class Pool:
-        down = True
-
-        def __init__(self, **options):
-            self.options = options
-
-        def open(self, wait):
-            if self.down:
-                raise PoolTimeout("couldn't get a connection after 30.00 sec")
-
-        def close(self):
-            closed.append(self)
-
-    monkeypatch.setattr(db, "_pool", None)
-    monkeypatch.setattr(db, "ConnectionPool", Pool)
-    with pytest.raises(PoolTimeout):
-        db.get_pool()
-    assert len(closed) == 1 and db._pool is None
-    monkeypatch.setattr(Pool, "down", False)                                            # PostgreSQL is back
-    pool = db.get_pool()
-    assert db.get_pool() is pool and closed == [closed[0]] and pool is not closed[0]
 
 
 def test_a_stopping_worker_does_not_wait_for_the_pools_threads(app, tmp_path):

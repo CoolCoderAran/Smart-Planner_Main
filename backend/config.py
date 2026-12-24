@@ -35,8 +35,9 @@ def _number(name: str, default, least):
 def secret_key() -> str:
     """Taken exactly as it stands: with any other key everyone is signed out and stored calendar logins are lost."""
     key = os.environ.get("SECRET_KEY")
-    if not key:
-        raise RuntimeError("SECRET_KEY must be configured before starting Syllabix.")
+    if not key or key.startswith("your_") and is_production():         # an old .env.example had one that everybody can read
+        raise RuntimeError("SECRET_KEY must be configured before starting Syllabix. To make one: "
+                           "python -c 'import secrets; print(secrets.token_hex(32))'")
     return key
 
 
@@ -47,6 +48,11 @@ def database_url() -> str:
     if url.startswith("postgres://"):           # Render and Heroku still hand this out
         url = "postgresql://" + url[len("postgres://"):]
     return url
+
+
+def db_pool_size() -> int:
+    """Connections per process, at most. Each process may open a few more for a moment, to send calendar changes."""
+    return _number("DB_POOL_SIZE", 10, 2)
 
 
 def is_production() -> bool:
@@ -69,7 +75,8 @@ def trusted_proxies() -> int:
 
 
 def debug() -> bool:
-    return _on("FLASK_DEBUG")
+    """Never on a public server: the debugger runs whatever a visitor types."""
+    return _on("FLASK_DEBUG") and not is_production()
 
 
 def port() -> int:

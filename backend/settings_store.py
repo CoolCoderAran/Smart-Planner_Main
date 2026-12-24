@@ -284,8 +284,9 @@ def request_prefs():
             if settings:
                 prefs = _public(settings)
                 prefs["authenticated"] = True
-    except Exception:
-        current_app.logger.exception("Could not load user preferences for request")
+    except Exception as exc:  # noqa: BLE001
+        if not db.unreachable(exc):             # that is in the log already, once for every request
+            current_app.logger.exception("Could not load user preferences for request")
 
     g._request_prefs = prefs
     return prefs

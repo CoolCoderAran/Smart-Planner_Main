@@ -6,6 +6,7 @@ One entry point for everything: `pytest`.
 tests/
   conftest.py          shared fixtures: fresh PostgreSQL per session, migrated app, signed-in clients,
                        row factories, fake OpenAI / Resend, sample rules, scheduler configs, crunch weeks
+  smoke.py             a cold start of the real containers (needs Docker only; not part of pytest)
   support/             test doubles + helpers (imported, never collected)
   fixtures/            planner_nlp_cases.json (shared by the Python parser and its JavaScript twin)
   unit/                pure logic, no database (Lisp sandbox, MCTS, DAG, telemetry, FSRS, NLP, AI payloads ...)
@@ -69,6 +70,7 @@ it (`npx playwright show-trace tests/e2e/.out/<name>.zip`).
 |---|---|
 | Migrations and tests | `flask init-db` on an empty PostgreSQL 16, twice; everything but the browser tests on Python 3.12, with at least 99 % of `backend/` covered |
 | Browser tests (once those pass) | `pytest -m e2e`; after a failure the pictures and recordings are attached to the run as `browser-failures` |
+| Cold start on half a processor (once the tests pass) | `python tests/smoke.py`: `docker-compose.yml` with an empty database; then the engine is killed, the database stopped, the engine switched off, a backup restored |
 | Go sidecar | `gofmt`, `go vet`, `go test -race`; the container image builds, stays under 15 MB and starts |
 
 A skipped test counts as a failure there (`CI` is set), so a missing browser can't pass for a green run. The same

@@ -11,13 +11,42 @@ import psycopg
 from flask import g
 from psycopg.pq import TransactionStatus
 from psycopg.rows import dict_row
-from psycopg_pool import ConnectionPool
+from psycopg_pool import ConnectionPool, PoolTimeout
 
 import config
 
 
+WAIT_SECONDS = 5.0              # for a free connection
+WAIT_WHILE_DOWN = 0.5           # the same once a wait was in vain: a page that can't be shown should at least say so at once
+RECONNECT_SECONDS = 10.0        # the pool tries that long, less and less often; after that every request makes it try again
+
+
+class _Pool(ConnectionPool):
+    """Without a database, the first request waits a moment and the others hardly at all. They would keep all threads busy
+    otherwise, also those for pages and files that need no database."""
+    def getconn(self, timeout=None):
+        try:
+            connection = super().getconn(timeout)
+        except PoolTimeout:
+            self.timeout = WAIT_WHILE_DOWN
+            raise
+        self.timeout = WAIT_SECONDS
+        return connection
+
+
 _pool: ConnectionPool | None = None
 _pool_lock = threading.RLock()
+
+
+def unreachable(exc) -> bool:
+    """Is the database down, just starting or out of connections? A query that fails or takes too long is something else."""
+    return isinstance(exc, psycopg.OperationalError) and (exc.sqlstate or "08").startswith(("08", "57P", "53300"))
+
+
+def ping() -> None:
+    """Raises an error if the database doesn't answer. With a connection of its own: a busy pool is no outage."""
+    with psycopg.connect(config.database_url(), connect_timeout=2) as connection:
+        connection.execute("SELECT 1")
 
 
 def _check_connection(connection) -> None:
@@ -30,28 +59,28 @@ def _check_connection(connection) -> None:
         raise
 
 
-def init_pool(*, min_size: int = 1, max_size: int = 10) -> ConnectionPool:
-    """Create the process-wide Psycopg pool exactly once per process."""
+def init_pool(*, min_size: int = 1, max_size: int | None = None) -> ConnectionPool:
+    """Create the process-wide Psycopg pool exactly once per process. It connects in the background: whoever needs a
+    connection waits for that one, not for everybody who has asked before."""
     global _pool
+    max_size = max_size or config.db_pool_size()
     if min_size < 1 or max_size < min_size:
         raise ValueError("Pool sizes must satisfy 1 <= min_size <= max_size.")
 
     with _pool_lock:
         if _pool is None:
-            pool = ConnectionPool(
+            pool = _Pool(
                 conninfo=config.database_url(),
                 min_size=min_size,
                 max_size=max_size,
-                kwargs={"row_factory": dict_row},
+                kwargs={"row_factory": dict_row, "connect_timeout": 5},
                 check=_check_connection,
+                timeout=WAIT_SECONDS,
+                reconnect_timeout=RECONNECT_SECONDS,
                 open=False,
                 name="syllabix-postgres",
             )
-            try:
-                pool.open(wait=True)
-            except Exception:
-                pool.close()
-                raise
+            pool.open()
             _pool = pool
         return _pool
 
@@ -141,7 +170,7 @@ def close_db(exception=None) -> None:
 
 # ---------------------------------------------------------------------------
 # The schema. `flask init-db` applies all of it, and so does the first request (ensure_schema), so a deploy that
-# skips init-db cannot break pages. Every statement is idempotent.
+# skips init-db, or starts before its database, cannot break pages. Every statement is idempotent.
 # ---------------------------------------------------------------------------
 
 def _run(connection, statements) -> None:
@@ -151,7 +180,7 @@ def _run(connection, statements) -> None:
 
 def _bring_up(what, lock_id, complete, apply) -> bool:
     """Make sure that one part of the schema is there. False, with a log entry, if that isn't possible right now: the
-    next request tries again.
+    next request tries again. (Without a database there is nothing to try: that is an error.)
 
     IMPORTANT: this uses its OWN pooled connection. If it has to ALTER, it needs table locks
     that the calling request's connection may already hold (a request that has run a query
@@ -166,15 +195,29 @@ def _bring_up(what, lock_id, complete, apply) -> bool:
                 connection.execute("SELECT pg_advisory_xact_lock(%s)", (lock_id,))
                 apply(connection)
         return True
-    except Exception:  # noqa: BLE001 - surface via normal query errors instead
+    except Exception as exc:  # noqa: BLE001 - surface via normal query errors instead
+        if unreachable(exc):
+            raise
         logging.getLogger("syllabix.db").warning(
             "Could not apply %s (will retry); run `flask init-db`.", what, exc_info=True
         )
         return False
 
 
+_base_schema_ready = False
+
+
+def ensure_base_schema() -> None:
+    """All tables, if the database is empty."""
+    global _base_schema_ready
+    _base_schema_ready = _base_schema_ready or _bring_up(
+        "the tables", 741852963, lambda connection: connection.execute("SELECT to_regclass('public.users') AS t").fetchone()["t"],
+        lambda connection: (_create_schema(connection), insert_achievements(connection)))
+
+
 def ensure_schema() -> None:
     """Every part a request relies on, once per process. The calendar part needs ``is_sample`` from the onboarding part."""
+    ensure_base_schema()
     ensure_auth_schema()
     ensure_onboarding_schema()
     ensure_calendar_schema()

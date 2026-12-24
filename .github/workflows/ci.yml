@@ -1,4 +1,4 @@
-# Every migration on an empty database, all tests, and at least 99 % of backend/ covered.
+# Every migration on an empty database, all tests, at least 99 % of backend/ covered, and a cold start of the containers.
 # tests/README.md has the same commands for your own computer.
 name: CI
 
@@ -115,3 +115,12 @@ jobs:
           test "$(docker image inspect engine --format '{{.Size}}')" -lt 15000000
           docker run --detach --name engine --read-only --cap-drop ALL --memory 96m engine
           timeout 20 sh -c 'until docker exec engine /engine -healthcheck; do sleep 0.2; done'
+
+  container:
+    name: Cold start on half a processor
+    needs: tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 tests/smoke.py   # docker-compose.yml with an empty database, an outage, a crash, a rollback, a restore
