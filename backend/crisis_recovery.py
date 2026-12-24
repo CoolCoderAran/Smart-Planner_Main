@@ -41,6 +41,7 @@ from datetime import timedelta, timezone
 import config
 import engine_client
 import mcts_scheduler as mcts
+import trust
 from timezones import utc_text
 
 RHO = 0.5
@@ -298,11 +299,12 @@ def propose(tasks, events, cfg, existing=(), rules=(), sustainable_minutes=None)
     plans = []
     for key, run_cfg, run_rules, overridden, note in runs:
         result = mcts.optimize(tasks, events, run_cfg, existing_blocks=existing, rules=run_rules, solution=solutions.get(key))
-        option = result.options[0]
+        option = trust.explain_option(result.options[0], tasks, run_cfg, run_rules, result.symbolic)
         meta = mcts.profile_meta(run_cfg.profiles[0])
         plan = {"key": key, "label": meta["label"], "description": meta["description"], "note": note,
                 "option": option, "metrics": _plan_metrics(option, existing, by_id, due),
-                "overridden_rules": overridden, "warnings": result.warnings, "deferred": []}
+                "overridden_rules": overridden, "warnings": result.warnings, "deferred": [],
+                "highlights": trust.highlights(option, existing, cfg)}
         if key == "protected":
             plan["deferred"] = [
                 {"task_id": u["task_id"], "title": u["title"], "minutes": u["minutes"]}

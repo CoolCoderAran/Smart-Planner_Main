@@ -29,6 +29,7 @@ import planner
 import planner_nlp
 import revisions
 import scheduling_data
+import trust
 from ai_metrics import Timer, log_request
 from api import api_error, json_body, whole_number
 from auth import require_auth
@@ -41,6 +42,7 @@ planner_view_bp = Blueprint("planner_view", __name__, url_prefix="/planner")
 RECURRENCE_RE = re.compile(r"^(daily|weekly:(mon|tue|wed|thu|fri|sat|sun)(,(mon|tue|wed|thu|fri|sat|sun)){0,6})$")
 MAX_DEPS = 10
 BLOCK_WINDOW_DAYS = 14
+MAX_DETAIL_BLOCKS = 12
 MAX_RULE_EVALS = 60_000
 
 
@@ -99,8 +101,9 @@ def _study_blocks(conn, user_id, tz, now, days):
     return [(task_id, span[0].astimezone(tz), span[1].astimezone(tz)) for task_id, span in spans if span]
 
 
-def _task_rows(conn, user_id, tasks, blocks, today):
+def _task_rows(conn, user_id, tasks, blocks, now):
     """The Planner's rows for these top-level tasks, and ``{id: task}`` of all live tasks."""
+    today = now.date()
     meta = {r["id"]: dict(r) for r in conn.execute(
         "SELECT id, title, completed, parent_id FROM planner_tasks WHERE user_id = %s AND is_deleted = 0",
         (user_id,),
@@ -122,19 +125,20 @@ def _task_rows(conn, user_id, tasks, blocks, today):
     def ref(tid):
         return {"id": tid, "title": meta[tid]["title"], "completed": bool(meta[tid]["completed"])}
 
-    rows = []
+    rows, soonest = [], []
     for t in tasks:
         family = [t["id"]] + _descendants(children, t["id"])
         subs = family[1:]
-        upcoming = sorted(b for f in family for b in blocks_by_task.get(f, ()))
+        upcoming = sorted((s, e, f) for f in family for s, e in blocks_by_task.get(f, ()))
         dep_ids = sorted({d for f in family for d in deps.get(f, ()) if d not in family})
         unlock_ids = sorted({u for f in family for u in unlocks.get(f, ()) if u not in family})
         nxt = None
         if upcoming:
-            s, e = upcoming[0]
+            s, e, whose = upcoming[0]
             short, full = _slot_label(s, e, today)
             nxt = {"start": s.isoformat(), "end": e.isoformat(), "label": short, "title": full,
-                   "date": s.date().isoformat(), "count": len(upcoming)}
+                   "date": s.date().isoformat(), "count": len(upcoming), "why": None}
+            soonest.append((t["id"], whose, s, e))
         rows.append({
             "id": t["id"], "title": t["title"], "subject": t.get("subject") or "",
             "priority": t.get("priority") or 2, "due_date": t.get("due_date") or "", "due_time": t.get("due_time") or "",
@@ -148,6 +152,10 @@ def _task_rows(conn, user_id, tasks, blocks, today):
             "unlocks": [ref(u) for u in unlock_ids],
             "actual_minutes": sum(actual.get(f, 0) for f in family),
         })
+    whys = trust.for_blocks(conn, user_id, now.tzinfo, now, soonest)
+    for row in rows:
+        if row["next_block"]:
+            row["next_block"]["why"] = whys.get(row["id"])
     return rows, meta
 
 
@@ -158,7 +166,7 @@ def build_view(conn, user_id, tasks):
     today = now.date()
     prefs = scheduling_data.get_prefs(conn, user_id)
     blocks = _study_blocks(conn, user_id, tz, now, BLOCK_WINDOW_DAYS)
-    rows, meta = _task_rows(conn, user_id, tasks, blocks, today)
+    rows, meta = _task_rows(conn, user_id, tasks, blocks, now)
 
     day_minutes = {}
     for _tid, s, e in blocks:
@@ -505,14 +513,17 @@ class _RuleContext:
                     (self.day0 + timedelta(days=day)).isoformat())
         return (task, slot, self.state, None, self.prefs, self.now, self.profile)
 
+    def task_of(self, row):
+        """The task as rules see it. If the scheduler doesn't plan it now (a parent, say), the row's own fields count."""
+        if row["id"] in self.tasks:
+            return self.tasks[row["id"]]
+        due = scheduling_data.task_deadline(row.get("due_date"), row.get("due_time"), self.cfg.tz)
+        return RuleTask(row["id"], row["title"], row.get("subject") or "", row.get("priority") or 2,
+                        2, row.get("estimated_minutes") or 0, self.to_abs(due) if due else None, ())
+
     def explain(self, row, start, end):
         """``(rule, what it says)`` about a scheduled block of the planner row; without rules that fail on it."""
-        task = self.tasks.get(row["id"])
-        if task is None:        # not one that the scheduler plans now (a parent, say): the row's own fields count
-            due = scheduling_data.task_deadline(row.get("due_date"), row.get("due_time"), self.cfg.tz)
-            task = RuleTask(row["id"], row["title"], row.get("subject") or "", row.get("priority") or 2,
-                            2, row.get("estimated_minutes") or 0, self.to_abs(due) if due else None, ())
-        values = self.values(task, self.to_abs(start), self.to_abs(end), own_block=True)
+        values = self.values(self.task_of(row), self.to_abs(start), self.to_abs(end), own_block=True)
         for b in self.bindings:
             try:
                 info = b.rule.explain(values)
@@ -647,7 +658,7 @@ def task_details(user_id, task_id):
     tz = user_zone(conn, user_id)
     now = datetime.now(tz)
     planned = _study_blocks(conn, user_id, tz, now, BLOCK_WINDOW_DAYS)
-    rows, _all = _task_rows(conn, user_id, [task], planned, now.date())
+    rows, _all = _task_rows(conn, user_id, [task], planned, now)
     by_id = {}
     stack = [task]
     while stack:
@@ -666,12 +677,14 @@ def task_details(user_id, task_id):
         rules = [dict(f, task_id=tid, task_title=rc.tasks[tid].title) for tid, found in findings.items() for f in found]
     prefs = scheduling_data.get_prefs(conn, user_id)
     blocks = []
+    whys = trust.for_blocks(conn, user_id, tz, now, [((tid, s), tid, s, e) for tid, s, e in planned if tid in by_id][:MAX_DETAIL_BLOCKS])
     for tid, s, e in planned:
         if tid in by_id:
             _short, full = _slot_label(s, e, now.date())
             constraining = {f["rule"]: f for f in rules if f.get("blocked")}
             blocks.append({"task_id": tid, "title": by_id[tid]["title"], "start": s.isoformat(), "end": e.isoformat(),
-                           "label": full, "reasons": _placement_reasons(rc, prefs, by_id[tid], s, e, tz, constraining)})
+                           "label": full, "why": whys.get((tid, s)),
+                           "reasons": _placement_reasons(rc, prefs, by_id[tid], s, e, tz, constraining)})
     sessions = conn.execute(
         """SELECT COUNT(*) AS n FROM focus_sessions WHERE user_id = %s AND status = 'completed' AND task_id = ANY(%s)""",
         (user_id, list(by_id)),
@@ -682,7 +695,7 @@ def task_details(user_id, task_id):
         "row": rows[0],
         "calibration": cognitive["calibration"],
         "memory": cognitive["memory"],
-        "blocks": blocks[:12],
+        "blocks": blocks[:MAX_DETAIL_BLOCKS],
         "rules": rules,
         "rule_warnings": rc.warnings if rc is not None else [],
         "focus_sessions": sessions,

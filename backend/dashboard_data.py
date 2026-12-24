@@ -17,7 +17,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from scheduling_data import task_deadline
+import trust
+from scheduling_data import STUDY_BLOCK_SOURCES, task_deadline
 from timezones import clock, clock_at, hour_label, minutes_of_day, to_local, utc_text
 
 HOUR_PX = 60            # height of one timeline hour
@@ -119,15 +120,19 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
     timed, all_day = {d: [] for d in days}, {d: [] for d in days}
     if show_events:
         rows = conn.execute(
-            """SELECT id, title, start_time, end_time, is_all_day, category
+            """SELECT id, title, start_time, end_time, is_all_day, category,
+                      CASE WHEN source = ANY(%s) THEN planner_task_id END AS task_id
                  FROM events
                 WHERE user_id = %s AND is_deleted = 0
                   AND ((is_all_day = 0 AND start_time >= %s AND start_time < %s)
                        OR (is_all_day = 1 AND start_time < %s AND end_time > %s))
                 ORDER BY start_time ASC""",
-            (user_id, utc_text(window_start), utc_text(window_end),
+            (list(STUDY_BLOCK_SOURCES), user_id, utc_text(window_start), utc_text(window_end),
              window_end.strftime("%Y-%m-%d"), days[0].isoformat()),
         ).fetchall()
+        whys = trust.for_blocks(conn, user_id, tz, now, [
+            (row["id"], row["task_id"], to_local(row["start_time"], tz), to_local(row["end_time"], tz))
+            for row in rows if row["task_id"] and not row["is_all_day"]])
         for row in rows:
             if row["is_all_day"]:
                 try:
@@ -149,7 +154,7 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
                 end_min = min(start_min + 30, 24 * 60)
             timed[start.date()].append({
                 "id": row["id"], "title": row["title"], "category": row["category"],
-                "start_min": start_min, "end_min": end_min,
+                "start_min": start_min, "end_min": end_min, "why": whys.get(row["id"]),
             })
 
     # ---- timeline range: working hours, widened so no event is clipped ---------
@@ -192,7 +197,7 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
             height = max((e["end_min"] - e["start_min"]) / 60 * HOUR_PX - 2, MIN_EVENT_PX)
             event_views.append({
                 "id": e["id"], "title": e["title"], "category": e["category"],
-                "start_min": e["start_min"], "end_min": e["end_min"],
+                "start_min": e["start_min"], "end_min": e["end_min"], "why": e["why"],
                 "start_label": clock_at(e["start_min"], use_24h),
                 "end_label": clock_at(e["end_min"], use_24h),
                 "top": round(top, 1), "height": round(height, 1),
