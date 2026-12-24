@@ -8,14 +8,14 @@ const OUT = (process.env.SYLLABIX_JSDOM_FIXTURES || path.join(__dirname, ".out")
 setTimeout(() => { console.log("WATCHDOG: hung"); process.exit(2); }, 90000).unref();
 let pass = 0, fail = 0;
 const ok = (n, c, x) => { c ? pass++ : fail++; console.log((c ? "PASS " : "FAIL ") + n + (!c && x !== undefined ? "  [" + x + "]" : "")); };
-const { settle, trackRequests } = require("./wait");
+const { settle, trackRequests, until } = require("./wait");
 const API = JSON.parse(fs.readFileSync(OUT + "cal_api.json", "utf8"));
 const PAGE = fs.readFileSync(OUT + "cal_page.html", "utf8").replace(/<script src="[^"]*"><\/script>/g, "");
 
 function load(opts = {}) {
   const errors = [];
   const vc = new VirtualConsole(); vc.on("jsdomError", e => errors.push(e.message));
-  const dom = new JSDOM(PAGE, { runScripts: "outside-only", url: "http://localhost/calendar" + (opts.search || ""), pretendToBeVisual: true, virtualConsole: vc });
+  const dom = new JSDOM(PAGE.replace(/data-tz="[^"]*"/, m => opts.tz ? `data-tz="${opts.tz}"` : m), { runScripts: "outside-only", url: "http://localhost/calendar" + (opts.search || ""), pretendToBeVisual: true, virtualConsole: vc });
   const w = dom.window; w.__errors = errors; w.__calls = []; w.__flags = opts.flags || {};
   w.matchMedia = (q) => ({ matches: q.includes("min-width: 1280px"), addEventListener() {}, removeEventListener() {} });
   w.Element.prototype.scrollIntoView = function () {};
@@ -194,6 +194,25 @@ const titleOf = (el) => (el.querySelector(".ev-title, .ag-title") || el).textCon
   click(w, $(w, '.mo-cell[data-day="' + today + '"]')); await settle(w);
   ok("clicking a month cell starts an event at 9:00 that day", !$(w, "#eventModal").hidden && $(w, "#evDate").value === today && $(w, "#evStart").value === "09:00"); key(w, "Escape");
 
+  /* ===== the days on which the clocks change have 23 or 25 hours, but the labels beside the grid show the clock on the wall ===== */
+  const feed = API.feed, group = feed.feed.find(e => e.title === "Study group");
+  const drawnOn = async (w, day, hours) => {
+    const at = h => new Date(w.SPCal.zonedToMs(...day.split("-").map(Number), h, 0)).toISOString();
+    API.feed = { feed: hours.map(([from, to], i) => ({ ...group, id: 9000 + i, title: `${from} to ${to}`, start_time: at(from), end_time: at(to) })) };
+    await goto(w, day, "day");
+    return $$(w, ".ev").map(e => [titleOf(e), parseFloat(e.style.top) / 56, (parseFloat(e.style.height) + 2) / 56].join()).sort().join(" | ");
+  };
+  const south = await drawnOn(load({ tz: "America/Santiago" }), "2026-09-06", [[-2, 14]]);
+  ok("...also where the day has no midnight (Santiago): an event from the evening before starts at the top", south === "-2 to 14,0,14", south);
+  for (const day of ["2026-03-08", "2026-11-01"]) {
+    const drawn = await drawnOn(w, day, [[14, 15], [0, 4], [22, 24]]);
+    ok(`${day}: events are beside the labels of their hours`, drawn === "0 to 4,0,4 | 14 to 15,14,1 | 22 to 24,22,2", drawn);
+    await goto(w, day, "month");
+    click(w, $(w, `.mo-cell[data-day="${day}"]`)); await settle(w);
+    ok(`${day}: a click on the day starts an event at 9:00`, $(w, "#evDate").value === day && $(w, "#evStart").value === "09:00" && $(w, "#evEnd").value === "10:00", $(w, "#evStart").value); key(w, "Escape");
+  }
+  API.feed = feed;
+
   /* ===== inspector stats ===== */
   const st = API.stats;
   ok("stats: scheduled hours this week match the PostgreSQL payload", $(w, '[data-stat="week"] .stat-big').textContent.startsWith(String(st.week.scheduled_hours)), $(w, '[data-stat="week"] .stat-big').textContent);
@@ -233,7 +252,13 @@ const titleOf = (el) => (el.querySelector(".ev-title, .ag-title") || el).textCon
   click(w, $(w, '[data-action="enable-feed"]')); await settle(w);
   ok("enabling shows the private link", $(w, "#feedUrl") && $(w, "#feedUrl").value === "https://sp.example.com/calendar/feed/TOKEN1.ics");
   click(w, $(w, '[data-action="copy-feed"]')); await settle(w); ok("Copy puts the link on the clipboard", w.__copied === "https://sp.example.com/calendar/feed/TOKEN1.ics" && /Copied/.test($(w, '[data-action="copy-feed"]').textContent));
+  /* the page draws this panel again after every refresh. Some start by themselves, seconds after a change; Retry starts one now */
+  const drawn = $(w, "#feedUrl"); click(w, $$(w, "#calAlerts button").find(b => /Retry/.test(b.textContent))); await settle(w);
+  ok("...and still says so when the panel is drawn again", $(w, "#feedUrl") !== drawn && /Copied/.test($(w, '[data-action="copy-feed"]').textContent));
+  ok("...but not for ever", await until(() => /Copy$/.test($(w, '[data-action="copy-feed"]').textContent)));
+  click(w, $(w, '[data-action="copy-feed"]')); await settle(w);
   click(w, $(w, '[data-action="regen-feed"]')); await settle(w); ok("regenerating swaps in the new link", $(w, "#feedUrl").value.endsWith("TOKEN2.ics"));
+  ok("...which nobody has copied yet", /Copy$/.test($(w, '[data-action="copy-feed"]').textContent));
   click(w, $(w, '[data-action="disable-feed"]')); await settle(w); ok("turning it off hides the link again", !$(w, "#feedUrl"));
   ok("download button links to the .ics export", $(w, 'a[href="/calendar/export.ics"][download]'));
   const sel = $(w, "#targetSelect"); ok("'New events go to' lists only writable calendars + 'Syllabix only'", [...sel.options].map(o => o.textContent).some(t => /Google Calendar/.test(t)) && sel.options[0].textContent === "Syllabix only" && ![...sel.options].some(o => /Canvas/.test(o.textContent)));
