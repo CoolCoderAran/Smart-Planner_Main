@@ -20,8 +20,15 @@ const PAGES = {
   "planner": [student, "/planner", p => planner(p)], "planner, next 7 days": [student, "/planner", p => planner(p, "next7")],
   "planner, a task": [student, "/planner", async p => { await planner(p); await p.locator(".pl-title").first().click(); await p.waitForSelector("#plInspMemory, #plInspRules"); }],
   "planner, two ticked": [student, "/planner", async p => { await planner(p); await p.evaluate(() => document.querySelectorAll(".pl-select").forEach((box, i) => i < 2 && box.click())); }],
+  "planner, rescue plans and messages": [student, "/planner", async p => {
+    await planner(p);
+    await p.locator("#plRisk button").click();
+    await p.waitForSelector(".pl-plan .why");
+    await p.evaluate(() => { SPToast.show("Deleted “Essay”.", { undo() {}, seconds: 999 }); SPToast.error("Couldn’t add “Lab report”: Not now.", { label: "Try again", run() {}, seconds: 999 }); });
+  }],
+  "planner, export": [student, "/planner", async p => { await planner(p); await p.click("#plExport summary"); }],
   "calendar": [student, "/calendar"], "syllabix ai": [student, "/ai"],
-  "calendar, every kind of event": [student, "/calendar", p => everyKind(p, "week")], "calendar month, every kind of event": [student, "/calendar", p => everyKind(p, "month")],
+  "calendar day, every kind of event": [student, "/calendar", p => everyKind(p, "day")], "calendar, every kind of event": [student, "/calendar", p => everyKind(p, "week")], "calendar month, every kind of event": [student, "/calendar", p => everyKind(p, "month")],
   "focus": [student, "/focus", p => p.waitForSelector("#fxQueueList .fx-qitem")],
   "focus, check-in": [student, "/focus", p => p.evaluate(() => openCheckin(1, { title: "Final exam", subject: "Calculus BC" }, 25))],
   "analytics": [student, "/analytics", async p => { await p.waitForSelector("#anCal .an-cal-row"); await p.waitForSelector("#anBadgeGroups *"); }],
@@ -34,7 +41,8 @@ async function everyKind(page, view) {
       ["calendar", true, "local", false], ...["google", "microsoft", "apple", "ics", "detached", "local"].map(p => ["calendar", false, p, false])];
     for (const day of [0, -1]) for (const [entity_type, is_sample, provider, completed] of kinds) {
       const start = today + day * 864e5 + (out.length % 22 + 1) * 36e5;
-      out.push({ id: out.length + 1, entity_type, is_sample, provider, completed, title: `${provider} ${entity_type}${is_sample ? ", sample" : ""}${completed ? ", done" : ""}`,
+      const why = [["late", "triangle-alert"], ["rule", "shield-check"], ["memory", "brain"], ["peak", "flame"]][out.length % 4];
+      out.push({ id: out.length + 1, entity_type, is_sample, provider, completed, why: entity_type === "task" ? null : { kind: why[0], icon: why[1], text: "In your best focus hours · 3 days before it’s due", facts: ["…"] }, title: `${provider} ${entity_type}${is_sample ? ", sample" : ""}${completed ? ", done" : ""}`,
         start_time: new Date(start).toISOString(), end_time: new Date(start + 3e6).toISOString() });
     }
     return out;
@@ -45,7 +53,7 @@ async function everyKind(page, view) {
   await page.waitForFunction(() => [...document.querySelectorAll(".is-today .is-done")].some(el => /local task, sample, done/.test(el.textContent)));
   await page.unroute("**/api/calendar/feed*", answer);
 }
-const CORE = ["login", "forgot password", "welcome 1", "welcome 2", "welcome 3", "dashboard", "planner", "planner, next 7 days", "planner, a task", "planner, two ticked", "focus", "focus, check-in", "analytics", "calendar", "syllabix ai", "docs", "shortcuts"];
+const CORE = ["login", "forgot password", "welcome 1", "welcome 2", "welcome 3", "dashboard", "planner", "planner, next 7 days", "planner, a task", "planner, two ticked", "planner, rescue plans and messages", "planner, export", "focus", "focus, check-in", "analytics", "calendar", "syllabix ai", "docs", "shortcuts"];
 
 /* A signed-in browser of one size for each kind of visitor, and a way to bring its page into one of the states above. */
 async function visitor(viewport, isMobile) {
@@ -83,7 +91,7 @@ async function viewports() {
     for (const name of CORE) {
       const page = await visit(name);
       let found = await page.evaluate(() => AUDIT.layout());
-      if (name === "planner, a task") found = found.filter(f => !/lies under/.test(f));         // the drawer is meant to lie on top
+      if (/^planner, (a task|export|rescue)/.test(name)) found = found.filter(f => !/lies under/.test(f));         // the drawer, the menu and the messages are meant to lie on top
       none(`${size}: ${name} fits`, found);
     }
     await close(size);

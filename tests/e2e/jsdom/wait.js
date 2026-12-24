@@ -41,4 +41,38 @@ async function settle(w, ms = 3000) {
   return until(() => w.__inflight === 0, ms);
 }
 
-module.exports = { nextTurn, until, trackRequests, settle };
+/** A server that answers what the page loads at once, but every change only when the test says so: each one waits in
+ *  ``w.__posts`` for ``answer(data, status)`` or ``cut()`` (no connection). ``get(path)`` gives the data that is loaded, as
+ *  it is when the page asks. With ``w.__delay = true`` that waits as well, for ``w.__release(how many)``. */
+function heldPosts(w, get) {
+  const waiting = [];
+  const reply = (data, status = 200) => ({ ok: status < 400, status, json: async () => data, text: async () => data });
+  w.__posts = []; w.__loading = 0; w.__delay = false;
+  w.__release = (n) => { if (n === undefined) w.__delay = false; waiting.splice(0, n === undefined ? waiting.length : n).forEach(go => go()); };
+  w.fetch = (url, o = {}) => {
+    if ((o.method || "GET").toUpperCase() !== "GET") return new Promise((resolve, reject) => w.__posts.push({
+      url, body: o.body ? JSON.parse(o.body) : null, csrf: o.headers["X-CSRF-Token"],
+      answer: (data, status) => resolve(reply(data, status)), cut: () => reject(new TypeError("Failed to fetch")) }));
+    const data = get(url.split("?")[0]);
+    w.__loading++;
+    return (w.__delay ? new Promise(go => waiting.push(go)) : Promise.resolve()).then(() => { w.__loading--; return reply(data); });
+  };
+}
+
+/** The page's own long timers (a second and more) run when ``w.pass(ms)`` says that so much time has passed. */
+function pageClock(w) {
+  const start = w.setTimeout.bind(w), stop = w.clearTimeout.bind(w), timers = new Map();
+  let now = 0, last = 1e9;
+  w.setTimeout = (run, ms = 0, ...args) => {
+    if (ms < 1000) return start(run, ms, ...args);
+    timers.set(++last, { at: now + ms, run });
+    return last;
+  };
+  w.clearTimeout = (id) => { if (!timers.delete(id)) stop(id); };
+  w.pass = (ms) => {
+    now += ms;
+    for (const [id, t] of [...timers]) if (t.at <= now && timers.delete(id)) t.run();
+  };
+}
+
+module.exports = { nextTurn, until, trackRequests, settle, heldPosts, pageClock };

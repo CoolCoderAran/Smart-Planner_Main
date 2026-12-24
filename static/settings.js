@@ -73,16 +73,7 @@
     // Toasts and confirm dialog
     // ------------------------------------------------------------------
     function toast(message, type) {
-        const region = $("#toastRegion");
-        const el = document.createElement("div");
-        el.className = "toast" + (type ? " " + type : "");
-        el.textContent = message;
-        region.appendChild(el);
-        const lifetime = type === "error" ? 7000 : 4000;
-        setTimeout(() => {
-            el.classList.add("leaving");
-            setTimeout(() => el.remove(), 250);
-        }, lifetime);
+        window.SPToast.show(message, { kind: type });
     }
 
     function confirmDialog({ title, body, okLabel, danger }) {

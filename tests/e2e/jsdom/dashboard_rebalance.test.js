@@ -8,7 +8,7 @@ const OUT = (process.env.SYLLABIX_JSDOM_FIXTURES || path.join(__dirname, ".out")
 setTimeout(() => { console.log("WATCHDOG: hung"); process.exit(2); }, 30000).unref();
 let pass = 0, fail = 0;
 const ok = (n, c, x) => { c ? pass++ : fail++; console.log((c ? "PASS " : "FAIL ") + n + (!c && x !== undefined ? "  [" + x + "]" : "")); };
-const { nextTurn, until } = require("./wait");
+const { nextTurn, until, heldPosts } = require("./wait");
 const strip = (html) => html.replace(/<script src="[^"]*"><\/script>/g, "");
 const BEFORE = strip(fs.readFileSync(OUT + "rebal_before.html", "utf8"));
 const AFTER = fs.readFileSync(OUT + "rebal_after.html", "utf8");
@@ -32,7 +32,7 @@ function load(routes) {
     return json({ error: "unexpected " + method + " " + p }, 500);
   };
   w.eval(fs.readFileSync(S + "theme-boot.js", "utf8"));
-  for (const f of ["theme.js", "prefs.js", "dashboard.js"]) w.eval(fs.readFileSync(S + f, "utf8"));
+  for (const f of ["theme.js", "prefs.js", "toast.js", "dashboard.js"]) w.eval(fs.readFileSync(S + f, "utf8"));
   return w;
 }
 const happy = {
@@ -107,6 +107,59 @@ const studyTitles = (w) => [...w.document.querySelectorAll(".tl-event strong")].
     const btn = w.document.getElementById("rebalanceBtn");
     btn.click(); await until(() => !btn.disabled);
     ok("empty plan: friendly message, no apply", status(w).textContent === "No open tasks need study time right now." && w.__calls.length === 1);
+  }
+
+  /* ===== tasks: ticked and added at once, taken back if the server refuses ===== */
+  {
+    const w = load({}), d = w.document;
+    heldPosts(w, () => w.page); w.page = BEFORE;
+    const rowOf = (title) => [...d.querySelectorAll(".task-row")].find(r => r.querySelector(".task-title").textContent === title);
+    const toasts = () => [...d.querySelectorAll(".toast:not(.leaving)")], done = (title) => rowOf(title).classList.contains("is-done");
+    const undo = () => toasts().map(t => t.querySelector(".toast-action")).filter(b => b && b.textContent === "Undo").pop();
+    const post = async () => { await until(() => w.__posts.length); return w.__posts.shift(); };
+    const tick = (title) => rowOf(title).querySelector("form").dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
+    ok("the example has the task on two days", !!rowOf("Essay draft") && !done("Essay draft"));
+    tick("Essay draft");
+    ok("tick: done at once, with an Undo button", done("Essay draft") && toasts()[0].querySelector(".toast-text").textContent === "Done: “Essay draft”" && !!undo());
+    tick("Essay draft");
+    let sent = await post();
+    ok("tick: pressed twice, sent once", /\/planner\/toggle\/\d+$/.test(sent.url) && sent.body.completed === true && !w.__posts.length, sent);
+    sent.answer({ error: "Not now." }, 409); await until(() => !done("Essay draft"));
+    ok("tick refused: open again, a toast says why, nothing to undo", toasts().length === 1 && toasts()[0].textContent === "Couldn’t complete “Essay draft”: Not now." && !undo(), toasts().map(t => t.textContent));
+    tick("Essay draft"); undo().click();
+    ok("undo: open again at once", !done("Essay draft"));
+    const receipt = { action: "complete", task_ids: [1], created_ids: [] };
+    sent = await post(); sent.answer({ success: true, undo: receipt }); sent = await post();
+    ok("undo: sent after the tick, with the server's receipt", sent.url === "/planner/undo" && JSON.stringify(sent.body) === JSON.stringify(receipt), sent);
+    sent.answer({ error: "Gone." }, 404); await until(() => /Couldn’t undo that: Gone\./.test(d.body.textContent));
+    await until(() => !w.__loading && !done("Essay draft"));
+    ok("undo refused: says so, and then shows what the server has", !done("Essay draft"));
+
+    const input = d.getElementById("dictInput"), send = d.getElementById("dictSend");
+    input.value = "Water the plants <b>today</b>"; send.click();
+    ok("add: a row at once, the text as text, and room for the next one", !!rowOf("Water the plants <b>today</b>") && input.value === "" && !!d.querySelector(".day-panel:not([hidden]) .task-pending"));
+    send.click();
+    sent = await post();
+    ok("add: an empty bar adds nothing", sent.body.title === "Water the plants <b>today</b>" && !w.__posts.length);
+    sent.cut(); await until(() => !d.querySelector(".task-pending"));
+    ok("add without a connection: the row is gone, the text is back, a toast says why", input.value === "Water the plants <b>today</b>" && /Couldn’t reach the server/.test(toasts().pop().textContent), toasts().map(t => t.textContent));
+    send.click(); input.value = "Next"; sent = await post(); w.page = AFTER;
+    sent.answer({ success: true, task: { title: "Water the plants", due_date: null } }, 201); await until(() => studyTitles(w).length);
+    ok("add: the page is renewed in place once it is saved", !d.querySelector(".task-pending") && input.value === "Next" && /^Added “Water the plants”\.$/.test(d.getElementById("dictTranscript").textContent), d.getElementById("dictTranscript").textContent);
+    ok("tasks: no script errors", w.__errors.length === 0, w.__errors);
+  }
+
+  /* ===== Rebalance: why each block is there, and Undo ===== */
+  {
+    const w = load(happy), d = w.document, btn = d.getElementById("rebalanceBtn");
+    btn.click(); await until(() => !btn.disabled);
+    const why = [...d.querySelectorAll(".tl-event .why")], texts = API.preview.options[0].blocks.map(b => "Why here: " + b.why.text);
+    ok("every study block says why it is there, in the scheduler's words", why.length === API.apply.created && why.every(x => texts.includes(x.textContent.trim())), why.map(x => x.textContent));
+    ok("...and in the tooltip, with everything else that holds", why.every(x => x.closest(".tl-event").title.includes("Why here? ")));
+    const undo = [...d.querySelectorAll(".toast-action")].pop();
+    w.fetch = async (url) => { w.__undo = url; return { ok: true, status: 200, json: async () => ({ success: true }), text: async () => BEFORE }; };
+    undo.click(); await until(() => !studyTitles(w).length);
+    ok("Undo takes that revision back and shows the week as it was", /as it was before/.test(status(w).textContent) && w.__undo === "/dashboard" && !studyTitles(w).length, status(w).textContent);
   }
 
   /* ===== another module can still take over via the event hook ===== */

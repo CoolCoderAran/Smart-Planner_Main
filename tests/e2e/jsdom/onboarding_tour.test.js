@@ -10,7 +10,7 @@ setTimeout(() => { console.log("WATCHDOG: test hung"); process.exit(2); }, 10000
 let pass = 0, fail = 0;
 const ok = (n, c, x) => { c ? pass++ : fail++; console.log((c ? "PASS " : "FAIL ") + n + (!c && x !== undefined ? "  [" + x + "]" : "")); };
 const { until } = require("./wait");
-const SCRIPTS = ["theme.js", "prefs.js", "dashboard.js", "vendor/driver/driver.js.iife.js", "planner_nlp.js", "onboarding.js", "tour.js"];
+const SCRIPTS = ["theme.js", "prefs.js", "toast.js", "dashboard.js", "vendor/driver/driver.js.iife.js", "planner_nlp.js", "onboarding.js", "tour.js"];
 
 function load(file, { fetchImpl, flagTour, zone } = {}) {
   const page = fs.readFileSync(OUT + file, "utf8");

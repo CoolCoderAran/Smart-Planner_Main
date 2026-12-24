@@ -1,0 +1,362 @@
+/* The planner shows every change at once: real planner_app.js + toast.js in jsdom, on a real page and real answers.
+ * The server of these tests only answers when it is told to, so that each step is checked before the answer, after it and
+ * after a refusal.   pytest tests/e2e -k jsdom   (needs: npm ci --prefix tests/e2e)        */
+const { JSDOM, VirtualConsole } = require("jsdom");
+const fs = require("fs"), path = require("path");
+const S = path.join(__dirname, "..", "..", "..", "static") + "/";
+/* Fixtures (a real rendered page + recorded API payloads) are written by tests/e2e/test_jsdom_suites.py. */
+const OUT = (process.env.SYLLABIX_JSDOM_FIXTURES || path.join(__dirname, ".out")) + "/";
+setTimeout(() => { console.log("WATCHDOG: hung"); process.exit(2); }, 60000).unref();
+let pass = 0, fail = 0;
+const ok = (n, c, x) => { c ? pass++ : fail++; console.log((c ? "PASS " : "FAIL ") + n + (!c && x !== undefined ? "  [" + JSON.stringify(x) + "]" : "")); };
+const { heldPosts, pageClock, until, nextTurn } = require("./wait");
+const API = JSON.parse(fs.readFileSync(OUT + "planner_api.json", "utf8"));
+const PAGE = fs.readFileSync(OUT + "planner_page.html", "utf8").replace(/<script src="[^"]*"><\/script>/g, "");
+const IDS = API.ids, copy = (x) => JSON.parse(JSON.stringify(x));
+
+function load({ view = "active" } = {}) {
+  const errors = [], vc = new VirtualConsole();
+  vc.on("jsdomError", e => errors.push(e.message));
+  const dom = new JSDOM(PAGE, { runScripts: "outside-only", url: "http://localhost/planner", pretendToBeVisual: true, virtualConsole: vc });
+  const w = dom.window;
+  w.__errors = errors;
+  w.matchMedia = (q) => ({ matches: q.includes("min-width: 1280px") || q.includes("hover: hover"), addEventListener() {}, removeEventListener() {} });
+  w.Element.prototype.scrollIntoView = function () {};
+  w.confirm = (text) => { w.__asked = text; return true; };
+  w.localStorage.setItem("sp_planner_view", view);
+  w.server = copy(API.view);                                       // what GET /planner/view answers: tests change it
+  heldPosts(w, (url) => url === "/planner/view" ? copy(w.server) : url === "/planner/insights/rules" ? API.rules
+    : url === "/api/rules" ? { rules: [] } : url === "/api/risk/summary" ? API.risk
+      : /\/details$/.test(url) ? API.details[url.split("/")[3]] : { error: "unexpected " + url });
+  pageClock(w);
+  for (const f of ["theme-boot.js", "theme.js", "prefs.js", "shell.js", "planner_nlp.js", "toast.js", "planner_app.js"]) w.eval(fs.readFileSync(S + f, "utf8"));
+  return w;
+}
+const $ = (w, s) => w.document.querySelector(s), $$ = (w, s) => [...w.document.querySelectorAll(s)];
+const row = (w, title) => $$(w, ".pl-row").find(r => r.querySelector(".pl-title").textContent === title);
+const rowText = (w, title) => row(w, title) ? row(w, title).textContent : "";
+const press = (w, el) => el.dispatchEvent(new w.MouseEvent("click", { bubbles: true, cancelable: true }));
+const key = (w, el, k, o = {}) => el.dispatchEvent(new w.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...o }));
+const type = (w, el, text) => { el.value = text; el.dispatchEvent(new w.Event("input", { bubbles: true })); };
+const toasts = (w) => $$(w, ".toast:not(.leaving)").map(t => t.querySelector(".toast-text").textContent);
+const button = (w, label) => $$(w, ".toast:not(.leaving) .toast-action").filter(b => b.textContent === label).pop();
+const status = (w) => $(w, "#plStatus").textContent;
+const task = (w, id) => w.server.tasks.find(t => t.id === id);
+const count = (w, view) => $(w, `[data-count="${view}"]`).textContent;
+const add = (w, text) => { const bar = $(w, "#plInput"); type(w, bar, text); key(w, bar, "Enter"); };
+/** The next request that changes something, once the page has sent it. */
+const post = async (w) => { await until(() => w.__posts.length); return w.__posts.shift() || { url: "nothing was sent", body: {}, answer() {}, cut() {} }; };
+/** All loading that the page does by itself has been answered and shown. */
+const settle = async (w) => { await nextTurn(); await until(() => !w.__loading); await nextTurn(); };
+const REFUSED = { error: "Not now." };
+const undoOf = (action, ids, created = []) => ({ action, task_ids: ids, created_ids: created });
+
+(async () => {
+  /* ===== adding ===== */
+  {
+    const w = load(); await settle(w);
+    const before = Number(count(w, "active"));
+    add(w, "Buy index cards p2 20m");
+    const fresh = row(w, "Buy index cards");
+    ok("add: the row is there before the server has answered", !!fresh && w.__posts.length <= 1 && fresh.classList.contains("is-pending"));
+    ok("add: ...in its place, with a lit background", fresh.closest(".pl-group").dataset.group === "p2" && fresh.classList.contains("is-new"));
+    ok("add: ...and counted", Number(count(w, "active")) === before + 1, count(w, "active"));
+    ok("add: ...but can't be ticked, selected or opened until it is saved", !fresh.querySelector(".pl-select, .pl-actions") && fresh.querySelector(".pl-check").disabled);
+    ok("add: the bar is ready for the next task", $(w, "#plInput").value === "");
+    key(w, $(w, "#plInput"), "Enter");
+    const sent = await post(w);
+    ok("add: pressing Enter twice adds it once", sent.url === "/planner/quick-add" && sent.body.title === "Buy index cards" && !w.__posts.length && !/Type a task/.test(status(w)));
+    w.server.tasks.push({ ...copy(task(w, IDS.plain)), id: 9001, title: "Buy index cards", priority: 2 });
+    sent.answer({ success: true, task: { id: 9001 } }, 201);
+    await until(() => /^Added “Buy index cards”/.test(status(w)));
+    ok("add: once saved, it is a row like any other", row(w, "Buy index cards").dataset.id === "9001" && !!row(w, "Buy index cards").querySelector(".pl-select"));
+    await settle(w);
+    ok("add: ...and there is one of it", $$(w, ".pl-title").filter(t => t.textContent === "Buy index cards").length === 1);
+    ok("add: no script errors", !w.__errors.length, w.__errors);
+  }
+  {
+    const w = load(); await settle(w);
+    add(w, "Buy index cards p2");
+    (await post(w)).answer(REFUSED, 400);
+    await until(() => toasts(w).length);
+    ok("add refused: the row is gone", !row(w, "Buy index cards"));
+    ok("add refused: a toast says why", toasts(w)[0] === "Couldn’t add “Buy index cards”: Not now." && !!$(w, ".toast.error"), toasts(w));
+    ok("add refused: the text is back in the bar", $(w, "#plInput").value === "Buy index cards p2");
+    type(w, $(w, "#plInput"), ""); add(w, "Water the plants"); type(w, $(w, "#plInput"), "Next thing");
+    (await post(w)).cut();                                          // no connection
+    await until(() => button(w, "Try again"));
+    ok("add without a connection: what is being typed meanwhile stays", $(w, "#plInput").value === "Next thing" && /Check your connection/.test(toasts(w).pop()));
+    press(w, button(w, "Try again"));
+    type(w, $(w, "#plInput"), "");
+    ok("add without a connection: “Try again” shows and sends it again", !!row(w, "Water the plants") && (await post(w)).body.title === "Water the plants");
+  }
+  {
+    const w = load({ view: "today" }); await settle(w);
+    add(w, "Someday maybe");
+    (await post(w)).answer({ success: true, task: { id: 9002 } }, 201);
+    await until(() => /^Added/.test(status(w)));
+    ok("add: a task that this view doesn't show says where it is", /All active/.test(status(w)) && !row(w, "Someday maybe"), status(w));
+  }
+
+  /* ===== completing, and undoing it ===== */
+  {
+    const w = load(); await settle(w);
+    const done = Number(count(w, "completed"));
+    ok("the example: “Read” waits for “Essay”", /Blocked by: Essay/.test(rowText(w, "Read")));
+    press(w, row(w, "Essay").querySelector(".pl-check"));
+    ok("complete: gone from the open tasks at once", !row(w, "Essay") && Number(count(w, "completed")) === done + 1);
+    ok("complete: ...and what waited for it is unlocked", /Unlocked/.test(rowText(w, "Read")) && !/Blocked/.test(rowText(w, "Read")));
+    ok("complete: ...with an Undo button", toasts(w)[0] === "Done: “Essay”" && !!button(w, "Undo"));
+    press(w, button(w, "Undo"));
+    ok("undo: the task is back at once", !!row(w, "Essay") && /Blocked by: Essay/.test(rowText(w, "Read")) && !toasts(w).length);
+    const first = await post(w);
+    ok("undo: the completion says what it wants, not just “switch”", first.url === "/planner/toggle/" + IDS.essay && first.body.completed === true, first);
+    await settle(w);
+    ok("undo: ...is only sent once the server has answered", !w.__posts.length);
+    first.answer({ success: true, undo: undoOf("complete", [IDS.essay], [77]) });
+    const second = await post(w);
+    ok("undo: ...with exactly what the server said has to be undone", second.url === "/planner/undo" && JSON.stringify(second.body) === JSON.stringify(undoOf("complete", [IDS.essay], [77])), second);
+    ok("undo: still there meanwhile", !!row(w, "Essay"));
+    second.answer({ success: true, restored: 1 });
+    await until(() => /^Restored “Essay”/.test(status(w))); await settle(w);
+    ok("undo: ...and afterwards", !!row(w, "Essay") && !w.__errors.length, w.__errors);
+  }
+  {
+    const w = load(); await settle(w);
+    press(w, row(w, "Essay").querySelector(".pl-check"));
+    (await post(w)).answer(REFUSED, 500);
+    await until(() => $(w, ".toast.error"));
+    ok("complete refused: open again, and “Read” waits again", !!row(w, "Essay") && /Blocked by: Essay/.test(rowText(w, "Read")));
+    ok("complete refused: the reason, and nothing left to undo", JSON.stringify(toasts(w)) === JSON.stringify(["Couldn’t save that: Not now."]) && !button(w, "Undo"), toasts(w));
+    press(w, row(w, "Weekly review").querySelector(".pl-check"));
+    ok("complete: a repeating task says that the next one is there", /next one added \(Every Mon\)/.test(toasts(w).pop()), toasts(w));
+    press(w, button(w, "Undo"));
+    (await post(w)).answer(REFUSED, 500);
+    await settle(w);
+    ok("undone before it was refused: it is as the student wants it, no second complaint", !!row(w, "Weekly review") && !w.__posts.length && toasts(w).length === 1, toasts(w));
+  }
+  {
+    const w = load(); await settle(w);
+    press(w, row(w, "Essay").querySelector(".pl-check"));
+    const sent = await post(w);
+    task(w, IDS.essay).completed = true;
+    sent.answer({ success: true, undo: undoOf("complete", [IDS.essay]) });
+    await settle(w);
+    press(w, button(w, "Undo"));
+    ok("undo after everything was saved: back at once as well", !!row(w, "Essay"));
+    (await post(w)).answer(REFUSED, 404);
+    await until(() => $(w, ".toast.error"));
+    ok("undo refused: it is done again, and a toast says why", !row(w, "Essay") && toasts(w)[0] === "Couldn’t undo that: Not now.", toasts(w));
+    w.SyllabixPlanner.setView("completed");
+    press(w, row(w, "Essay").querySelector(".pl-check"));
+    ok("reopen: at once, and nothing to undo", !row(w, "Essay") && !button(w, "Undo"));
+    const reopen = await post(w);
+    ok("reopen: asks for an open task", reopen.body.completed === false);
+    reopen.answer(REFUSED, 500);
+    await until(() => row(w, "Essay"));
+    ok("reopen refused: done again", /Couldn’t reopen “Essay”: Not now/.test(toasts(w).pop()), toasts(w));
+  }
+
+  /* ===== deleting ===== */
+  {
+    const w = load(); await settle(w);
+    const was = rowText(w, "Project");
+    press(w, row(w, "Project").querySelector('[data-action="delete"]'));
+    ok("delete: gone at once, without a question", !row(w, "Project") && w.__asked === undefined);
+    ok("delete: the toast says what went with it", toasts(w)[0] === "Deleted “Project” and 2 subtasks.", toasts(w));
+    const sent = await post(w);
+    w.server.tasks = w.server.tasks.filter(t => t.id !== IDS.project);
+    sent.answer({ success: true, undo: undoOf("delete", [IDS.project]) });
+    await settle(w);
+    key(w, w.document.body, "z", { ctrlKey: true });
+    ok("Ctrl+Z brings it back as it was", rowText(w, "Project") === was && !toasts(w).length, rowText(w, "Project"));
+    ok("Ctrl+Z: sent as an undo", (await post(w)).url === "/planner/undo");
+  }
+  {
+    const w = load(); await settle(w);
+    press(w, row(w, "Project").querySelector('[data-action="delete"]'));
+    $(w, "#plInput").focus();
+    key(w, $(w, "#plInput"), "z", { ctrlKey: true });
+    ok("Ctrl+Z in a text field is left to the text", !row(w, "Project") && toasts(w).length === 1);
+    (await post(w)).answer(REFUSED, 500);
+    await until(() => row(w, "Project"));
+    ok("delete refused: it is back, with the reason", toasts(w)[0] === "Couldn’t save that: Not now.");
+  }
+
+  /* ===== how long a toast stays ===== */
+  {
+    const w = load(); await settle(w);
+    const del = (title) => { press(w, row(w, title).querySelector('[data-action="delete"]')); return $$(w, ".toast").pop(); };
+    del("Essay");
+    w.pass(4900); ok("five seconds to undo: still there after 4.9", toasts(w).length === 1);
+    w.pass(100); ok("...gone after 5", toasts(w).length === 0);
+    const hovered = del("Read");
+    hovered.dispatchEvent(new w.MouseEvent("mouseenter")); w.pass(60000);
+    ok("it waits while the mouse is on it", toasts(w).length === 1);
+    hovered.dispatchEvent(new w.MouseEvent("mouseleave")); w.pass(4999); const nearly = toasts(w).length; w.pass(1);
+    ok("...and has its five seconds again afterwards", nearly === 1 && toasts(w).length === 0);
+    const from = row(w, "Project").querySelector(".pl-check");
+    const focused = del("Weekly review").querySelector("button");
+    from.focus(); focused.focus(); w.pass(60000);
+    ok("it waits while the keyboard is on it", toasts(w).length === 1);
+    press(w, focused);
+    ok("the keyboard is not lost when it closes", $(w, "#plList").contains(w.document.activeElement) || w.document.activeElement === $(w, "#plList"), w.document.activeElement.className);
+    const region = $(w, "#toastRegion");
+    ok("a screen reader hears of it", region.getAttribute("role") === "status" && region.getAttribute("aria-live") === "polite" && $$(w, "#toastRegion").length === 1);
+    for (let i = 0; i < 5; i++) w.SPToast.show("Message " + i);
+    ok("never more than three at once, the newest stay", JSON.stringify(toasts(w)) === JSON.stringify(["Message 2", "Message 3", "Message 4"]), toasts(w));
+  }
+
+  /* ===== several changes and old answers ===== */
+  {
+    const w = load(); await settle(w);
+    press(w, row(w, "Essay").querySelector(".pl-check"));
+    press(w, row(w, "Project").querySelector('[data-action="delete"]'));
+    add(w, "Third thing");
+    const first = await post(w); await settle(w);
+    ok("changes are sent one by one, in their order", first.url.startsWith("/planner/toggle/") && !w.__posts.length);
+    first.answer(REFUSED, 500);
+    const second = await post(w);
+    ok("a refused one is taken back, the later ones stay", !!row(w, "Essay") && !row(w, "Project") && !!row(w, "Third thing") && second.url === "/planner/delete/" + IDS.project);
+    await settle(w); w.__delay = true;                              // the page asks for news now, and gets the answer much later
+    const stale = w.SyllabixPlanner.refresh();
+    w.server.tasks = w.server.tasks.filter(t => t.id !== IDS.project);
+    second.answer({ success: true, undo: undoOf("delete", [IDS.project]) });
+    const third = await post(w);
+    w.__release(1); await stale;
+    ok("an answer from before a change doesn't undo it on the page", !row(w, "Project") && !!row(w, "Third thing"));
+    w.server.tasks.push({ ...copy(task(w, IDS.plain)), id: 9003, title: "Third thing" });
+    third.answer({ success: true, task: { id: 9003 } }, 201);
+    await until(() => /^Added/.test(status(w))); w.__release(); await settle(w);
+    ok("...and in the end the page shows what the server has", !row(w, "Project") && row(w, "Third thing").dataset.id === "9003" && !w.__errors.length, w.__errors);
+  }
+
+  /* ===== rescheduling: drag, form, batch ===== */
+  {
+    const w = load({ view: "next7" }); await settle(w);
+    const day = (title) => row(w, title) && row(w, title).closest(".pl-group").dataset.group, days = w.server.days.map(d => d.date);
+    const drag = (type, el) => { const e = new w.Event(type, { bubbles: true, cancelable: true }); e.dataTransfer = { setData() {} }; e.clientY = 0; el.dispatchEvent(e); };
+    const drop = (title, to) => { drag("dragstart", row(w, title)); const ul = $(w, `.pl-rows[data-group="${to}"]`); drag("dragover", ul); drag("drop", ul); };
+    ok("the example: “Essay” is due tomorrow", day("Essay") === days[1], day("Essay"));
+    drop("Essay", days[4]);
+    ok("drag to another day: due then, at once", day("Essay") === days[4] && !!row(w, "Essay").querySelector(".pl-due"));
+    const sent = await post(w);
+    ok("...saved as such", sent.url === "/planner/reorder" && sent.body.due_date === days[4] && sent.body.moved_id === IDS.essay, sent.body);
+    sent.answer(REFUSED, 409);
+    await until(() => $(w, ".toast.error"));
+    ok("drag refused: back on its day, with the reason", day("Essay") === days[1] && toasts(w)[0] === "Couldn’t move “Essay”: Not now.", toasts(w));
+
+    press(w, row(w, "Essay").querySelector('[data-action="open"]')); await settle(w);
+    const field = (n) => $(w, `#plInspBody [data-field="${n}"]`);
+    type(w, field("due_date"), days[3]); type(w, field("title"), "Essay, second draft");
+    press(w, field("save"));
+    ok("form: the row has the new day and title at once", day("Essay, second draft") === days[3] && $(w, ".pl-save-state").textContent === "Saving…");
+    const save = await post(w);
+    ok("...all fields are sent", save.url === "/planner/update/" + IDS.essay && save.body.due_date === days[3] && save.body.priority === 1 && save.body.subject === "English", save.body);
+    save.answer({ error: "That title is taken." }, 400);
+    await until(() => $(w, ".toast.error:not(.leaving)") && day("Essay"));
+    ok("form refused: the row is as before", day("Essay") === days[1] && !row(w, "Essay, second draft"));
+    ok("...the form keeps what was typed and says why", field("title").value === "Essay, second draft" && field("due_date").value === days[3] && $(w, ".pl-save-state.is-error").textContent === "That title is taken.");
+    await settle(w);
+    ok("...also after the page has caught up", field("title").value === "Essay, second draft" && field("due_date").value === days[3]);
+    press(w, field("save"));
+    const again = await post(w);
+    Object.assign(task(w, IDS.essay), { title: "Essay, second draft", due_date: days[3] });
+    again.answer({ success: true }); await until(() => $(w, ".pl-save-state.is-ok"));
+    await settle(w);
+    ok("form saved: says so, and the row stays", $(w, ".pl-save-state").textContent === "Saved" && day("Essay, second draft") === days[3]);
+  }
+  {
+    const w = load(); await settle(w);
+    const tick = (title) => { const box = row(w, title).querySelector(".pl-select"); box.checked = true; box.dispatchEvent(new w.Event("change", { bubbles: true })); };
+    const batch = (action) => press(w, $(w, `[data-batch="${action}"]`)), selected = () => $$(w, ".pl-select:checked").length;
+    const today = w.server.today;
+    tick("Essay"); tick("Plain task");
+    batch("shift_today");
+    ok("batch: both are due today at once, and the bar is gone", /Today/.test(rowText(w, "Essay")) && /Today/.test(rowText(w, "Plain task")) && $(w, "#batchBar").hidden);
+    const sent = await post(w);
+    ok("...sent together", sent.url === "/planner/batch" && sent.body.action === "shift_today" && sent.body.task_ids.length === 2);
+    sent.answer(REFUSED, 409); await until(() => $(w, ".toast.error"));
+    ok("batch refused: as before, with the same tasks still selected", !/Today/.test(rowText(w, "Plain task")) && selected() === 2 && !$(w, "#batchBar").hidden && today, toasts(w));
+    batch("delete");
+    ok("batch delete asks first, then takes them all", /Delete all selected/.test(w.__asked) && !row(w, "Essay") && !row(w, "Plain task") && toasts(w).pop() === "Deleted 2 tasks.", toasts(w));
+    press(w, button(w, "Undo"));
+    ok("batch delete undone: both are back", !!row(w, "Essay") && !!row(w, "Plain task"));
+    (await post(w)).answer({ success: true, undo: undoOf("delete", [IDS.essay, IDS.plain]) });
+    ok("...on the server, too", (await post(w)).body.task_ids.length === 2);
+    tick("Read"); batch("complete");
+    ok("batch complete can be undone as well", !row(w, "Read") && toasts(w).pop() === "Done: 1 task" && !!button(w, "Undo"), toasts(w));
+  }
+
+  /* ===== subtasks ===== */
+  {
+    const w = load(); await settle(w);
+    press(w, row(w, "Project").querySelector('[data-action="open"]')); await settle(w);
+    const step = () => $$(w, ".pl-subs li")[0], ring = () => row(w, "Project").querySelector(".pl-ring").textContent;
+    ok("the example: one of two steps is done", ring() === "1/2", ring());
+    type(w, $(w, '[data-field="notes"]'), "half a sent");
+    const open = $$(w, ".pl-subs li").find(li => !li.classList.contains("is-done")), title = open.textContent;
+    press(w, open.querySelector("button"));
+    const now = () => $$(w, ".pl-subs li").find(li => li.textContent === title);
+    ok("subtask: ticked at once, in the form and in the row", now().classList.contains("is-done") && ring() === "2/2" && !!step());
+    ok("subtask: what was typed elsewhere in the form stays", $(w, '[data-field="notes"]').value === "half a sent");
+    (await post(w)).answer(REFUSED, 500); await until(() => $(w, ".toast.error"));
+    ok("subtask refused: open again", !now().classList.contains("is-done") && ring() === "1/2" && /Couldn’t complete “/.test(toasts(w)[0]), toasts(w));
+  }
+
+  /* ===== why here? and Rescue my week ===== */
+  {
+    const w = load(); await settle(w);
+    const why = (title) => row(w, title) && row(w, title).querySelector(".pl-why"), essay = task(w, IDS.essay).next_block.why;
+    ok("trust badge: a planned row says why its block is there", why("Essay").textContent === "Why here: " + essay.text && why("Essay").classList.contains("why-" + essay.kind), why("Essay") && why("Essay").textContent);
+    ok("trust badge: everything that holds is in the tooltip", why("Essay").title === "Why here? " + essay.facts.join(" · ") && essay.facts.length >= 2);
+    ok("trust badge: with an icon that the page has", !!$(w, why("Essay").querySelector("use").getAttribute("href")));
+    ok("trust badge: none where nothing is planned", !why("Plain task"));
+    press(w, row(w, "Essay").querySelector('[data-action="open"]')); await settle(w);
+    ok("trust badge: also in the schedule of the details", $(w, ".pl-blocks .why").textContent === "Why here: " + essay.text);
+    w.SyllabixPlanner.setView("active");
+
+    press(w, $$(w, "#plRisk button").find(b => /Rescue/.test(b.textContent)));
+    (await post(w)).answer(API.rescue);
+    await until(() => $$(w, ".pl-plan").length === 3);
+    const shown = $$(w, ".pl-plan").map(p => [...p.querySelectorAll(".why")].map(x => x.textContent.replace("Why here: ", "")));
+    ok("rescue: every plan gives reasons for its first changes", JSON.stringify(shown) === JSON.stringify(API.rescue.plans.map(p => p.highlights.map(h => h.why.text))) && shown.every(s => s.length), shown);
+    const plan = API.rescue.plans[2], block = plan.option.blocks.filter(b => b.task_id === IDS.plain)[0];
+    const apply = () => press(w, $$(w, ".pl-plan button")[2]);
+    apply();
+    ok("rescue: the panel closes at once, and the rows have the plan's times and reasons", $(w, "#plRescue").hidden && why("Plain task").textContent === "Why here: " + block.why.text, rowText(w, "Plain task"));
+    (await post(w)).answer(REFUSED, 409); await until(() => $(w, ".toast.error"));
+    ok("rescue refused: the panel and the old times are back", !$(w, "#plRescue").hidden && !why("Plain task") && toasts(w)[0] === `Couldn’t apply ${plan.label}: Not now.`, toasts(w));
+    apply();
+    const sent = await post(w);
+    ok("rescue: applies the plan that was chosen", sent.url === "/api/rescue/apply" && sent.body.plan === plan.key && sent.body.proposal_id === API.rescue.proposal_id, sent.body);
+    sent.answer(API.rescued); await until(() => button(w, "Undo"));
+    ok("rescue: can be undone for five seconds", toasts(w).pop() === API.rescued.summary + ".");
+    press(w, button(w, "Undo"));
+    const undo = await post(w);
+    ok("rescue undo: takes back that revision", undo.url === `/api/intelligence/revisions/${API.rescued.revision_id}/undo` && undo.csrf, undo);
+    undo.answer({ success: true }); await until(() => /as it was before/.test(status(w)));
+    ok("rescue undo: says so", !$$(w, ".toast.error:not(.leaving)").some(t => /undo/.test(t.textContent)));
+    w.SPToast.applied("Saved.", 5, () => {}); press(w, button(w, "Undo"));
+    (await post(w)).answer({ error: "Some items were edited after the AI change. Choose what to keep." }, 409); await until(() => button(w, "Open History"));
+    ok("rescue undo refused: leads to the history, where both can be compared", /Choose what to keep/.test(toasts(w).pop()));
+    w.SPToast.applied("Nothing had to change.", null, () => {});
+    ok("a plan that changed nothing has nothing to undo", toasts(w).pop() === "Nothing had to change." && !button(w, "Undo"));
+    ok("rescue: no script errors", !w.__errors.length, w.__errors);
+  }
+
+  /* ===== export menu ===== */
+  {
+    const w = load(); await settle(w);
+    const menu = $(w, "#plExport");
+    ok("export: CSV, .ics and JSON, without any script", JSON.stringify([...menu.querySelectorAll("a[download]")].map(a => a.getAttribute("href"))) ===
+      JSON.stringify(["/planner/export?format=csv", "/calendar/export.ics", "/planner/export?format=json"]));
+    menu.open = true; key(w, w.document.body, "Escape");
+    ok("export: Esc closes the menu", !menu.open && w.document.activeElement === menu.querySelector("summary"));
+    menu.open = true; press(w, w.document.body);
+    ok("export: so does a click beside it", !menu.open);
+  }
+
+  console.log(`\n${pass} passed, ${fail} failed`);
+  process.exit(fail ? 1 : 0);
+})();
