@@ -135,6 +135,9 @@ class Provider:
 
         push_create(conn, event) -> PushResult       push_delete(conn, event)
         push_update(conn, event) -> PushResult       fetch(conn, external_id) -> RemoteEvent or None
+
+    ``event["creation_key"]`` (32 hex digits) is the same whenever ``push_create`` is asked for the same event. It has to
+    find what an earlier attempt has created if only the answer to that got lost.
     """
 
 

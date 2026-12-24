@@ -136,8 +136,8 @@ class GoogleProvider(OAuthProvider):
                 "“View and edit events” permission ticked.", "scope", needs_reauth=True, status=403)
         if code in (404, 410):          # the caller knows whether 410 means "stale sync token"
             raise RemoteGone(status=code)
-        if code == 412:
-            raise RemoteConflict()
+        if code in (409, 412):
+            raise RemoteConflict(status=code)
         if code == 429 or code >= 500 or (code == 403 and reason in RATE_LIMIT_REASONS):
             raise ProviderError("Google is busy right now. We'll retry shortly.", "rate_limited", retryable=True, status=code)
         raise ProviderError(f"Google rejected the request: {sanitize_error(message or reason or code, conn.access_token)}",
@@ -186,8 +186,16 @@ class GoogleProvider(OAuthProvider):
         return PushResult(external_id=data["id"], etag=data.get("etag"), modified_at=naive_utc(parse_utc(data.get("updated"))))
 
     def push_create(self, conn, event):
-        data = self._request(conn, "POST", self._events_url(conn), params={"sendUpdates": "none"}, json=_body(event)).json()
-        return self._result(data)
+        def create(**more):
+            return self._result(self._request(conn, "POST", self._events_url(conn), params={"sendUpdates": "none"},
+                                              json={**_body(event), **more}).json())
+        try:
+            return create(id=event["creation_key"])
+        except RemoteConflict:              # an event with this id exists
+            there = self.fetch(conn, event["creation_key"])
+            if there is None or there.deleted:              # deleted, and here the student undid that: an id is used up for good
+                return create()
+            return self.push_update(conn, {**event, "external_id": there.external_id, "etag": None})
 
     def push_update(self, conn, event):
         headers = {"If-Match": event["etag"]} if event.get("etag") else None

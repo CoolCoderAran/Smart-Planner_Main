@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import atexit
+import contextlib
 import logging
 import os
 import re
@@ -72,6 +73,23 @@ def get_db():
 def lock(connection, what, key) -> None:
     """Until the end of the transaction, make everyone else who locks the same thing wait."""
     connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"{what}:{key}",))
+
+
+@contextlib.contextmanager
+def lock_for_long(what, key, patience):
+    """The same for work that takes many transactions. False if somebody else keeps the lock for ``patience`` seconds.
+
+    It is held by one long transaction on a connection of its own. A lock of the session looks simpler, but many hosts
+    (Neon, Supabase) put a pooler in front of the database that lends a session for one transaction at a time: the
+    lock would stay behind in the first one, and nobody else could get it until the pooler closes that session."""
+    with contextlib.closing(psycopg.connect(config.database_url())) as holder:
+        try:
+            holder.execute("SELECT set_config('lock_timeout', %s, TRUE)", (f"{patience}s",))
+            lock(holder, what, key)
+            ours = True
+        except psycopg.errors.LockNotAvailable:
+            ours = False
+        yield ours
 
 
 def lock_user_schedule(connection, user_id) -> None:

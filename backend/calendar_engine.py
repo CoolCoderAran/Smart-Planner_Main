@@ -48,7 +48,7 @@ HISTORY_KEEP = 40
 PUSH_BATCH = 100
 MAX_LINKS = 20                           # subscribed .ics links per student
 MANUAL_SYNC_SECONDS = 30                 # after this the rest goes on in the background
-BACKGROUND_SYNCS = 4                     # at a time; each keeps one of the 10 database connections
+BACKGROUND_SYNCS = 4                     # at a time; each keeps one of the 10 database connections, and one of its own to send
 FEED_PAST_DAYS = 120
 COMPARE_FIELDS = ("title", "description", "location", "start_time", "end_time", "is_all_day", "transparency")
 SENT_FIELDS = ("title", "description", "location", "start_time", "end_time", "is_all_day", "is_deleted")
@@ -458,13 +458,28 @@ def after_local_change(conn, user_id, event_ids, op):
                   local_modified_at = %(now)s,
                   deleted_at = CASE WHEN mine AND %(op)s = 'delete' THEN %(now)s ELSE deleted_at END,
                   sync_status = CASE WHEN push THEN 'pending' ELSE sync_status END,
-                  sync_error = CASE WHEN push THEN NULL ELSE sync_error END,
+                  sync_error = CASE WHEN push AND external_id <> '' THEN NULL ELSE sync_error END,
                   conflict_note = CASE WHEN push AND %(op)s <> 'delete' THEN NULL ELSE conflict_note END
              FROM changed WHERE events.id = changed.id
            RETURNING push""",
         {"user": user_id, "op": op, "now": _now(),
          "ids": [event_ids] if isinstance(event_ids, int) else list(event_ids)}).fetchall()
     return any(row["push"] for row in rows)
+
+
+def _creation_key(connection_id, ev):
+    """The same for every attempt to create this event in that calendar, and no other event's, not even one of another
+    installation with the same calendar. The service may have saved an event although its answer got lost: by this key
+    the next attempt finds it, instead of creating a second one."""
+    return hashlib.sha256(f"{connection_id}|{ev['id']}|{ev['created_at']}".encode()).hexdigest()[:32]
+
+
+def _create(provider, c, c_row, ev):
+    try:
+        return provider.push_create(c, {**ev, "creation_key": _creation_key(c_row["id"], ev)})
+    except (RemoteConflict, RemoteGone) as exc:         # not the event, there is none yet: the calendar was deleted there
+        raise ProviderError(f"{PROVIDER_LABELS.get(c_row['provider'], c_row['provider'])} can't find the calendar for new events. "
+                            "Please choose another one.", "no_calendar", status=exc.status) from None
 
 
 def _synced(conn, ev, res, provider, c_id, now, note=None):
@@ -515,30 +530,31 @@ def _resolve_push_conflict(conn, provider, c_row, c, ev, now, stats):
         _take_remote(conn, ev["id"], remote, now, f"A newer change on {label} replaced your unsynced edit.")
 
 
-@contextlib.contextmanager
-def _only_sender(conn, user_id):
-    """One at a time sends a student's changes, in whatever thread or process: two would find the same new event in
-    the queue and create it twice. False if the other one takes too long (the queue stays, for the next sync)."""
-    key = f"syllabix-outbox:{user_id}"
-    try:        # held until we give it back, not until the next commit: every event is a transaction of its own
-        conn.execute(f"SET LOCAL lock_timeout = '{MANUAL_SYNC_SECONDS}s'")
-        conn.execute("SELECT pg_advisory_lock(hashtextextended(%s, 0))", (key,))
-        conn.commit()
-    except pg_errors.LockNotAvailable:
-        conn.rollback()
-        yield False
-        return
-    try:
-        yield True
-    finally:
-        conn.rollback()
-        conn.execute("SELECT pg_advisory_unlock(hashtextextended(%s, 0))", (key,))
-        conn.commit()
+def _send(conn, provider, c_row, c, ev, now, stats):
+    """Bring one event of the queue to the other calendar and note that here. The caller commits."""
+    if ev["is_deleted"] and ev["external_id"]:
+        provider.push_delete(c, ev)
+        conn.execute("UPDATE events SET sync_status = 'synced', last_synced_at = %s, sync_error = NULL WHERE id = %s", (now, ev["id"]))
+        stats["deleted"] += 1
+    elif ev["is_deleted"]:
+        conn.execute("UPDATE events SET sync_status = 'local' WHERE id = %s", (ev["id"],))
+    elif not ev["external_id"]:
+        _link_created(conn, ev, _create(provider, c, c_row, ev), c_row["provider"], c_row["id"], now)
+        stats["pushed"] += 1
+    elif c_row["provider"] == "apple" and "#" in ev["external_id"]:       # one of a series: imported read-only
+        conn.execute("UPDATE events SET sync_status = 'local', conflict_note = %s WHERE id = %s",
+                     ("Edits to this event stay on Syllabix.", ev["id"]))
+    else:
+        _synced(conn, ev, provider.push_update(c, ev), c_row["provider"], c_row["id"], now)
+        stats["pushed"] += 1
 
 
 def push_pending(conn, user_id, only_connection_id=None, trigger="push"):
-    """Push queued local changes, never sample rows (invariant 4). Returns {connection_id: stats}."""
-    with _only_sender(conn, user_id) as ours:
+    """Push queued local changes, never sample rows (invariant 4). Returns {connection_id: stats}.
+
+    One at a time does that for a student, in whatever thread or process: two would find the same new event in the queue
+    and create it twice. If the other one takes too long, the queue stays as it is, for the next sync."""
+    with db.lock_for_long("syllabix-outbox", user_id, MANUAL_SYNC_SECONDS) as ours:
         return _push_queue(conn, user_id, only_connection_id, trigger) if ours else {}
 
 
@@ -564,34 +580,12 @@ def _push_queue(conn, user_id, only_connection_id, trigger):
         for ev in events:
             now = _now()
             try:
-                if ev["is_deleted"]:
-                    if ev["external_id"]:
-                        provider.push_delete(c, ev)
-                        conn.execute("UPDATE events SET sync_status = 'synced', last_synced_at = %s, sync_error = NULL "
-                                     "WHERE id = %s", (now, ev["id"]))
-                        stats["deleted"] += 1
-                    else:
-                        conn.execute("UPDATE events SET sync_status = 'local' WHERE id = %s", (ev["id"],))
-                elif not ev["external_id"]:
-                    _link_created(conn, ev, provider.push_create(c, ev), c_row["provider"], target_id, now)
-                    stats["pushed"] += 1
-                elif c_row["provider"] == "apple" and "#" in ev["external_id"]:       # one of a series: imported read-only
-                    conn.execute("UPDATE events SET sync_status = 'local', conflict_note = %s WHERE id = %s",
-                                 ("Edits to this event stay on Syllabix.", ev["id"]))
-                else:
-                    _synced(conn, ev, provider.push_update(c, ev), c_row["provider"], target_id, now)
-                    stats["pushed"] += 1
-                conn.commit()
-            except RemoteConflict:
-                conn.rollback()
                 try:
-                    _resolve_push_conflict(conn, provider, c_row, c, ev, now, stats)
-                    conn.commit()
-                except ProviderError as exc:
+                    _send(conn, provider, c_row, c, ev, now, stats)
+                except RemoteConflict:
                     conn.rollback()
-                    error = exc.message
-                    conn.execute("UPDATE events SET sync_error = %s WHERE id = %s", (sanitize_error(exc.message), ev["id"]))
-                    conn.commit()
+                    _resolve_push_conflict(conn, provider, c_row, c, ev, now, stats)
+                conn.commit()
             except RemoteGone:
                 conn.rollback()
                 stats["conflicts"] += 1
@@ -600,7 +594,7 @@ def _push_queue(conn, user_id, only_connection_id, trigger):
             except ProviderError as exc:
                 conn.rollback()
                 error = exc.message
-                new_status = "pending" if exc.retryable else "error"
+                new_status = "pending" if exc.retryable or exc.code == "conflict" else "error"
                 conn.execute("UPDATE events SET sync_status = %s, sync_error = %s WHERE id = %s",
                              (new_status, sanitize_error(exc.message), ev["id"]))
                 conn.commit()

@@ -54,6 +54,7 @@ def test_the_calendar_is_connected_and_named_after_the_account(sign_in):
     (row,) = sign_in.connections()
     assert r.status_code == 302 and "connected=1" in r.headers["Location"]
     assert (row["provider"], row["account_label"], row["can_write"], row["status"]) == (sign_in.name, "ada@example.com", True, "connected")
+    assert row["last_synced_at"]                            # the events are fetched right away
     sent = sign_in.asked[0][1]
     assert sent["code"] == "abc" and sent["grant_type"] == "authorization_code" and sent["redirect_uri"].endswith(f"/{sign_in.name}/callback")
     assert row["access_token_enc"] != "access" and "refresh" not in str(row["refresh_token_enc"])

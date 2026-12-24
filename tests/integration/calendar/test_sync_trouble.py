@@ -2,15 +2,18 @@
 once, a server answers nonsense or not at all, one event is broken, the machine has no thread to spare. The rules:
 nothing the student wrote disappears without a note, one bad event doesn't hold up the others, and what couldn't be
 sent stays queued."""
+import itertools
 import threading
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import icalendar
 import pytest
+import requests
 
 import calendar_engine as eng
 import db
+import revisions
 from calendar_providers import base, google, microsoft
 from calendar_providers.base import RemoteEvent
 from support.calendar_fakes import GOOGLE_ACCESS, GOOGLE_REFRESH, FakeGoogle, FakeGraph, FakeICloud, unique_id, vcal, vevent
@@ -351,15 +354,16 @@ def test_a_conflict_with_an_icloud_event_that_cannot_be_read_is_not_a_deletion(c
     linked.rename(linked.event(rid)["id"], "Rowing practice")
     linked.push()
     event = linked.event(rid)
-    assert (event["is_deleted"], event["title"], event["sync_status"]) == (0, "Rowing practice", "pending") and "couldn't be read" in event["sync_error"]
+    assert (event["is_deleted"], event["title"], event["sync_status"]) == (0, "Rowing practice", "error") and "couldn't be read" in event["sync_error"]
 
 
-def test_a_feed_event_that_cannot_be_read_right_now_is_kept(client, app, monkeypatch, sql):
+@pytest.mark.parametrize("damage", ["DTEND:soon", "LAST-MODIFIED:soon"])
+def test_a_feed_event_that_cannot_be_read_right_now_is_kept(client, app, monkeypatch, sql, damage):
     """The rest of the feed goes on, and so does this event as soon as somebody repairs it."""
     monkeypatch.setenv("ICS_ALLOW_PRIVATE_HOSTS", "1")
     day = days_ahead(3)[:10].replace("-", "")
     lab, essay, exam = (vevent(title.lower(), title, f"{day}T100000Z", f"{day}T110000Z") for title in ("Lab", "Essay", "Exam"))
-    feeds = iter([vcal(lab, essay, exam), vcal(lab.replace("DTEND", "DTEND:soon\r\nDTEND"), essay.replace("Essay", "Essay 2")), vcal(lab.replace("Lab", "Lab 2"), essay)])
+    feeds = iter([vcal(lab, essay, exam), vcal(lab.replace("DTEND", f"{damage}\r\nDTEND"), essay.replace("Essay", "Essay 2")), vcal(lab.replace("Lab", "Lab 2"), essay)])
     monkeypatch.setattr(base.http, "request", lambda *a, **kw: FakeResp(200, content=next(feeds).encode()))
 
     def titles():
@@ -410,8 +414,11 @@ def test_an_edit_while_the_last_one_is_being_sent_is_sent_too(linked, monkeypatc
     linked.sync()
     event = linked.event(rid)
     linked.rename(event["id"], "Lab 1")
-    interrupt(monkeypatch, linked, "push_update", lambda: linked.rename(event["id"], "Lab 2"))
-    linked.send()
+
+    def adjust():
+        linked.rename(event["id"], "Lab 2")
+        linked.send()                       # finds a worker at work and leaves it to that one
+    interrupt(monkeypatch, linked, "push_update", adjust)
     linked.send()
     assert (linked.event(rid)["title"], linked.title_there(rid)) == ("Lab 2", "Lab 2")
     assert linked.event(rid)["sync_status"] == "synced"
@@ -484,12 +491,126 @@ def test_a_sender_that_cannot_wait_any_longer_leaves_the_queue_alone(connect, ad
     mine = add_event(linked.client.user_id, "Study group", days_ahead(4, "15:00"), days_ahead(4, "16:00"))
     linked.sql("UPDATE events SET sync_status = 'pending' WHERE id = %s", mine)
     monkeypatch.setattr(eng, "MANUAL_SYNC_SECONDS", 0.05)
-    with db.get_pool().connection() as another_process, eng._only_sender(another_process, linked.client.user_id):
+    with db.lock_for_long("syllabix-outbox", linked.client.user_id, 1):         # another process
         assert linked.push() == {} and linked.service.writes == []
     assert linked.push()[linked.cid]["pushed"] == 1
 
 
+class Pooler:
+    """A connection URL as Neon and Supabase hand it out leads to a pooler, which lends a session of the database for one
+    transaction. The next one may get another session."""
+    def __init__(self, *sessions):
+        self.sessions = itertools.cycle(sessions)
+        self.session = next(self.sessions)
+
+    def execute(self, *args, **kw):
+        return self.session.execute(*args, **kw)
+
+    def transaction(self):
+        return self.session.transaction()
+
+    def commit(self):
+        self.session.commit()
+        self.session = next(self.sessions)
+
+    def rollback(self):
+        self.session.rollback()
+        self.session = next(self.sessions)
+
+
+def test_a_sender_behind_a_pooler_leaves_no_lock_behind(connect, add_event):
+    """Otherwise nothing this student changes is sent until the pooler closes that session."""
+    linked = connect("google")
+    add_event(linked.client.user_id, "Study group", days_ahead(4, "15:00"), days_ahead(4, "16:00"))
+    linked.sql("UPDATE events SET sync_status = 'pending' WHERE user_id = %s", linked.client.user_id)
+    with db.get_pool().connection() as one, db.get_pool().connection() as another:
+        assert eng.push_pending(Pooler(one, another), linked.client.user_id)[linked.cid]["pushed"] == 1
+        assert linked.sql.scalar("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND database = "
+                                 "(SELECT oid FROM pg_database WHERE datname = current_database())") == 0
+
+
+@pytest.fixture
+def lost_answer(add_event, monkeypatch):
+    """``lost_answer(linked)`` -> the id of a new event that the service has saved, but the connection broke before we
+    could hear about that."""
+    def send(linked):
+        event = add_event(linked.client.user_id, "Study group", days_ahead(4, "15:00"), days_ahead(4, "16:00"))
+        linked.sql("UPDATE events SET sync_status = 'pending' WHERE id = %s", event)
+
+        def request(method, url, **kw):
+            answer = linked.service.request(method, url, **kw)
+            if method in ("POST", "PUT"):
+                monkeypatch.setattr(base.http, "request", linked.service.request)
+                raise requests.ConnectionError("Remote end closed connection without response")
+            return answer
+        monkeypatch.setattr(base.http, "request", request)
+        assert linked.push()[linked.cid]["pushed"] == 0 and linked.titles_there() == ["Study group"]
+        return event
+    return send
+
+
+@pytest.mark.parametrize("then", ["it is sent again", "the copy is imported first", "it is edited here first"])
+def test_a_new_event_whose_answer_got_lost_is_not_created_twice(linked, lost_answer, then):
+    event, title = lost_answer(linked), "Study group"
+    if then == "it is edited here first":
+        title = "Study group, room 4"
+        linked.rename(event, title)
+        assert linked.sql.scalar("SELECT sync_error FROM events WHERE id = %s", event)          # it still hasn't arrived as far as we know
+    if then != "the copy is imported first":
+        linked.push()
+    linked.sync()
+    assert linked.titles_there() == [title]
+    assert linked.sql("SELECT id, title, sync_status, sync_error FROM events WHERE user_id = %s", linked.client.user_id) == [
+        {"id": event, "title": title, "sync_status": "synced", "sync_error": None}]
+
+
+def test_a_new_event_goes_to_outlook_even_if_we_cannot_look_for_an_earlier_copy(connect, lost_answer):
+    linked = connect("microsoft")
+    lost_answer(linked)
+    linked.service.fail_search = (503, None)                 # busy: later, then
+    assert linked.push()[linked.cid]["pushed"] == 0 and linked.titles_there() == ["Study group"]
+    linked.service.fail_search = (400, {"error": {"code": "ErrorInvalidRestriction"}})
+    assert linked.push()[linked.cid]["pushed"] == 1 and linked.titles_there() == ["Study group"] * 2             # better than none
+
+
+def test_a_deletion_that_is_undone_brings_the_event_back(linked, add_event):
+    """At Google the id of a deleted event stays in use for good."""
+    event = add_event(linked.client.user_id, "Study group", days_ahead(4, "15:00"), days_ahead(4, "16:00"))
+    linked.sql("UPDATE events SET sync_status = 'pending' WHERE id = %s", event)
+    linked.push()
+    linked.client.post(f"/api/calendar/events/delete/{event}")
+    linked.push()
+    assert linked.titles_there() == []
+    with linked.app.app_context():
+        conn = db.get_db()
+        conn.execute("UPDATE events SET is_deleted = 0 WHERE id = %s", (event,))
+        revisions._revive_events(conn, linked.client.user_id, [event])
+        eng.after_local_change(conn, linked.client.user_id, event, "update")
+        conn.commit()
+    linked.push()
+    linked.sync()
+    assert linked.titles_there() == ["Study group"]
+    assert linked.sql("SELECT is_deleted, sync_status FROM events WHERE user_id = %s", linked.client.user_id) == [{"is_deleted": 0, "sync_status": "synced"}]
+
+
 # --------------------------------------------------------------------------- what cannot be sent stays queued
+@pytest.mark.parametrize("name, status", [("google", 404), ("microsoft", 404), ("apple", 404), ("apple", 409)])
+def test_new_events_stay_here_if_the_calendar_they_go_to_is_gone(connect, add_event, name, status):
+    """The student has deleted it in the other app. "Not found" is about the calendar then, not about the event."""
+    linked = connect(name)
+    mine = add_event(linked.client.user_id, "Study group", days_ahead(4, "15:00"), days_ahead(4, "16:00"))
+    linked.sql("UPDATE events SET sync_status = 'pending' WHERE id = %s", mine)
+    linked.service.fail_write = (status, "notFound")                    # Google
+    linked.service.fail = (status, {"error": {"code": "ErrorItemNotFound"}})                # Microsoft
+    linked.service.fail_put = (status, None)                            # Apple
+    linked.push()
+    event = linked.sql.one("SELECT is_deleted, sync_status, sync_error FROM events WHERE id = %s", mine)
+    assert (event["is_deleted"], event["sync_status"]) == (0, "error") and "calendar" in event["sync_error"]
+    linked.service.fail_write = linked.service.fail = linked.service.fail_put = None
+    linked.push()
+    assert linked.titles_there() == ["Study group"] and linked.sql.scalar("SELECT sync_error FROM events WHERE id = %s", mine) is None
+
+
 def test_changes_wait_until_the_calendar_is_connected_again(linked):
     rid = linked.seed("Lab")
     linked.sync()
@@ -520,6 +641,28 @@ def test_a_conflict_that_cannot_be_looked_at_right_now_is_decided_later(linked, 
     assert (linked.event(rid)["sync_status"], linked.event(rid)["sync_error"], linked.title_there(rid)) == ("synced", None, "Lab (mine)")
 
 
+def test_nonsense_about_a_conflict_does_not_hold_up_the_others(linked, add_event, monkeypatch):
+    """The event has changed on both sides, and the server's version of it is a page of its load balancer."""
+    rid = linked.seed("Lab")
+    linked.sync()
+    mine = linked.event(rid)
+    linked.edit_there(rid, "Their lab")
+    linked.rename(mine["id"], "My lab")
+    other = add_event(linked.client.user_id, "Study group", days_ahead(4, "15:00"), days_ahead(4, "16:00"))
+    linked.sql("UPDATE events SET sync_status = 'pending' WHERE id = %s", other)
+
+    def request(method, url, **kw):
+        sick = method == "GET" and linked.path(rid) in url
+        return FakeResp(200, content=b"<html>We'll be right back", headers={"ETag": '"x"'}) if sick else linked.service.request(method, url, **kw)
+    monkeypatch.setattr(base.http, "request", request)
+    linked.send()
+    assert sorted(linked.titles_there()) == ["Study group", "Their lab"]
+    assert linked.event(rid)["title"] == "My lab" and linked.event(rid)["sync_status"] in ("pending", "error") and linked.event(rid)["sync_error"]
+    monkeypatch.setattr(base.http, "request", linked.service.request)
+    linked.send()
+    assert sorted(linked.titles_there()) == ["My lab", "Study group"] and linked.event(rid)["sync_status"] == "synced"
+
+
 def test_one_event_that_breaks_something_does_not_hold_up_the_others(linked, add_event, monkeypatch, caplog):
     titles = ("Before", "Broken", "After")
     ids = [add_event(linked.client.user_id, title, days_ahead(4, "15:00"), days_ahead(4, "16:00")) for title in titles]
@@ -541,6 +684,49 @@ def test_one_event_that_breaks_something_does_not_hold_up_the_others(linked, add
     assert (history["status"], history["pushed"], history["error"]) == ("partial", 2, rows[1]["sync_error"])
     linked.push()                                               # tried again with the next sync
     assert sorted(linked.titles_there()) == sorted(titles)
+
+
+def test_every_event_of_a_queue_gets_its_own_result(linked, add_event, monkeypatch):
+    """Whatever happens to one of them, what is noted about the others stays: also when it takes the transaction with it."""
+    rids = {title: linked.seed(title, hour=10 + n) for n, title in enumerate(("Gone", "Database", "Conflict"))}
+    linked.sync()
+    for title, rid in rids.items():
+        linked.rename(linked.event(rid)["id"], f"{title} 2")
+    refused, fine = (add_event(linked.client.user_id, title, days_ahead(4, "15:00"), days_ahead(4, "16:00")) for title in ("Refused", "Fine"))
+    for n, event in enumerate((linked.event(rids["Gone"])["id"], refused, linked.event(rids["Database"])["id"], linked.event(rids["Conflict"])["id"], fine)):
+        linked.sql("UPDATE events SET sync_status = 'pending', local_modified_at = %s WHERE id = %s", datetime(2027, 1, 4, 8, n), event)
+    provider, real = type(eng.get_provider(linked.name)), {}
+
+    def update(self, conn, event):
+        if event["title"] == "Conflict 2" and not event.get("etag"):
+            raise base.ProviderError("Not like this.", "bad_request")
+        if event["title"] == "Conflict 2":
+            raise base.RemoteConflict
+        if event["title"] == "Gone 2":
+            raise base.RemoteGone
+        return real["push_update"](self, conn, event)
+
+    def create(self, conn, event):
+        if event["title"] == "Refused":
+            raise base.ProviderError("No more events today.", "bad_request")
+        return real["push_create"](self, conn, event)
+
+    def synced(conn, ev, *args, **kw):
+        if ev["title"] == "Database 2":
+            conn.execute("SELECT 1 / 0")
+        return real["_synced"](conn, ev, *args, **kw)
+    for where, name, double in ((provider, "push_update", update), (provider, "push_create", create), (eng, "_synced", synced)):
+        real[name] = getattr(where, name)
+        monkeypatch.setattr(where, name, double)
+    monkeypatch.setattr(provider, "fetch", lambda _self, _conn, rid: base.RemoteEvent(rid, modified_at=datetime(2020, 1, 1)))
+    assert linked.push()[linked.cid] == {**eng._new_stats(), "pushed": 1, "conflicts": 2}
+    unexpected = "Something unexpected went wrong while syncing an event."
+    assert {r["title"]: (r["is_deleted"], r["sync_status"], r["sync_error"]) for r in linked.sql(
+        "SELECT title, is_deleted, sync_status, sync_error FROM events WHERE user_id = %s", linked.client.user_id)} == {
+            "Gone 2": (1, "synced", None), "Refused": (0, "error", "No more events today."), "Database 2": (0, "error", unexpected),
+            "Conflict 2": (0, "error", "Not like this."), "Fine": (0, "synced", None)}
+    history = linked.client.get("/api/calendar/sync-history").get_json()["history"][0]
+    assert (history["status"], history["pushed"], history["conflicts"], history["error"]) == ("partial", 1, 2, "Not like this.")
 
 
 def test_a_sync_that_breaks_is_recorded_and_deletes_nothing(linked, monkeypatch, caplog):

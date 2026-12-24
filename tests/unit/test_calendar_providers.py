@@ -5,7 +5,7 @@ encryption at rest (secret_box)."""
 import random
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 from zoneinfo import ZoneInfo
 
 import icalendar
@@ -131,7 +131,7 @@ def test_without_a_refresh_token_nothing_is_sent_and_the_student_connects_again(
 
 # --------------------------------------------------------------------------- what an answer means
 LAB = {"id": 1, "title": "Lab", "description": "", "location": "", "start_time": "2030-06-03 15:00:00", "end_time": "2030-06-03 16:00:00",
-       "is_all_day": 0, "external_id": "https://p01-caldav.icloud.com/1/lab.ics", "etag": '"1"'}
+       "is_all_day": 0, "external_id": "https://p01-caldav.icloud.com/1/lab.ics", "etag": '"1"', "creation_key": "0" * 32}
 SECRET = "ya29.secret-access-token-0123456789"
 
 
@@ -367,6 +367,30 @@ def test_a_calendar_link_that_does_not_lead_to_a_calendar(monkeypatch, answer, c
     with pytest.raises(ProviderError) as info:
         ics.safe_fetch("https://x.example/secret-token.ics")
     assert (info.value.code, info.value.retryable) == (code, later) and "secret-token" not in info.value.message
+
+
+@pytest.mark.parametrize("to, reached", [
+    ("https://cdn.example/feed.ics", True), ("/2027/feed.ics", True), ("feed2.ics", True), ("//cdn.example/feed.ics", True),
+    ("http://169.254.169.254/latest/meta-data", False), ("http://localhost:5432/", False), ("https://inside.example/feed.ics", False),
+    ("file:///etc/passwd", False), ("", False),
+])
+def test_a_redirect_is_followed_but_only_to_public_addresses(monkeypatch, to, reached):
+    """The first address is fine, but the server behind it may send us into our own network."""
+    monkeypatch.delenv("ICS_ALLOW_PRIVATE_HOSTS", raising=False)
+    private = {"169.254.169.254": "169.254.169.254", "localhost": "127.0.0.1", "inside.example": "10.0.0.7"}
+    monkeypatch.setattr(ics.socket, "getaddrinfo", lambda host, port, **kw: [(2, 1, 6, "", (private.get(host, "93.184.216.34"), port))])
+    asked, start, feed = [], "https://school.example/old/feed.ics", vcal(vevent("a", "Lab", "20300602T100000Z", "20300602T110000Z"))
+
+    def server(_method, url, **_kw):
+        asked.append(url)
+        return FakeResp(302, headers={"Location": to}) if url == start else FakeResp(200, content=feed.encode())
+    monkeypatch.setattr(http, "request", server)
+    if reached:
+        assert ics.safe_fetch(start) == feed and asked == [start, urljoin(start, to)]
+    else:
+        with pytest.raises(ProviderError):
+            ics.safe_fetch(start)
+        assert set(asked) == {start}
 
 
 def test_a_subscription_without_its_link_says_so():

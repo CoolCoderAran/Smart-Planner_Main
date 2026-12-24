@@ -17,7 +17,7 @@ import icalendar
 from timezones import parse_utc
 
 from . import ics as ics_module
-from .base import (Connection, Provider, ProviderError, PullResult, PushResult, RemoteGone, Window,
+from .base import (Connection, Provider, ProviderError, PullResult, PushResult, RemoteConflict, RemoteGone, Window,
                    all_day_bounds, naive_utc)
 from .caldav_client import CalDAVClient
 
@@ -86,9 +86,11 @@ class AppleProvider(Provider):
 
     def push_create(self, conn: Connection, event: dict) -> PushResult:
         client = _client(conn)
-        resource_url = conn.external_calendar_id.rstrip("/") + f"/{uuid.uuid4()}.ics"
-        etag = client.put(resource_url, ics_module.build_ics([event], event["title"][:60] or "Syllabix"),
-                          create=True)
+        resource_url = conn.external_calendar_id.rstrip("/") + f"/{uuid.UUID(event['creation_key'])}.ics"
+        try:
+            etag = client.put(resource_url, ics_module.build_ics([event], event["title"][:60] or "Syllabix"), create=True)
+        except RemoteConflict:              # it is there already
+            return self.push_update(conn, {**event, "external_id": resource_url, "etag": None})
         return PushResult(external_id=resource_url, etag=etag, modified_at=naive_utc(datetime.now(timezone.utc)))
 
     def push_update(self, conn: Connection, event: dict) -> PushResult:
