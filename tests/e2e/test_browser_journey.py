@@ -33,7 +33,7 @@ def test_a_student_signs_up_plans_focuses_rescues_and_reviews_progress(node, pla
                                     env=playwright_node, timeout=300)
     passed, failed = checks_from(stdout)
     assert code == 0 and not failed, "\n".join(failed) + "\n" + stderr[-1500:]
-    assert len(passed) >= 65, f"only {len(passed)} checks ran:\n{stdout[-1500:]}"
+    assert len(passed) >= 84, f"only {len(passed)} checks ran:\n{stdout[-1500:]}"
 
     uid = sql.scalar("SELECT id FROM users WHERE email = %s", email)
     assert sql.scalar("SELECT onboarding_completed FROM users WHERE id = %s", uid) is True
@@ -45,5 +45,5 @@ def test_a_student_signs_up_plans_focuses_rescues_and_reviews_progress(node, pla
     session = sql.one("SELECT status, outcome FROM focus_sessions WHERE user_id = %s ORDER BY id DESC LIMIT 1", uid)
     assert session == {"status": "completed", "outcome": "progress"}
     assert sql.scalar("SELECT last_rating FROM fsrs_states WHERE user_id = %s", uid) == 3                     # Good
-    assert sql.scalar("SELECT COUNT(*) FROM ai_revisions WHERE user_id = %s AND kind = 'rescue'", uid) == 1
+    assert sql.scalar("SELECT COUNT(*) FROM ai_revisions WHERE user_id = %s AND kind = 'rescue'", uid) == 2                 # (one was undone)
     assert sql.scalar("SELECT COUNT(*) FROM events WHERE user_id = %s AND is_deleted = 0 AND source <> 'calendar'", uid) > 0

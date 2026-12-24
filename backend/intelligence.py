@@ -41,6 +41,7 @@ import rules_api
 import scheduling_data
 import syllabus_ingest
 import throttle
+import trust
 from task_dag import CycleError, validate_dag
 from ai_metrics import Timer, log_request
 from timezones import parse_day, user_zone
@@ -264,6 +265,8 @@ def rebalance_preview(user_id):
         log_request(user_id, "rebalance", "error", error_code="SCHEDULER_ERROR", latency_ms=timer.ms)
         return api_error("The scheduler hit an unexpected problem.", "SCHEDULER_ERROR", 500)
 
+    for option in result.options:
+        trust.explain_option(option, tasks, cfg, rules, result.symbolic)
     payload = result.to_dict()
     import fsrs_scheduler
     fsrs_scheduler.remap_review_ids(payload, meta.get("review_map"))

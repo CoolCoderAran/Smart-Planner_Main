@@ -131,7 +131,7 @@
             description: item.description || "", location: item.location || "", category: item.category || "",
             provider: item.provider || "local", connectionId: item.connection_id || null,
             sync: item.sync_status || "local", note: item.conflict_note || "", error: item.sync_error || "",
-            sample: !!item.is_sample, readOnly: !!item.read_only, done: !!item.completed, raw: item
+            sample: !!item.is_sample, readOnly: !!item.read_only, done: !!item.completed, why: item.why || null, raw: item
         };
         if (allDay) {
             ev.startKey = String(item.start_time).slice(0, 10);
@@ -167,18 +167,24 @@
     /* ================================================================ rendering */
     var view = $("#calView");
 
-    function badgesFor(ev, compact) {
+    /* Why a study block is where it is (backend/trust.py). Narrow columns only have room for the icon. */
+    function whyTitle(ev) { return "Why here? " + ev.why.facts.join(" · "); }
+    function whyLine(ev) {
+        return ev.why ? '<span class="why why-' + ev.why.kind + '" title="' + esc(whyTitle(ev)) + '"><svg class="ic" aria-hidden="true"><use href="#i-' + ev.why.icon + '"/></svg><span>' + esc(ev.why.text) + "</span></span>" : "";
+    }
+    function badgesFor(ev, compact, whyBeside) {
         var out = [];
         if (ev.sample) out.push('<span class="badge badge-sample">Sample</span>');
         if (ev.sync === "conflict") out.push('<span class="badge badge-conflict" title="' + esc(ev.note) + '"><svg class="ic" aria-hidden="true"><use href="#i-triangle-alert"/></svg>Conflict</span>');
         else if (ev.sync === "error") out.push('<span class="badge badge-error" title="' + esc(ev.error) + '">Sync error</span>');
         else if (ev.sync === "pending") out.push('<span class="badge badge-pending">Syncing</span>');
+        if (ev.why && compact && !whyBeside) out.push('<span class="badge badge-why" title="' + esc(whyTitle(ev)) + '"><svg class="ic" aria-hidden="true"><use href="#i-' + ev.why.icon + '"/></svg></span>');
         if (ev.readOnly && !compact) out.push('<span class="badge" title="Read-only calendar"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg></span>');
         return out.length ? '<span class="ev-badges">' + out.join("") + "</span>" : "";
     }
     function evLabel(ev) {
         var when = ev.allDay ? "All day" : timeLabel(ev.start) + " to " + timeLabel(ev.end);
-        return ev.title + ", " + when + (ev.sample ? ", sample" : "") + (ev.kind === "task" ? ", task" : "") + ", " + (PROVIDER_NAMES[ev.provider] || "");
+        return ev.title + ", " + when + (ev.sample ? ", sample" : "") + (ev.kind === "task" ? ", task" : "") + ", " + (PROVIDER_NAMES[ev.provider] || "") + (ev.why ? ". Why here: " + ev.why.text : "");
     }
     function chip(ev) {
         return '<button type="button" class="mo-chip ' + providerClass(ev) + (ev.kind === "task" ? " is-task" : "") + (ev.sample ? " is-sample" : "") + (ev.done ? " is-done" : "") + '" data-id="' + ev.id + '" data-kind="' + ev.kind + '" aria-label="' + esc(evLabel(ev)) + '">' +
@@ -237,7 +243,8 @@
                 var ev = it.ev;
                 var time = timeLabel(ev.start) + " – " + timeLabel(ev.end);
                 return '<button type="button" class="ev ' + providerClass(ev) + (ev.kind === "task" ? " is-task" : "") + (ev.sample ? " is-sample" : "") + (ev.done ? " is-done" : "") + '" data-id="' + ev.id + '" data-kind="' + ev.kind + '" aria-label="' + esc(evLabel(ev)) + '" style="top:' + top.toFixed(1) + "px;height:" + height.toFixed(1) + "px;left:calc(" + (it.lane / it.lanes * 100).toFixed(2) + "% + 2px);width:calc(" + (100 / it.lanes).toFixed(2) + '% - 4px)">' +
-                    '<span class="ev-title">' + esc(ev.title) + "</span>" + (height >= 34 ? '<span class="ev-time">' + esc(time) + badgesFor(ev, height < 52) + "</span>" : "") + "</button>";
+                    '<span class="ev-title">' + esc(ev.title) + "</span>" + (height >= 34 ? '<span class="ev-time">' + esc(time) + badgesFor(ev, n > 1 || height < 52, n === 1) + (n === 1 ? whyLine(ev) : "") + "</span>"
+                        : n === 1 ? whyLine(ev) : "") + "</button>";
             }).join("");
             var now = (k === today) ? '<div class="wk-now" style="top:' + (hourOf(nowMs, k) * HOUR_PX).toFixed(1) + 'px" aria-hidden="true"></div>' : "";
             return '<div class="wk-col' + (k === today ? " is-today" : "") + '" data-day="' + k + '">' + html + now + "</div>";
@@ -271,7 +278,7 @@
                     var ev = x.ev;
                     var time = x.seg.allDay ? "All day" : timeLabel(x.seg.start) + " – " + timeLabel(x.seg.end);
                     var sub = [ev.location, ev.sample ? "Sample" : (PROVIDER_NAMES[ev.provider] || ""), ev.kind === "task" ? "Task" : ""].filter(Boolean).join(" · ");
-                    return '<button type="button" class="ag-item ' + providerClass(ev) + (ev.sample ? " is-sample" : "") + (ev.done ? " is-done" : "") + '" data-id="' + ev.id + '" data-kind="' + ev.kind + '" aria-label="' + esc(evLabel(ev)) + '"><span class="ag-time">' + esc(time) + '</span><span class="ag-main"><span class="ag-title">' + esc(ev.title) + '</span><span class="ag-sub">' + esc(sub) + "</span></span>" + badgesFor(ev, true) + "</button>";
+                    return '<button type="button" class="ag-item ' + providerClass(ev) + (ev.sample ? " is-sample" : "") + (ev.done ? " is-done" : "") + '" data-id="' + ev.id + '" data-kind="' + ev.kind + '" aria-label="' + esc(evLabel(ev)) + '"><span class="ag-time">' + esc(time) + '</span><span class="ag-main"><span class="ag-title">' + esc(ev.title) + '</span><span class="ag-sub">' + esc(sub) + "</span>" + whyLine(ev) + "</span>" + badgesFor(ev) + "</button>";
                 }).join("") + "</div></section>";
         }
         return '<div class="ag">' + (html || '<div class="ag-empty"><svg class="ic" aria-hidden="true"><use href="#i-calendar-check"/></svg><p>Nothing scheduled in the next 30 days.</p></div>') + "</div>";
@@ -293,15 +300,20 @@
     }
 
     /* ============================================================ data loading */
+    var loaded = [], changes = [];                               // what the server said, and what was changed since (see change)
+    function showEvents(keepScroll) {
+        state.events = changes.reduce(function (events, show) { return show(events); }, loaded);
+        renderView(keepScroll);
+    }
     async function loadEvents(keepScroll) {
         var token = ++state.token, r = rangeKeys();
         var res = await api("GET", "/api/calendar/feed?start=" + encodeURIComponent(new Date(dayStartMs(addDays(r.from, -1))).toISOString()) + "&end=" + encodeURIComponent(new Date(dayStartMs(addDays(r.to, 1))).toISOString()));
         if (token !== state.token) return;                       // a newer navigation superseded this one
         if (!res.ok) { alertBar("error", "We couldn’t load your calendar. " + esc(res.data.error || ""), "load"); return; }
         clearAlert("load");
-        state.events = (res.data.feed || []).map(normalise);
+        loaded = (res.data.feed || []).map(normalise);
         state.loaded = true;
-        renderView(keepScroll);
+        showEvents(keepScroll);
         renderRail();
     }
     async function loadConnections() {
@@ -443,7 +455,7 @@
             writable.map(function (c) { return '<option value="' + c.id + '"' + (target && target.id === c.id ? " selected" : "") + ">" + esc(c.name + (c.account ? " (" + c.account + ")" : "")) + "</option>"; }).join("") + "</select>" +
             '<p class="insp-note">Edits and deletes sync both ways. Sample events never leave Syllabix.</p></div><div class="prov-list">' + provs + '<button type="button" class="prov-btn p-ics" data-add="ics"><span class="dot"></span><span class="grow">Import or subscribe (.ics)</span></button></div></section>' +
             '<section class="insp-section" data-stat="export"><div class="insp-title"><h3>Subscribe &amp; export</h3></div>' + feed +
-            '<a class="btn btn-ghost btn-block" href="/calendar/export.ics" download><svg class="ic" aria-hidden="true"><use href="#i-download"/></svg> Download .ics</a></section>';
+            '<a class="btn btn-ghost btn-block" href="/calendar/export.ics" download><svg class="ic" aria-hidden="true"><use href="#i-download"/></svg> Download .ics</a><p class="insp-note">Your events, study blocks and open deadlines, once. Your <a class="link" href="/planner/export?format=csv" download>tasks as a table (.csv)</a>.</p></section>';
     }
 
     /* ================================================================== modals */
@@ -494,6 +506,7 @@
         $("#evTitleHead").textContent = item ? (isTask ? "Task" : "Event") : "New " + (isTask ? "task" : "event");
         $("#evTitle").value = item ? item.title : (opts.title || "");
         var banner = $("#evBanner"), meta = $("#evMeta"); banner.hidden = true; banner.className = "cal-note"; meta.textContent = "";
+        $("#evWhy").hidden = !(item && item.why); $("#evWhy").innerHTML = item ? whyLine(item) : "";
         var readOnly = !!(item && item.readOnly && item.kind === "event");
         if (item) {
             $("#evDate").value = item.startKey;
@@ -519,15 +532,53 @@
         showModal(evModal);
     }
 
+    /* Tasks: a change shows at once. If it is refused, the calendar is as before and says why. They are sent one by one. */
+    var line = Promise.resolve();
+    async function change(show, failed, url, body) {
+        changes.push(show);
+        showEvents(true);
+        var saved = line.then(function () { return typeof body === "function" ? body() : body; }).then(function (sent) {
+            return sent ? api("POST", url, sent) : { ok: false, skipped: true };
+        });
+        line = saved.catch(function () { /* whatever goes wrong with one, the next one is sent */ });
+        var res = await saved;
+        changes.splice(changes.indexOf(show), 1);
+        if (res.ok) loaded = show(loaded);
+        else if (!res.skipped) window.SPToast.error(failed + ": " + (res.data.error || "the server answered with error " + res.status + "."));
+        showEvents(true);
+        loadEvents(true); loadStats();                                       // (an answer that is under way doesn't know of this)
+        return res;
+    }
+    function isTask(task) { return function (ev) { return ev.kind === "task" && ev.id === task.id; }; }
+    async function undoable(task, text, show, failed, url, body) {
+        var first, toast = window.SPToast.show(text, { undo: function () {
+            change(function (events) { return events.filter(function (ev) { return !isTask(task)(ev); }).concat([task]); }, "Couldn’t undo that", "/planner/undo",
+                   function () { return first.then(function (r) { return r.ok ? r.data.undo : null; }); });
+        } });
+        first = change(show, failed, url, body);
+        if (!(await first).ok) toast.close();
+    }
+    function taskFields(title, date) {
+        return { title: title, due_date: date, due_time: $("#evStart").value || null, estimated_minutes: parseInt($("#tkMinutes").value, 10) || 30, subject: $("#tkSubject").value.trim(), priority: parseInt($("#tkPriority").value, 10) || 2 };
+    }
+    async function saveTask(title, date) {
+        var task = editor.item, body = taskFields(title, date), d = keyParts(date), t = (body.due_time || "23:59").split(":").map(Number);
+        var start = zonedToMs(d[0], d[1], d[2], t[0], t[1]);
+        var moved = Object.assign({}, task, { title: title, start: start, end: start + body.estimated_minutes * 60000, startKey: date, raw: Object.assign({}, task.raw, body) });
+        hideModal(evModal);
+        var res = await change(function (events) { return events.map(function (ev) { return isTask(task)(ev) ? moved : ev; }); }, "Couldn’t save “" + title + "”", "/planner/update/" + task.id, body);
+        if (!res.ok && !openModal && editor.item === task) { showModal(evModal); evError(res.data.error || "Couldn’t save that. Please try again."); }        // with everything that was typed
+    }
     async function saveEditor(e) {
         e.preventDefault();
         var title = $("#evTitle").value.trim(), date = $("#evDate").value;
         if (!title) return evError("Give it a title.");
         if (!date) return evError("Pick a date.");
+        if (editor.kind === "task" && editor.item) return saveTask(title, date);
         var btn = $("#evSave"); btn.disabled = true; var res;
         if (editor.kind === "task") {
-            var body = { title: title, due_date: date, due_time: $("#evStart").value || null, estimated_minutes: parseInt($("#tkMinutes").value, 10) || 30, subject: $("#tkSubject").value.trim(), priority: parseInt($("#tkPriority").value, 10) || 2 };
-            res = await api("POST", editor.item ? "/planner/update/" + editor.item.id : "/planner/add", body);
+            var body = taskFields(title, date);
+            res = await api("POST", "/planner/add", body);
         } else {
             var allDay = $("#evAllDay").checked, start = $("#evStart").value, end = $("#evEnd").value;
             if (!allDay && (!start || !end)) { btn.disabled = false; return evError("Set a start and end time."); }
@@ -542,14 +593,17 @@
         await Promise.all([loadEvents(true), loadStats()]); setTimeout(loadConnections, 1500);
     }
     async function deleteEditor() {
-        var btn = $("#evDelete");
+        var btn = $("#evDelete"), it = editor.item;
+        if (it.kind === "task") {                                            // no question first: it can be undone
+            hideModal(evModal);
+            return undoable(it, "Deleted “" + it.title + "”.", function (events) { return events.filter(function (ev) { return !isTask(it)(ev); }); }, "Couldn’t delete “" + it.title + "”", "/planner/delete/" + it.id, {});
+        }
         if (!btn.getAttribute("data-confirm")) {
             btn.setAttribute("data-confirm", "1"); btn.lastChild.textContent = " Click again to delete";
             setTimeout(function () { btn.removeAttribute("data-confirm"); btn.lastChild.textContent = " Delete"; }, 3500); return;
         }
         btn.removeAttribute("data-confirm"); btn.lastChild.textContent = " Delete";
-        var it = editor.item;
-        var res = it.kind === "task" ? await api("POST", "/planner/delete/" + it.id, {}) : await api("POST", "/api/calendar/events/delete/" + it.id, {});
+        var res = await api("POST", "/api/calendar/events/delete/" + it.id, {});
         if (!res.ok) return evError(res.data.error || "Couldn’t delete that.");
         hideModal(evModal); await Promise.all([loadEvents(true), loadStats()]); setTimeout(loadConnections, 1500);
     }
@@ -557,10 +611,12 @@
     $("#evDelete").addEventListener("click", deleteEditor);
     $("#evAllDay").addEventListener("change", syncAllDay);
     $$("#evKind [data-kind]").forEach(function (b) { b.addEventListener("click", function () { if (!editor.item) setKind(b.getAttribute("data-kind")); }); });
-    $("#evToggle").addEventListener("click", async function () {
-        var res = await api("POST", "/planner/toggle/" + editor.item.id, {});
-        if (!res.ok) return evError(res.data.error || "Couldn’t update that task.");
-        hideModal(evModal); await Promise.all([loadEvents(true), loadStats()]);
+    $("#evToggle").addEventListener("click", function () {
+        var it = editor.item, done = !it.done, failed = "Couldn’t " + (done ? "complete" : "reopen") + " “" + it.title + "”", url = "/planner/toggle/" + it.id;
+        function show(events) { return events.map(function (ev) { return isTask(it)(ev) ? Object.assign({}, ev, { done: done }) : ev; }); }
+        hideModal(evModal);
+        if (done) undoable(it, "Done: “" + it.title + "”", show, failed, url, { completed: true });
+        else change(show, failed, url, { completed: false });
     });
     evModal.addEventListener("click", async function (e) {
         if (e.target.id === "evDismiss") { await api("POST", "/api/calendar/events/" + editor.item.id + "/dismiss-conflict", {}); hideModal(evModal); loadEvents(true); }

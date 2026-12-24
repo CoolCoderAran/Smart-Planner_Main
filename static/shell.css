@@ -243,3 +243,27 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; border: 1px soli
     .topbar-title h1 { font-size: 17px; }
     .ws-page { padding-top: 20px; }
 }
+
+
+/* ------------------------------------------------------------------ toasts (toast.js) */
+.toast-region { position: fixed; right: 20px; bottom: 24px; z-index: 95; display: flex; flex-direction: column; align-items: flex-end; gap: 10px;
+                pointer-events: none; max-width: min(440px, calc(100vw - 24px)); }
+.toast { display: flex; align-items: center; gap: 14px; padding: 10px 12px 10px 16px; border-radius: 12px; border: 1px solid var(--border-strong);
+         border-left: 4px solid var(--accent-primary); background: linear-gradient(var(--bg-elevated), var(--bg-elevated)) var(--bg-canvas); box-shadow: var(--shadow-pop);
+         color: var(--text-primary); font-size: 13.5px; font-weight: 600; line-height: 1.4; pointer-events: auto; animation: toast-in 0.2s ease-out; }
+.toast.success { border-left-color: var(--success); }
+.toast.error { border-left-color: var(--danger); }
+.toast-text { padding: 4px 4px 4px 0; overflow-wrap: anywhere; }
+.toast-action { flex: none; min-height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--accent-soft); color: var(--accent-text); font: inherit; font-weight: 700; cursor: pointer; }
+.toast-action:hover { background: var(--accent-primary); color: var(--on-accent); }
+.toast.leaving { opacity: 0; transform: translateY(6px); transition: opacity 0.2s ease, transform 0.2s ease; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (max-width: 640px) { .toast-region { left: 12px; right: 12px; bottom: 12px; align-items: stretch; max-width: none; } .toast { justify-content: space-between; } .toast-action { min-height: 36px; } }
+@media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
+
+/* ------------------------------------------------------------------ "Why here?": the reason for a study block (backend/trust.py) */
+.why { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; font-size: 12px; font-weight: 500; line-height: 1.35; color: var(--text-secondary); }
+.why .ic { flex: none; width: 12px; height: 12px; color: var(--accent-text); }
+.why > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.why-late .ic { color: var(--danger); }
+.why-rule .ic, .why-memory .ic { color: var(--success); }

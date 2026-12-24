@@ -83,11 +83,18 @@
 .pl-sort select:focus { outline: none; }
 .pl-sort:focus-within { border-color: var(--accent-primary); }
 .pl-sort select option { background: var(--bg-canvas); color: var(--text-primary); }
-.pl-filter-pop { position: relative; }
+.pl-filter-pop, .pl-export { position: relative; }
 .pl-popover { position: absolute; right: 0; top: calc(100% + 6px); z-index: 25; width: 230px; display: flex; flex-direction: column; gap: 8px; padding: 12px;
               background: var(--bg-canvas); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: var(--shadow-pop); }
 .pl-popover .pl-chips { padding: 0; }
 .pl-popover .pl-linkbtn { align-self: flex-start; }
+summary.pl-toolbtn { list-style: none; cursor: pointer; }
+summary.pl-toolbtn::-webkit-details-marker { display: none; }
+[open] > summary.pl-toolbtn { border-color: var(--border-strong); color: var(--text-primary); }
+.pl-export-menu { width: 270px; gap: 2px; padding: 6px; }
+.pl-export-menu a { display: flex; flex-direction: column; gap: 1px; padding: 8px 10px; border-radius: 8px; font-size: 12.5px; color: var(--text-secondary); }
+.pl-export-menu a:hover { background: var(--bg-elevated); }
+.pl-export-menu strong { font-size: 13px; font-weight: 600; color: var(--text-primary); }
 
 /* ------------------------------------------------------------------ canvas */
 .pl-canvas { flex: 1; width: 100%; max-width: 1240px; margin: 0 auto; padding: 22px var(--pad-x) 96px; display: flex; flex-direction: column; gap: 14px; }
@@ -152,6 +159,7 @@ html:has(> .pl-body) { scroll-padding-top: 168px; }        /* the bar is sticky 
     .pl-batch { position: fixed; inset: auto 12px 12px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
     .pl-batch span { grid-column: 1 / -1; }
     .pl-batch button { min-height: 36px; padding: 4px; font-size: 12px; line-height: 1.2; }
+    body:has(.pl-batch:not([hidden])) .toast-region { bottom: 116px; }
 }
 
 .pl-viewhead { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; padding: 6px 2px 0; }
@@ -187,6 +195,10 @@ html:has(> .pl-body) { scroll-padding-top: 168px; }        /* the bar is sticky 
 .pl-row.is-selected { background: var(--accent-soft); }
 .pl-row.is-dragging { opacity: 0.4; }
 .pl-row.is-new { animation: pl-flash 1.6s ease-out; }
+.pl-row.is-pending { opacity: 0.75; }
+.pl-row.has-why > * { grid-row: 1 / span 2; }             /* why the study block is there: a second line under the title */
+.pl-row.has-why > :is(.pl-title, .pl-badges) { grid-row: 1; }
+.pl-row > .pl-why { grid-column: 4 / 6; grid-row: 2; }
 @keyframes pl-flash { from { background: var(--accent-soft); } }
 .pl-grip { color: var(--text-muted); font-size: 11px; letter-spacing: -2px; cursor: grab; opacity: 0; user-select: none; transition: opacity 0.12s; }
 .pl-row:hover .pl-grip, .pl-row:focus-visible .pl-grip { opacity: 1; }
@@ -321,6 +333,13 @@ html:has(> .pl-body) { scroll-padding-top: 168px; }        /* the bar is sticky 
     .pl-badges { grid-column: 3; grid-row: 2; flex-wrap: wrap; justify-content: flex-start; }
     .pl-badges > .pl-lock { order: 1; max-width: 100%; }
     .pl-badges:empty { display: none; }
+    .pl-row.has-why > * { grid-row: 1 / span 3; }
+    .pl-row > .pl-why { grid-column: 3; grid-row: 2; }
+    .pl-row.has-why > .pl-why { align-items: flex-start; }
+    .pl-row.has-why > .pl-why .ic { margin-top: 2px; }
+    .pl-row.has-why > .pl-why > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+    .pl-row.has-why > .pl-title { grid-row: 1; }
+    .pl-row.has-why > .pl-badges { grid-row: 3; }
     .pl-row .pl-actions { grid-column: 4; grid-row: 1 / span 2; width: auto; overflow: visible; opacity: 1; }
     .pl-actions .pl-act { display: none; }
     .pl-focus { justify-content: center; width: 38px; height: 38px; padding: 0; border-radius: 10px; }
@@ -391,6 +410,13 @@ html:has(> .pl-body) { scroll-padding-top: 168px; }        /* the bar is sticky 
 .pl-plan-note { font-size: 12px; color: var(--text-secondary); }
 .pl-plan-note code { margin-left: 4px; font-size: 11.5px; color: var(--accent-text); }
 .pl-plan .btn { margin-top: auto; align-self: flex-start; }
+.pl-plan-why { display: flex; flex-direction: column; gap: 7px; padding-top: 8px; border-top: 1px solid var(--border-hairline); list-style: none; }
+.pl-plan-why li { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.pl-plan-slot { font-size: 12.5px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-plan-slot strong { color: var(--text-primary); font-weight: 600; }
+.pl-plan-why .why { align-items: flex-start; }
+.pl-plan-why .why .ic { margin-top: 2px; }
+.pl-plan-why .why > span { white-space: normal; }
 
 /* ------------------------------------------------------------------ inspector: slide-over at every width
    The Planner starts with it closed (data-inspector-default="closed"), so the list gets the full width;

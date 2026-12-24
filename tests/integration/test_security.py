@@ -342,7 +342,7 @@ ATTACKS = [
     ("POST", "/planner/toggle/{task}", None), ("POST", "/planner/delete/{task}", None), ("DELETE", "/planner/delete/{sub}", None),
     ("POST", "/planner/subtask/add", {"parent_id": "{task}", "title": "pwned"}),
     ("POST", "/planner/recurrence/{task}", {"recurrence": "daily"}), ("POST", "/planner/reorder", {"ordered_ids": ["{task}"]}),
-    ("POST", "/planner/batch", {"action": "delete", "task_ids": ["{task}"]}),
+    ("POST", "/planner/batch", {"action": "delete", "task_ids": ["{task}"]}), ("POST", "/planner/undo", {"action": "delete", "task_ids": ["{task}"]}),
     ("POST", "/planner/quick-add", {"title": "pwned", "depends_on": ["{task}"]}),
     ("GET", "/api/intelligence/tasks/{task}/dependencies", None),
     ("GET", "/api/telemetry/profile?task_id={task}", None),
@@ -408,7 +408,7 @@ def test_listings_only_ever_show_my_own_rows(owned, make_client):
     b = make_client()
     for url in ("/planner", "/planner/view", "/api/rules", "/api/fsrs/units", "/api/ai/threads", "/api/intelligence/revisions",
                 "/api/calendar/connections", "/api/calendar/sync-history", "/planner/insights/rules", "/api/analytics/summary",
-                "/api/achievements", "/focus/active", "/get_recent_sessions", "/settings/export"):
+                "/api/achievements", "/focus/active", "/get_recent_sessions", "/settings/export", "/planner/export"):
         text = b.get(url).get_data(as_text=True)
         assert "A's essay" not in text and "A's event" not in text and "a-rule" not in text and "A's feed event" not in text, url
 

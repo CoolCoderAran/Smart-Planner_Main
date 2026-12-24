@@ -482,6 +482,91 @@ def test_deleting_a_task_deletes_everything_below_it(client, sql, family, batch)
     assert rows(sql, family, "is_deleted") == {"Project": 1, "Step": 1, "Detail": 1, "Outline": 1, "Other": 0}
 
 
+# --------------------------------------------------------------------------- undo
+@pytest.fixture(params=["one", "batch"])
+def act(client, family, request):
+    """``act("delete")`` or ``act("complete")`` on the project of ``family``; returns what the answer says about undoing it."""
+    def run(action):
+        url, body = (f"/planner/{'toggle' if action == 'complete' else action}/{family['Project']}", {}) if request.param == "one" else \
+            ("/planner/batch", {"action": action, "task_ids": [family["Project"]]})
+        return client.post(url, json=body).get_json()["undo"]
+    return run
+
+
+def state(sql, client):
+    return sql("SELECT id, title, completed, completed_at, is_deleted, due_date FROM planner_tasks WHERE user_id = %s ORDER BY id", client.user_id)
+
+
+@pytest.mark.parametrize("action", ["delete", "complete"])
+def test_undo_restores_exactly_what_was_there(client, sql, family, seed, act, action):
+    """Ticking the project again to untick it also unticked the step that was finished last week."""
+    seed.task(client.user_id, "Thrown away", parent_id=family["Project"], is_deleted=1)
+    before = state(sql, client)
+    undo = act(action)
+    changed = {"Project", "Step", "Detail"} | ({"Outline"} if action == "delete" else set())
+    assert undo == {"action": action, "task_ids": sorted(family[name] for name in changed), "created_ids": []}
+    assert state(sql, client) != before
+    for expected in len(changed), 0:                                # a second click finds nothing left to do
+        r = client.post("/planner/undo", json=undo)
+        assert (r.status_code, r.get_json()) == (200, {"success": True, "restored": expected})
+        assert state(sql, client) == before
+
+
+@pytest.mark.parametrize("one", [True, False])
+def test_undoing_a_tick_takes_the_next_occurrence_back_too(client, sql, one):
+    _r, weekly = add(client, title="Reading", recurrence="weekly:mon", due_date=d(0))
+    before = state(sql, client)
+
+    def tick():
+        url, body = (f"/planner/toggle/{weekly['id']}", {}) if one else ("/planner/batch", {"action": "complete", "task_ids": [weekly["id"]]})
+        return client.post(url, json=body).get_json()["undo"]
+    undo = tick()
+    assert len(undo["created_ids"]) == 1 and len(state(sql, client)) == 2
+    client.post("/planner/undo", json=undo)
+    assert [t for t in state(sql, client) if not t["is_deleted"]] == before
+    again = tick()                                                  # the one it had made is gone, so there is a new one
+    assert len(again["created_ids"]) == 1 and again["created_ids"] != undo["created_ids"]
+    client.post(f"/planner/toggle/{again['created_ids'][0]}")
+    client.post("/planner/undo", json=again)                        # but not if that has been done meanwhile
+    assert sql.scalar("SELECT is_deleted FROM planner_tasks WHERE id = %s", again["created_ids"][0]) == 0
+
+
+def test_a_page_that_is_out_of_date_does_not_reopen_what_another_tab_has_done(client, sql, family):
+    url = f"/planner/toggle/{family['Project']}"
+    first = client.post(url, json={"completed": True}).get_json()
+    before = state(sql, client)
+    again = client.post(url, json={"completed": True}).get_json()              # the other tab still shows it as open
+    assert first["undo"] and again["undo"] is None and again["task"]["completed"] == 1 and state(sql, client) == before
+    client.post(url, json={"completed": False})
+    client.post(url, json={"completed": False})
+    assert rows(sql, family, "completed") == dict.fromkeys(family, 0)
+
+
+def test_there_is_nothing_to_undo_about_reopening_or_moving(client, family):
+    client.post(f"/planner/toggle/{family['Other']}")
+    assert client.post(f"/planner/toggle/{family['Other']}").get_json()["undo"] is None
+    assert client.post("/planner/batch", json={"action": "shift_today", "task_ids": [family["Other"]]}).get_json()["undo"] is None
+
+
+@pytest.mark.parametrize("body", [{}, {"action": "explode", "task_ids": [1]}, {"action": "delete"}, {"action": "delete", "task_ids": []},
+                                  {"action": "delete", "task_ids": "1"}, {"action": "delete", "task_ids": ["x"]}, {"action": "complete", "task_ids": [1], "created_ids": [None]},
+                                  {"action": "complete", "task_ids": [1], "created_ids": {"a": 1}}, {"action": "delete", "task_ids": [1] * 5001}], ids=str)
+def test_undo_checks_what_it_is_sent(client, body):
+    r = client.post("/planner/undo", json=body)
+    assert (r.status_code, r.get_json()["code"]) == (400, "INVALID_UNDO")
+
+
+def test_nobody_undoes_somebody_elses_action(client, sql, family, make_client):
+    undo = client.post(f"/planner/delete/{family['Project']}").get_json()["undo"]
+    stranger = make_client()
+    r = stranger.post("/planner/undo", json=undo)
+    assert (r.status_code, r.get_json()["code"]) == (404, "TASK_NOT_FOUND")
+    mine = stranger.post("/planner/add", json={"title": "Mine"}).get_json()["task"]["id"]
+    stranger.post(f"/planner/toggle/{mine}")
+    assert stranger.post("/planner/undo", json={"action": "complete", "task_ids": [mine], "created_ids": [family["Other"]]}).status_code == 200
+    assert rows(sql, family, "is_deleted") == {"Project": 1, "Step": 1, "Detail": 1, "Outline": 1, "Other": 0}
+
+
 def test_ticking_several_tasks_at_once_keeps_the_repeating_ones_going(client, sql):
     _r, weekly = add(client, title="Reading", recurrence="weekly:mon", due_date=d(0))
     other = client.post("/planner/add", json={"title": "Once"}).get_json()["task"]

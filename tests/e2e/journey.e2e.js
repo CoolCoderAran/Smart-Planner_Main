@@ -158,7 +158,8 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     page.removeAllListeners("dialog");
     page.on("dialog", dialog => { said = dialog.message(); return dialog[reply](); });
     const press = label => bar.getByRole("button", { name: label }).click();
-    const pressAndReload = label => Promise.all([page.waitForEvent("load"), press(label)]);
+    const pressAndSave = async label => check(`“${label}” is saved`, (await Promise.all([page.waitForResponse("**/planner/batch"), press(label)]))[0].status() === 200);
+    const undo = async () => check("...and undone on the server", (await Promise.all([page.waitForResponse("**/planner/undo"), page.locator(".toast-action", { hasText: "Undo" }).last().click()]))[0].status() === 200);
     check("nothing selected, no batch bar", !(await bar.isVisible()));
     await tick("Old worksheet");
     check("ticking a row shows the batch bar", await bar.isVisible() && (await selected()) === "1 task selected", await selected());
@@ -176,23 +177,34 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     await tick("Spare reading");
 
     await page.route("**/planner/batch", route => route.fulfill({ status: 409, contentType: "application/json", body: '{"error": "Try that again."}' }));
-    await Promise.all([page.waitForEvent("dialog"), press("Shift to Today")]);
-    check("a refusal is shown and the selection stays", said === "Try that again." && (await selected()) === "2 tasks selected", said);
+    await press("Shift to Today");
+    await page.locator(".toast.error").waitFor();
+    check("a refusal is shown and the selection stays", (await page.locator(".toast.error").innerText()) === "Couldn’t move 2 tasks: Try that again." && (await selected()) === "2 tasks selected" &&
+          !/Today/.test(await rowFor("Old worksheet").innerText()), await page.locator(".toast.error").innerText());
     await page.unroute("**/planner/batch");
     drain(problems);                                                            // the browser logs the 409 I made up
 
-    await pressAndReload("Shift to Today");
+    await pressAndSave("Shift to Today");
     check("shift to today moves both", /Today/.test(await rowFor("Old worksheet").innerText()) && /Today/.test(await rowFor("Spare reading").innerText()));
     await tick("Old worksheet");
     reply = "dismiss";
     await press("Delete Selected");
     check("deleting asks first", said === "Delete all selected tasks?" && await rowFor("Old worksheet").isVisible(), said);
     reply = "accept";
-    await pressAndReload("Delete Selected");
+    await pressAndSave("Delete Selected");
     check("...and then deletes only what was ticked", (await rowFor("Old worksheet").count()) === 0 && await rowFor("Spare reading").isVisible());
+    await undo();
+    check("a deleted task comes back", await rowFor("Old worksheet").isVisible() && !(await page.locator(".toast:not(.leaving) .toast-action").count()));
+    await Promise.all([page.waitForResponse("**/planner/delete/*"), pointAndUse("Old worksheet", '[data-action="delete"]', "click")]);
+    check("one task is deleted without a question", (await rowFor("Old worksheet").count()) === 0);
     await tick("Spare reading");
-    await pressAndReload("Mark Completed");
+    await pressAndSave("Mark Completed");
     check("mark completed takes the task off the list", (await rowFor("Spare reading").count()) === 0);
+    await undo();
+    check("...and undo puts it back", await rowFor("Spare reading").isVisible());
+    await Promise.all([page.waitForResponse("**/planner/toggle/*"), rowFor("Spare reading").locator(".pl-check").click()]);
+    await page.reload();
+    check("after a reload everything is as it was shown", (await rowFor("Old worksheet").count()) === 0 && (await rowFor("Spare reading").count()) === 0 && await rowFor("Slow upload").isVisible());
     await page.click('.pl-view[data-view="completed"]');
     check("...and into Completed", await rowFor("Spare reading").isVisible());
     await page.click('.pl-view[data-view="active"]');
@@ -226,14 +238,40 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     const rescueBtn = page.locator("#plRisk button", { hasText: "Rescue my week" });
     await rescueBtn.waitFor({ timeout: 15000 });
     check("an overloaded week offers Rescue My Week", await rescueBtn.isVisible());
-    await rescueBtn.click();
-    await page.waitForSelector("#plRescue .pl-plan", { timeout: 20000 });
-    check("three recovery plans are shown side by side", (await page.locator("#plRescue .pl-plan").count()) === 3);
-    const applied = page.waitForResponse(r => r.url().endsWith("/api/rescue/apply"));
-    await page.locator("#plRescue .pl-plan button.btn-primary").first().click();
-    check("applying a plan succeeds", (await applied).status() === 200);
-    await page.waitForSelector("#plRescue", { state: "hidden", timeout: 10000 });
+    const rescue = async () => {
+      await rescueBtn.click();
+      await page.waitForSelector("#plRescue .pl-plan", { timeout: 20000 });
+      check("three recovery plans are shown side by side", (await page.locator("#plRescue .pl-plan").count()) === 3);
+      const applied = page.waitForResponse(r => r.url().endsWith("/api/rescue/apply"));
+      await page.locator("#plRescue .pl-plan button.btn-primary").first().click();
+      check("applying a plan succeeds", (await applied).status() === 200);
+      await page.waitForSelector("#plRescue", { state: "hidden", timeout: 10000 });
+    };
+    await rescue();
+    await page.click('.pl-view[data-view="active"]');
+    const reasons = page.locator(".pl-row .pl-why");
+    await reasons.first().waitFor();
+    check("the planned rows say why they are there", /^Why here: \S/.test(await reasons.first().textContent()), await reasons.first().textContent());
+    const undone = page.waitForResponse(/\/api\/intelligence\/revisions\/\d+\/undo$/);
+    await page.locator(".toast-action", { hasText: "Undo" }).last().click();
+    check("...and the rescue can be undone at once", (await undone).status() === 200 && await reasons.first().waitFor({ state: "detached" }).then(() => true));
+    await rescue();
     clean("rescue");
+
+    /* ---- the dashboard: a task ticked and one added, without loading the page again ---- */
+    await page.goto(base + "/dashboard");
+    await page.evaluate(() => { window.samePage = true; });
+    const chore = page.locator(".task-row", { hasText: "Water the plants" }), numbers = page.locator(".metrics .metric-value").first(), pending = Number(await numbers.innerText());
+    await page.fill("#dictInput", "Water the plants today");
+    await page.press("#dictInput", "Enter");
+    await chore.locator(".task-check").waitFor();
+    check("dashboard: a new task is there, counted, and the bar is empty", Number(await numbers.innerText()) === pending + 1 && (await page.inputValue("#dictInput")) === "", await numbers.innerText());
+    await chore.locator(".task-check").click();
+    await chore.first().waitFor({ state: "detached" });
+    await undo();
+    await chore.locator(".task-check").waitFor();
+    check("dashboard: ticked off, and back again", Number(await numbers.innerText()) === pending + 1 && await page.evaluate(() => window.samePage === true), await numbers.innerText());
+    clean("dashboard");
 
     /* ---- Syllabix AI: a suggestion clicked twice ---- */
     await page.route("**/api/ai/status", route => route.fulfill({ contentType: "application/json", body: '{"configured": true}' }));
@@ -245,6 +283,10 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     await page.waitForFunction(() => !document.querySelector("#userInput").disabled);
     check("...and then the next question can be typed", (await page.inputValue("#userInput")) === "");
     clean("AI chat");
+    await page.goto(base + "/ai#history");
+    await page.locator('[data-panel="history"]').getByText("Rescued").first().waitFor();
+    check("“Open History” in a message leads to what can be undone", await page.locator('[data-panel="history"]').isVisible());
+    clean("history");
 
     /* ---- Settings: "Clear chat history", while the assistant is open in another tab ---- */
     const chats = async () => (await api(page, "GET", "/api/ai/threads")).data.threads.length;

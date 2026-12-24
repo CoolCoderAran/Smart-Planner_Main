@@ -8,7 +8,7 @@ const OUT = (process.env.SYLLABIX_JSDOM_FIXTURES || path.join(__dirname, ".out")
 setTimeout(() => { console.log("WATCHDOG: hung"); process.exit(2); }, 90000).unref();
 let pass = 0, fail = 0;
 const ok = (n, c, x) => { c ? pass++ : fail++; console.log((c ? "PASS " : "FAIL ") + n + (!c && x !== undefined ? "  [" + x + "]" : "")); };
-const { settle, trackRequests, until } = require("./wait");
+const { heldPosts, settle, trackRequests, until } = require("./wait");
 const API = JSON.parse(fs.readFileSync(OUT + "cal_api.json", "utf8"));
 const PAGE = fs.readFileSync(OUT + "cal_page.html", "utf8").replace(/<script src="[^"]*"><\/script>/g, "");
 
@@ -40,7 +40,7 @@ function load(opts = {}) {
     return json({ message: "ok", success: true });
   });
   w.eval(fs.readFileSync(S + "theme-boot.js", "utf8"));
-  for (const f of ["theme.js", "prefs.js", "shell.js", "calendar.js"]) w.eval(fs.readFileSync(S + f, "utf8"));
+  for (const f of ["theme.js", "prefs.js", "shell.js", "toast.js", "calendar.js"]) w.eval(fs.readFileSync(S + f, "utf8"));
   return w;
 }
 const $ = (w, s) => w.document.querySelector(s), $$ = (w, s) => [...w.document.querySelectorAll(s)];
@@ -274,6 +274,44 @@ const titleOf = (el) => (el.querySelector(".ev-title, .ag-title") || el).textCon
   { const w2 = load({ search: "?gcal_readonly=1&gcal_connected=1" }); await settle(w2);
     ok("?gcal_readonly=1 shows the read-only warning with a Reconnect action", /read-only/.test($(w2, "#calAlerts").textContent) && /Reconnect/.test($(w2, "#calAlerts").textContent));
     ok("...and the query string is removed from the address bar", w2.location.search === ""); }
+
+  /* ===== tasks change at once, and go back if the server refuses ===== */
+  { const w3 = load(), d = w3.document; await settle(w3); heldPosts(w3, (url) => ({ "/api/calendar/feed": w3.feed, "/api/calendar/connections": API.connections, "/api/calendar/stats": API.stats })[url]);
+    w3.feed = API.feed; await goto(w3, today, "agenda");
+    const item = (t) => $$(w3, ".ag-item").find(e => e.querySelector(".ag-title").textContent === t), toasts = () => $$(w3, ".toast:not(.leaving)").map(t => t.querySelector(".toast-text").textContent);
+    const post = async () => { await until(() => w3.__posts.length); return w3.__posts.shift(); }, undo = () => $$(w3, ".toast:not(.leaving) .toast-action").pop();
+    const openTask = async () => { click(w3, item("Lab report")); await until(() => $(w3, "#eventModal").contains(d.activeElement)); };
+    await openTask(); click(w3, $(w3, "#evDelete"));
+    ok("delete a task: gone at once, no second click, with Undo", !item("Lab report") && $(w3, "#eventModal").hidden && toasts()[0] === "Deleted “Lab report”.", toasts());
+    (await post()).answer({ error: "Not now." }, 409); await until(() => item("Lab report"));
+    ok("...refused: it is back, with the reason", toasts().join() === "Couldn’t delete “Lab report”: Not now.", toasts());
+    await openTask(); click(w3, $(w3, "#evDelete")); click(w3, undo());
+    ok("...undone: back at once", !!item("Lab report"));
+    const receipt = { action: "delete", task_ids: [API.ids.task], created_ids: [] }; (await post()).answer({ success: true, undo: receipt });
+    const back = await post(); ok("...on the server as well, with its receipt", back.url === "/planner/undo" && JSON.stringify(back.body) === JSON.stringify(receipt), back.body);
+    back.answer({ success: true }); await until(() => !w3.__loading);
+    await openTask(); click(w3, $(w3, "#evToggle"));
+    ok("complete: done at once, with Undo", item("Lab report").classList.contains("is-done") && toasts().pop() === "Done: “Lab report”" && !!undo());
+    const tick = await post(); ok("complete: says what it wants", tick.body.completed === true && tick.url === "/planner/toggle/" + API.ids.task);
+    tick.answer({ error: "Not now." }, 500); await until(() => !item("Lab report").classList.contains("is-done"));
+    ok("complete refused: open again", /Couldn’t complete/.test(toasts().pop()));
+    await openTask(); setVal(w3, "#evDate", plus(w3, 3)); setVal(w3, "#evTitle", "Lab report, final"); submit(w3, "#evForm");
+    const dayOf = (t) => item(t) && item(t).closest(".ag-day").querySelector(".num").textContent;
+    ok("reschedule: on its new day at once, the window is closed", dayOf("Lab report, final") === String(Number(plus(w3, 3).slice(8))) && $(w3, "#eventModal").hidden, dayOf("Lab report, final"));
+    (await post()).answer({ error: "That day is full." }, 400); await until(() => !$(w3, "#eventModal").hidden);
+    ok("reschedule refused: back on its day, and the window has what was typed", dayOf("Lab report") === String(Number(today.slice(8))) && !item("Lab report, final") && $(w3, "#evTitle").value === "Lab report, final" && $(w3, "#evDate").value === plus(w3, 3) && $(w3, "#evError").textContent === "That day is full.", dayOf("Lab report"));
+    ok("tasks: no script errors", w3.__errors.length === 0, w3.__errors.join(";")); }
+
+  /* ===== why a study block is where it is ===== */
+  { const w4 = load(); await settle(w4); const why = { kind: "peak", icon: "flame", text: "In your best focus hours · <3 h before it’s due", facts: ["In your best focus hours", "Unlocks “Essay”"] };
+    const block = () => $$(w4, ".ev, .ag-item, .mo-chip").find(e => /Study group/.test(e.textContent)), show = async (v) => { await goto(w4, today, v); w4.SPCal.state.events.find(e => e.id === API.ids.local).why = why; w4.SPCal.go(0); w4.SPCal.state.token++; };
+    ok("no reason for what the scheduler didn't plan", !$(w4, ".badge-why, .calendar .why"));
+    await show("day"); ok("day: the reason is beside the time, as text", block().querySelector(".why").textContent === why.text && !block().querySelector(".badge-why"), block().innerHTML);
+    ok("...and everything that holds in the tooltip", block().querySelector(".why").title === "Why here? In your best focus hours · Unlocks “Essay”");
+    await show("week"); ok("week: an icon with the reason in its tooltip", block().querySelector(".badge-why").title.startsWith("Why here? ") && !block().querySelector(".why"));
+    await show("agenda"); ok("agenda: a line of its own", block().querySelector(".why").textContent === why.text);
+    for (const v of ["day", "week", "month", "agenda"]) { await show(v); ok(v + ": a screen reader hears it", block().getAttribute("aria-label").endsWith("Why here: " + why.text), block().getAttribute("aria-label")); }
+    click(w4, block()); ok("the editor says it as well", $(w4, "#evWhy").textContent === why.text && !$(w4, "#evWhy").hidden); }
   console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
 })();
 

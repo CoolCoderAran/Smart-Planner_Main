@@ -59,6 +59,9 @@
                 if (tab.dataset.tab === "rebalance") loadPreferences();
             });
         });
+        const openHistory = () => { if (window.location.hash === "#history") document.getElementById("history").click(); };       // from a message
+        openHistory();
+        window.addEventListener("hashchange", openHistory);
     }
 
     // --------------------------------------------------------------
@@ -156,6 +159,14 @@
         }
     };
 
+    /** Why a study block is where it is (backend/trust.py), in one line. */
+    function whyLine(why) {
+        const line = el("span", { class: `why why-${why.kind}`, title: `Why here? ${why.facts.join(" · ")}` });
+        line.innerHTML = `<svg class="ic" aria-hidden="true"><use href="#i-${why.icon}"/></svg>`;
+        line.appendChild(el("span", { text: why.text }));
+        return line;
+    }
+
     function renderPlan(plan) {
         const out = document.getElementById("rebalanceResult");
         out.replaceChildren();
@@ -198,6 +209,7 @@
             opt.blocks.slice(0, 12).forEach(b => list.appendChild(el("li", { class: b.late ? "late" : "" },
                 el("span", { text: fmtTime(b.start) }),
                 ` ${b.title}${b.chunk_count > 1 ? ` (${b.chunk_index}/${b.chunk_count})` : ""}`,
+                ...(b.why ? [whyLine(b.why)] : []),
                 ...(b.rules || []).slice(0, 2).map(r => el("small", { class: "rule-why", text: r.message })))));
             if (opt.blocks.length > 12) list.appendChild(el("li", { class: "more", text: `+${opt.blocks.length - 12} more` }));
             card.appendChild(list);
@@ -249,6 +261,7 @@
             const res = await postJson("/api/intelligence/rebalance/apply", { proposal_id: lastPlan.proposal_id, option: optionKey });
             lastPlan = null;
             notice(out, `${res.summary}. You can undo this from History.`, "success");
+            window.SPToast.applied(`${res.summary}.`, res.revision_id, () => { notice(out, "Your schedule is as it was before."); refreshRevisions(); });
             refreshRevisions();
         } catch (e) {
             notice(out, e.message, e.code === "PLAN_STALE" ? "warn" : "error");

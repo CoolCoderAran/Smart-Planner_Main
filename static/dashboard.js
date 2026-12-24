@@ -204,32 +204,75 @@
        like "p1" and "tomorrow". */
     async function addFromBar() {
         var text = input.value.trim();
-        if (!text || send.disabled) return;
-        send.disabled = true;
+        if (!text) return;
+        var row = document.createElement("ul");
+        row.className = "tasks task-pending";
+        row.innerHTML = '<li class="task-row"><span class="task-title"></span></li>';
+        $(".task-title", row).textContent = text;
+        input.value = "";
         say("Adding…", "");
         try {
-            var res = await fetch("/planner/add", {
-                method: "POST",
-                credentials: "same-origin",
-                headers: {
-                    "Content-Type": "application/json",
-                    "X-CSRF-Token": csrf(),
-                    "X-Requested-With": "XMLHttpRequest",
-                    "Accept": "application/json"
-                },
-                body: JSON.stringify({ title: text })
-            });
-            var data = {};
-            try { data = await res.json(); } catch (e) { /* non-JSON error page */ }
-            if (!res.ok || !data.success) throw new Error(data.error || "Couldn’t add that task. Please try again.");
-            say("Added “" + data.task.title + "”" + (data.task.due_date ? " · due " + data.task.due_date : "") + ". Refreshing your plan…", "final");
-            input.value = "";
-            setTimeout(function () { window.location.reload(); }, 650);
+            var data = await change(function () {
+                var head = $(".day-panel:not([hidden]) .tasks-col .col-head");
+                if (head) head.insertAdjacentElement("afterend", row);
+            }, "/planner/add", { title: text });
+            say("Added “" + data.task.title + "”" + (data.task.due_date ? " · due " + data.task.due_date : "") + ".", "final");
         } catch (err) {
-            say(err.message || "Couldn’t reach the server. Check your connection.", "error");
-            send.disabled = false;
+            row.remove();
+            window.SPToast.error("Couldn’t add “" + text + "”: " + err.message);
+            say(IDLE_TEXT);
+            if (!input.value.trim()) input.value = text;            // otherwise the next one is being typed already
         }
     }
+
+    /* ------------------------------------------------ changes show at once
+       Whoever ticks or adds a task sees it right away; it is saved meanwhile, one change after the other. When the last
+       one is saved, the schedule and the numbers are renewed in place. A refused change is taken back and says why. */
+    var line = Promise.resolve(), unsaved = [];
+    async function change(show, url, body) {
+        unsaved.push(show);
+        show();
+        var sent = line.then(function () { return typeof body === "function" ? body() : body; }).then(function (data) { return data ? postJSON(url, data) : null; });
+        line = sent.catch(function () { /* the next one is sent all the same */ });
+        var saved = false;
+        try {
+            var answer = await sent;
+            saved = true;
+            return answer;
+        } finally {
+            unsaved.splice(unsaved.indexOf(show), 1);
+            if (!unsaved.length) refreshSchedule().catch(function (err) { if (saved) window.SPToast.error(err.message); });
+        }
+    }
+    function markDone(id, done) {
+        $$(".task-check-form[data-task]").forEach(function (form) {
+            if (form.dataset.task !== id) return;
+            form.closest(".task-row").classList.toggle("is-done", done);
+            $(".task-check", form).setAttribute("aria-pressed", String(done));
+        });
+    }
+    document.addEventListener("submit", async function (e) {
+        var form = e.target.closest(".task-check-form");
+        if (!form) return;
+        e.preventDefault();
+        var id = form.dataset.task, title = $(".task-title", form.closest(".task-row")).textContent, first, takenBack = false;
+        if (form.closest(".task-row").classList.contains("is-done")) return;                    // pressed twice
+        var toast = window.SPToast.show("Done: “" + title + "”", { undo: function () {
+            takenBack = true;
+            change(function () { markDone(id, false); }, "/planner/undo", function () {
+                return first.then(function (data) { return data.undo; }, function () { return null; });
+            }).catch(function (err) {
+                markDone(id, true);
+                window.SPToast.error("Couldn’t undo that: " + err.message);
+            });
+        } });
+        first = change(function () { if (!takenBack) markDone(id, true); }, form.getAttribute("action"), { completed: true });
+        try { await first; } catch (err) {
+            markDone(id, false);
+            toast.close();
+            if (!takenBack) window.SPToast.error("Couldn’t complete “" + title + "”: " + err.message);
+        }
+    });
     send.addEventListener("click", addFromBar);
     input.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); addFromBar(); } });
     input.addEventListener("input", function () { if (bar.classList.contains("is-error")) say(IDLE_TEXT); });
@@ -253,7 +296,7 @@
                 "Accept": "application/json"
             },
             body: JSON.stringify(body || {})
-        });
+        }).catch(function () { throw new Error("Couldn’t reach the server. Check your connection."); });
         var data = {};
         try { data = await res.json(); } catch (e) { /* non-JSON error page */ }
         if (!res.ok || data.success === false) {
@@ -271,20 +314,26 @@
         rebalanceStatus.classList.toggle("is-success", kind === "success");
     }
 
-    /* Swap the week tabs + day panels for freshly rendered ones, keeping the selected day. */
+    /* Swap the numbers, the week tabs and the day panels for freshly rendered ones, keeping the selected day. */
+    var schedules = 0;
     async function refreshSchedule() {
+        var turn = ++schedules;
         var current = $("#schedule");
         var selected = $(".week-day.is-selected");
         var selectedDay = selected ? selected.getAttribute("data-day") : null;
         var res = await fetch(window.location.pathname, {
             credentials: "same-origin",
             headers: { "Accept": "text/html", "X-Requested-With": "XMLHttpRequest" }
-        });
+        }).catch(function () { return { ok: false }; });
         if (!res.ok) throw new Error("Saved, but the schedule couldn’t be refreshed. Reload the page to see it.");
         var doc = new DOMParser().parseFromString(await res.text(), "text/html");
         var fresh = doc.getElementById("schedule");
         var head = current && $(".section-head", current);
         if (!fresh || !head) throw new Error("Saved, but the schedule couldn’t be refreshed. Reload the page to see it.");
+        if (turn !== schedules) return;                             // a newer one is on its way
+        var focused = document.activeElement && document.activeElement.closest(".task-check-form, .week-day, .tl-event");
+        var numbers = doc.querySelector(".metrics");
+        if (numbers) $(".metrics").replaceChildren.apply($(".metrics"), Array.from(document.importNode(numbers, true).childNodes));
         while (head.nextSibling) current.removeChild(head.nextSibling);
         var freshHead = $(".section-head", fresh);
         var node = freshHead ? freshHead.nextSibling : fresh.firstChild;
@@ -296,6 +345,12 @@
         bindWeekTabs();
         var keep = selectedDay && tabs.filter(function (t) { return t.getAttribute("data-day") === selectedDay; })[0];
         if (keep) selectDay(keep, false);
+        unsaved.forEach(function (show) { show(); });
+        if (focused && !focused.isConnected) {                      // whoever works with the keyboard goes on from there
+            var id = focused.dataset.task, panel = $(".day-panel:not([hidden])");
+            var same = id && ($('.task-check-form[data-task="' + id + '"] .task-check', panel) || $(".task-check", panel));
+            (same || $(".week-day.is-selected")).focus({ preventScroll: true });
+        }
     }
 
     async function runRebalance() {
@@ -316,7 +371,12 @@
                 option: plan.best
             });
             await refreshSchedule();
-            setRebalanceStatus((result.summary || "Week rebalanced") + ". Undo anytime from Syllabix AI → History.", "success");
+            var summary = (result.summary || "Week rebalanced") + ".";
+            setRebalanceStatus(summary + " Undo anytime from Syllabix AI → History.", "success");
+            window.SPToast.applied(summary, result.revision_id, function () {
+                setRebalanceStatus("Your week is as it was before.", "");
+                refreshSchedule().catch(function (err) { setRebalanceStatus(err.message, "error"); });
+            });
         } catch (err) {
             var message = err.message || "Couldn’t reach the server. Check your connection.";
             if (err.code === "PLAN_STALE") message = "Your schedule changed while planning. Press Rebalance Week again.";

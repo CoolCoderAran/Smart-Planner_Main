@@ -12,7 +12,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.2">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.3">
     <link rel="stylesheet" href="{{ url_for('static', filename='ai.css') }}">
     <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
 </head>
@@ -124,7 +124,7 @@
                 <button type="button" role="tab" class="intel-tab" data-tab="syllabus" aria-selected="false">
                     <i data-lucide="file-text"></i> Syllabus
                 </button>
-                <button type="button" role="tab" class="intel-tab" data-tab="history" aria-selected="false">
+                <button type="button" role="tab" class="intel-tab" id="history" data-tab="history" aria-selected="false">
                     <i data-lucide="history"></i> History
                 </button>
             </nav>

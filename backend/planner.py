@@ -5,13 +5,14 @@ from psycopg import sql
 
 import achievements
 import settings_store
-from api import api_error, json_body, wants_json, whole_number
+from api import api_error, json_body, truthy, wants_json, whole_number
 from auth import require_auth
 from db import get_db
 from timezones import parse_day, user_zone, utc_text
 
 planner_bp = Blueprint("planner", __name__, url_prefix="/planner")
 MAX_BATCH_TASKS = 100
+MAX_UNDO_TASKS = 5_000          # a batch with everything below it
 MAX_SUBTASK_LEVELS = 20
 MAX_TITLE_LENGTH = 255
 
@@ -189,22 +190,31 @@ def _subtasks(conn, user_id, condition="TRUE", params=()):
 
 
 def set_completed(conn, user_id, task_ids, done=True):
-    """Tick (or untick) tasks and everything below them. What was done before keeps its time."""
+    """Tick (or untick) tasks and everything below them, and return the ids of those that changed. What was done before
+    keeps its time."""
     completed_at = utc_text(datetime.now(timezone.utc)) if done else None
-    conn.execute(
+    return [r["id"] for r in conn.execute(
         """UPDATE planner_tasks
            SET completed = %s, completed_at = %s, updated_at = CURRENT_TIMESTAMP
-           WHERE user_id = %s AND id = ANY(%s) AND completed IS DISTINCT FROM %s""",
+           WHERE user_id = %s AND id = ANY(%s) AND completed IS DISTINCT FROM %s RETURNING id""",
         (int(done), completed_at, user_id, _family(conn, user_id, task_ids), int(done)),
-    )
+    ).fetchall()]
 
 
 def _delete(conn, user_id, task_ids):
-    """Delete tasks and everything below them."""
+    """Delete tasks and everything below them, and return their ids."""
+    family = _family(conn, user_id, task_ids)
     conn.execute(
         "UPDATE planner_tasks SET is_deleted = 1, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s AND id = ANY(%s)",
-        (user_id, _family(conn, user_id, task_ids)),
+        (user_id, family),
     )
+    return family
+
+
+def _undo(action, task_ids, created_ids=()):
+    """What /planner/undo needs to take this back: exactly the tasks that it changed. A subtask that had been ticked or
+    deleted before is not among them, so it stays that way."""
+    return {"action": action, "task_ids": sorted(task_ids), "created_ids": sorted(filter(None, created_ids))}
 
 
 def _task_response(conn, task_id, user_id):
@@ -322,25 +332,27 @@ def toggle_task(user_id, task_id):
     if row is None:
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
 
-    done = not row["completed"]
-    set_completed(conn, user_id, [task_id], done)
-    if done:
-        _spawn_next_occurrence(conn, user_id, row)
+    # A script says what it wants, so that a page that is out of date doesn't reopen what another tab has just finished.
+    wanted = json_body().get("completed")
+    done = not row["completed"] if wanted is None else truthy(wanted)
+    changed = set_completed(conn, user_id, [task_id], done)
+    undo = _undo("complete", changed, [_spawn_next_occurrence(conn, user_id, row)]) if done and not row["completed"] else None
 
     conn.commit()
     _check_achievements_safely(user_id)
 
     if wants_json():
-        return jsonify({"success": True, "task": _task_response(conn, task_id, user_id)})
+        return jsonify({"success": True, "task": _task_response(conn, task_id, user_id), "undo": undo})
 
     return redirect(request.referrer or "/dashboard")
 
 
 def _spawn_next_occurrence(conn, user_id, row):
-    """Completing a recurring top-level task ("every mon/wed") creates its next occurrence once."""
+    """Completing a recurring top-level task ("every mon/wed") creates its next occurrence once. Returns the id of the new
+    task, if there is one."""
     recurrence = row["recurrence"]
     if not recurrence or row["parent_id"] is not None:
-        return
+        return None
     import planner_nlp
     today = _user_today_date(user_id)
     try:
@@ -354,8 +366,8 @@ def _spawn_next_occurrence(conn, user_id, row):
         (user_id, row["title"], recurrence, next_date),
     ).fetchone()
     if exists:
-        return
-    insert_task(
+        return None
+    return insert_task(
         conn, user_id, title=row["title"], subject=row["subject"], due_date=next_date,
         due_time=row["due_time"] or "23:59", estimated_minutes=row["estimated_minutes"], priority=row["priority"],
         notes=row["notes"] or "", recurrence=recurrence, sort_order=row.get("sort_order"))
@@ -369,9 +381,41 @@ def delete_task(user_id, task_id):
     if row is None:
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
 
-    _delete(conn, user_id, [task_id])
+    undo = _undo("delete", _delete(conn, user_id, [task_id]))
     conn.commit()
-    return jsonify({"success": True, "message": "Task deleted successfully."})
+    return jsonify({"success": True, "message": "Task deleted successfully.", "undo": undo})
+
+
+@planner_bp.route("/undo", methods=["POST"])
+@require_auth
+def undo_action(user_id):
+    """Take back a delete or a tick. The body is the ``undo`` that the action was answered with (see _undo)."""
+    payload = json_body()
+    action = payload.get("action")
+    lists = [payload.get("task_ids"), payload.get("created_ids") or []]
+    if action not in ("complete", "delete") or not all(
+            isinstance(ids, list) and len(ids) <= MAX_UNDO_TASKS and None not in map(whole_number, ids) for ids in lists) or not lists[0]:
+        return api_error("There is nothing to undo.", "INVALID_UNDO", 400)
+    task_ids, created_ids = ([whole_number(i) for i in ids] for ids in lists)
+
+    conn = get_db()
+    known = conn.execute("SELECT COUNT(*) AS n FROM planner_tasks WHERE user_id = %s AND id = ANY(%s)",
+                         (user_id, task_ids)).fetchone()["n"]
+    if known != len(set(task_ids)):
+        return api_error("This can’t be undone any more: the task is gone for good.", "TASK_NOT_FOUND", 404)
+    if action == "delete":
+        restored = conn.execute(
+            """UPDATE planner_tasks SET is_deleted = 0, updated_at = CURRENT_TIMESTAMP
+                WHERE user_id = %s AND id = ANY(%s) AND is_deleted = 1""", (user_id, task_ids)).rowcount
+    else:
+        restored = conn.execute(
+            """UPDATE planner_tasks SET completed = 0, completed_at = NULL, updated_at = CURRENT_TIMESTAMP
+                WHERE user_id = %s AND id = ANY(%s) AND completed = 1 AND is_deleted = 0""", (user_id, task_ids)).rowcount
+        conn.execute(       # the next occurrence of a repeating task, unless that is done already as well
+            """UPDATE planner_tasks SET is_deleted = 1, updated_at = CURRENT_TIMESTAMP
+                WHERE user_id = %s AND id = ANY(%s) AND completed = 0""", (user_id, created_ids))
+    conn.commit()
+    return jsonify({"success": True, "restored": restored})
 
 
 def _level(conn, user_id, task_id):
@@ -456,13 +500,12 @@ def batch_tasks(user_id):
     if len(owned_rows) != len(task_ids):
         return api_error("One or more tasks were not found.", "TASK_NOT_FOUND", 404)
 
+    undo = None
     if action == "complete":
-        set_completed(conn, user_id, task_ids)
-        for row in owned_rows:
-            if not row["completed"]:
-                _spawn_next_occurrence(conn, user_id, row)
+        changed = set_completed(conn, user_id, task_ids)
+        undo = _undo(action, changed, [_spawn_next_occurrence(conn, user_id, row) for row in owned_rows if not row["completed"]])
     elif action == "delete":
-        _delete(conn, user_id, task_ids)
+        undo = _undo(action, _delete(conn, user_id, task_ids))
     else:       # shift_today
         conn.execute(
             "UPDATE planner_tasks SET due_date = %s, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s AND id = ANY(%s)",
@@ -471,4 +514,4 @@ def batch_tasks(user_id):
 
     conn.commit()
     _check_achievements_safely(user_id)
-    return jsonify({"success": True, "action": action, "updated": len(task_ids)})
+    return jsonify({"success": True, "action": action, "updated": len(task_ids), "undo": undo})

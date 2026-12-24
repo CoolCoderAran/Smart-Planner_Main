@@ -26,7 +26,7 @@
         allRules: [], risk: null,
         filters: { priority: new Set(), course: new Set(), rule: new Set() },
         query: "", parsed: null, aiParsed: null, aiText: "",
-        selectedId: null, details: null,
+        selectedId: null, details: null, draft: null, saved: null,
         rules: [], rulesByTask: {}, rulesLoaded: false,
         dragId: null
     };
@@ -116,7 +116,83 @@
         if (days.join(",") === "mon,tue,wed,thu,fri") return "Every weekday";
         return "Every " + days.map(function (d) { return d.charAt(0).toUpperCase() + d.slice(1); }).join(", ");
     }
+    function quoted(text) { return "“" + text + "”"; }
+    function plural(n, what) { return n + " " + what + (n === 1 ? "" : "s"); }
     function nowMinutes() { return data.now_minutes + Math.floor((Date.now() - loadedAt) / 60000); }
+
+    /* ------------------------------------------------------------------ changes show at once
+     * `server` is what the server last said. Each change made since is an entry of `pending` that repeats itself on a copy
+     * of it, so taking one back (it was refused) leaves no trace of it and keeps all the others. A change is dropped once
+     * an answer that was asked for after it was saved has come in. They are sent one by one, in the order they were made. */
+    var server = { view: data, details: null }, pending = [], line = Promise.resolve(), asked = 0, answered = 0;
+    function copy(x) { return JSON.parse(JSON.stringify(x)); }
+
+    function project() {
+        data = copy(server.view);
+        state.details = copy(server.details);
+        pending.forEach(function (c) { c.apply(); });
+        if (pending.length) relink();
+        render();
+        if (!state.selectedId) return;
+        var t = byId(state.selectedId);
+        if (t) renderInspector(t, state.details && state.details.task.id === t.id ? state.details : null);
+        else { var inside = $("#inspector").contains(document.activeElement); closeInspector(); if (inside) list.focus(); }
+    }
+    /* Shows a change and sends it. `apply` works on `data` (and `state.details`) and may run any number of times. `body` may
+       be a function (of what was saved before), which gives null if there is nothing left to send. Resolves with the answer. */
+    function change(apply, url, body) {
+        var c = { apply: apply, savedAt: Infinity };
+        pending.push(c);
+        project();
+        var saved = line.then(function () { return typeof body === "function" ? body() : body; }).then(function (sent) {
+            return sent ? request(url, "POST", sent) : { ok: false, skipped: true, data: {} };
+        }).then(function (res) {
+            if (res.ok) c.savedAt = asked;
+            else { pending.splice(pending.indexOf(c), 1); project(); }
+            return res;
+        });
+        line = saved.catch(function () { /* whatever goes wrong with one, the next one is sent */ });
+        return saved;
+    }
+    /* A change that can be taken back for five seconds. The server says what exactly has to be undone. */
+    async function undoable(text, apply, restore, what, url, body) {
+        var first, takenBack = false;
+        var toast = window.SPToast.show(text, { undo: async function () {
+            takenBack = true;
+            var res = await change(restore, "/planner/undo", function () { return first.then(function (r) { return r.ok ? r.data.undo : null; }); });
+            if (res.ok) status("Restored " + what + ".", "success");
+            else if (!res.skipped) refused("Couldn’t undo that", res);
+            settled();
+        } });
+        first = change(apply, url, body);
+        var res = await first;
+        if (!res.ok && !takenBack) { toast.close(); refused("Couldn’t save that", res); }
+        settled();
+        return res;
+    }
+    function refused(what, res, opts) {
+        window.SPToast.error(what + ": " + (res.data.error || "the server answered with error " + res.status + "."), opts);
+    }
+    function settled() { refresh(true); loadRuleInsights(); }
+
+    function setDone(id, done, subtasksDone) {
+        data.all_tasks.forEach(function (x) { if (x.id === id) x.completed = done; });
+        var t = byId(id);
+        if (t) { t.completed = done; t.subtask_done = subtasksDone === undefined ? (done ? t.subtask_total : 0) : subtasksDone; }
+    }
+    function drop(ids) {
+        ["tasks", "all_tasks"].forEach(function (k) { data[k] = data[k].filter(function (x) { return ids.indexOf(x.id) < 0; }); });
+    }
+    /* What waits for what, after some tasks were finished, reopened or deleted. */
+    function relink() {
+        var known = {};
+        data.all_tasks.forEach(function (x) { known[x.id] = x; });
+        data.tasks.forEach(function (t) {
+            t.depends_on = t.depends_on.filter(function (d) { return known[d.id]; });
+            t.depends_on.forEach(function (d) { d.completed = known[d.id].completed; });
+            t.blocked_by = t.depends_on.filter(function (d) { return !d.completed; });
+        });
+    }
 
     /* ------------------------------------------------------------------ data access */
     function byId(id) { id = Number(id); return data.tasks.filter(function (t) { return t.id === id; })[0] || null; }
@@ -134,7 +210,7 @@
             var x = keys[i](a), y = keys[i](b);
             if (x !== y) return x < y ? -1 : 1;
         }
-        return a.id - b.id;
+        return (a.id < 0 ? 1e12 - a.id : a.id) - (b.id < 0 ? 1e12 - b.id : b.id);         // (not saved yet: the newest)
     }
 
     function groupsFor(view) {
@@ -208,7 +284,12 @@
         return el("span", { class: "pl-due" + (overdue ? " is-overdue" : diff === 0 ? " is-today" : ""),
                             title: "Due " + t.due_date + (t.due_time ? " " + t.due_time : "") }, text);
     }
+    function whyLine(why, cls) {
+        return el("span", { class: "why why-" + why.kind + (cls ? " " + cls : ""), title: "Why here? " + why.facts.join(" · ") },
+                  icon(why.icon, "ic"), el("span", {}, el("span", { class: "sr-only", text: "Why here: " }), why.text));
+    }
     function renderRow(t) {
+        var why = t.next_block && !t.completed && t.next_block.why, age = fresh.id === t.id ? Date.now() - fresh.at : Infinity;
         var badges = el("span", { class: "pl-badges" },
             t.subtask_total ? ring(t.subtask_done, t.subtask_total) : null,
             t.next_block && !t.completed ? el("span", { class: "pl-chip pl-slot", title: "Next study block (Rebalance / MCTS): " + t.next_block.title +
@@ -223,17 +304,19 @@
             t.subject && t.subject !== "General" ? el("span", { class: "pl-course", style: "--course:" + courseColor(t.subject) }, "#" + t.subject) : null
         );
         var row = el("li", { class: "pl-row prio-" + t.priority + (t.completed ? " is-done" : "") + (t.is_overdue && !t.completed ? " is-overdue" : "") +
-                             (state.selectedId === t.id ? " is-selected" : ""),
-                             draggable: t.completed ? false : "true", tabindex: "0", "data-id": t.id,
-                             "aria-label": t.title + (t.completed ? ", completed" : "") },
+                             (state.selectedId === t.id ? " is-selected" : "") + (why ? " has-why" : "") + (age < 1600 ? " is-new" : "") + (t.id < 0 ? " is-pending" : ""),
+                             style: age < 1600 ? "animation-delay:-" + age + "ms" : null,        // a redraw doesn't start it again
+                             draggable: t.completed || t.id < 0 ? false : "true", tabindex: "0", "data-id": t.id,
+                             "aria-label": t.title + (t.completed ? ", completed" : t.id < 0 ? ", being saved" : "") },
             el("span", { class: "pl-grip", "aria-hidden": "true" }, "⋮⋮"),
-            el("label", { class: "pl-tick" }, el("input", { type: "checkbox", class: "task-select-cb pl-select", value: t.id,
+            t.id < 0 ? null : el("label", { class: "pl-tick" }, el("input", { type: "checkbox", class: "task-select-cb pl-select", value: t.id,
                                                             "aria-label": "Select " + t.title, onchange: updateBatchBar })),
-            el("button", { type: "button", class: "pl-check", "data-action": "toggle", "aria-pressed": String(t.completed),
+            el("button", { type: "button", class: "pl-check", "data-action": "toggle", "aria-pressed": String(t.completed), disabled: t.id < 0,
                            "aria-label": (t.completed ? "Mark not done: " : "Mark done: ") + t.title }, icon("check")),
             el("span", { class: "pl-title", title: t.title }, t.title),
+            why ? whyLine(why, "pl-why") : null,
             badges,
-            el("span", { class: "pl-actions" },
+            t.id < 0 ? null : el("span", { class: "pl-actions" },
                 t.completed ? null : el("a", { class: "pl-focus", href: "/focus?task_id=" + t.id, "aria-label": "Start Focus: " + t.title, title: "Start a focus session for this task (tracks estimated vs actual time)" },
                     icon("play"), el("span", { text: "Start Focus" })),
                 el("button", { type: "button", class: "pl-act", "data-action": "open", "aria-label": "Details for " + t.title, title: "Details" }, icon("pencil")),
@@ -252,12 +335,24 @@
         list.classList.toggle("has-selection", n > 0);
     }
     batchBar.addEventListener("click", async function (e) {
-        var btn = e.target.closest("[data-batch]"), action = btn && btn.dataset.batch;
+        var btn = e.target.closest("[data-batch]"), action = btn && btn.dataset.batch, ids = ticked(), what = plural(ids.length, "task"), res;
         if (!action || (action === "delete" && !confirm("Delete all selected tasks?"))) return;
-        var res = await request("/planner/batch", "POST", { action: action, task_ids: ticked() });
-        if (res.ok) window.location.reload();
-        else alert(res.data.error || "Request failed (HTTP " + res.status + ").");
+        var body = { action: action, task_ids: ids };
+        tick([]);
+        if (action === "delete") res = await deleteTasks(ids, what, "/planner/batch", body);
+        else if (action === "complete") res = await completeTasks(ids, "Done: " + what, what, "/planner/batch", body);
+        else {
+            res = await change(function () { ids.forEach(function (id) { var t = byId(id); if (t) { t.due_date = data.today; t.is_overdue = false; } }); }, "/planner/batch", body);
+            if (res.ok) status(what + " moved to today.", "success");
+            else refused("Couldn’t move " + what, res);
+            settled();
+        }
+        if (!res.ok) tick(ids);                                     // as before, for another try
     });
+    function tick(ids) {
+        $$(".pl-select", list).forEach(function (box) { box.checked = ids.indexOf(Number(box.value)) >= 0; });
+        updateBatchBar();
+    }
 
     /* ------------------------------------------------------------------ list render */
     function render() {
@@ -288,8 +383,7 @@
         var focused = keyboardFocus();
         var keep = ticked();        // ticks survive a redraw; a task that is no longer shown is no longer selected
         list.replaceChildren(frag);
-        $$(".pl-select", list).forEach(function (box) { box.checked = keep.indexOf(Number(box.value)) >= 0; });
-        updateBatchBar();
+        tick(keep);
         restoreFocus(focused);
         if (!shown && !groups.some(function (g) { return g.keepEmpty; })) {
             list.appendChild(emptyState());
@@ -380,6 +474,10 @@
     filterBtn.addEventListener("click", function () { setFilterMenu(filterMenu.hidden); });
     document.addEventListener("click", function (e) {
         if (!filterMenu.hidden && !e.composedPath().some(function (n) { return n.classList && n.classList.contains("pl-filter-pop"); })) setFilterMenu(false);
+    });
+    var exportMenu = $("#plExport");
+    document.addEventListener("click", function (e) {
+        if (exportMenu.open && (!exportMenu.contains(e.target) || e.target.closest("a"))) exportMenu.open = false;
     });
     $$(".pl-mod").forEach(function (d) {
         var key = "sp_planner_mod_" + d.dataset.mod;
@@ -481,7 +579,7 @@
         if (!row) return;
         var id = Number(row.dataset.id), action = (e.target.closest("[data-action]") || {}).dataset;
         action = action ? action.action : null;
-        if (e.target.closest(".pl-tick, .pl-focus")) return;
+        if (id < 0 || e.target.closest(".pl-tick, .pl-focus")) return;
         if (action === "toggle") { e.preventDefault(); toggleDone(id); return; }
         if (action === "delete") { e.preventDefault(); removeTask(id); return; }
         if (action === "rules") { e.preventDefault(); openInspector(id, "rules"); return; }
@@ -501,38 +599,47 @@
         }
     });
 
-    async function refresh() {
-        var res = await request("/planner/view");
-        if (!res.ok) { status(res.data.error || "Couldn’t refresh the planner.", "error"); return; }
-        data = res.data;
+    async function refresh(quiet) {
+        var turn = ++asked, id = state.selectedId;
+        var both = await Promise.all([request("/planner/view"), id ? request("/planner/task/" + id + "/details") : null]), res = both[0];
+        if (turn < answered) return;                                // a newer answer is on the page already
+        if (!res.ok) { if (quiet !== true) status(res.data.error || "Couldn’t refresh the planner.", "error"); return; }
+        answered = turn;
+        server.view = res.data;
+        if (both[1] && both[1].ok && id === state.selectedId) server.details = both[1].data;
         loadedAt = Date.now();
-        renderCourseChips();
-        render();
-        if (state.selectedId) {
-            if (byId(state.selectedId)) openInspector(state.selectedId, null, true);
-            else closeInspector();
-        }
+        pending = pending.filter(function (c) { return c.savedAt >= turn; });
+        project();
         loadRisk();
     }
     async function toggleDone(id) {
         var t = byId(id);
-        if (t) { t.completed = !t.completed; render(); }          // optimistic
-        var res = await request("/planner/toggle/" + id, "POST", {});
-        if (!res.ok) { status(res.data.error || "Couldn’t update the task.", "error"); }
-        else if (t) {
-            status(t.completed ? "Done: “" + t.title + "”" + (t.recurrence ? " · next one added (" + fmtRecurrence(t.recurrence) + ")" : "") : "Reopened “" + t.title + "”", "success");
+        if (!t) return;
+        if (!t.completed) {
+            completeTasks([id], "Done: " + quoted(t.title) + (t.recurrence ? " · next one added (" + fmtRecurrence(t.recurrence) + ")" : ""),
+                          quoted(t.title), "/planner/toggle/" + id, { completed: true });
+            return;
         }
-        await refresh();
-        loadRuleInsights();
+        var res = await change(function () { setDone(id, false); }, "/planner/toggle/" + id, { completed: false });
+        if (res.ok) status("Reopened " + quoted(t.title), "success");
+        else refused("Couldn’t reopen " + quoted(t.title), res);
+        settled();
     }
-    async function removeTask(id) {
+    function removeTask(id) {
         var t = byId(id);
-        if (!confirm("Delete “" + (t ? t.title : "this task") + "” and its subtasks?")) return;
-        var res = await request("/planner/delete/" + id, "POST", {});
-        if (!res.ok) { status(res.data.error || "Couldn’t delete the task.", "error"); return; }
-        if (state.selectedId === id) { closeInspector(); list.focus(); }          // the drawer that had the focus is gone
-        status("Deleted “" + (t ? t.title : "task") + "”.", "success");
-        await refresh();
+        if (t) deleteTasks([id], quoted(t.title) + (t.subtask_total ? " and " + plural(t.subtask_total, "subtask") : ""), "/planner/delete/" + id, {});
+    }
+    function completeTasks(ids, text, what, url, body) {
+        var before = ids.map(byId).filter(function (t) { return t && !t.completed; }).map(function (t) { return { id: t.id, done: t.subtask_done }; });
+        return undoable(text, function () { ids.forEach(function (id) { setDone(id, true); }); },
+                        function () { before.forEach(function (t) { setDone(t.id, false, t.done); }); }, what, url, body);
+    }
+    function deleteTasks(ids, what, url, body) {
+        var gone = copy(ids.map(byId).filter(Boolean));
+        return undoable("Deleted " + what + ".", function () { drop(ids); }, function () {
+            drop(ids);                                              // (the server may have them back already)
+            gone.forEach(function (t) { data.tasks.push(copy(t)); data.all_tasks.push({ id: t.id, title: t.title, completed: t.completed }); });
+        }, what, url, body);
     }
 
     /* ------------------------------------------------------------------ drag and drop */
@@ -578,32 +685,34 @@
     });
 
     async function persistOrder(ul, movedId, crossed) {
-        var ids = $$(".pl-row", ul).map(function (r) { return Number(r.dataset.id); });
+        var ids = $$(".pl-row", ul).map(function (r) { return Number(r.dataset.id); }).filter(function (id) { return id > 0; });
         var body = { ordered_ids: ids, moved_id: movedId }, t = byId(movedId), what = "Order saved.";
         if (crossed && ul.dataset.priority) { body.priority = Number(ul.dataset.priority); what = "Moved to P" + body.priority + "."; }
         if (crossed && ul.dataset.due) { body.due_date = ul.dataset.due; what = "Now due " + fmtDay(ul.dataset.due, true) + "."; }
         if (!crossed && state.sort === "mcts" && t && t.next_block) {
             what = "Order saved. Rows with a planned study block follow the MCTS plan in this sort; switch to Priority or Due date to arrange them freely.";
         }
-        ids.forEach(function (id, i) { var x = byId(id); if (x) x.sort_order = (i + 1) * 10; });
-        if (t && body.priority) t.priority = body.priority;
-        if (t && body.due_date) t.due_date = body.due_date;
-        render();
-        var res = await request("/planner/reorder", "POST", body);
-        if (!res.ok) { status(res.data.error || "Couldn’t save the new order.", "error"); await refresh(); return; }
-        status(what, "success");
-        if (crossed) refresh();
+        var res = await change(function () {
+            ids.forEach(function (id, i) { var x = byId(id); if (x) x.sort_order = (i + 1) * 10; });
+            var moved = byId(movedId);
+            if (moved && body.priority) moved.priority = body.priority;
+            if (moved && body.due_date) { moved.due_date = body.due_date; moved.is_overdue = false; }
+        }, "/planner/reorder", body);
+        if (res.ok) status(what, "success");
+        else refused(crossed && t ? "Couldn’t move " + quoted(t.title) : "Couldn’t save the new order", res);
+        refresh(true);
     }
 
     /* ------------------------------------------------------------------ inspector */
     function closeInspector() {
-        state.selectedId = null;
+        state.selectedId = state.draft = state.saved = null;
         if (window.SPShell) window.SPShell.closeInspector();
         $$(".pl-row.is-selected", list).forEach(function (r) { r.classList.remove("is-selected"); });
     }
     async function openInspector(id, section, quiet) {
         var t = byId(id);
         if (!t) return;
+        if (state.selectedId !== id) state.draft = state.saved = null;
         state.selectedId = id;
         $$(".pl-row", list).forEach(function (r) { r.classList.toggle("is-selected", Number(r.dataset.id) === id); });
         if (window.SPShell && !window.SPShell.isInspectorOpen()) window.SPShell.openInspector();
@@ -613,8 +722,8 @@
         var res = await request("/planner/task/" + id + "/details");
         if (state.selectedId !== id) return;
         if (!res.ok) { renderInspector(t, { error: res.data.error || "Couldn’t load the details." }); return; }
-        state.details = res.data;
-        renderInspector(t, res.data);
+        server.details = res.data;
+        project();
         if (section === "rules") { var r = $("#plInspRules"); if (r) r.scrollIntoView({ block: "start", behavior: "smooth" }); }
         if (!quiet && !drawer.contains(document.activeElement)) drawer.focus({ preventScroll: true });       // it was on a field that was just redrawn
     }
@@ -627,20 +736,30 @@
         return s;
     }
 
+    /* What was typed and not saved yet survives a redraw, and so does the place of the cursor. */
+    inspBody.addEventListener("input", function (e) {
+        if (!e.target.dataset.field) return;
+        state.saved = null;
+        (state.draft = state.draft || {})[e.target.dataset.field] = e.target.value;
+    });
     function renderInspector(t, d) {
-        var title = el("input", { class: "pl-insp-title", value: t.title, maxlength: "255", "aria-label": "Title" });
-        var prio = el("select", { class: "glass-input" },
-            [1, 2, 3].map(function (p) { return el("option", { value: p, selected: t.priority === p, text: "P" + p + " · " + ["High", "Medium", "Low"][p - 1] }); }));
-        var due = el("input", { type: "date", class: "glass-input", value: t.due_date || "" });
-        var time = el("input", { type: "time", class: "glass-input", value: t.due_time || "" });
-        var est = el("input", { type: "number", class: "glass-input", min: "1", max: "1440", value: t.estimated_minutes || 30 });
-        var course = el("input", { class: "glass-input", value: t.subject || "", maxlength: "100", list: "plCourseList" });
-        var notes = el("textarea", { class: "glass-input", rows: "4", maxlength: "5000", placeholder: "Notes, links, instructions…" });
-        notes.value = t.notes || "";
-        var saveState = el("span", { class: "pl-save-state", role: "status" });
-        var save = el("button", { type: "button", class: "btn btn-primary", onclick: function () {
-            saveTask(t, { title: title.value, priority: Number(prio.value), due_date: due.value, due_time: time.value,
-                          estimated_minutes: Number(est.value), subject: course.value, notes: notes.value }, saveState, save);
+        var draft = state.draft || {}, at = inspBody.contains(document.activeElement) && document.activeElement, field_ = at && at.dataset.field;
+        var select = field_ && at.selectionStart != null ? [at.selectionStart, at.selectionEnd] : null;
+        function typed(name, saved) { return name in draft ? draft[name] : saved; }
+        var title = el("input", { "data-field": "title", class: "pl-insp-title", value: typed("title", t.title), maxlength: "255", "aria-label": "Title" });
+        var prio = el("select", { "data-field": "priority", class: "glass-input" },
+            [1, 2, 3].map(function (p) { return el("option", { value: p, selected: Number(typed("priority", t.priority)) === p, text: "P" + p + " · " + ["High", "Medium", "Low"][p - 1] }); }));
+        var due = el("input", { "data-field": "due_date", type: "date", class: "glass-input", value: typed("due_date", t.due_date || "") });
+        var time = el("input", { "data-field": "due_time", type: "time", class: "glass-input", value: typed("due_time", t.due_time || "") });
+        var est = el("input", { "data-field": "estimated_minutes", type: "number", class: "glass-input", min: "1", max: "1440", value: typed("estimated_minutes", t.estimated_minutes || 30) });
+        var course = el("input", { "data-field": "subject", class: "glass-input", value: typed("subject", t.subject || ""), maxlength: "100", list: "plCourseList" });
+        var notes = el("textarea", { "data-field": "notes", class: "glass-input", rows: "4", maxlength: "5000", placeholder: "Notes, links, instructions…" });
+        notes.value = typed("notes", t.notes || "");
+        var said = state.saved && state.saved.id === t.id ? state.saved : { text: "", kind: "" };
+        var saveState = el("span", { class: "pl-save-state" + (said.kind ? " is-" + said.kind : ""), role: "status", text: said.text });
+        var save = el("button", { type: "button", "data-field": "save", class: "btn btn-primary", onclick: function () {
+            saveTask(t, { title: title.value.trim(), priority: Number(prio.value), due_date: due.value || "", due_time: time.value || "",
+                          estimated_minutes: Number(est.value) || 30, subject: course.value.trim(), notes: notes.value });
         } }, "Save changes");
 
         var actual = d && d.row ? d.row.actual_minutes : t.actual_minutes, plan = t.estimated_minutes || 0;
@@ -648,7 +767,7 @@
 
         var body = [
             el("div", { class: "pl-insp-top" },
-                el("button", { type: "button", class: "pl-check pl-check-lg", "aria-pressed": String(t.completed),
+                el("button", { type: "button", "data-field": "done", class: "pl-check pl-check-lg", "aria-pressed": String(t.completed),
                                "aria-label": t.completed ? "Mark not done" : "Mark done", onclick: function () { toggleDone(t.id); } }, icon("check")),
                 title),
             el("div", { class: "pl-insp-actions" },
@@ -678,21 +797,27 @@
         }
         body.push(el("datalist", { id: "plCourseList" }, data.courses.map(function (c) { return el("option", { value: c }); })));
         inspBody.replaceChildren.apply(inspBody, body);
+        var again = field_ && $('[data-field="' + field_ + '"]', inspBody);
+        if (again) { again.focus({ preventScroll: true }); if (select) again.setSelectionRange(select[0], select[1]); }
+        else if (at) $("#inspector").focus({ preventScroll: true });          // the control is gone, but not the drawer
     }
 
-    async function saveTask(t, fields, stateEl, btn) {
-        btn.disabled = true;
-        stateEl.textContent = "Saving…";
-        var payload = { title: fields.title.trim(), subject: fields.subject.trim(), priority: fields.priority,
-                        due_date: fields.due_date || "", due_time: fields.due_time || "", estimated_minutes: fields.estimated_minutes || 30,
-                        notes: fields.notes };
-        var res = await request("/planner/update/" + t.id, "POST", payload);
-        btn.disabled = false;
-        if (!res.ok) { stateEl.textContent = res.data.error || "Couldn’t save."; stateEl.className = "pl-save-state is-error"; return; }
-        stateEl.textContent = "Saved";
-        stateEl.className = "pl-save-state is-ok";
-        await refresh();
-        loadRuleInsights();
+    /* The row shows the new values right away. If they are refused it goes back, and the form keeps what was typed. */
+    async function saveTask(t, fields) {
+        var typed = state.draft || {};
+        state.draft = null;
+        state.saved = { id: t.id, text: "Saving…", kind: "" };
+        var res = await change(function () {
+            var row = byId(t.id);
+            if (row) Object.assign(row, fields, { is_overdue: !!fields.due_date && fields.due_date < data.today });
+        }, "/planner/update/" + t.id, fields);
+        state.saved = res.ok ? { id: t.id, text: "Saved", kind: "ok" } : { id: t.id, text: res.data.error || "Couldn’t save.", kind: "error" };
+        if (!res.ok) {
+            if (state.selectedId === t.id) state.draft = Object.assign({}, fields, typed, state.draft);
+            refused("Couldn’t save " + quoted(t.title), res);
+        }
+        project();
+        settled();
     }
     async function stopRepeating(t) {
         var res = await request("/planner/recurrence/" + t.id, "POST", { recurrence: null });
@@ -706,11 +831,12 @@
         var ul = el("ul", { class: "pl-subs" });
         subs.forEach(function (st) {
             ul.appendChild(el("li", { class: st.completed ? "is-done" : "" },
-                el("button", { type: "button", class: "pl-check", "aria-pressed": String(!!st.completed), "aria-label": (st.completed ? "Reopen " : "Complete ") + st.title,
-                               onclick: async function () { await request("/planner/toggle/" + st.id, "POST", {}); await refresh(); } }, icon("check")),
+                el("button", { type: "button", "data-field": "sub-" + st.id, class: "pl-check", "aria-pressed": String(!!st.completed), "aria-label": (st.completed ? "Reopen " : "Complete ") + st.title,
+                               onclick: function () { toggleSubtask(t, st); } }, icon("check")),
                 el("span", { text: st.title })));
         });
-        var add = el("input", { class: "glass-input", placeholder: "Add a subtask and press Enter", maxlength: "255" });
+        var add = el("input", { "data-field": "subtask", class: "glass-input", placeholder: "Add a subtask and press Enter", maxlength: "255",
+                                value: state.draft && state.draft.subtask, "aria-label": "Add a subtask" });
         add.addEventListener("keydown", async function (e) {
             if (e.key !== "Enter" || !add.value.trim() || add.readOnly) return;
             e.preventDefault();
@@ -719,11 +845,25 @@
             add.readOnly = false;
             if (!res.ok) { status(res.data.error || "Couldn’t add the subtask.", "error"); return; }
             add.value = "";
+            if (state.draft) delete state.draft.subtask;
             await refresh();
         });
         s.appendChild(ul);
         s.appendChild(add);
         return s;
+    }
+
+    async function toggleSubtask(t, st) {
+        var done = !st.completed;
+        var res = await change(function () {
+            var row = byId(t.id), sub = state.details && (state.details.task.subtasks || []).filter(function (x) { return x.id === st.id; })[0];
+            data.all_tasks.forEach(function (x) { if (x.id === st.id) x.completed = done; });
+            if (!sub || !!sub.completed === done) return;
+            sub.completed = done;
+            if (row) row.subtask_done += done ? 1 : -1;
+        }, "/planner/toggle/" + st.id, { completed: done });
+        if (!res.ok) refused("Couldn’t " + (done ? "complete " : "reopen ") + quoted(st.title), res);
+        settled();
     }
 
     function edgeSection(t, row) {
@@ -769,6 +909,7 @@
             ul.appendChild(el("li", {},
                 el("div", { class: "pl-block-head" }, icon("clock"), el("strong", { text: b.label }),
                    b.title !== byId(state.selectedId).title ? el("span", { class: "pl-muted", text: " · " + b.title }) : null),
+                b.why ? whyLine(b.why) : null,
                 b.reasons.length ? el("ul", { class: "pl-reasons" }, b.reasons.map(function (r) { return el("li", { text: r }); })) : null));
         });
         s.appendChild(ul);
@@ -920,10 +1061,10 @@
         }
     });
 
-    var sending = null;                                             // the text that is being saved or compiled right now
+    var sending = null;                                             // the text that is being compiled right now
     async function submitBar() {
         var text = input.value.trim();
-        if (text && text === sending) return;                       // Enter pressed twice
+        if (text ? text === sending : pending.some(function (c) { return c.savedAt === Infinity; })) return;        // Enter pressed twice
         sending = text;
         await submitText(text);
         if (sending === text) sending = null;
@@ -943,26 +1084,49 @@
         if (p.notes) notes.push(p.notes);
         if (p.tags && p.tags.length > 1) notes.push("Tags: " + p.tags.join(" "));
         if (notes.length) payload.notes = notes.join("\n");
-        $("#plAdd").disabled = true;
-        var res = await request("/planner/quick-add", "POST", payload);
-        $("#plAdd").disabled = false;
-        if (!res.ok) { status(res.data.error || "Couldn’t add the task.", "error"); return; }
+        input.value = "";
+        state.aiParsed = null;
+        addTask(payload, text, p === local ? null : p, missing);
+        onBarInput();
+        status("");
+        var row = $(".pl-row.is-new", list);
+        if (row) row.scrollIntoView({ block: "nearest" });
+    }
+    var newId = 0, fresh = { id: 0, at: 0 };                        // the task that was added last lights up
+    async function addTask(p, text, aiParsed, missing) {
+        var id = --newId, all = { id: id, title: p.title, completed: false };
+        var row = { id: id, title: p.title, subject: p.subject || "", priority: p.priority || prefs.default_priority || 2, due_date: p.due_date || "",
+                    due_time: p.due_time || (p.due_date && prefs.default_due_time) || "", estimated_minutes: p.estimated_minutes || prefs.default_task_minutes || 0, notes: p.notes || "", completed: false, is_overdue: false, recurrence: p.recurrence || null,
+                    sort_order: null, subtask_total: 0, subtask_done: 0, next_block: null, unlocks: [], actual_minutes: 0 };
+        fresh = { id: id, at: Date.now() };
+        var res = await change(function () {
+            if (byId(id)) return;
+            data.all_tasks.push(copy(all));
+            data.tasks.push(Object.assign(copy(row), { id: id, blocked_by: [], depends_on: data.all_tasks.filter(function (x) { return (p.depends_on || []).indexOf(x.id) >= 0; }).map(copy) }));
+        }, "/planner/quick-add", p);
+        if (!res.ok) {
+            var free = !input.value.trim();                         // otherwise the next task is being typed already
+            refused("Couldn’t add " + quoted(p.title), res, free ? {} : { label: "Try again", run: function () { addTask(p, text, aiParsed, missing); } });
+            if (free) {
+                input.value = text;
+                state.aiParsed = aiParsed;
+                onBarInput();
+            }
+            refresh(true);
+            return;
+        }
+        if (fresh.id === id) fresh.id = res.data.task.id;
+        id = res.data.task.id;                                      // from now on it can be opened, ticked and moved
         var bits = [p.due_date ? fmtDay(p.due_date) + (p.due_time ? " " + fmtTime(p.due_time) : "") : null,
                     p.priority ? "P" + p.priority : null, p.estimated_minutes ? fmtMinutes(p.estimated_minutes) : null,
                     p.recurrence ? fmtRecurrence(p.recurrence) : null].filter(Boolean);
-        status("Added “" + p.title + "”" + (bits.length ? " · " + bits.join(" · ") : "") +
-               (missing.length ? ". Couldn’t find “" + missing.join("”, “") + "”, so it was added without that prerequisite." : "."),
+        all.id = id;
+        project();
+        var hidden = !$('.pl-row[data-id="' + id + '"]', list) && !state.query && !anyFilter();
+        status("Added " + quoted(p.title) + (bits.length ? " · " + bits.join(" · ") : "") +
+               (missing.length ? ". Couldn’t find “" + missing.join("”, “") + "”, so it was added without that prerequisite." : hidden ? ". You’ll find it under “All active”." : "."),
                missing.length ? "warn" : "success");
-        if (input.value.trim() === text) {                          // otherwise the next task is being typed already
-            input.value = "";
-            state.aiParsed = null;
-        }
-        onBarInput();
-        await refresh();
-        var row = $('.pl-row[data-id="' + res.data.task.id + '"]', list);
-        if (!row && state.view !== "active") { /* make sure the new task is visible */ }
-        if (row) { row.classList.add("is-new"); row.scrollIntoView({ block: "nearest" }); }
-        loadRuleInsights();
+        settled();
     }
 
     async function refineWithAI(text) {
@@ -980,7 +1144,7 @@
             status("Syllabix AI filled in the fields. Check them, then press Add.", "success");
             return true;
         }
-        if (res.data && res.data.code === "AI_NOT_CONFIGURED") data.ai_configured = false;
+        if (res.data && res.data.code === "AI_NOT_CONFIGURED") data.ai_configured = server.view.ai_configured = false;
         status((res.data && res.data.error) || "Syllabix AI couldn’t read that; the quick parser’s fields are shown.", "warn");
         onBarInput();
         return false;
@@ -1216,21 +1380,39 @@
                     el("dt", { text: "Busiest day" }), el("dd", { text: fmtMinutes(m.peak_daily_minutes) })),
                 p.overridden_rules.length ? el("p", { class: "pl-plan-note" }, "Relaxes soft rules: ", p.overridden_rules.map(function (n) { return el("code", { text: n }); })) : null,
                 p.deferred.length ? el("p", { class: "pl-plan-note", text: "Defer: " + p.deferred.map(function (x) { return x.title; }).join(", ") }) : null,
-                el("button", { type: "button", class: "btn btn-primary btn-sm", onclick: function (e) { applyRescue(res.data.proposal_id, p, e.target); } }, "Apply " + p.label));
+                p.highlights.length ? el("ul", { class: "pl-plan-why", "aria-label": "Why these times" }, p.highlights.map(function (h) {
+                    return el("li", {}, el("span", { class: "pl-plan-slot" }, el("strong", { text: h.when }), " " + h.title), whyLine(h.why));
+                })) : null,
+                el("button", { type: "button", class: "btn btn-primary btn-sm", onclick: function () { applyRescue(res.data.proposal_id, p); } }, "Apply " + p.label));
         });
         rescueEl.replaceChildren(
             el("div", { class: "pl-rescue-head" }, el("h3", { text: "Rescue my week" }),
                el("button", { type: "button", class: "icon-btn", "aria-label": "Close", onclick: function () { rescueEl.hidden = true; } }, icon("x"))),
             el("div", { class: "pl-plans" }, cards),
-            el("p", { class: "pl-muted", text: "Only Syllabix study blocks move; your calendar events stay put. Every plan can be undone from Syllabix AI → History." }));
+            el("p", { class: "pl-muted", text: "Only Syllabix study blocks move; your calendar events stay put. Every plan can be undone, right away or later from Syllabix AI → History." }));
     }
-    async function applyRescue(proposalId, plan, btn) {
-        btn.disabled = true;
-        var res = await request("/api/rescue/apply", "POST", { proposal_id: proposalId, plan: plan.key });
-        if (!res.ok) { btn.disabled = false; status(res.data.error || "Couldn’t apply the plan.", res.data.code === "PLAN_STALE" ? "warn" : "error"); return; }
+    /* The panel closes at once and the rows move to the times of the plan. If it is refused, both come back. */
+    async function applyRescue(proposalId, plan) {
         rescueEl.hidden = true;
-        status(res.data.summary + ". Undo anytime from Syllabix AI → History.", "success");
-        await refresh();
+        list.focus({ preventScroll: true });
+        status("Applying " + plan.label + "…", "info");
+        var next = {};
+        plan.option.blocks.slice().sort(function (a, b) { return a.start_utc < b.start_utc ? -1 : 1; }).forEach(function (b) {
+            var slot = fmtDay(b.start.slice(0, 10)) + " " + fmtTime(b.start.slice(11, 16));
+            next[b.task_id] = next[b.task_id] || { start: b.start, end: b.end, date: b.start.slice(0, 10), label: slot, title: slot, count: 0, why: b.why };
+            next[b.task_id].count++;
+        });
+        var res = await change(function () {
+            data.tasks.forEach(function (t) { if (next[t.id]) t.next_block = copy(next[t.id]); });
+        }, "/api/rescue/apply", { proposal_id: proposalId, plan: plan.key });
+        status("");
+        if (res.ok) {
+            window.SPToast.applied(res.data.summary + ".", res.data.revision_id, function () { status("Your week is as it was before.", "success"); refresh(true); loadRisk(true); });
+        } else {
+            rescueEl.hidden = false;
+            refused("Couldn’t apply " + plan.label, res);
+        }
+        settled();
         loadRisk(true);
     }
 
@@ -1238,6 +1420,7 @@
     document.addEventListener("keydown", function (e) {
         if (e.key !== "Escape") return;
         if (!filterMenu.hidden) { setFilterMenu(false); filterBtn.focus(); return; }
+        if (exportMenu.open) { exportMenu.open = false; $("summary", exportMenu).focus(); return; }
         if (e.target === input) return;
         if (ws.getAttribute("data-inspector") === "open") {
             var id = state.selectedId;

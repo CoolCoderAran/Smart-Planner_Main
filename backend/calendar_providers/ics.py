@@ -279,7 +279,7 @@ def _read_events(text, user_tz, window, unreadable):
 
 def build_ics(events, calendar_name="Syllabix") -> bytes:
     """Local events -> VCALENDAR bytes. UIDs are stable (sp-<id>@smartplanner) so subscribers
-    update instead of duplicating."""
+    update instead of duplicating. (Deadlines bring their own ``uid``: task_export.deadline_events.)"""
     cal = icalendar.Calendar()
     cal.add("PRODID", "-//Syllabix//Calendar//EN")
     cal.add("VERSION", "2.0")
@@ -292,9 +292,11 @@ def build_ics(events, calendar_name="Syllabix") -> bytes:
     for row in events:
         vevent = icalendar.Event()
         # UID suffix kept from before the Syllabix rename so subscribed calendars do not duplicate events.
-        vevent.add("UID", f"sp-{row['id']}@smartplanner")
+        vevent.add("UID", row.get("uid") or f"sp-{row['id']}@smartplanner")
         vevent.add("DTSTAMP", now)
-        vevent.add("SUMMARY", row["title"])
+        vevent.add("SUMMARY", _CONTROL.sub("", row["title"]))           # (a control character makes the whole file invalid)
+        if row.get("transparent"):
+            vevent.add("TRANSP", "TRANSPARENT")
         if row["is_all_day"]:
             start, end = all_day_bounds(row)
             vevent.add("DTSTART", date.fromisoformat(start))
@@ -303,17 +305,25 @@ def build_ics(events, calendar_name="Syllabix") -> bytes:
             vevent.add("DTSTART", parse_utc(row["start_time"]))
             vevent.add("DTEND", parse_utc(row["end_time"]))
         if row.get("description"):
-            vevent.add("DESCRIPTION", row["description"])
+            vevent.add("DESCRIPTION", _CONTROL.sub("", row["description"]))
         if row.get("location"):
-            vevent.add("LOCATION", row["location"])
+            vevent.add("LOCATION", _CONTROL.sub("", row["location"]))
         if row.get("category"):
-            vevent.add("CATEGORIES", [row["category"]])
+            vevent.add("CATEGORIES", [_CONTROL.sub("", row["category"])])
         updated = row.get("updated_at")
         if isinstance(updated, datetime):
             stamp = parse_utc(updated)
             vevent.add("LAST-MODIFIED", stamp)
             vevent.add("SEQUENCE", int(stamp.timestamp()) % (2 ** 31))
         cal.add_component(vevent)
+    if not cal.subcomponents:                   # a calendar has to contain something (RFC 5545, 3.6): the time zone we use
+        utc, standard = icalendar.Timezone(), icalendar.TimezoneStandard()
+        utc.add("TZID", "Etc/UTC")
+        standard.add("DTSTART", datetime(1970, 1, 1))
+        standard.add("TZOFFSETFROM", timedelta(0))
+        standard.add("TZOFFSETTO", timedelta(0))
+        utc.add_component(standard)
+        cal.add_component(utc)
     return cal.to_ical()
 
 

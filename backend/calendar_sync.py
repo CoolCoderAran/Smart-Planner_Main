@@ -7,9 +7,11 @@ from auth import require_auth
 from validator import validate_schedule
 import calendar_engine
 import planner
+import trust
 from revisions import RevisionRecorder
 import db
-from timezones import plausible, user_zone, utc_iso, utc_text
+from scheduling_data import STUDY_BLOCK_SOURCES
+from timezones import parse_utc, plausible, user_zone, utc_iso, utc_text
 
 
 calendar_bp = Blueprint("calendar", __name__, url_prefix="/api/calendar")
@@ -158,6 +160,7 @@ def get_feed(user_id):
             e.conflict_note,
             e.sync_error,
             e.is_sample,
+            e.source = ANY(%s) AS is_study_block,
             (c.id IS NOT NULL AND (c.provider = 'ics' OR NOT c.can_write)) AS read_only,
             'event' AS entity_type
         FROM events e
@@ -167,12 +170,16 @@ def get_feed(user_id):
           AND e.start_time < %s
           AND e.end_time > %s
         """,
-        (user_id, end_bound, start_bound),
+        (list(STUDY_BLOCK_SOURCES), user_id, end_bound, start_bound),
     )
 
     events = [dict(row) for row in cursor.fetchall()]
+    whys = trust.for_blocks(conn, user_id, user_tz, datetime.now(timezone.utc), [
+        (event["id"], event["planner_task_id"], parse_utc(event["start_time"]), parse_utc(event["end_time"]))
+        for event in events if event.pop("is_study_block") and not event["is_all_day"]])
 
     for event in events:
+        event["why"] = whys.get(event["id"])
         event["start_time"] = _feed_time(
             event["start_time"],
             event["is_all_day"],

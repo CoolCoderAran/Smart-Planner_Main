@@ -21,6 +21,7 @@ import calendar_engine as engine
 import calendar_stats
 import config
 import db
+import task_export
 import throttle
 from api import api_error, json_body, sent_fields, site_url, truthy
 from auth import pkce_pair, require_auth, same_secret
@@ -434,7 +435,9 @@ def _stable(body: bytes) -> bytes:
 @calendar_feed_bp.route("/calendar/export.ics", methods=["GET"])
 @require_auth
 def export_ics(user_id):
-    body = ics_module.build_ics(engine.feed_events(db.get_db(), user_id), "Syllabix")
+    """The student's own events and study blocks, as in the feed, and the deadlines of their open tasks."""
+    conn = db.get_db()
+    body = ics_module.build_ics(engine.feed_events(conn, user_id) + task_export.deadline_events(conn, user_id), "Syllabix")
     return _ics_response(body, filename="syllabix-calendar.ics", disposition="attachment")
 
 

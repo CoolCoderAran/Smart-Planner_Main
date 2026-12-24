@@ -12,8 +12,8 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.2">
-    <link rel="stylesheet" href="{{ url_for('static', filename='planner-workspace.css') }}?v=1.4">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.3">
+    <link rel="stylesheet" href="{{ url_for('static', filename='planner-workspace.css') }}?v=1.5">
 </head>
 <body class="ws-body planner-body pl-body">
 {% include 'partials/icons.html' %}
@@ -111,6 +111,14 @@
                             <button type="button" class="pl-linkbtn" id="plClearFilters" hidden>Clear all filters</button>
                         </div>
                     </div>
+                    <details class="pl-export" id="plExport">
+                        <summary class="pl-toolbtn" title="Export your tasks">{{ icon('download', 'ic ic-sm') }}<span>Export</span></summary>
+                        <div class="pl-popover pl-export-menu">
+                            <a href="/planner/export?format=csv" download><strong>Spreadsheet (.csv)</strong><span>All tasks, for Excel or Sheets</span></a>
+                            <a href="/calendar/export.ics" download><strong>Calendar (.ics)</strong><span>Deadlines and study blocks, for any calendar</span></a>
+                            <a href="/planner/export?format=json" download><strong>Data (.json)</strong><span>All tasks, for other apps</span></a>
+                        </div>
+                    </details>
                 </div>
             </div>
 
@@ -163,6 +171,7 @@
 <script src="{{ url_for('static', filename='prefs.js') }}"></script>
 <script src="{{ url_for('static', filename='shell.js') }}?v=1.1"></script>
 <script src="{{ url_for('static', filename='planner_nlp.js') }}?v=1.0"></script>
-<script src="{{ url_for('static', filename='planner_app.js') }}?v=1.4"></script>
+<script src="{{ url_for('static', filename='toast.js') }}?v=1.0"></script>
+<script src="{{ url_for('static', filename='planner_app.js') }}?v=1.5"></script>
 </body>
 </html>

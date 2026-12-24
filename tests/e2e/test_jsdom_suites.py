@@ -133,6 +133,38 @@ def write_rebalance_round_trip(out, app, sql, make_user):
     assert applied["created"] >= 1
 
 
+def write_planner_fixtures(out, app, sql, make_user):
+    """The real /planner page of a student with a planned task that another one waits for, a repeating one and a project
+    with two steps; what the page loads; and a rescue plan before and after it was applied."""
+    uid = make_user("America/New_York")
+    today = datetime.now(TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def task(title, days=None, **cols):
+        return sql.insert("planner_tasks", user_id=uid, title=title, estimated_minutes=50,
+                          due_date=None if days is None else (today + timedelta(days=days)).strftime("%Y-%m-%d"), **cols)
+    ids = {"essay": task("Essay", 1, priority=1, subject="English"), "read": task("Read", 2, priority=2),
+           "plain": task("Plain task", 5, priority=2), "weekly": task("Weekly review", 4, priority=3, recurrence="weekly:mon"),
+           "project": task("Project", 6, priority=2)}
+    task("Step one", parent_id=ids["project"], completed=1)
+    task("Step two", parent_id=ids["project"])
+    sql.insert("task_dependencies", returning="task_id", user_id=uid, task_id=ids["read"], depends_on_task_id=ids["essay"])
+    start = (today + timedelta(days=1, hours=14)).astimezone(timezone.utc)
+    sql.insert("events", user_id=uid, title="Study: Essay", start_time=start.strftime("%Y-%m-%d %H:%M:%S"), source="ai",
+               end_time=(start + timedelta(minutes=50)).strftime("%Y-%m-%d %H:%M:%S"), planner_task_id=ids["essay"])
+    c, headers = signed_in(app, uid), {"X-CSRF-Token": "T", "X-Requested-With": "XMLHttpRequest"}
+    open(os.path.join(out, "planner_page.html"), "w").write(c.get("/planner").get_data(as_text=True))
+    api = {"ids": ids, "view": c.get("/planner/view").get_json(), "rules": c.get("/planner/insights/rules").get_json(),
+           "risk": c.get("/api/risk/summary?compact=1").get_json(),
+           "details": {tid: c.get(f"/planner/task/{tid}/details").get_json() for tid in ids.values()},
+           "rescue": c.post("/api/rescue/propose", json={}, headers=headers).get_json()}
+    api["risk"]["summary"]["rescue_recommended"] = True
+    plan = api["rescue"]["plans"][2]
+    api["rescued"] = c.post("/api/rescue/apply", headers=headers,
+                            json={"proposal_id": api["rescue"]["proposal_id"], "plan": plan["key"]}).get_json()
+    assert api["rescued"]["revision_id"] and ids["plain"] in {b["task_id"] for b in plan["option"]["blocks"]}
+    json.dump(api, open(os.path.join(out, "planner_api.json"), "w"), default=str)
+
+
 @pytest.fixture(scope="module")
 def fixtures(app, sql, make_user, tmp_path_factory):
     out = str(tmp_path_factory.mktemp("jsdom"))
@@ -142,10 +174,11 @@ def fixtures(app, sql, make_user, tmp_path_factory):
         write_dashboard_pages(out, app, sql)
         mp.delenv("OPENAI_API_KEY")
         write_rebalance_round_trip(out, app, sql, make_user)
+        write_planner_fixtures(out, app, sql, make_user)
     return out
 
 
-@pytest.mark.parametrize("suite, minimum", [("calendar", 104), ("onboarding_tour", 65), ("dashboard_rebalance", 23)])
+@pytest.mark.parametrize("suite, minimum", [("calendar", 120), ("onboarding_tour", 65), ("dashboard_rebalance", 36), ("planner", 90)])
 def test_jsdom_suite(node, jsdom_node, fixtures, suite, minimum):
     env = dict(jsdom_node, SYLLABIX_JSDOM_FIXTURES=fixtures)
     code, stdout, stderr = run_node(node, os.path.join(E2E, "jsdom", f"{suite}.test.js"), env=env, timeout=180)

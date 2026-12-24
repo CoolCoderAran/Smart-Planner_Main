@@ -89,11 +89,13 @@ def test_memory_unit_hints():
 def test_review_ids_are_mapped_back_to_real_tasks():
     sid = fs.REVIEW_ID_BASE - 7
     payload = {"options": [{"blocks": [{"task_id": sid, "title": "Review: Bio"}, {"task_id": 3, "title": "Essay"}],
-                            "unscheduled": [{"task_id": sid, "minutes": 20}]}]}
+                            "unscheduled": [{"task_id": sid, "minutes": 20}]}],
+               "symbolic": {"trace": [{"rule": "no-late-bio", "task_id": sid}, {"rule": "no-late-bio", "task_id": 3}]}}
     fs.remap_review_ids(payload, {sid: {"task_id": 42, "title": "Bio midterm", "kind": "review"}})
     blocks = payload["options"][0]["blocks"]
     assert blocks[0] == {"task_id": 42, "title": "Review: Bio midterm", "kind": "review"} and blocks[1]["task_id"] == 3
     assert payload["options"][0]["unscheduled"][0]["task_id"] == 42
+    assert [t["task_id"] for t in payload["symbolic"]["trace"]] == [42, 3]
 
 
 # ---------------------------------------------------------------------------- Focus check-in previews

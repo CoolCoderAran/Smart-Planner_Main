@@ -97,7 +97,7 @@
 .timeline { position: relative; }
 .tl-hour { position: absolute; left: 56px; right: 0; border-top: 1px solid var(--border-hairline); }
 .tl-hour span { position: absolute; left: -56px; top: -9px; width: 46px; text-align: right; font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--text-muted); }
-.tl-events { position: absolute; left: 56px; right: 0; top: 0; bottom: 0; }
+.tl-events { position: absolute; left: 56px; right: 0; top: 0; bottom: 0; container-type: inline-size; }
 .tl-event {
     position: absolute; display: flex; flex-direction: column; gap: 1px; padding: 6px 10px; overflow: hidden;
     background: var(--accent-soft); border-left: 3px solid var(--accent-primary); border-radius: 8px;
@@ -105,10 +105,16 @@
 }
 .tl-event:hover { background: var(--bg-elevated); }
 .tl-event strong { flex: none; font-size: 13px; font-weight: 600; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tl-event span { flex: none; font-size: 11.5px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-event span { font-size: 11.5px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-event .tl-sub { display: flex; flex: none; align-items: center; gap: 10px; }
+.tl-sub > span:first-child { flex: none; }
+.tl-event .why { flex: 0 1 auto; }
 .tl-event.is-short { flex-direction: row; align-items: center; gap: 8px; padding-block: 2px; }     /* no room for two lines */
 .tl-event.is-short strong { max-width: 100%; }
-.tl-event.is-short span { flex: 0 1 auto; }
+.tl-event.is-short :is(.tl-sub, .tl-sub > span:first-child) { flex: 0 1 auto; }
+.tl-event.is-short .why { flex: none; }
+.tl-event.is-short .why > span { display: none; }          /* (the tooltip has it) */
+@container (max-width: 460px) { .tl-event:not(.is-short) .tl-sub > span:first-child:not(:only-child) { display: none; } }        /* the scale beside it shows the time */
 .tl-now { position: absolute; left: -6px; right: 0; height: 0; border-top: 2px solid var(--danger); z-index: 2; }
 .tl-now::before { content: ""; position: absolute; left: -2px; top: -6px; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); }
 
@@ -127,6 +133,9 @@
 }
 .task-check .ic { width: 13px; height: 13px; stroke-width: 3; }
 .task-check:hover { border-color: var(--accent-primary); color: var(--accent-text); background: var(--accent-soft); }
+.task-row.is-done .task-check { border-color: var(--success); color: var(--success); background: var(--success-soft); }
+.task-row.is-done .task-title { color: var(--text-muted); text-decoration: line-through; }
+.task-pending { opacity: 0.75; }
 .task-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .task-title { font-weight: 600; font-size: 14.5px; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-meta { font-size: 12.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

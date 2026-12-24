@@ -99,6 +99,12 @@
 .badge { display: inline-flex; align-items: center; gap: 3px; height: 16px; padding: 0 6px; border-radius: 99px; font-size: 10px; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; background: var(--bg-elevated); color: var(--text-secondary); box-shadow: inset 0 0 0 1px var(--border-hairline); }
 .badge .ic { width: 10px; height: 10px; }
 .ev .badge { background: var(--bg-canvas); color: var(--text-primary); }
+.badge-why { padding-inline: 4px; color: var(--accent-text); }
+.ev .why { font-size: 11px; color: var(--text-primary); }
+.wk.is-day .ev-time { display: flex; align-items: center; gap: 10px; }
+.wk.is-day .ev:has(> .why) { flex-direction: row; align-items: center; gap: 12px; }          /* a short block: beside the title */
+.ev .why .ic { color: inherit; }
+#evWhy .why > span { white-space: normal; }
 .badge-conflict, .ev .badge-conflict { background-color: var(--warning-soft); color: var(--warning); box-shadow: none; }
 .badge-error { background: var(--danger-soft); color: var(--danger); box-shadow: none; }
 .badge-pending { background: var(--accent-soft); color: var(--accent-text); box-shadow: none; }

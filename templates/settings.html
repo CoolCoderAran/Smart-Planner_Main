@@ -23,8 +23,8 @@
     <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
 
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.2">
-    <link rel="stylesheet" href="{{ url_for('static', filename='settings.css') }}?v=3.3">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.3">
+    <link rel="stylesheet" href="{{ url_for('static', filename='settings.css') }}?v=3.4">
 </head>
 
 {# ---------- reusable control macros ---------- #}
@@ -422,7 +422,15 @@
                         </div>
                     {% endcall %}
 
-                    {% call row('clear_tasks', 'Completed tasks', 'Permanently delete every finished task, plus anything you previously deleted.', 'delete remove clean up tidy') %}
+                    {% call row('export_tasks', 'Just your tasks', 'One clean table, or your deadlines and study blocks as a file for any calendar.', 'export tasks csv json ics calendar deadlines spreadsheet download') %}
+                        <div class="button-row">
+                            <a class="sbtn sbtn-secondary" href="/planner/export?format=csv" download>Tasks as CSV</a>
+                            <a class="sbtn sbtn-secondary" href="/planner/export?format=json" download>Tasks as JSON</a>
+                            <a class="sbtn sbtn-secondary" href="/calendar/export.ics" download>Calendar as .ics</a>
+                        </div>
+                    {% endcall %}
+
+                    {% call row('clear_tasks','Completed tasks', 'Permanently delete every finished task, plus anything you previously deleted.', 'delete remove clean up tidy') %}
                         <button type="button" class="sbtn sbtn-danger-quiet" data-clear="completed-tasks"
                                 data-title="Delete completed tasks?" data-body="Finished tasks and previously deleted tasks will be removed for good. Your open tasks aren’t touched.">Delete completed tasks</button>
                     {% endcall %}
@@ -457,8 +465,6 @@
             <button type="button" class="sbtn sbtn-primary" id="saveBtn">Save changes</button>
         </div>
     </div>
-
-    <div class="toast-region" id="toastRegion" role="status" aria-live="polite"></div>
 
     <!-- ================= DIALOGS ================= -->
     <dialog id="confirmDialog" class="dialog" aria-labelledby="confirmTitle">
@@ -495,7 +501,7 @@
 
 {% include 'partials/page_close.html' %}
     <script type="application/json" id="settings-data">{{ {"settings": settings_data} | tojson }}</script>
-    <script src="{{ url_for('static', filename='settings.js') }}?v=2.4"></script>
+    <script src="{{ url_for('static', filename='settings.js') }}?v=2.5"></script>
 </body>
 </html>
 

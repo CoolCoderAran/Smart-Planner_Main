@@ -38,7 +38,7 @@ module.exports = () => {
   const chain = el => { const out = []; for (let n = el; n; n = n.parentElement) out.push(n); return out; };
   const shown = el => {
     const box = el.getBoundingClientRect();
-    return box.width > 0 && box.height > 0 && !el.closest("[inert]") &&
+    return box.width > 0 && box.height > 0 && el.checkVisibility() && !el.closest("[inert]") &&       // (a closed <details> has boxes, too)
       chain(el).every(n => { const s = getComputedStyle(n); return s.visibility !== "hidden" && +s.opacity > 0.05; });
   };
   const forReaders = el => !!el.closest(".sr-only") || chain(el).slice(0, 2).some(n => getComputedStyle(n).clipPath === "inset(50%)");
@@ -105,7 +105,7 @@ module.exports = () => {
       const out = new Set(), root = front(), all = [...root.querySelectorAll(CONTROLS)].filter(shown);
       const layer = el => chain(el).find(n => /fixed|sticky/.test(getComputedStyle(n).position));      // the list scrolls under a bar: no neighbours
       for (const el of root.querySelectorAll(CONTROLS)) {
-        if (el.closest("[hidden], [inert]") || !el.getClientRects().length || chain(el).some(n => getComputedStyle(n).visibility === "hidden")) continue;       // not on the page now
+        if (el.closest("[hidden], [inert]") || !el.checkVisibility() || !el.getClientRects().length || chain(el).some(n => getComputedStyle(n).visibility === "hidden")) continue;       // not on the page now
         if (!shown(el)) { if (!standsIn(el)) out.add(`invisible: ${name(el)} ${says(el)}`); continue; }
         const label = [...(el.labels || [])].find(l => l.contains(el)), box = (label || el).getBoundingClientRect();
         if ((box.width >= 24 && box.height >= 24) || getComputedStyle(el).display === "inline") continue;

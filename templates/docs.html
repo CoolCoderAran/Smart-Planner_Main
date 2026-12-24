@@ -12,7 +12,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.2">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.3">
     <link rel="stylesheet" href="{{ url_for('static', filename='docs.css') }}?v=1.1">
 </head>
 <body class="ws-body">
@@ -75,6 +75,10 @@
                 <h3>Your rules come first</h3>
                 <p>A rule is a tiny Lisp program that answers one question: may this task go here? A <code>:hard</code> no removes the slot before it is ever scored. A <code>:soft</code> rule only nudges the score. Rules can look at your tasks and calendar, but can’t change them, and a plan tells you which rules shaped it.</p>
             </article>
+            <article data-doc data-keywords="why here reason trust explain undo">
+                <h3>It says why, and takes it back</h3>
+                <p>The small line on a study block names what decided its place: your best focus hours, one of your rules, a task that waits for it, the deadline. Point at it for everything that counted. Not happy? <strong>Undo</strong> is there for five seconds after you complete, delete or apply something, and plans can be undone later under <a href="/ai#history">Syllabix AI → History</a>.</p>
+            </article>
             <article data-doc data-keywords="calibration velocity estimate energy focus">
                 <h3>It learns your pace</h3>
                 <p>Your focus sessions show how long things really take you, course by course, and at what time of day you focus best. If your 45-minute problem sets keep taking an hour, Syllabix plans for that.</p>
@@ -91,7 +95,8 @@
         <h3 class="doc-sub">Export</h3>
         <ul class="doc-list">
             <li data-doc data-keywords="export backup download"><strong>Everything</strong><span>Tasks, focus sessions, events and badges as <a href="/settings/export?format=csv" download>CSV</a> or <a href="/settings/export?format=json" download>JSON</a> (JSON adds your settings). Also under <a href="/settings#data">Settings → Your data</a>. Your rules aren’t in these files.</span></li>
-            <li data-doc data-keywords="export ics download subscribe google outlook apple"><strong>Calendar</strong><span>Your own Syllabix events as <a href="/calendar/export.ics" download>.ics</a>, or a private link other calendars can follow: <a href="/calendar">Calendar</a> → Stats &amp; sync.</span></li>
+            <li data-doc data-keywords="export tasks spreadsheet excel sheets csv json"><strong>Just your tasks</strong><span>One table as <a href="/planner/export?format=csv" download>CSV</a> or <a href="/planner/export?format=json" download>JSON</a>, also under Planner → Export.</span></li>
+            <li data-doc data-keywords="export ics download subscribe google outlook apple deadlines"><strong>Calendar</strong><span>Your own Syllabix events, study blocks and open deadlines as <a href="/calendar/export.ics" download>.ics</a>, or a private link to your events that other calendars can follow: <a href="/calendar">Calendar</a> → Stats &amp; sync.</span></li>
             <li data-doc data-keywords="export statistics report"><strong>Study summary</strong><span><a href="/analytics">Analytics</a> → Export summary, for the range you’re looking at.</span></li>
         </ul>
         <h3 class="doc-sub">Import</h3>

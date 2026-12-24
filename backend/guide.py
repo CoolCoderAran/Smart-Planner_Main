@@ -55,6 +55,7 @@ SHORTCUTS = (
     {"page": None, "title": "Everywhere", "keys": (
         ("?", "Show or hide this list"),
         ("Esc", "Close the open window or menu"),
+        ("Ctrl Z / ⌘ Z", "Undo what you just completed, deleted or applied"),
     )},
     {"page": "dashboard", "title": "Dashboard", "keys": (
         ("Enter", "Add the task you typed in the bar"),
