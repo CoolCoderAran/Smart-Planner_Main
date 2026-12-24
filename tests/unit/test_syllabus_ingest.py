@@ -6,6 +6,7 @@ import random
 from datetime import date
 
 import pytest
+from pypdf import PageObject
 
 import openai_client
 import syllabus_ingest
@@ -128,8 +129,11 @@ def test_a_damaged_pdf_is_read_or_refused_never_a_crash():
 
 def test_a_long_pdf_is_read_up_to_the_limit_and_a_large_file_not_at_all(monkeypatch):
     monkeypatch.setattr(syllabus_ingest, "MAX_SOURCE_CHARS", 100)
+    real, read = PageObject.extract_text, []
+    monkeypatch.setattr(PageObject, "extract_text", lambda page: read.append(page) or real(page))
     text = syllabus_ingest.extract_pdf_text(make_pdf(["Problem Set 1 due Friday", "Midterm Exam: Week 3"], pages=50))
     assert len(text) == 100 and text.startswith("Problem Set 1 due Friday\nMidterm Exam: Week 3\nProblem Set 1")
+    assert len(read) == 3                                   # of 50: the rest wouldn't fit anyway
     with pytest.raises(syllabus_ingest.IngestInputError, match="larger than 10 MB"):
         syllabus_ingest.extract_pdf_text(b"%PDF-1.4\n" + bytes(syllabus_ingest.MAX_PDF_BYTES))
 

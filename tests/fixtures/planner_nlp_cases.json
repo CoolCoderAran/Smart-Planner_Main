@@ -104,6 +104,7 @@
     {"text": "Exam 31 apr 2027", "expect": {"title": "Exam 31 apr 2027"}},
     {"text": "Lab at 24:00", "expect": {"title": "Lab at 24:00"}},
     {"text": "Worksheet #AP-Physics", "expect": {"title": "Worksheet", "subject": "AP Physics", "tags": ["#AP-Physics"]}},
+    {"text": "Prototype #iPhone-dev", "expect": {"title": "Prototype", "subject": "iPhone dev", "tags": ["#iPhone-dev"]}},
     {"text": "Summarise today's lecture", "expect": {"title": "Summarise today's lecture"}},
     {"text": "Tomorrow’s homework p1", "expect": {"title": "Tomorrow’s homework", "priority": 1}},
     {"text": "Revise Friday's notes tomorrow", "expect": {"title": "Revise Friday's notes", "due_date": "2027-01-07"}},

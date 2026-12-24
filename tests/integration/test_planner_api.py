@@ -114,11 +114,13 @@ def test_titles_at_the_limit_unicode_and_long_notes_round_trip(client, sql):
 @pytest.mark.parametrize("typed, title, days", [
     ("Read chapter 4 today p1", "Read chapter 4", 0), ("Tomorrow: pack the lab kit", ": pack the lab kit", 1),
     ("Summarise today's lecture", "Summarise today's lecture", None), ("Tomorrow’s homework", "Tomorrow’s homework", None),
-    ("Finish today's worksheet tomorrow", "Finish today's worksheet", 1),
+    ("Finish today's worksheet tomorrow", "Finish today's worksheet", 1), ("Print today, hand in tomorrow", "Print , hand in tomorrow", 0),
 ])
 def test_a_day_in_the_title_becomes_the_due_date_unless_it_belongs_to_the_next_word(client, typed, title, days):
+    client.post("/api/settings", json={"changes": {"default_due_time": "17:00"}})
     task = client.post("/planner/add", json={"title": typed}).get_json()["task"]
     assert (task["title"], task["due_date"]) == (title, None if days is None else d(days))
+    assert task["due_time"] == (None if days is None else "23:59")                          # the whole day, not until five
     step = client.post("/planner/subtask/add", json={"parent_id": task["id"], "title": typed}).get_json()["task"]
     assert (step["title"], step["due_date"]) == (task["title"], task["due_date"])
 
@@ -394,12 +396,14 @@ def test_a_block_of_a_task_that_the_scheduler_does_not_plan_now_is_judged_by_the
 def test_a_block_from_before_a_rule_says_how_to_fix_it_and_a_broken_rule_says_nothing(inspected):
     main = f"/planner/task/{inspected.ids['main']}/details"
     inspected.post("/api/rules", json={"lisp_code": RULES["never_math"]})
+    inspected.post("/api/rules", json={"lisp_code": "(defrule always :soft (task) 5)", "priority": 9})
     # Passes the check when it is saved, but fails for a task with exactly this title.
-    inspected.post("/api/rules", json={"lisp_code": '(defrule bug :soft (task) (if (string-equal (task-title task) "Problems 1-5") (car 5) 0))'})
+    inspected.post("/api/rules", json={"lisp_code": '(defrule bug :soft (task) (if (string-equal (task-title task) "Problems 1-5") (car 5) 0))', "priority": 8})
     det = inspected.get(main).get_json()
     reasons = det["blocks"][0]["reasons"]
     assert any(x.startswith("Blocked by rule `never-math`") and x.endswith("(placed before this rule existed: rebalance to fix)") for x in reasons)
     assert not any("bug" in x for x in reasons) and any(f["rule"] == "bug" and "car: 5 is not a list" in f["error"] for f in det["rules"])
+    assert sum("`always`" in x for x in reasons) == 1                                       # and doesn't repeat the one before it
 
 
 def test_rules_are_checked_on_working_days_only_and_up_to_a_limit(inspected, monkeypatch):
@@ -411,7 +415,9 @@ def test_rules_are_checked_on_working_days_only_and_up_to_a_limit(inspected, mon
     one_day = insights()
     assert not whole["partial"] and one_day["slots_checked"] == 4 < whole["slots_checked"]
     monkeypatch.setattr(planner_view, "MAX_RULE_EVALS", 3)
-    assert insights()["partial"] is True
+    limited = insights()
+    assert limited["partial"] is True and sum(f["checked"] for found in limited["tasks"].values() for f in found) <= 3
+    assert sum(f["checked"] for found in whole["tasks"].values() for f in found) > 3
 
 
 def test_rule_insights_roll_subtask_findings_up_to_their_row(inspected):

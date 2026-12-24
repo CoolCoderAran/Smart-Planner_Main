@@ -198,15 +198,15 @@ def test_rebalance_is_rate_limited_and_old_previews_are_pruned(client, sql, quot
 def test_a_prerequisite_is_planned_even_if_the_list_is_too_long_for_it(make_user, seed, sql, app):
     """Only the most urgent tasks are planned at once. Without what has to come first, their order would be wrong."""
     uid = make_user()
-    late, gone = (seed.task(uid, title, due_date="2030-12-31") for title in ("Read the book", "Old outline"))
+    late, later, gone = (seed.task(uid, title, due_date="2030-12-31") for title in ("Read the book", "Buy the book", "Old outline"))
     urgent = [seed.task(uid, f"Essay {n}", due_date="2030-01-05") for n in range(scheduling_data.MAX_TASKS)]
     seed.task(uid, "Not urgent", due_date="2030-06-01")
-    for needed in (late, gone):
-        sql("INSERT INTO task_dependencies (user_id, task_id, depends_on_task_id) VALUES (%s, %s, %s)", uid, urgent[0], needed)
+    for task, needed in ((urgent[0], late), (urgent[0], gone), (late, later)):
+        sql("INSERT INTO task_dependencies (user_id, task_id, depends_on_task_id) VALUES (%s, %s, %s)", uid, task, needed)
     sql("UPDATE planner_tasks SET is_deleted = 1 WHERE id = %s", gone)
     with app.app_context():
         tasks = scheduling_data.load_inputs(db.get_db(), uid)[0]
-    assert {t.id for t in tasks} == {*urgent, late} and next(t for t in tasks if t.id == urgent[0]).depends_on == (late,)
+    assert {t.id for t in tasks} == {*urgent, late, later} and next(t for t in tasks if t.id == urgent[0]).depends_on == (late,)
 
 
 def test_an_event_that_nobody_can_read_does_not_stop_the_planning(client, seed):

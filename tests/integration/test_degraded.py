@@ -47,12 +47,14 @@ def add_rule(c, name):
 
 
 # --------------------------------------------------------------------------- dashboard and page frame
-def test_the_dashboard_without_its_schedule(student, times_out, caplog):
+def test_the_dashboard_without_its_schedule(student, sql, times_out, caplog):
+    sql("UPDATE users SET onboarding_completed = FALSE WHERE id = %s", student.user_id)
     times_out(WEEK_EVENTS)
     r = student.raw.get("/dashboard")
     page = r.get_data(as_text=True)
     assert r.status_code == 200 and "Could not build dashboard workspace data" in caplog.text
     assert "Essay" in page and "Start with Essay" in page                                  # next task and suggestion are still there
+    assert 'data-required="true"' in page and "/resend-verification" in page               # and so is what comes later: the welcome steps, the banner
 
 
 def test_the_dashboard_without_knowing_whether_the_address_is_verified(student, times_out):
@@ -143,6 +145,15 @@ def test_a_heartbeat_and_an_extension_count_even_if_the_calendar_cannot_be_read(
     row = sql.one("SELECT last_heartbeat_at, planned_minutes, extended_minutes FROM focus_sessions WHERE id = %s", session)
     assert row.pop("last_heartbeat_at") and row == {"planned_minutes": 60, "extended_minutes": 15}
     assert caplog.text.count("Drift check failed") == 2
+
+
+def test_a_finished_session_earns_its_badge_even_if_the_pace_cannot_be_updated(student, sql, session, times_out):
+    student.post("/focus/complete", json={"session_id": session})
+    sql("DELETE FROM user_achievements WHERE user_id = %s", student.user_id)                # as if they had failed then
+    times_out(VELOCITY, after=1)                                                            # the first one reads the pace before the check-in
+    r = student.post("/focus/checkin", json={"session_id": session, "outcome": "done"})
+    assert r.status_code == 200 and r.get_json()["velocity"]["after"] is None
+    assert sql.scalar("SELECT count(*) FROM user_achievements WHERE user_id = %s", student.user_id) > 0
 
 
 def test_a_finished_session_counts_even_if_badges_and_pace_cannot_be_updated(student, sql, session, times_out, caplog):

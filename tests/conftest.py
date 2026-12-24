@@ -66,6 +66,14 @@ def pytest_sessionfinish(session):
         reporter.write_line("\nSkipped tests count as failures here, because CI is set.", red=True)
 
 
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_make_scheduler(config, log):
+    """``pytest -n 4`` is enough: the tests of a file always stay in one process. Some of them share a student."""
+    from xdist.scheduler import LoadFileScheduling
+    if config.option.dist == "load":            # nobody asked for anything else
+        return LoadFileScheduling(config, log)
+
+
 def pytest_collection_modifyitems(config, items):
     """Mark every test with its layer from its directory, so ``-m unit`` etc. just work."""
     for item in items:

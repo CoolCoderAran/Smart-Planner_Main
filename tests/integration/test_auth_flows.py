@@ -766,6 +766,16 @@ def test_a_subscription_that_cannot_be_stored_is_not_confirmed(app, sql, refuses
     assert sql.one("SELECT 1 AS x FROM newsletter_subscribers WHERE email = %s", email) is None
 
 
+def test_a_newsletter_that_cannot_be_stored_does_not_stop_the_sign_up(app, sql, refuses_writes, mail_configured):
+    refuses_writes("newsletter_subscribers")
+    email = unique("both")
+    c = signup(app, email, newsletter="true")
+    assert c.get("/dashboard").status_code == 200
+    assert sql.scalar("SELECT newsletter_subscribed FROM users WHERE email = %s", email) is True and mail_configured.contacts == []
+    email_service.wait_for_pending(10)
+    assert [m["to"] for m in mail_configured.emails] == [[email]]                           # with the link that confirms the address
+
+
 def test_the_landing_page_refuses_something_that_is_no_address(app, mail_configured):
     c = fresh(app)
     post(c, "/subscribe", {"email": "nope"}, ajax=False)

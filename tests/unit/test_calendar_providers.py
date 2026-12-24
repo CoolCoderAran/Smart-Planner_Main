@@ -433,6 +433,15 @@ def test_one_event_that_nobody_can_read_does_not_sink_the_others(broken):
     assert skipped == 1
 
 
+def test_a_feed_without_ids_that_lists_a_class_twice_has_it_once():
+    """An event is recognised by its title and time then, the next time the feed is read, too."""
+    lab, essay = (vevent("x", title, f"20300603T{hour}0000Z", f"20300603T{hour}3000Z").replace("UID:x\r\n", "") for title, hour in (("Lab", 10), ("Essay", 12)))
+    parsed, skipped = ics.parse_ics(vcal(lab, essay, lab), timezone.utc, JUNE)
+    assert ([e.title for e in parsed], skipped) == (["Lab", "Essay"], 1)
+    again, _skipped = ics.parse_ics(vcal(essay, lab), timezone.utc, JUNE)
+    assert {e.title: e.external_id for e in again} == {e.title: e.external_id for e in parsed} and len({e.external_id for e in parsed}) == 2
+
+
 def test_times_without_a_zone_are_the_students_own_and_a_day_without_an_end_is_one_day():
     text = vcal(vevent("a", "Practice", "20300603T100000", "20300603T113000"), vevent("b", "Lab", "20300604T100000", "20300604T110000").replace(
         "DTSTART:", "DTSTART;TZID=Our School:"), vevent("c", "Holiday", "20300605", "20300605").replace("DTSTART:", "DTSTART;VALUE=DATE:").replace(

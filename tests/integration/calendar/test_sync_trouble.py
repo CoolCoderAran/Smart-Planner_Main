@@ -204,6 +204,50 @@ def test_a_conflict_far_ahead_does_not_delete_the_event(linked):
     assert linked.title_there(rid) == "Graduation day"
 
 
+# --------------------------------------------------------------------------- the ordinary way
+def test_the_history_says_what_was_sent(linked, add_event):
+    event = add_event(linked.client.user_id, "Study group", days_ahead(4, "15:00"), days_ahead(4, "16:00"))
+    linked.sql("UPDATE events SET sync_status = 'pending' WHERE id = %s", event)
+    sent = [linked.push()]
+    linked.rename(event, "Study group, room 4")
+    sent.append(linked.push())
+    linked.client.post(f"/api/calendar/events/delete/{event}")          # sends that by itself
+    sent.append(linked.push())
+    assert sent == [{linked.cid: {**eng._new_stats(), "pushed": 1}}] * 2 + [{}] and linked.titles_there() == []
+    history = linked.client.get("/api/calendar/sync-history").get_json()["history"]
+    assert [(h["status"], h["pushed"], h["deleted"]) for h in history] == [("ok", 0, 1), ("ok", 1, 0), ("ok", 1, 0)]
+
+
+def test_a_plan_of_several_blocks_arrives_as_several_events(linked):
+    """They are saved together, so all of them are from the same moment."""
+    linked.sql("""INSERT INTO events (user_id, title, start_time, end_time, source, sync_status)
+                  SELECT %s, 'Block ' || n, %s, %s, 'ai', 'pending' FROM generate_series(1, 3) AS n""",
+               linked.client.user_id, days_ahead(4, "15:00"), days_ahead(4, "16:00"))
+    assert linked.sql.scalar("SELECT count(DISTINCT created_at) FROM events WHERE user_id = %s", linked.client.user_id) == 1
+    linked.push()
+    assert sorted(linked.titles_there()) == ["Block 1", "Block 2", "Block 3"]
+
+
+def test_no_transaction_is_open_while_we_wait_for_the_other_server(linked, add_event, monkeypatch):
+    """It may take 20 seconds. Nobody else should have to wait for our locks that long."""
+    asked = []
+
+    def request(method, url, **kw):
+        asked.append((method, db.get_db().info.transaction_status.name))
+        return linked.service.request(method, url, **kw)
+    monkeypatch.setattr(base.http, "request", request)
+    rid = linked.seed("Lab")
+    linked.sync()
+    linked.rename(linked.event(rid)["id"], "Lab 2")
+    linked.edit_there(rid, "Their lab", minutes=-10)                    # so there is a conflict to look at, too
+    for title in ("One", "Two"):
+        add_event(linked.client.user_id, title, days_ahead(4, "15:00"), days_ahead(4, "16:00"))
+    linked.sql("UPDATE events SET sync_status = 'pending' WHERE user_id = %s", linked.client.user_id)
+    linked.push()
+    assert sorted(linked.titles_there()) == ["Lab 2", "One", "Two"] and len(asked) >= 5
+    assert [a for a in asked if a[1] != "IDLE"] == []
+
+
 # --------------------------------------------------------------------------- two syncs at the same time
 def test_two_syncs_that_find_the_same_new_event_make_one_event_and_one_task(connect):
     linked = connect("google")

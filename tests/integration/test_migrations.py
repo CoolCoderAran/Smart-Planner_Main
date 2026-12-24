@@ -135,6 +135,17 @@ def test_the_first_request_after_an_update_applies_what_the_new_version_brings(c
     assert sql.scalar("SELECT COUNT(*) FROM schema_migrations WHERE version = %s", version) == 1
 
 
+def test_two_processes_that_start_together_change_the_schema_one_after_the_other(app):
+    seen, number = {}, 987654321
+
+    def apply(connection):
+        seen["gives up after"] = connection.execute("SHOW lock_timeout").fetchone()["lock_timeout"]
+        with db.get_pool().connection() as other:
+            seen["the other one could, too"] = other.execute("SELECT pg_try_advisory_xact_lock(%s) AS free", (number,)).fetchone()["free"]
+    assert db._bring_up("something new", number, lambda _connection: False, apply) is True
+    assert seen == {"gives up after": "5s", "the other one could, too": False}
+
+
 def test_a_database_from_before_the_migrations_counts_as_having_none(scratch_database):
     with connect(scratch_database("bare")) as conn:
         assert db._applied_migrations(conn) == set()

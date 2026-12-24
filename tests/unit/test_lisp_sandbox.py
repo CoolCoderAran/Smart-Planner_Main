@@ -4,6 +4,7 @@ time budgets, nothing forbidden is reachable at run time, and a rule that breaks
 a search is switched off instead of breaking the schedule."""
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -146,15 +147,16 @@ CALLS = {      # one call per compiled call shape: builtins of 0, 1, 2 and 3+ ar
 
 
 @pytest.mark.parametrize("shape", CALLS)
-@pytest.mark.parametrize("budget, error", [({"max_steps": 400, "timeout": 5.0}, StepLimitExceeded),
+@pytest.mark.parametrize("budget, error", [({"max_steps": 100, "timeout": 5.0}, StepLimitExceeded),
                                            ({"max_steps": 10**9, "timeout": 0.0}, EvalTimeout)], ids=["steps", "time"])
 def test_every_kind_of_call_is_charged_to_the_step_and_time_budgets(shape, budget, error):
-    """A long but finite, non-recursive program made of one call shape only."""
-    calls = " ".join([CALLS[shape]] * 100)
-    program = f"(defun id (y) y) (let ((x 1)) (mapcar (lambda (ignored) {calls}) '(1 2 3 4 5 6 7 8 9 10)))"
+    """A long program made of one call shape only, without a loop: nothing but these calls themselves can notice."""
+    call = CALLS[shape]
+    fit = min(3900 // len(re.findall(r"[()']|[^\s()']+", call)), 7900 // (len(call) + 1))           # as many as a program may have
+    program = f"(defun id (y) y) (let ((x 1)) {' '.join([call] * fit)} x)"
     with pytest.raises(error):
         evaluate(program, **budget)
-    assert evaluate(program, max_steps=10**6, timeout=5.0) is not None                  # it only fails for its budget
+    assert evaluate(program, max_steps=10**6, timeout=5.0) == 1                         # it only fails for its budget
 
 
 @pytest.mark.parametrize("call", ["(slot-hour slot)", "(is-peak-window? slot prefs)", "(day-events state slot)"])
