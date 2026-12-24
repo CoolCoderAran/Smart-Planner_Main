@@ -16,17 +16,16 @@ import config
 import crisis_recovery
 import engine_client
 import lisp_engine
-import lisp_engine.runtime as runtime
 import mcts_scheduler
 import symbolic_policy
-from lisp_engine import (LispError, Now, Prefs, Slot, State, Task, UserProfile, compile_program, to_str, validate_program)
-from lisp_engine import Event as RuleEvent
+from lisp_engine import LispError, compile_program, validate_program
 from support.lisp_programs import programs, random_rule
 from support.plans import validate_plan
+from support.rule_answers import ACCESSOR_RULES, BAD_RULES, CORNER_CASES, all_the_time_it_needs, findings, outcome, problem_of, world
 from support.samples import MONDAY_8AM, binding, crunch_week, scheduler_config
 from support.samples import RULES as SAMPLE_RULES
 from support.sidecar import Sidecar, request
-from support.weeks import COURSES, RULES, TITLES, random_week
+from support.weeks import RULES, random_week
 
 DAY = 1440
 
@@ -43,12 +42,11 @@ def sidecar(engine_binary, tmp_path_factory):
 @pytest.fixture
 def patient(monkeypatch):
     """Take the wall clock out of the comparison: Python gets all the time it needs."""
-    limits = list(runtime.Ctx.__init__.__defaults__)
-    limits[limits.index(runtime.TIMEOUT_SECONDS)] = 60
-    monkeypatch.setattr(runtime.Ctx.__init__, "__defaults__", tuple(limits))
     monkeypatch.setattr(symbolic_policy, "MIN_RUN_SECONDS", 3600)
     monkeypatch.setattr(engine_client, "_paused_until", 0.0)
     monkeypatch.setenv("GO_ENGINE_TIMEOUT_MS", "60000")
+    with all_the_time_it_needs():
+        yield
 
 
 @pytest.fixture
@@ -88,143 +86,19 @@ def ask(sidecar, patient, monkeypatch):
     return run
 
 
-def problem_of(exc):
-    return {"code": exc.code, "class": type(exc).__name__, "message": str(exc)}
-
-
 # --------------------------------------------------------------------------- Lisp
-CORNER_CASES = [
-    # malformed and truncated
-    "", " ; only a comment", "(", ")", "(+ 1 2", "(+ 1 2))", '"open', "(car '(1 2)", "'", "#'", "(quote)", "(1 2 3)", "((lambda (x) x))", "(let ((x)) x)",
-    "(if)", "(cond (1))", "(cond 5)", "(let x x)", "(lambda)", "(defun f)", "(defun f (x) x)", "(defun f (x x) x) (f 1)", "(defun car (x) x)", "(case)",
-    "(setq y 1)", "(let ((t 1)) t)", "(let ((nil 1)) nil)", "(let ((:k 1)) 1)", "(unknown 1)", "undefined-variable", "(car)", "(car 1 2)", "(car 5)", "(+ 1 nil)",
-    "(+ 1 \"2\")", "#(1 2)", "#\\a", "a::b", "|x|", "`(1 ,2)", "1.2.3", "1/0", "..", "(1 . 2)", "\u0663", "\x1c", "1e", "+", "-", "1+", "(1+ 1)",
-    # attempts to get out
-    "(eval '(+ 1 2))", "(load \"/etc/passwd\")", "(run-program \"ls\")", "(sb-ext:run-program \"ls\")", "#.(+ 1 2)", "(format t \"x\")", "(open \"x\")", "(setf x 1)",
-    "(defmacro f (x) x)", "(loop)", "(funcall 'eval '(+ 1 2))", "(apply #'eval '((+ 1 2)))", "(symbol-function 'car)", "(intern \"X\")", "(read-from-string \"1\")",
-    "(__import__ \"os\")", "(car.__class__ 1)", "(funcall \"car\" '(1))", "(let ((eval 1)) eval)", "(funcall 'no-such-function 1)",
-    # every limit, just within and just beyond
-    "(" * 64 + ")" * 64, "(list " * 63 + "1" + ")" * 63, "(list " * 64 + "1" + ")" * 64, "(+ " + "1 " * 3990 + ")", "(+ " + "1 " * 4000 + ")", "1 " * 32, "1 " * 33,
-    "x" * 8000, "x" * 8001, "9" * 100, "9" * 101, "'" * 70 + "x",
-    "(defun f (n) (if (<= n 0) 0 (+ 1 (f (- n 1))))) (f 98)", "(defun f (n) (if (<= n 0) 0 (+ 1 (f (- n 1))))) (f 99)",
-    "(defun f (n) (if (<= n 0) 0 (+ 1 (f (- n 1))))) (f 100)", "(defun f (n) (if (= n 0) 0 (f n))) (f 1)", "(defun f (n) (+ (f n) (f n))) (f 1)",
-    "(defun f (n) (if (< n 2) n (+ (f (- n 1)) (f (- n 2))))) (f 15)", "(defun f (n) (if (< n 2) n (+ (f (- n 1)) (f (- n 2))))) (f 25)",
-    "(defun g (l n) (if (= n 0) (length l) (g (append l l) (- n 1)))) (g '(1 2 3 4) 13)", "(defun g (l n) (if (= n 0) (length l) (g (append l l) (- n 1)))) (g '(1 2 3 4) 20)",
-    # numbers
-    "(* 4294967296 4294967296)", "(* 4294967296 4294967297)", "(expt 2 64)", "(expt 2 65)", "(expt 2 0.5)", "(expt -8 1/3)", "(expt 0 -1)", "(expt 2 1000000)",
-    "(/ 1 3)", "(/ 7)", "(/ 6 3)", "(/ 1 0)", "(/ 1.0 0)", "(floor 7 2)", "(floor -7 2)", "(round 5/2)", "(round 7/2)", "(round -5/2)", "(round 0.5)", "(truncate -7 2)",
-    "(ceiling 7 2)", "(mod -7 2)", "(rem -7 2)", "(mod 5.5 -2)", "(floor 1e999)", "(rem 1e999 2)", "(sqrt -1)", "(sqrt 16)", "(= 1 1.0)", "(eql 1 1.0)",
-    "(equalp 1 1.0)", "(+ 0.1 0.2)", "(+ 0.1 0.2 0.3 -0.6)", "(+ -0.0 -0.0)", "(max 1 1.0)", "(max 1.0 1)", "(min)", "(< 1 2 3)", "(< 1 3 2)", "(/= 1 2 1)",
-    "(abs -1/2)", "(signum -3)", "(signum 0.0)", "(1- 1/2)", "(float 1/3)", "(evenp 1.5)", "(- 5)", "(-)", "(*)", "(+)", "1.0d0", "1.5e3", "100.", "-0.0",
-    "(* 1e308 10)", "(- 1e999 1e999)", "123456789012345678901234567890", "(+ 9007199254740993 0.0)",
-    # text, lists, functions
-    '(string-downcase "ΦΥΣΙΚΉ ΣΑΣ")', '(string-upcase "straße ŉ ﬁ")', '(string-equal "Straße" "STRASSE")', '(string-equal "İ" "i")', '(search "" "abc")', '(search "ü" "Prüfung")',
-    '(subseq "日本語" 1 2)', '(subseq "abc" 2 1)', '(subseq "abc" 0 9)', "(subseq '(1 2 3) 1)", '(length "🧪é")', '(string-trim " x" "  x y x ")', "(concatenate 'string \"a\" \"b\")",
-    "(concatenate 'list '(1) '(2))", '(string= "a" \'a)', "(string 'abc)", "'Foo", "(eq 'foo 'FOO)", '"a\\"b\\\\c"', "(list 1 \"two\" 'three :four 5.0 1/2 nil t)",
-    "(sort '(3 1 2) #'<)", "(sort '(3 1 2) (lambda (a b) t))", "(sort '(\"b\" \"a\") #'<)", "(sort '((2 a) (1 b) (2 c)) #'< :key #'first)", "(reduce #'+ '())",
-    "(reduce #'- '(1 2 3) :initial-value 10)", "(member 2 '(1 2 3))", '(member "a" \'("a"))', "(member 1.0 '(1) :test #'=)", "(assoc 'b '((a 1) (b 2)))", "(assoc 1 '(1 2))",
-    "(remove-duplicates '(1 2 1 3))", "(nth -1 '(1))", "(nth 5 '(1))", "(nthcdr 1 '(1 2))", "(last '())", "(append '(1) 2)", "(append 1)", "(apply #'+ 1)", "(apply #'+ '(1 2))",
-    "(mapcar #'+ '(1 2))", "(mapcar (lambda (x &rest r) r) '(1 2))", "((lambda (&rest xs) xs) 1 2 3)", "(every #'evenp '())", "(some #'evenp '(1 3))", "(find-if #'plusp '(-1 2))",
-    "(count 1 '(1 2 1))", "(position 9 '(1 2))", "(case 2 ((1 2) 'low) (t 'high))", "(case \"a\" (\"a\" 1))", "(case 1 (t 0) (1 1))", "(and)", "(or)", "(and 1 nil 2)", "(when nil 1)",
-    "(unless nil 1 2)", "(let* ((a 1) (b (+ a 1))) (setq a 5) (list a b))", "(funcall (let ((n 0)) (lambda () (setq n (+ n 1)) n)))", "#'car", "(lambda (x) x)", "(eq #'car #'car)",
-    "(equal '(1 (2)) '(1 (2)))", "(eq '(1) '(1))", "(eq nil '())", "(car nil)", "(cdr '(1))", "(second '(1))", "(listp nil)", "(atom nil)", "(functionp 'car)", "(keywordp :a)",
-]
-
-
-def python_outcome(source, monkeypatch):
-    made = []
-
-    class Spy(runtime.Ctx):
-        __slots__ = ()
-
-        def __init__(self, *args, **kw):
-            super().__init__(*args, **kw)
-            made.append(self)
-    monkeypatch.setattr(lisp_engine, "Ctx", Spy)
-    try:
-        out = {"value": to_str(lisp_engine.evaluate(source, timeout=60), 4000)}
-    except LispError as exc:
-        out = {"value": "", "error": problem_of(exc)}
-    return dict(out, steps=made[0].steps if made else 0, cells=made[0].cells if made else 0)
-
-
 @pytest.mark.parametrize("sources", [CORNER_CASES, programs(0, 4000)], ids=["corner-cases", "random"])
-def test_programs_have_the_same_value_error_and_cost(ask, monkeypatch, sources):
+def test_programs_have_the_same_value_error_and_cost(ask, sources):
     got = ask("/v1/lisp/evaluate", {"programs": sources})["programs"]
-    want = [python_outcome(source, monkeypatch) for source in sources]
+    want = [outcome(source) for source in sources]
     assert [(s, g) for s, g, w in zip(sources, got, want) if g != w] == [(s, w) for s, g, w in zip(sources, got, want) if g != w]
     codes = {w["error"]["code"] for w in want if "error" in w}
     assert {"SYNTAX_ERROR", "COMPILE_ERROR", "FORBIDDEN_SYMBOL", "RUNTIME_ERROR", "DEPTH_LIMIT"} <= codes       # the input is worth something
     assert sum("error" not in w for w in want) > len(sources) / 3
 
 
-BAD_RULES = [
-    "", "(+ 1 2)", "(defrule)", "(defrule x :hard (task) t) (defrule y :hard (task) t)", "(defrule Bad_Name :hard (task) t)", "(defrule x :medium (task) t)",
-    "(defrule x :hard (nothing) t)", "(defrule x :hard (task task) t)", "(defrule x :hard task t)", "(defrule x :hard (task))", "(defrule x :soft (task) t)",
-    '(defrule x :soft (task) "text")', "(defrule x :soft (task) :keyword)", "(defrule x :hard (task) (slot-hour task))", "(defrule x :hard (slot) (task-course slot))",
-    "(defrule x :hard (task) (slot-hour slot))", "(defrule x :soft (task) (task-title task))", "(defrule x :soft (task) (/ 1 0))", "(defrule x :hard (prev-task) (task-id prev-task))",
-    "(defrule x :hard (task) (eval task))", "(eval 1)", "(defun task (x) x) (defrule x :hard (task) t)", "(defun f (x) (f x)) (defrule x :hard (task) (f 1))",
-    "(defrule x :hard (task) (is-peak-window? task task))", '(defrule x :hard "No math after 7 PM." (task slot) (not (and (string-equal (task-course task) "Math"',
-    "(defrule x :hard (state) (day-events state))", "(defrule x :soft () 1e999)", "(defrule x :soft () -1e999)", "(defrule x :soft () (- 1e999 1e999))",
-]
-
-
-def world(rng):
-    """Random task, slots, calendar and profile for a rule to look at."""
-    tasks = [dict(id=rng.choice([-2, i, i * 7]), title=rng.choice(TITLES), course=rng.choice(COURSES), priority=rng.choice([0, 1, 2, 3, 4, 9]),
-                  difficulty=rng.randrange(1, 4), duration=rng.choice([0, 15, 50, 95, 610]), deadline=rng.choice([None, -100, 700, 5000, 20160]),
-                  depends_on=rng.sample(range(9), rng.choice([0, 0, 1, 3])), estimate=rng.choice([0, 25, 60, 90])) for i in range(1, 4)]
-    slots = []
-    for _ in range(5):
-        start = rng.choice([0, 540, 1170, 1439, 3 * DAY + 900, 6 * DAY + 1200, rng.randrange(7 * DAY)])
-        slots.append(dict(start=start, end=start + rng.choice([15, 50, 90, 700]), weekday=rng.randrange(7), load_today=rng.choice([0, 50, 230, 400]),
-                          date=rng.choice(["2027-01-04", ""]), prev_task=rng.choice([None, 0, 1, 2])))
-    events = []
-    for _ in range(rng.choice([0, 1, 3, 12])):
-        start = rng.randrange(-1500, 8 * DAY)
-        events.append(dict(title=rng.choice(["Calculus EXAM", "Gym", "", "Exam: Φυσική Σ", "x" * 250]), start=start, end=start + rng.choice([0, 15, 60, DAY, 3000]),
-                           all_day=rng.random() < 0.2, busy=rng.random() < 0.7, visible=rng.random() < 0.8))
-    profile = None if rng.random() < 0.3 else dict(global_log=rng.uniform(-1, 1), course_log={"math": rng.uniform(-1, 1), "física": 0.3},
-                                                   size_log={"deep": 0.2, "short": -0.3}, energy=[round(rng.random(), 3) for _ in range(24)])
-    return dict(tasks=tasks, slots=slots, events=events, profile=profile, now=rng.choice([0, 480, 1000]), horizon_days=7,
-                prefs=dict(work_start=540, work_end=1260, peak_start=rng.choice([540, 555]), peak_end=720, max_daily_minutes=240, block_minutes=50))
-
-
-def python_findings(rule, w):
-    tasks = [Task(t["id"], t["title"], t["course"], t["priority"], t["difficulty"], t["duration"], t["deadline"], t["depends_on"], t["estimate"]) for t in w["tasks"]]
-    events = [RuleEvent(e["title"], e["start"], e["end"], e["all_day"], e["busy"], e["visible"]) for e in w["events"] if e["end"] > e["start"]]
-    state, p, u = State(symbolic_policy.by_day(events, 7)), w["prefs"], w["profile"]
-    prefs = Prefs(p["work_start"], p["work_end"], p["peak_start"], p["peak_end"], p["max_daily_minutes"], p["block_minutes"])
-    profile = UserProfile(u["global_log"], u["course_log"], u["size_log"], u["energy"]) if u else UserProfile()
-    out = []
-    for i, task in enumerate(tasks):
-        found, verdicts, strongest, inputs = dict(task=i, rule=0, checked=0, blocked=0, min=0, max=0), [], 0, []
-        for k, s in enumerate(w["slots"]):
-            inputs.append((task, Slot(s["start"], s["end"], s["weekday"], s["load_today"], s["date"]), state,
-                           None if s["prev_task"] is None else tasks[s["prev_task"]], prefs, Now(w["now"]), profile))
-            try:
-                verdict = rule.allows(inputs[-1]) if rule.kind == "hard" else rule.score(inputs[-1])
-            except LispError as exc:
-                found["error"] = problem_of(exc)
-                break
-            verdicts.append(verdict)
-            found["checked"] += 1
-            if rule.kind == "hard" and not verdict:
-                found["blocked"] += 1
-                found.setdefault("slot", k)
-            elif rule.kind == "soft" and abs(verdict) > strongest:
-                strongest, found["slot"] = abs(verdict), k
-        if verdicts:
-            found["allowed" if rule.kind == "hard" else "scores"] = verdicts
-            if rule.kind == "soft":
-                found["min"], found["max"] = min(verdicts), max(verdicts)
-        if "slot" in found and "error" not in found:
-            found["message"] = rule.explain(inputs[found["slot"]])["message"]
-        out.append(found)
-    return out
-
-
-@pytest.mark.parametrize("sources", [[*RULES.values(), *SAMPLE_RULES.values()], BAD_RULES, programs(0, 1500, random_rule)], ids=["real", "malformed", "random"])
+@pytest.mark.parametrize("sources", [[*RULES.values(), *SAMPLE_RULES.values()], [*BAD_RULES, *ACCESSOR_RULES], programs(0, 1500, random_rule)],
+                         ids=["real", "malformed", "random"])
 def test_rules_are_accepted_judged_and_explained_alike(ask, sources):
     seen = {"valid": 0, "blocked": 0, "scored": 0, "broken": 0}
     for i, source in enumerate(sources):
@@ -240,7 +114,7 @@ def test_rules_are_accepted_judged_and_explained_alike(ask, sources):
         except LispError:
             continue
         w = world(random.Random(f"world {i}"))          # also rules that validation refuses: they may break here
-        want = python_findings(rule, w)
+        want = findings(rule, w)
         assert ask("/v1/lisp/evaluate", dict(w, rules=[source], verdicts=True))["findings"] == want, source
         seen["blocked"] += sum(f["blocked"] for f in want)
         seen["broken"] += sum("error" in f for f in want)

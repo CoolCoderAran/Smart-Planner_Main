@@ -83,8 +83,13 @@ last digit; rules have the same results, costs, errors and limits. `tests/integr
 compares the two on thousands of random programs, rules and weeks, and `test_go_ai_gateway.py` compares the
 gateway with the OpenAI SDK on every kind of reply and failure.
 
+A few hundred of Python's answers are also on file (`internal/lisp/testdata/python_answers.json`), so `go test`
+alone notices when a rule gets another result, cost or message, and `tests/unit/test_go_answers.py` notices when
+Python no longer gives these answers. After a change of the rule language that is meant to be one, write the file
+anew with `python tests/support/rule_answers.py` and make Go agree.
+
 ```bash
-cd engine-go && go vet ./... && go test -race ./...
+cd engine-go && go vet ./... && go test -race -cover ./...
 ```
 ```bash
 pytest tests/integration/test_go_engine_parity.py tests/integration/test_go_ai_gateway.py

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"syllabix/engine/internal/lisp"
 )
 
 const (
@@ -107,6 +110,89 @@ func TestRequestsThatMakeNoSense(t *testing.T) {
 		if status, _ := post(t, h, path, "{}"); status != want {
 			t.Errorf("POST %s: %d, want %d", path, status, want)
 		}
+	}
+}
+
+func TestEveryRuleJudgesEveryTaskInEverySlot(t *testing.T) {
+	h := New(Options{})
+	quote := func(source string) string { text, _ := json.Marshal(source); return string(text) }
+	ask := func(more string, sources ...string) (findings []map[string]any, evaluations any) {
+		t.Helper()
+		for i, x := range sources {
+			sources[i] = quote(x)
+		}
+		status, reply := post(t, h, "/v1/lisp/evaluate", `{"rules":[`+strings.Join(sources, ",")+`],"tasks":[{"id":1,"course":"Math"},{"id":2,"course":"Art"}],`+more+
+			`"slots":[{"start":600,"end":650},{"start":1170,"end":1220,"prev_task":0},{"start":1200,"end":1250,"prev_task":1}],"horizon_days":7}`)
+		if status != 200 {
+			t.Fatalf("%d %v", status, reply)
+		}
+		for _, x := range reply["findings"].([]any) {
+			findings = append(findings, x.(map[string]any))
+		}
+		return findings, reply["evaluations"]
+	}
+	const (
+		evening  = `(defrule evening :soft (slot) (cond ((>= (slot-hour slot) 20) -30) ((>= (slot-hour slot) 19) 10)))`
+		switches = `(defrule switches :soft (task prev-task) (if (context-switch? prev-task task) -40 0))`
+		always   = `(defrule always :soft () -5)`
+		fragile  = `(defrule fragile :soft (task slot) (if (> (slot-hour slot) 12) (task-title task) 5))`
+	)
+	got, n := ask(`"verdicts":true,`, evening, switches, always, fragile)
+	if len(got) != 8 || n != 22. { // the fragile rule breaks in the second slot, and nobody asks it about the third
+		t.Fatalf("%d findings after %v evaluations", len(got), n)
+	}
+	for i, want := range []string{
+		"map[blocked:0 checked:3 max:10 message:Rule `evening` -30: slot-hour 20.0 >= 20 min:-30 rule:0 scores:[0 10 -30] slot:2 task:0]",
+		"map[blocked:0 checked:3 max:0 message:Rule `switches` -40: context-switch? min:-40 rule:1 scores:[0 0 -40] slot:2 task:0]",
+		"map[blocked:0 checked:3 max:-5 message:Rule `always` -5 min:-5 rule:2 scores:[-5 -5 -5] slot:0 task:0]", // the first of equals
+		"map[blocked:0 checked:1 error:map[class:LispRuntimeError code:RUNTIME_ERROR message:soft rule fragile must return a number or nil, got \"\"] max:5 min:5 rule:3 scores:[5] slot:0 task:0]",
+		"map[blocked:0 checked:3 max:10 message:Rule `evening` -30: slot-hour 20.0 >= 20 min:-30 rule:0 scores:[0 10 -30] slot:2 task:1]",
+		"map[blocked:0 checked:3 max:0 message:Rule `switches` -40: context-switch? min:-40 rule:1 scores:[0 -40 0] slot:1 task:1]",
+	} {
+		if text := fmt.Sprint(got[i]); text != want {
+			t.Errorf("finding %d:\n got %s\nwant %s", i, text, want)
+		}
+	}
+
+	got, n = ask(`"max_evaluations":4,`, evening, switches) // a limit ends the work, not the reply
+	if checked := fmt.Sprint(got[0]["checked"], got[1]["checked"], got[2]["checked"], got[3]["checked"]); n != 4. || checked != "3 1 0 0" {
+		t.Errorf("%v evaluations: %s", n, checked)
+	}
+	if got[0]["scores"] != nil {
+		t.Errorf("nobody asked for the verdicts: %v", got[0])
+	}
+}
+
+func TestProgramsAreAnsweredOneByOne(t *testing.T) {
+	_, reply := post(t, New(Options{}), "/v1/lisp/evaluate", `{"programs":["(+ 1 2)","(car 5)","(car"]}`)
+	want := "[map[cells:0 steps:1 value:3] map[cells:0 error:map[class:LispRuntimeError code:RUNTIME_ERROR message:car: 5 is not a list] steps:1 value:]" +
+		" map[cells:0 error:map[class:LispSyntaxError code:SYNTAX_ERROR message:unexpected end of program (missing ')')] steps:0 value:]]"
+	if got := fmt.Sprint(reply["programs"]); got != want {
+		t.Errorf("\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestWorkThatFailsOrIsNoLongerWanted(t *testing.T) {
+	ask := func(ctx context.Context, work func(context.Context, *nothing) (string, error)) (int, string) {
+		w := httptest.NewRecorder()
+		handler(newQueue(), work).ServeHTTP(w, httptest.NewRequest("POST", "/", strings.NewReader("{}")).WithContext(ctx))
+		return w.Code, strings.TrimSpace(w.Body.String())
+	}
+	status, body := ask(t.Context(), func(context.Context, *nothing) (string, error) { return "", errors.New("internal error") })
+	if status != 500 || body != `{"error":{"code":"INTERNAL","message":"internal error"}}` {
+		t.Errorf("%d %s", status, body)
+	}
+	ctx, leave := context.WithCancel(t.Context())
+	status, body = ask(ctx, func(ctx context.Context, _ *nothing) (string, error) {
+		leave()
+		return "", ctx.Err()
+	})
+	if status != 503 || !strings.Contains(body, `"code":"CANCELLED"`) {
+		t.Errorf("%d %s", status, body)
+	}
+	req := &evaluateRequest{Rules: []string{rule, rule}, Tasks: []lisp.Task{{ID: 1}}, Slots: []slot{{}}}
+	if out, err := evaluate(ctx, req); out != nil || !errors.Is(err, context.Canceled) {
+		t.Errorf("rules are still checked for a client who left: %+v %v", out, err)
 	}
 }
 

@@ -2,12 +2,17 @@ package main
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -126,6 +131,92 @@ func TestASocketLeftBehindIsReplaced(t *testing.T) {
 	}
 	if text, _ := os.ReadFile(file); string(text) != "keep me" {
 		t.Error("an ordinary file was deleted")
+	}
+}
+
+func TestTheProgramServesUntilItIsToldToStop(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "engine.sock")
+	defer func(flags *flag.FlagSet, args []string) { flag.CommandLine, os.Args = flags, args }(flag.CommandLine, os.Args)
+	run := func(args ...string) { // ends the test with a message if it fails
+		flag.CommandLine, os.Args = flag.NewFlagSet("engine", flag.ExitOnError), append([]string{"engine"}, args...)
+		main()
+	}
+	t.Setenv("GO_ENGINE_URL", "unix://"+path)
+	stopped := make(chan struct{})
+	go func() { run(); close(stopped) }()
+	for checkHealth("unix", path) != nil {
+		time.Sleep(time.Millisecond)
+	}
+	run("-healthcheck")
+	run("-healthcheck", "-listen", "unix://"+path)
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	<-stopped
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the socket is still there: %v", err)
+	}
+}
+
+func TestAnAddressInUseIsReported(t *testing.T) {
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	if err := serve(t.Context(), "tcp", taken.Addr().String(), http.NotFoundHandler()); !errors.Is(err, syscall.EADDRINUSE) {
+		t.Error(err)
+	}
+}
+
+func TestTheGatewayNeedsPermissionAndAKey(t *testing.T) {
+	for name, c := range map[string]struct {
+		env         map[string]string
+		on, refused bool
+	}{
+		"nothing is set":             {},
+		"a key alone":                {env: map[string]string{"OPENAI_API_KEY": "sk-1"}},
+		"switched off":               {env: map[string]string{"OPENAI_API_KEY": "sk-1", "USE_GO_AI_STREAM": "0"}},
+		"no key":                     {env: map[string]string{"OPENAI_API_KEY": " ", "USE_GO_AI_STREAM": "1"}},
+		"both":                       {env: map[string]string{"OPENAI_API_KEY": "sk-1", "USE_GO_AI_STREAM": " True "}, on: true},
+		"the key would be read":      {env: map[string]string{"OPENAI_API_KEY": "sk-1", "USE_GO_AI_STREAM": "1", "OPENAI_BASE_URL": "http://proxy.example/v1"}, refused: true},
+		"not used, so nobody minds":  {env: map[string]string{"OPENAI_API_KEY": "sk-1", "OPENAI_BASE_URL": "http://proxy.example/v1"}},
+		"another provider, by https": {env: map[string]string{"OPENAI_API_KEY": "sk-1", "USE_GO_AI_STREAM": "on", "OPENAI_BASE_URL": "https://proxy.example/v1"}, on: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, variable := range []string{"OPENAI_API_KEY", "USE_GO_AI_STREAM", "OPENAI_BASE_URL", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID"} {
+				t.Setenv(variable, c.env[variable])
+			}
+			t.Setenv("GO_ENGINE_TOKEN", " s3cret\n")
+			opts, err := options()
+			if (err != nil) != c.refused || (opts.Stream != nil) != c.on || opts.Token != "s3cret" {
+				t.Errorf("%+v, %v", opts, err)
+			}
+		})
+	}
+}
+
+func TestTheGatewaySendsWhatOpenAIAsksFor(t *testing.T) {
+	var got http.Header
+	openai := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+		io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer openai.Close()
+	for variable, value := range map[string]string{"OPENAI_API_KEY": "sk-1", "USE_GO_AI_STREAM": "yes", "OPENAI_BASE_URL": openai.URL, "OPENAI_ORG_ID": "org-1", "OPENAI_PROJECT_ID": "proj-1"} {
+		t.Setenv(variable, value)
+	}
+	opts, err := options()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	opts.Stream.ServeHTTP(w, httptest.NewRequest("POST", "/v1/ai/stream", strings.NewReader(`{"request":{"model":"x"},"timeout_seconds":5}`)))
+	if !strings.Contains(w.Body.String(), "event: done") {
+		t.Error(w.Body)
+	}
+	if got.Get("Authorization") != "Bearer sk-1" || got.Get("OpenAI-Organization") != "org-1" || got.Get("OpenAI-Project") != "proj-1" {
+		t.Errorf("%v", got)
 	}
 }
 
