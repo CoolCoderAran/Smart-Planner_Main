@@ -140,6 +140,7 @@ def test_rules_keep_the_scheduler_within_its_time_budget(monkeypatch):
     rules = [binding(NO_LATE_MATH, rid=1), binding(AFTERNOON_HISTORY, rid=2),
              binding(RULES["daily_budget"], rid=3), binding(RULES["fewer_switches"], rid=4)]
     clock = cpu_clock(monkeypatch, m)
+    monkeypatch.setattr(symbolic_policy, "MIN_RUN_SECONDS", float("inf"))       # dropping slow rules has tests of its own (below)
 
     def plan(seconds):
         started = clock()
