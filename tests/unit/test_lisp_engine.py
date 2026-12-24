@@ -80,6 +80,7 @@ def test_reader_size_limit():
     ("(let* ((x 2) (y (* x 3)) (x (+ x y))) (list x y))", "(8 6)"),  # let* is sequential
     ("(cond ((> 1 2) 'a) ((= 1 1) 'b) (t 'c))", "b"),
     ("(cond ((+ 1 2)))", "3"),                   # test-only clause returns the test value
+    ("(cond ((> 1 2) 'a) (nil 'b))", "nil"),     # no clause applies
     ("(case :tue ((:mon :tue) 'early) (otherwise 'late))", "early"),
     ("(case 9 (1 'one) (t 'other))", "other"),
     ("(when (> 2 1) 'a 'b)", "b"),
@@ -234,6 +235,12 @@ def test_explanation_names_the_rule_and_the_evidence():
     assert info["message"] == 'Blocked by rule `no-late-math`: task-course "Math" = "Math"; slot-hour 19.5 >= 19.0'
 
 
+def test_explanation_of_a_text_search():
+    rule = validate_program('(defrule rest-after-exams :hard (task) (not (search "exam" (string-downcase (task-title task)))))')
+    info = rule.explain((Task(1, "Chem EXAM prep", "Chem"), *values()[1:]))
+    assert info["message"] == 'Blocked by rule `rest-after-exams`: "exam" found in (string-downcase (task-title task)) = "chem exam prep"'
+
+
 def test_soft_rule_scores_and_explains():
     rule = validate_program("""(defrule morning-stem :soft (task slot prefs)
       (cond ((and (eq (task-priority task) :p1) (is-peak-window? slot prefs)) 25)
@@ -274,6 +281,7 @@ def test_exam_events_primitive():
     ("(defrule x :medium (task) t)", LispCompileError, ":hard or :soft"),
     ("(defrule Bad_Name :hard (task) t)", LispCompileError, "kebab-case"),
     ("(defrule x :hard (task user) t)", LispCompileError, "unknown rule parameter"),
+    ("(defrule x :hard \"Only a comment.\" (task))", LispCompileError, "needs a parameter list and a body"),
     ("(defrule x :hard (task) t) (defrule y :hard (task) t)", LispCompileError, "exactly one defrule"),
     ("(defun car (x) x) (defrule x :hard (task) t)", LispCompileError, "redefining a built-in"),
     ("(print 1) (defrule x :hard (task) t)", ForbiddenSymbolError, "print"),

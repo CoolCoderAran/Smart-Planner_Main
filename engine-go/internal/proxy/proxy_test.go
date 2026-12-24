@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -49,6 +50,17 @@ func TestTheTextIsReadWhileTheJSONArrives(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s in pieces = %q, want %q", c.reply, got, c.want)
 		}
+	}
+}
+
+func TestTextThatIsNotJSONIsNotPassedOn(t *testing.T) {
+	f := textField{name: "message"}
+	got := f.next(`{"message":"Start`)
+	for _, more := range []string{"\x01", "\x01 more", "\x01 more\"}"} { // JSON has an escape sequence for this
+		got += "|" + f.next(`{"message":"Start`+more)
+	}
+	if got != "Start|||" {
+		t.Errorf("%q", got)
 	}
 }
 
@@ -378,6 +390,94 @@ func TestOpenAIIsToldWhenTheClientLeaves(t *testing.T) {
 		if n := len(gateway.slots); n != 0 {
 			t.Errorf("%d streams are still counted", n)
 		}
+	}
+}
+
+// pipe is a client whose connection can break without anybody noticing before the next write.
+type pipe struct {
+	*httptest.ResponseRecorder
+	broken  atomic.Bool
+	flushed chan struct{}
+}
+
+func (p *pipe) Write(data []byte) (int, error) {
+	if p.broken.Load() {
+		return 0, syscall.EPIPE
+	}
+	return p.ResponseRecorder.Write(data)
+}
+
+func (p *pipe) FlushError() error {
+	if p.broken.Load() {
+		return syscall.EPIPE
+	}
+	select {
+	case p.flushed <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+func TestABrokenConnectionEndsTheRequestToOpenAI(t *testing.T) {
+	defer func(a, b time.Duration) { heartbeat, flushEvery = a, b }(heartbeat, flushEvery)
+	for name, c := range map[string]struct {
+		heartbeat, flushEvery time.Duration
+		answer                func(client *pipe, w http.ResponseWriter, r *http.Request) // nil: the connection breaks before OpenAI is asked
+	}{
+		"before the reply": {time.Hour, 0, nil},
+		"while there is no text": {time.Millisecond, 0, func(client *pipe, _ http.ResponseWriter, r *http.Request) {
+			client.broken.Store(true)
+			<-r.Context().Done()
+		}},
+		"with the first text": {time.Hour, 0, func(client *pipe, w http.ResponseWriter, r *http.Request) {
+			client.broken.Store(true)
+			say(w, "word ")
+			<-r.Context().Done()
+		}},
+		"while there is a lot": {time.Hour, 0, func(client *pipe, w http.ResponseWriter, r *http.Request) {
+			client.broken.Store(true)
+			for r.Context().Err() == nil {
+				say(w, "word ")
+			}
+		}},
+		"with the last text": {time.Hour, time.Hour, func(client *pipe, w http.ResponseWriter, _ *http.Request) {
+			<-client.flushed // the head of the reply
+			say(w, "word ")
+			<-client.flushed // the next one is kept for an hour or until the end
+			client.broken.Store(true)
+			say(w, "word ")
+			finish(w)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			heartbeat, flushEvery = c.heartbeat, c.flushEvery
+			client := &pipe{ResponseRecorder: httptest.NewRecorder(), flushed: make(chan struct{}, 1)}
+			var requests, open atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				open.Add(1)
+				defer open.Add(-1)
+				io.Copy(io.Discard, r.Body)
+				c.answer(client, w, r)
+			}))
+			gateway, err := New(upstream.URL, credentials())
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := int32(1)
+			if c.answer == nil {
+				client.broken.Store(true)
+				want = 0
+			}
+			gateway.ServeHTTP(client, httptest.NewRequest("POST", "/", strings.NewReader(`{"request":{"model":"gpt-x"},"timeout_seconds":20}`)))
+			upstream.Close() // waits for the requests at hand, and so forever for one that nobody has ended
+			if requests.Load() != want || open.Load() != 0 || len(gateway.slots) != 0 {
+				t.Errorf("%d requests, %d streams are still counted", requests.Load(), len(gateway.slots))
+			}
+			if got := client.Body.String(); strings.Contains(got, "event: error") || strings.Contains(got, "event: done") {
+				t.Errorf("%q", got)
+			}
+		})
 	}
 }
 

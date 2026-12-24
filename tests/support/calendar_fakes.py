@@ -116,7 +116,11 @@ class FakeGoogle:
             return FakeResp(status, {"error": {"errors": [{"reason": reason}], "message": reason}})
         if method == "POST":
             self.writes.append(("POST", json))
-            new_id = f"g{len(self.writes)}{self.version}"
+            new_id = json.get("id") or f"g{len(self.writes)}{self.version}"
+            if "id" in json and not re.fullmatch("[a-v0-9]{5,1024}", new_id):
+                return FakeResp(400, {"error": {"errors": [{"reason": "invalid"}], "message": "Invalid resource id value."}})
+            if new_id in self.items:                # for good, even if the event was deleted
+                return FakeResp(409, {"error": {"errors": [{"reason": "duplicate"}], "message": "The requested identifier already exists."}})
             item = {"id": new_id, "status": "confirmed", "summary": json["summary"],
                     "description": json.get("description", ""), "location": json.get("location", ""),
                     "start": json["start"], "end": json["end"]}
@@ -129,7 +133,12 @@ class FakeGoogle:
                 return FakeResp(404, {"error": {"message": "nf"}})
             if headers.get("If-Match") and headers["If-Match"] != self.items[gid]["etag"]:
                 return FakeResp(412, {"error": {"message": "precondition"}})
-            self.items[gid].update({k: json[k] for k in ("summary", "description", "location", "start", "end")})
+            # Patch semantics: ``start`` and ``end`` are merged into what is there, and null clears a field.
+            times = {k: {f: v for f, v in {**self.items[gid][k], **json[k]}.items() if v is not None} for k in ("start", "end")}
+            for name, value in times.items():
+                if "date" in value and "dateTime" in value:
+                    return FakeResp(400, {"error": {"errors": [{"reason": "invalid"}], "message": f"Invalid {name} time."}})
+            self.items[gid].update({k: json[k] for k in ("summary", "description", "location")}, **times)
             self._bump(self.items[gid])
             return FakeResp(200, self._clean(self.items[gid]))
         if method == "DELETE":
@@ -185,7 +194,7 @@ class FakeGraph:
     def __init__(self):
         self.items, self.version, self.writes, self.refreshes = {}, 0, [], 0
         self.access, self.refresh = "EwB-GOOD-ACCESS-0123456789", "M.R3-GOOD-REFRESH-0123456789"
-        self.stale_delta, self.fail = set(), None
+        self.stale_delta, self.fail, self.fail_search = set(), None, None
 
     def _bump(self, it):
         self.version += 1
@@ -232,6 +241,12 @@ class FakeGraph:
             return FakeResp(200, {"value": vals, "@odata.deltaLink":
                                   f"https://graph.microsoft.com/v1.0/me/calendar/calendarView/delta?$deltatoken=d{self.version}"})
         m = re.search(r"/me/events/(.+)$", path)
+        if method == "GET" and "$filter" in params:
+            if self.fail_search:
+                return FakeResp(*self.fail_search)
+            marks = re.fullmatch(r"singleValueExtendedProperties/Any\(ep: ep/id eq '([^']+)' and ep/value eq '([^']+)'\)", params["$filter"]).groups()
+            return FakeResp(200, {"value": [{"id": i["id"]} for i in self.items.values()
+                                            if any((p["id"], p["value"]) == marks for p in i.get("singleValueExtendedProperties", ()))]})
         if method == "GET":
             if m and m.group(1) in self.items:
                 return FakeResp(200, self._clean(self.items[m.group(1)]))
@@ -248,6 +263,8 @@ class FakeGraph:
         gid = m.group(1)
         if method == "PATCH":
             self.writes.append(("PATCH", json, headers.get("If-Match")))
+            if gid not in self.items:
+                return FakeResp(404, {"error": {"code": "ErrorItemNotFound"}})
             if headers.get("If-Match") and headers["If-Match"] != self.items[gid]["@odata.etag"]:
                 return FakeResp(412, {"error": {"code": "ErrorIrresolvableConflict"}})
             self.items[gid].update(json)
@@ -268,8 +285,13 @@ def multistatus(body):
     return f'<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">{body}</d:multistatus>'
 
 
-def _ok(prop):
-    return f"<d:propstat><d:prop>{prop}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>"
+def _ok(properties):
+    return f"<d:propstat><d:prop>{properties}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>"
+
+
+def prop(href, properties):
+    """What a CalDAV server says about one address."""
+    return f"<d:response><d:href>{href}</d:href>{_ok(properties)}</d:response>"
 
 
 class FakeICloud:

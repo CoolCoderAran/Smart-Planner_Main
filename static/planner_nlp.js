@@ -31,7 +31,7 @@
     var MAX_OFFSET_DAYS = 3660;                  // "in 99999999 weeks" is not a due date
     var NUMW = "(\\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)";
     var PRE = "(?:(?:due|by|on|before)\\s+)?";
-    var END = "(?![\\w])";
+    var END = "(?!\\w|['’]s\\b)";          // "today's lecture" is a title, not a due date
 
     var PATTERNS = [
         ["depends", "\\bafter\\s+[\"“'‘]([^\"”'’]+)[\"”'’]"],
@@ -139,11 +139,10 @@
             month = MONTHS[mm[1].toLowerCase()]; day = +mm[2]; year = mm[3];
         } else if ((mm = full("(\\d{1,2})(?:st|nd|rd|th)?\\s+" + MON + "\\.?(?:,?\\s+(\\d{4}))?", body))) {
             month = MONTHS[mm[2].toLowerCase()]; day = +mm[1]; year = mm[3];
-        } else if ((mm = full("(\\d{1,2})/(\\d{1,2})(?:/(\\d{2}|\\d{4}))?", body))) {
+        } else {
+            mm = full("(\\d{1,2})/(\\d{1,2})(?:/(\\d{2}|\\d{4}))?", body);
             month = +mm[1]; day = +mm[2]; year = mm[3];
             if (year && year.length === 2) year = "20" + year;
-        } else {
-            return [null, null];
         }
         return [year ? D(+year, month, day) : yearFor(month, day, threshold), null];
     }
@@ -160,7 +159,6 @@
             if (mer === "pm" && hour !== 12) hour += 12;
             if (mer === "am" && hour === 12) hour = 0;
         }
-        if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
         return String(hour).padStart(2, "0") + ":" + String(minute).padStart(2, "0");
     }
 
@@ -176,7 +174,6 @@
             return parseInt(g[0], 10);
         }
         var n = NUMBER_WORDS[g[0]];
-        if (n === undefined) return null;
         return g[1].indexOf("hour") === 0 ? n * 60 : n;
     }
 

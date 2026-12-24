@@ -171,6 +171,62 @@ def test_abandon_folds_in_an_open_pause(client, seed, sql):
         "status": "abandoned", "outcome": "abandoned", "pause_count": 1, "paused_at": None}
 
 
+def test_a_session_finished_during_a_break_counts_the_work_and_remembers_the_break(client, sql):
+    sid = client.post("/focus/start", json={"planned_minutes": 120}).get_json()["session_id"]
+    now = datetime.now(timezone.utc)
+    sql("UPDATE focus_sessions SET started_at = %s, paused_at = %s, total_paused_seconds = 300, pause_count = 2 WHERE id = %s",
+        utc(now - timedelta(minutes=60)), utc(now - timedelta(minutes=20)), sid)
+    beat = client.post("/focus/heartbeat", json={"session_id": sid}).get_json()
+    assert beat["paused"] and 35 * 60 <= beat["server_elapsed_seconds"] < 36 * 60
+    assert client.post("/focus/complete", json={"session_id": sid}).get_json()["minutes"] == 35
+    row = sql.one("SELECT status, paused_at, total_paused_seconds FROM focus_sessions WHERE id = %s", sid)
+    assert (row["status"], row["paused_at"]) == ("completed", None) and 1500 <= row["total_paused_seconds"] < 1560
+
+
+def test_a_session_that_is_over_stays_over(client, sql):
+    sid = client.post("/focus/start", json={"planned_minutes": 25}).get_json()["session_id"]
+    assert client.post("/focus/resume", json={"session_id": sid}).get_json()["code"] == "SESSION_NOT_PAUSED"
+    client.post("/focus/abandon", json={"session_id": sid})
+    done = client.post("/focus/complete", json={"session_id": sid})
+    assert done.status_code == 409 and done.get_json()["already"] == "abandoned"
+    for path in ("/focus/heartbeat", "/focus/extend", "/focus/drift/shift"):
+        r = client.post(path, json={"session_id": sid, "minutes": 5})
+        assert (r.status_code, r.get_json()["code"], r.get_json()["status"]) == (409, "SESSION_NOT_ACTIVE", "abandoned"), path
+    assert client.get(f"/focus/drift?session_id={sid}").status_code == 409
+    assert sql.scalar("SELECT status FROM focus_sessions WHERE id = %s", sid) == "abandoned"
+
+
+def test_a_session_is_never_longer_than_ten_hours(client):
+    sid = client.post("/focus/start", json={"planned_minutes": 590}).get_json()["session_id"]
+    assert client.post("/focus/extend", json={"session_id": sid, "minutes": 11}).status_code == 400
+    assert client.post("/focus/extend", json={"session_id": sid, "minutes": 10}).get_json()["planned_minutes"] == 600
+
+
+def test_a_student_who_trusts_their_own_estimate_gets_exactly_that(client, seed, sql):
+    for n in range(4):                                              # Calc takes this student twice as long as planned
+        old = seed.task(client.user_id, f"Calc {n}", subject="Calc", estimated_minutes=30, completed=1, completed_at=utc(NOW - timedelta(days=1)))
+        seed.focus_session(client.user_id, task_id=old, duration_minutes=60, started_at=utc(NOW - timedelta(days=1, hours=2)),
+                           completed_at=utc(NOW - timedelta(days=1, hours=1)))
+    planned = []
+    for opt_out in (False, True):
+        task = seed.task(client.user_id, f"Calc {opt_out}", subject="Calc", estimated_minutes=30, calibration_opt_out=opt_out)
+        started = client.post("/focus/start", json={"task_id": task, "planned_minutes": 30}).get_json()
+        planned.append((started["est_minutes"], started["calibrated_minutes"]))
+        client.post("/focus/abandon", json={"session_id": started["session_id"]})
+    assert planned[0][0] == 30 < planned[0][1] and planned[1] == (30, 30)
+
+
+def test_recent_sessions_show_the_students_own_time(make_client, seed):
+    c = make_client("Asia/Calcutta")
+    essay = seed.task(c.user_id, "Essay")
+    seed.focus_session(c.user_id, task_id=essay, duration_minutes=25, mode="countdown", note="Good start", completed_at="2027-01-04 20:00:00")
+    seed.focus_session(c.user_id, duration_minutes=50, completed_at="2027-01-04 18:00:00")
+    seed.focus_session(make_client().user_id, duration_minutes=99, completed_at="2027-01-05 18:00:00")               # somebody else's
+    first, second = c.get("/get_recent_sessions").get_json()
+    assert (first["task"], first["minutes"], first["note"], first["completed_at"]) == ("Essay", 25, "Good start", "2027-01-05T01:30:00+05:30")
+    assert (second["task"], second["minutes"], second["note"]) == ("General Focus", 50, "")
+
+
 def test_general_focus_check_in(client):
     sid = client.post("/focus/start", json={}).get_json()["session_id"]
     client.post("/focus/complete", json={"session_id": sid})
@@ -212,6 +268,93 @@ def test_out_of_range_planned_minutes_never_reach_the_credit(client, sql, planne
     assert sql.scalar("SELECT planned_minutes FROM focus_sessions WHERE id = %s", sid) is None
     done = client.post("/focus/complete", json={"session_id": sid}).get_json()
     assert done["minutes"] >= 1
+
+
+# --------------------------------------------------------------------------- the cockpit's reasons, the check-in, the shift
+def test_the_cockpit_says_why_this_task_and_why_now(make_client, seed):
+    c = make_client(HERE)
+    late = seed.task(c.user_id, "Overdue essay", subject="English", due_date=(NOW - timedelta(days=3)).date().isoformat())
+    c.post("/api/intelligence/preferences", json={"peak_start": "11:00", "peak_end": "14:00"})                       # it is about noon
+    c.post("/api/rules", json={"lisp_code": '(defrule english-first :soft (task) (if (string-equal (task-course task) "English") 30 0))'})
+    c.post("/api/rules", json={"lisp_code": '(defrule no-math :soft (task) (if (string-equal (task-course task) "Math") 30 0))'})
+    ctx = c.get(f"/focus/cockpit?task_id={late}").get_json()
+    assert ctx["task"]["why"]["chips"] == ["Peak focus window", "Overdue", "Rule english-first"]
+    assert ctx["queue"][0]["label"] == "Overdue"
+
+
+@pytest.fixture
+def finished(client, seed, sql):
+    """A finished session on a task, before the check-in."""
+    client.task = seed.task(client.user_id, "Essay", recurrence="daily", due_date=NOW.date().isoformat())
+    client.sid = client.post("/focus/start", json={"task_id": client.task, "planned_minutes": 25}).get_json()["session_id"]
+    client.post("/focus/complete", json={"session_id": client.sid})
+    client.titles = lambda: [r["title"] for r in sql("SELECT title FROM planner_tasks WHERE user_id = %s ORDER BY id", client.user_id)]
+    return client
+
+
+def test_a_follow_up_that_cannot_be_saved_leaves_the_check_in_open(finished):
+    body = {"session_id": finished.sid, "outcome": "followup"}
+    r = finished.post("/focus/checkin", json={**body, "followup_title": "x" * 300})
+    assert r.status_code == 400 and "255" in r.get_json()["error"] and finished.titles() == ["Essay"]
+    assert finished.post("/focus/checkin", json={**body, "followup_title": "Cite sources"}).get_json()["task_completed"]
+
+
+def test_a_task_ticked_off_before_the_check_in_does_not_repeat_twice(finished):
+    finished.post(f"/planner/toggle/{finished.task}")                                              # adds tomorrow's
+    r = finished.post("/focus/checkin", json={"session_id": finished.sid, "outcome": "done"})
+    assert r.status_code == 200 and r.get_json()["task_completed"] is False and finished.titles() == ["Essay", "Essay"]
+
+
+@pytest.fixture
+def running(make_client, seed, sql):
+    """Somebody whose session on the essay runs right into the study block for the lab report."""
+    c = make_client(HERE)
+    essay, lab = seed.task(c.user_id, "Essay"), seed.task(c.user_id, "Lab report", estimated_minutes=30)
+    c.sid = c.post("/focus/start", json={"task_id": essay, "planned_minutes": 60}).get_json()["session_id"]
+    c.block = lambda **cols: seed.event(c.user_id, "Study: Lab report", utc(NOW + timedelta(minutes=20)), utc(NOW + timedelta(minutes=50)),
+                                        source="ai", planner_task_id=lab, **cols)
+    c.shift = lambda: c.post("/focus/drift/shift", json={"session_id": c.sid})
+    c.start_of = lambda block: sql.scalar("SELECT start_time FROM events WHERE id = %s", block)
+    return c
+
+
+def test_nothing_is_shifted_without_a_block_or_beyond_the_quota(running, quota_used):
+    assert (running.shift().status_code, running.shift().get_json()["code"]) == (409, "NOTHING_TO_SHIFT")
+    block = running.block()
+    quota_used(running.user_id, "rebalances", 60)
+    r = running.shift()
+    assert (r.status_code, r.get_json()["code"]) == (429, "RATE_LIMITED") and running.start_of(block) == utc(NOW + timedelta(minutes=20))
+
+
+def test_a_block_dragged_away_while_the_shift_is_being_planned_stays_there(running, sql, monkeypatch):
+    block, real = running.block(), focus_cockpit.focus_drift.plan_shift
+    evening = utc(NOW + timedelta(hours=8))
+
+    def plan(*args, **kw):
+        out = real(*args, **kw)
+        sql("UPDATE events SET start_time = %s, end_time = %s WHERE id = %s", evening, utc(NOW + timedelta(hours=9)), block)
+        return out
+    monkeypatch.setattr(focus_cockpit.focus_drift, "plan_shift", plan)
+    before = sql.scalar("SELECT COUNT(*) FROM ai_revisions WHERE user_id = %s", running.user_id)
+    r = running.shift()
+    assert (r.status_code, r.get_json()["code"]) == (409, "PLAN_STALE") and running.start_of(block) == evening
+    assert sql.scalar("SELECT COUNT(*) FROM ai_revisions WHERE user_id = %s", running.user_id) == before
+
+
+def test_only_what_really_takes_time_today_is_a_collision(running, seed, sql):
+    """Free events, whole days, hidden calendars and rows that nobody can read are no reason for a warning."""
+    soon, later, today = utc(NOW + timedelta(minutes=5)), utc(NOW + timedelta(minutes=30)), NOW.date().isoformat()
+    hidden = sql.insert("calendar_connections", user_id=running.user_id, provider="google", external_calendar_id="hidden", is_visible=False)
+    seed.event(running.user_id, "Free", soon, later, source="calendar", transparency="transparent")
+    seed.event(running.user_id, "Holiday", today, (NOW + timedelta(days=1)).date().isoformat(), source="calendar", is_all_day=1)
+    seed.event(running.user_id, "Hidden", soon, later, source="calendar", connection_id=hidden)
+    seed.event(running.user_id, "Unreadable", soon[:11] + "soon", later, source="calendar")
+
+    def drift():
+        return running.get(f"/focus/drift?session_id={running.sid}&extended=1").get_json()
+    assert drift()["triggered"] and drift()["conflict"] is None
+    seed.event(running.user_id, "", soon, later, source="calendar")
+    assert drift()["conflict"]["title"] == "Calendar event" and not drift()["can_shift"]
 
 
 # --------------------------------------------------------------------------- races + graceful degradation
@@ -302,6 +445,13 @@ def test_the_scratchpad_round_trips_and_is_private(client, make_client):
     assert client.get("/focus/notes").get_json()["note"] == "from a form"
 
 
+def test_a_note_that_is_too_long_does_not_end_the_session(client, sql):
+    sid = client.post("/focus/start", json={"planned_minutes": 25}).get_json()["session_id"]
+    r = client.post("/focus/complete", json={"session_id": sid, "note": "y" * 10_001})
+    assert (r.status_code, r.get_json()["code"]) == (400, "NOTE_TOO_LONG")
+    assert sql.scalar("SELECT status FROM focus_sessions WHERE id = %s", sid) == "active"
+
+
 @pytest.mark.parametrize("path", ["/focus/notes", "/focus/session/{sid}/note"])
 def test_notes_over_10k_characters_are_refused_and_change_nothing(client, sql, path):
     sid = client.post("/focus/start", json={"planned_minutes": 25}).get_json()["session_id"]
@@ -337,6 +487,16 @@ def test_two_check_ins_at_once_count_as_one(client, sql, seed, meet, at_once):
     assert sql.scalar("SELECT reps FROM fsrs_states WHERE task_id = %s", task) == 1
 
 
+def test_two_devices_that_finish_a_session_at_once_count_it_once(client, sql, meet, at_once):
+    sid = client.post("/focus/start", json={"planned_minutes": 25}).get_json()["session_id"]
+    sql("UPDATE focus_sessions SET started_at = %s WHERE id = %s", utc(datetime.now(timezone.utc) - timedelta(minutes=30)), sid)
+    meet(focus, "whole_number", when=lambda value: value == 1234)         # both have seen a running session by then
+    body = {"session_id": sid, "client_active_seconds": 1234}
+    answers = [r.get_json() for r in at_once(*[lambda: client.other_device().post("/focus/complete", json=body) for _ in range(2)])]
+    assert all(a["success"] for a in answers) and sorted(a.get("already", "first") for a in answers) == ["completed", "first"]
+    assert client.get("/get_study_stats").get_json()["total_minutes"] == 21
+
+
 def test_two_resumes_at_once_count_the_pause_once(client, sql, meet, at_once):
     sid = client.post("/focus/start", json={"planned_minutes": 25}).get_json()["session_id"]
     ten_minutes_ago = (datetime.now(timezone.utc) - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -348,9 +508,10 @@ def test_two_resumes_at_once_count_the_pause_once(client, sql, meet, at_once):
     assert row["paused_at"] is None and 600 <= row["total_paused_seconds"] < 660
 
 
-def test_a_heartbeat_that_arrives_as_the_session_ends_leaves_it_alone(client, sql, monkeypatch):
+@pytest.fixture
+def ends_elsewhere(client, sql, monkeypatch):
+    """A running session that another tab finishes right after a request has looked at it."""
     sid = client.post("/focus/start", json={"planned_minutes": 25}).get_json()["session_id"]
-    before = sql.one("SELECT last_heartbeat_at, client_active_seconds FROM focus_sessions WHERE id = %s", sid)
     real = focus_cockpit._session
 
     def session(*args, **kw):
@@ -358,5 +519,17 @@ def test_a_heartbeat_that_arrives_as_the_session_ends_leaves_it_alone(client, sq
         sql("UPDATE focus_sessions SET status = 'completed', completed_at = %s WHERE id = %s", utc(NOW), sid)
         return row
     monkeypatch.setattr(focus_cockpit, "_session", session)
-    client.post("/focus/heartbeat", json={"session_id": sid, "active_seconds": 5})
-    assert sql.one("SELECT last_heartbeat_at, client_active_seconds FROM focus_sessions WHERE id = %s", sid) == before
+    return sid
+
+
+def test_a_heartbeat_that_arrives_as_the_session_ends_leaves_it_alone(client, sql, ends_elsewhere):
+    before = sql.one("SELECT last_heartbeat_at, client_active_seconds FROM focus_sessions WHERE id = %s", ends_elsewhere)
+    client.post("/focus/heartbeat", json={"session_id": ends_elsewhere, "active_seconds": 5})
+    assert sql.one("SELECT last_heartbeat_at, client_active_seconds FROM focus_sessions WHERE id = %s", ends_elsewhere) == before
+
+
+def test_more_time_for_a_session_that_ends_at_that_moment_is_refused(client, sql, ends_elsewhere):
+    r = client.post("/focus/extend", json={"session_id": ends_elsewhere, "minutes": 15})
+    assert (r.status_code, r.get_json()["code"]) == (409, "SESSION_NOT_ACTIVE")
+    assert sql.one("SELECT planned_minutes, extended_minutes FROM focus_sessions WHERE id = %s", ends_elsewhere) == \
+        {"planned_minutes": 25, "extended_minutes": 0}

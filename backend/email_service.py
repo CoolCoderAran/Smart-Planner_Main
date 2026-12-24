@@ -120,7 +120,12 @@ def run_in_background(label: str, fn: Callable, *args) -> Optional[threading.Thr
     thread = threading.Thread(target=runner, name=f"email-{label}", daemon=True)
     with _pending_lock:
         _pending.add(thread)
-    thread.start()
+    try:
+        thread.start()
+    except RuntimeError:                # the machine has no thread to spare: this one will never take itself off the list
+        with _pending_lock:
+            _pending.discard(thread)
+        raise
     return thread
 
 

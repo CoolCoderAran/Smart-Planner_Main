@@ -19,10 +19,11 @@ from timezones import parse_utc, utc_iso, utc_text
 
 from .base import (OAuthProvider, ProviderError, PullResult, PushResult, RemoteConflict,
                    RemoteEvent, RemoteGone, SyncTokenExpired, all_day_bounds, guarded,
-                   http, naive_utc, sanitize_error)
+                   http, naive_utc, sanitize_error, tokens_from)
 
 GRAPH = "https://graph.microsoft.com/v1.0"
 SCOPES = "offline_access User.Read Calendars.ReadWrite"
+CREATION_KEY = "String {6f0a3c52-9d1e-4b7a-8c55-2e4f7b1d90a3} Name SyllabixCreationKey"         # a property of the event that only apps see
 PREFER_READ = 'outlook.timezone="UTC", odata.maxpagesize=100, outlook.body-content-type="text"'
 PREFER_WRITE = 'outlook.timezone="UTC"'
 SETUP_HINT = ("Outlook sync isn't set up on this server. An admin needs to set MS_CLIENT_ID and "
@@ -44,9 +45,7 @@ def exchange_code(code: str, redirect_uri: str, verifier: str) -> dict:
     resp = guarded(lambda: http.request("POST", _auth_url_base() + "/token", data={
         **config.microsoft_client()._asdict(), "code": code, "redirect_uri": redirect_uri, "grant_type": "authorization_code",
         "code_verifier": verifier, "scope": SCOPES}))
-    if resp.status_code != 200:
-        raise ProviderError("Microsoft didn't accept the sign-in. Please try connecting again.", "oauth", status=resp.status_code)
-    return resp.json()
+    return tokens_from(resp, "Microsoft")
 
 
 def account_label(access_token: str) -> str:
@@ -169,9 +168,24 @@ class MicrosoftProvider(OAuthProvider):
                           modified_at=naive_utc(parse_utc(data.get("lastModifiedDateTime"))))
 
     def push_create(self, conn, event):
-        data = self._request(conn, "POST", f"{GRAPH}{self._calendar_path(conn)}/events",
-                             json=_body(event), headers={"Prefer": PREFER_WRITE}).json()
+        if event.get("sync_error"):         # an attempt failed, or was it only the answer that got lost?
+            there = self._created(conn, event["creation_key"])
+            if there:
+                return self.push_update(conn, {**event, "external_id": there, "etag": None})
+        data = self._request(conn, "POST", f"{GRAPH}{self._calendar_path(conn)}/events", headers={"Prefer": PREFER_WRITE}, json={
+            **_body(event), "singleValueExtendedProperties": [{"id": CREATION_KEY, "value": event["creation_key"]}]}).json()
         return self._result(data)
+
+    def _created(self, conn, key):
+        """The id of the event that was created with this key, or None."""
+        try:
+            found = self._request(conn, "GET", f"{GRAPH}{self._calendar_path(conn)}/events", headers={"Prefer": PREFER_READ}, params={
+                "$filter": f"singleValueExtendedProperties/Any(ep: ep/id eq '{CREATION_KEY}' and ep/value eq '{key}')", "$select": "id"}).json()
+        except ProviderError as exc:
+            if exc.retryable or exc.needs_reauth:
+                raise
+            return None                     # we can't look: better one copy too many than none
+        return next((item["id"] for item in found.get("value", [])), None)
 
     def push_update(self, conn, event):
         headers = {"Prefer": PREFER_WRITE}

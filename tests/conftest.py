@@ -54,7 +54,7 @@ try:  # Hypothesis is a test-only dependency (requirements-dev.txt)
     settings.register_profile("quick", max_examples=15, deadline=None,
                               suppress_health_check=[HealthCheck.too_slow])
     settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "default"))
-except ImportError:  # pragma: no cover - property tests are skipped with a clear reason instead
+except ImportError:         # property tests are skipped with a clear reason instead
     pass
 
 
@@ -64,6 +64,14 @@ def pytest_sessionfinish(session):
     if os.environ.get("CI") and reporter and reporter.stats.get("skipped") and not session.exitstatus:
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
         reporter.write_line("\nSkipped tests count as failures here, because CI is set.", red=True)
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_make_scheduler(config, log):
+    """``pytest -n 4`` is enough: the tests of a file always stay in one process. Some of them share a student."""
+    from xdist.scheduler import LoadFileScheduling
+    if config.option.dist == "load":            # nobody asked for anything else
+        return LoadFileScheduling(config, log)
 
 
 def pytest_collection_modifyitems(config, items):

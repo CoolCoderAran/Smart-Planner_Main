@@ -10,7 +10,9 @@ tests/
   fixtures/            planner_nlp_cases.json (shared by the Python parser and its JavaScript twin)
   unit/                pure logic, no database (Lisp sandbox, MCTS, DAG, telemetry, FSRS, NLP, AI payloads ...)
   property/            Hypothesis property-based + fuzz tests (scheduler/rescue invariants, parsers, Lisp, engines)
-  integration/         real Flask + PostgreSQL: every API, migrations, security matrix, calendar sync, edge cases
+  integration/         real Flask + PostgreSQL: every API, migrations, security matrix, calendar sync, edge cases,
+                       time zones (clock changes, "Asia/Calcutta"), parts of a page that fail (test_degraded.py) and
+                       everything that can go wrong between two calendars (calendar/test_sync_trouble.py)
   e2e/                 headless Chromium (Playwright): a student's journey, the first visit with the sample semester,
                        a password reset, the welcome steps with /docs and the ? window, theme matrix, stored XSS,
                        accessibility (audit.js: contrast, focus rings, touch, layout at three sizes); jsdom browser-logic suites
@@ -24,8 +26,8 @@ npm ci && npm ci --prefix tests/e2e          # tailwind (built CSS) + jsdom/alpi
 ```
 
 ```bash
-pytest -n 4 --dist loadfile                  # everything, in four processes: ~2,800 tests in ~1.5 min
-pytest                                       # the same, one after the other: ~4 min
+pytest -n 4                                  # everything, in four processes: ~3,500 tests in ~2 min
+pytest                                       # the same, one after the other: ~6 min
 pytest -m unit                               # pure logic, seconds, no database
 pytest -m "unit or property"                 # + property tests
 pytest -m integration                        # needs PostgreSQL
@@ -35,11 +37,23 @@ HYPOTHESIS_PROFILE=ci pytest -m property     # 200 examples per property instead
 HYPOTHESIS_PROFILE=explore pytest -m property  # 500 fresh random examples: hunt for new failures
 ```
 
+With `-n 4` the tests of a file stay together in one process. Some classes tell the story of one student from the first
+test to the last, so run those as a whole (`pytest path/to/test_file.py::TestClass`).
+
 **PostgreSQL.** The session creates a brand-new database `syllabix_test_<pid>` on the server named by
 `TEST_DATABASE_URL` (falls back to `DATABASE_URL`, then `postgresql://sp:sp@localhost/spdb`), applies every
 migration from scratch, and drops it at the end; migration-lock scenarios get their own scratch databases.
 Your development database is never touched. Without a reachable server, integration and e2e tests skip
 with the reason.
+
+**When something fails.** The failures in the integration tests are real ones, so the transaction is aborted as it
+would be in production. The fixtures are in integration/conftest.py: `times_out("FROM events")` lets PostgreSQL cancel
+every query with this text, `refuses_writes("events")` is a full disk, `account_deleted_meanwhile` is a student who
+deletes the account in another tab, and `meet(module, "name")` holds two requests until both are through that
+function, which makes a race certain instead of likely.
+
+**Two rule engines.** Python's is the reference. If you change the rule language on purpose, write its answers for the
+Go tests anew (`python tests/support/rule_answers.py`) and make engine-go/ agree; see engine-go/README.md.
 
 **Browsers.** Playwright comes from the environment (`npm i -g playwright && npx playwright install chromium`).
 The pages load Alpine.js, Lucide and Google Fonts from CDNs; the e2e harness (tests/e2e/lib.js) serves pinned
@@ -53,7 +67,7 @@ it (`npx playwright show-trace tests/e2e/.out/<name>.zip`).
 
 | job | what it checks |
 |---|---|
-| Migrations and tests | `flask init-db` on an empty PostgreSQL 16, twice; everything but the browser tests on Python 3.12, with at least 90 % of `backend/` covered |
+| Migrations and tests | `flask init-db` on an empty PostgreSQL 16, twice; everything but the browser tests on Python 3.12, with at least 99 % of `backend/` covered |
 | Browser tests (once those pass) | `pytest -m e2e`; after a failure the pictures and recordings are attached to the run as `browser-failures` |
 | Go sidecar | `gofmt`, `go vet`, `go test -race`; the container image builds, stays under 15 MB and starts |
 
@@ -61,7 +75,7 @@ A skipped test counts as a failure there (`CI` is set), so a missing browser can
 check on your own computer:
 
 ```bash
-pytest -m "not e2e" -n 4 --dist loadfile --cov --cov-fail-under=90
+pytest -m "not e2e" -n 4 --dist loadfile --cov --cov-fail-under=99
 ```
 
 ## Guards that run on every test

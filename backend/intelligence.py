@@ -43,7 +43,7 @@ import syllabus_ingest
 import throttle
 from task_dag import CycleError, validate_dag
 from ai_metrics import Timer, log_request
-from timezones import parse_day, user_zone, utc_text
+from timezones import parse_day, user_zone
 
 intelligence_bp = Blueprint("intelligence", __name__, url_prefix="/api/intelligence")
 
@@ -246,6 +246,7 @@ def rebalance_preview(user_id):
     conn = db.get_db()
     timer = Timer()
     now = datetime.now(timezone.utc)
+    seen = scheduling_data.blocks_seen(conn, user_id, now)
     tasks, events, existing, cfg, meta = scheduling_data.load_inputs(conn, user_id, now=now, overrides=overrides)
     rules, rule_warnings = rules_api.active_rules(conn, user_id)
     if not tasks:
@@ -275,11 +276,7 @@ def rebalance_preview(user_id):
         "task_count": len(tasks),
         "existing_block_count": len(existing),
     })
-    since = utc_text(now)
-    stored = dict(payload, blocks_since=since,
-                  blocks_fingerprint=scheduling_data.blocks_fingerprint(
-                      scheduling_data.study_blocks_since(conn, user_id, since)))
-    proposal_id = _store_proposal(conn, user_id, "rebalance", stored)
+    proposal_id = _store_proposal(conn, user_id, "rebalance", {**payload, **seen})
     conn.commit()
     log_request(user_id, "rebalance", "ok", latency_ms=timer.ms,
                 mcts_iterations=result.iterations, reward_score=result.reward)

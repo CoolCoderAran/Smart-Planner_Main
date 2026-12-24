@@ -1,4 +1,4 @@
-# Every migration on an empty database, all tests, and at least 90 % of backend/ covered.
+# Every migration on an empty database, all tests, and at least 99 % of backend/ covered.
 # tests/README.md has the same commands for your own computer.
 name: CI
 
@@ -59,7 +59,7 @@ jobs:
           HYPOTHESIS_PROFILE: ci
         run: >-
           pytest -m "not e2e" -n 4 --dist loadfile
-          --cov --cov-report=term-missing:skip-covered --cov-fail-under=90
+          --cov --cov-report=term-missing:skip-covered --cov-fail-under=99
 
   browser:
     name: Browser tests

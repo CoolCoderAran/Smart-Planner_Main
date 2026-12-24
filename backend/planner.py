@@ -46,17 +46,13 @@ def parse_natural_language_input(title_str, user_id):
         priority = int(prio_match.group(1))
         title_str = re.sub(r'\b[pP][1-3]\b', '', title_str)
 
-    lower_title = title_str.lower()
-    today_dt = _user_today_date(user_id)
-    if "today" in lower_title:
-        due_date = today_dt.isoformat()
-        title_str = re.sub(r'\btoday\b', '', title_str, flags=re.IGNORECASE)
-    elif "tomorrow" in lower_title:
-        due_date = (today_dt + timedelta(days=1)).isoformat()
-        title_str = re.sub(r'\btomorrow\b', '', title_str, flags=re.IGNORECASE)
-
-    if due_date:
-        due_time = "23:59"
+    for word, days in (("today", 0), ("tomorrow", 1)):
+        rest = re.sub(rf"\b{word}\b(?!['’]s\b)", "", title_str, flags=re.IGNORECASE)       # not in "today's lecture"
+        if rest != title_str:
+            title_str = rest
+            due_date = (_user_today_date(user_id) + timedelta(days=days)).isoformat()
+            due_time = "23:59"
+            break
 
     clean_title = re.sub(r'\s+', ' ', title_str).strip()
     return clean_title, priority, due_date, due_time

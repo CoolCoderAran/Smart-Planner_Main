@@ -365,11 +365,13 @@ def complete_focus(user_id):
                   duration_minutes = %s,
                   status = 'completed',
                   paused_at = NULL,
+                  total_paused_seconds = total_paused_seconds + CASE WHEN paused_at IS NULL THEN 0
+                      ELSE GREATEST(0, EXTRACT(EPOCH FROM (%s::timestamp - paused_at))::int) END,
                   note = COALESCE(NULLIF(%s, ''), note)
             WHERE id = %s
               AND user_id = %s
               AND status = 'active'""",
-        (utc_iso(now), elapsed_minutes, note, session_id, user_id),
+        (utc_iso(now), elapsed_minutes, utc_text(now), note, session_id, user_id),
     ).rowcount
     conn.commit()
 

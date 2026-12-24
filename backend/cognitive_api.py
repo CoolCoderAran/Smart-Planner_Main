@@ -31,7 +31,7 @@ import throttle
 from ai_metrics import Timer, log_request
 from api import api_error, json_body, whole_number
 from auth import require_auth
-from timezones import user_zone, utc_text
+from timezones import user_zone
 
 cognitive_bp = Blueprint("cognitive", __name__, url_prefix="/api")
 
@@ -212,7 +212,7 @@ def rescue_propose(user_id):
     import fsrs_scheduler as fsrs
     conn = db.get_db()
     timer = Timer()
-    now = datetime.now(timezone.utc)
+    seen = scheduling_data.blocks_seen(conn, user_id, datetime.now(timezone.utc))
     tasks, events, existing, cfg, meta = _inputs(conn, user_id, horizon=7)
     if not tasks:
         return jsonify({"success": True, "empty": True, "message": "Nothing to rescue: no open tasks need study time."})
@@ -229,11 +229,8 @@ def rescue_propose(user_id):
         return api_error("The scheduler hit an unexpected problem.", "SCHEDULER_ERROR", 500)
     for p in plans:
         fsrs.remap_review_ids({"options": [p["option"]]}, meta.get("review_map"))
-    since = utc_text(now)
-    stored = {"plans": plans, "blocks_since": since,
-              "blocks_fingerprint": scheduling_data.blocks_fingerprint(scheduling_data.study_blocks_since(conn, user_id, since))}
     proposal_id = conn.execute("INSERT INTO rescue_proposals (user_id, payload) VALUES (%s, %s) RETURNING id",
-                               (user_id, revisions.jsonb(stored))).fetchone()["id"]
+                               (user_id, revisions.jsonb({"plans": plans, **seen}))).fetchone()["id"]
     conn.execute("DELETE FROM rescue_proposals WHERE user_id = %s AND created_at < now() - interval '2 days'", (user_id,))
     conn.commit()
     log_request(user_id, "rescue_propose", "ok", latency_ms=timer.ms)

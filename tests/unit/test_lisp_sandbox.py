@@ -4,6 +4,7 @@ time budgets, nothing forbidden is reachable at run time, and a rule that breaks
 a search is switched off instead of breaking the schedule."""
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -17,7 +18,7 @@ import mcts_scheduler as m
 import symbolic_policy
 from lisp_engine import (DepthLimitExceeded, EvalTimeout, LispCompileError, LispError, LispRuntimeError, LispSyntaxError,
                          Now, Prefs, RuleBinding, Slot, State, StepLimitExceeded, Task, compile_program, evaluate, intern,
-                         read_all, read_one, reader, runtime, to_str, validate_program)
+                         UserProfile, read_all, read_one, reader, rules, runtime, to_str, validate_program)
 from support.samples import MONDAY_8AM as NOW, NEW_YORK as TZ, binding, scheduler_config
 
 BUDGETS = (DepthLimitExceeded, StepLimitExceeded, EvalTimeout)
@@ -50,10 +51,15 @@ def test_every_malformed_form_is_refused_with_a_message_that_names_the_problem(s
 
 @pytest.mark.parametrize("source, message", [
     (None, "must be text"), (42, "must be text"), ("(a) " * 40, "too many top-level forms"),
-    ("(" + "a " * 4500 + ")", "too many tokens|too long"), ("(a (b", "unexpected end|unclosed|missing"), ("#'", "end")])
+    ("(" + "a " * 4500 + ")", "too long"), ("(" + "()" * 2000 + ")", "too many tokens"), ("(a (b", "unexpected end"), ("#'", "end")])
 def test_the_reader_refuses_oversized_or_truncated_programs(source, message):
     with pytest.raises(LispSyntaxError, match=message):
         read_all(source)
+
+
+def test_the_reader_has_a_rule_for_every_character():
+    """Otherwise a pasted emoji or control character would be a crash instead of a message."""
+    assert [c for c in map(chr, range(sys.maxunicode + 1)) if not reader._TOKEN.match(c)] == []
 
 
 def test_read_one_wants_exactly_one_expression():
@@ -136,19 +142,21 @@ CALLS = {      # one call per compiled call shape: builtins of 0, 1, 2 and 3+ ar
     "no arguments": "(+)", "context, none": "(list)", "one": "(not x)", "two": "(eq x x)", "three": "(max x x x)", "context, one": "(reverse (list x))",
     "context, two": "(mapcar #'not (list x))", "context, three": "(mapcar #'eq (list x) (list x))", "variadic": "(append (list x) (list x))",
     "user function": "(id x)", "lambda": "((lambda (y) y) x)", "funcall": "(funcall #'id x)",
+    "recorded, one": "(oddp x)", "recorded, two": "(= x x)", "recorded, three": "(< 0 x 2)",
 }
 
 
 @pytest.mark.parametrize("shape", CALLS)
-@pytest.mark.parametrize("budget, error", [({"max_steps": 400, "timeout": 5.0}, StepLimitExceeded),
+@pytest.mark.parametrize("budget, error", [({"max_steps": 100, "timeout": 5.0}, StepLimitExceeded),
                                            ({"max_steps": 10**9, "timeout": 0.0}, EvalTimeout)], ids=["steps", "time"])
 def test_every_kind_of_call_is_charged_to_the_step_and_time_budgets(shape, budget, error):
-    """A long but finite, non-recursive program made of one call shape only."""
-    calls = " ".join([CALLS[shape]] * 100)
-    program = f"(defun id (y) y) (let ((x 1)) (mapcar (lambda (ignored) {calls}) '(1 2 3 4 5 6 7 8 9 10)))"
+    """A long program made of one call shape only, without a loop: nothing but these calls themselves can notice."""
+    call = CALLS[shape]
+    fit = min(3900 // len(re.findall(r"[()']|[^\s()']+", call)), 7900 // (len(call) + 1))           # as many as a program may have
+    program = f"(defun id (y) y) (let ((x 1)) {' '.join([call] * fit)} x)"
     with pytest.raises(error):
         evaluate(program, **budget)
-    assert evaluate(program, max_steps=10**6, timeout=5.0) is not None                  # it only fails for its budget
+    assert evaluate(program, max_steps=10**6, timeout=5.0) == 1                         # it only fails for its budget
 
 
 @pytest.mark.parametrize("call", ["(slot-hour slot)", "(is-peak-window? slot prefs)", "(day-events state slot)"])
@@ -365,12 +373,25 @@ def test_a_bug_inside_a_builtin_is_still_a_lisp_error(monkeypatch, bug):
     assert rule.run(values) is True                                                     # compiled before the bug
     with pytest.raises(LispError):
         fresh.run(values)
+    monkeypatch.setattr(runtime.BUILTINS[intern("identity")], "fn", broken)
+    with pytest.raises(LispError):
+        evaluate("(identity 1)")
+
+
+def test_compiled_rules_do_not_pile_up_in_memory():
+    kept = rules._LRU(2)
+    for name in ("first", "second"):
+        kept.put(name, name.upper())
+    assert kept.get("first") == "FIRST"                                                 # used last, so "second" has to go
+    kept.put("third", "THIRD")
+    assert [kept.get(name) for name in ("first", "second", "third")] == ["FIRST", None, "THIRD"]
 
 
 def test_printing_never_shows_a_python_repr():
     for value, text in [(Task(1, "Essay", "English"), "#<"), (State({}), "#<schedule-state>"), (Prefs(), "#<prefs>"),
-                        (evaluate("#'car"), "#<function car>"), (evaluate("(lambda (x) x)"), "#<function lambda>")]:
+                        (UserProfile(), "#<user-profile>"), (evaluate("#'car"), "#<function car>"), (evaluate("(lambda (x) x)"), "#<function lambda>")]:
         assert to_str(value).startswith(text) and " at 0x" not in to_str(value)
+    assert repr(read_one("(>= hour 19)")) == "(>=, hour, 19)"
     assert to_str(SimpleNamespace(secret="hunter2")) == "#<SimpleNamespace>"
 
 

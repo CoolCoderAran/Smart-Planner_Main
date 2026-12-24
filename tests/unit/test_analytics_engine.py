@@ -38,6 +38,14 @@ def test_ranges_and_previous_windows():
     assert ae.resolve_range("all", TODAY).days == 1                   # brand-new account
 
 
+def test_the_term_follows_the_academic_calendar_unless_the_student_said_when_it_began():
+    starts = [(date(2027, 1, 1), date(2027, 1, 1)), (date(2027, 5, 31), date(2027, 1, 1)), (date(2027, 6, 1), date(2027, 6, 1)),
+              (date(2027, 8, 14), date(2027, 6, 1)), (date(2027, 8, 15), date(2027, 8, 15)), (date(2027, 12, 31), date(2027, 8, 15))]
+    assert [ae.term_start(today) for today, _ in starts] == [start for _, start in starts]
+    assert ae.term_start(TODAY, date(2026, 3, 6)) == date(2026, 3, 6)                      # 369 days ago
+    assert ae.term_start(TODAY, date(2026, 3, 5)) == ae.term_start(TODAY, date(2027, 3, 11)) == date(2027, 1, 1)   # too old, not yet
+
+
 def test_pct_delta_never_divides_by_zero():
     assert ae.pct_delta(122, 100) == 22
     assert ae.pct_delta(80, 100) == -20
@@ -141,6 +149,11 @@ def test_energy_peak_window_prefers_clean_sessions():
     assert e["hours"][9]["minutes"] == 200
 
 
+def test_a_peak_window_across_noon_names_both_halves_of_the_day():
+    e = ae.energy([sess(d, 50, hour=h) for d in range(4) for h in (11, 12)])
+    assert (e["peak"]["start"], e["peak"]["end"], e["peak"]["label"]) == (11, 13, "11 AM–1 PM")
+
+
 def test_energy_needs_a_few_sessions():
     e = ae.energy([sess(0, 50)])
     assert not e["ready"] and e["peak"] is None and e["sessions"] == 1
@@ -172,6 +185,11 @@ def test_retention_bars_sort_weakest_first():
     assert ae.retention([], NOW) == {"units": [], "empty": True, "average": None}
 
 
+def test_how_long_until_the_next_review():
+    waits = [(0, "due now"), (-3, "due now"), (0.1, "in 1 h"), (5, "in 5 h"), (19.4, "in 19 h"), (20, "in 1 day"), (35, "in 1 day"), (37, "in 2 days")]
+    assert [ae.relative_label(NOW + timedelta(hours=h), NOW) for h, _ in waits] == [label for _, label in waits]
+
+
 # ---------------------------------------------------------------------------- goal + wins
 def test_goal_pacing_is_encouraging():
     monday = TODAY - timedelta(days=2)
@@ -193,6 +211,11 @@ def test_weekly_wins_from_real_data():
     assert not w["starter"] and len(w["items"]) == 3
     assert w["items"][0] == "Your best focus day was Tuesday (3h 12m)."
     assert w["items"][1] == "You cleared 2 overdue tasks this week."
+
+
+def test_a_quiet_week_still_has_something_to_say():
+    w = ae.weekly_wins([sess(1, 20, paused=5)], [], TODAY, {"current": 1}, peak={"label": "9–11 AM"})
+    assert w == {"items": ["Your best focus day was Tuesday (20 min).", "You do your clearest work around 9–11 AM."], "starter": False}
 
 
 def test_weekly_wins_for_a_new_account_are_starter_prompts():

@@ -23,6 +23,14 @@ def test_cycles_are_detected_and_reported(edges, members):
     assert cycle[0] == cycle[-1] and set(cycle) == members          # closed walk, first node repeated
 
 
+def test_a_task_that_waits_for_itself_or_for_nothing_we_know_is_refused():
+    with pytest.raises(CycleError) as info:
+        validate_dag(["a", "b"], [("b", "a"), ("a", "a")])
+    assert info.value.cycle == ["a", "a"]
+    with pytest.raises(ValueError, match="unknown node: 'b' -> 'zz'"):
+        validate_dag(["a", "b"], [("b", "zz")])
+
+
 def test_independent_nodes_and_empty_graphs_are_fine():
     assert validate_dag([], []) == []
     assert sorted(validate_dag(["x", "y"], [])) == ["x", "y"]

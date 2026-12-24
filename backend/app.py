@@ -682,7 +682,8 @@ def _google_claims(code, pending):
         id_token = response.json().get("id_token", "")
         payload = id_token.split(".")[1]
         claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-    except (requests.RequestException, ValueError, IndexError, KeyError, TypeError):
+        expires = int(claims.get("exp", 0))
+    except (requests.RequestException, ValueError, IndexError, KeyError, TypeError, AttributeError):
         app.logger.warning("Google sign-in token exchange failed.", exc_info=True)
         return None
 
@@ -690,7 +691,7 @@ def _google_claims(code, pending):
     aud = claims.get("aud")
     audience_ok = aud == client_id or (isinstance(aud, list) and client_id in aud)
     if (claims.get("iss") not in GOOGLE_ISSUERS or not audience_ok
-            or int(claims.get("exp", 0)) < time.time()
+            or expires < time.time()
             or not same_secret(claims.get("nonce"), pending["nonce"])
             or not claims.get("sub")):
         app.logger.warning("Google sign-in rejected: ID token failed validation.")

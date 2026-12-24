@@ -14,6 +14,7 @@ from timezones import plausible, user_zone, utc_iso, utc_text
 
 calendar_bp = Blueprint("calendar", __name__, url_prefix="/api/calendar")
 MAX_DESCRIPTION_LENGTH = 5000
+CLOCKS_CHANGE = "End time must be after start time: the clocks are set forward in between."
 
 
 def _feed_time(value, is_all_day):
@@ -86,6 +87,9 @@ def validate_event_input(data, *, user_tz=timezone.utc):
 
         if not (plausible(start_dt) and plausible(end_dt)):
             return None, "Check the year: events must lie between 1900 and 2199."
+
+        if not is_all_day and utc_text(end_dt) <= utc_text(start_dt):       # 2:30 to 3:15 AM, but 3 AM comes right after 2 AM
+            return None, CLOCKS_CHANGE
 
     except (TypeError, ValueError):
         return None, (
@@ -512,6 +516,9 @@ def apply_schedule(user_id):
 
     for block in sanitized:
         block["task_id"] = whole_number(block["task_id"])
+        block["start"], block["end"] = moment(block, "start_time"), moment(block, "end_time")
+        if block["end"] <= block["start"]:
+            return api_error(CLOCKS_CHANGE, "VALIDATION_ERROR", 400)
     db.lock_user_schedule(conn, user_id)
     recorder = RevisionRecorder(conn, user_id, "chat_apply", f"Syllabix AI added {len(sanitized)} study block(s)")
     owned = planner.owned_ids(conn, user_id, {block["task_id"] for block in sanitized} - {None})
@@ -520,7 +527,7 @@ def apply_schedule(user_id):
         """INSERT INTO events (user_id, planner_task_id, title, category, start_time, end_time, source, is_sample)
            VALUES (%s, %s, %s, 'AI Schedule', %s, %s, 'ai',
                    EXISTS (SELECT 1 FROM planner_tasks WHERE id = %s AND is_sample)) RETURNING id""",
-        [(user_id, task_id, block["title"], moment(block, "start_time"), moment(block, "end_time"), task_id)
+        [(user_id, task_id, block["title"], block["start"], block["end"], task_id)
          for block in sanitized for task_id in [block["task_id"] if block["task_id"] in owned else None]])]
     for new_id in created_ids:
         recorder.created("event", new_id)

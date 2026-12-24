@@ -2,6 +2,8 @@ package lisp
 
 import (
 	"fmt"
+	"log"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -356,6 +358,40 @@ func TestRulesAreSafeForConcurrentUse(t *testing.T) {
 	defer cache.Unlock()
 	if len(cache.rules) > cacheSize {
 		t.Errorf("%d rules are cached", len(cache.rules))
+	}
+}
+
+func TestCompiledRulesAreRememberedAndMistakesAreNot(t *testing.T) {
+	const source = "(defrule remembered :hard (task) t)"
+	first, err := CompileCached(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := CompileCached(source); err != nil || again != first {
+		t.Errorf("compiled twice: %p and %p, %v", first, again, err)
+	}
+	for range 2 {
+		rule, err := CompileCached("(defrule remembered :hard (task) (car")
+		if wantError(t, "a mistake", err, SyntaxError, "unexpected end of program (missing ')')"); rule != nil {
+			t.Errorf("%+v", rule)
+		}
+	}
+}
+
+func TestABugCostsOneRuleNotTheServer(t *testing.T) {
+	var written strings.Builder
+	log.SetOutput(&written)
+	defer log.SetOutput(os.Stderr)
+	def("bug", 0, variadic, func(_ *Machine, args []Value) Value { return args[len(args)] })
+	defer delete(builtins, "bug")
+	var m Machine
+	_, err := m.Evaluate("(bug 1)")
+	wantError(t, "a bug", err, RuntimeError, "internal error")
+	if text := written.String(); !strings.Contains(text, "index out of range") || !strings.Contains(text, "lisp_test.go") {
+		t.Errorf("the log doesn't say where it is: %s", text)
+	}
+	if value, err := m.Evaluate("(+ 1 2)"); err != nil || Print(value, 10) != "3" {
+		t.Errorf("the next program: %v %v", value, err)
 	}
 }
 

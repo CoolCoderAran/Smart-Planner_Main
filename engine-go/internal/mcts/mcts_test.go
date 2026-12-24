@@ -1,11 +1,16 @@
 package mcts
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"math"
+	"math/big"
 	"math/rand/v2"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +18,7 @@ import (
 	"time"
 
 	"syllabix/engine/internal/lisp"
+	"syllabix/engine/internal/py"
 )
 
 // That plans are the same as Python's is checked by tests/integration/test_go_engine_parity.py. The
@@ -26,6 +32,8 @@ const (
 	afternoonHistory = `(defrule afternoon-history :soft (task slot) (if (and (string-equal (task-course task) "History") (>= (slot-hour slot) 15)) 40 0))`
 	fewerSwitches    = "(defrule fewer-switches :soft (task prev-task) (if (context-switch? prev-task task) -40 0))"
 	breaksOnTask3    = "(defrule fragile :hard (task) (if (= (task-id task) 3) (car 5) t))"
+	noScoreForTask3  = "(defrule picky :soft (task) (if (= (task-id task) 3) (task-title task) 10))"
+	takesLong        = "(defun wait (n) (if (> n 0) (wait (- n 1)) t)) (defrule takes-long :hard (task) (wait 90))"
 )
 
 func rules(sources ...string) []Rule {
@@ -341,6 +349,55 @@ func TestABrokenRuleIsSwitchedOffAndReported(t *testing.T) {
 	if plan := out.Plans[0]; len(plan.Blocks) != 2 || !slices.Equal(plan.Trace[0].AllowedBy, []string{"short-days"}) {
 		t.Errorf("%+v", plan)
 	}
+
+	// a soft one is out for every task, and the others still count
+	r.Rules = rules(noScoreForTask3, afternoonHistory)
+	r.Tasks[0].Course = "History"
+	out = solve(t, r)
+	if x := out.Rules.Disabled; len(x) != 1 || x[0] != (BrokenRule{"picky", `LispRuntimeError: soft rule picky must return a number or nil, got ""`}) {
+		t.Errorf("%+v", x)
+	}
+	for _, plan := range out.Plans {
+		if len(plan.Blocks) != 2 || plan.RuleScore != 40 || len(plan.Notes) != 1 || plan.Notes[0].Rule != "afternoon-history" {
+			t.Errorf("%+v", plan)
+		}
+	}
+}
+
+// Only so many answers are remembered. Whenever that is, forgetting them must cost time and nothing else.
+func TestForgettingAnswersChangesNothing(t *testing.T) {
+	search := func(remembered int) (*Solution, string) {
+		r := week(Task{ID: 1, Course: "Math", Minutes: 100}, Task{ID: 2, Course: "History", Minutes: 100}, Task{ID: 3, Course: "Physics", Minutes: 50, DependsOn: []int64{1}})
+		r.Rules = rules(noLateMath, afternoonHistory, fewerSwitches)
+		p, err := newProblem(t.Context(), r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.policy.hardKnown, p.policy.softKnown = remembered, remembered
+		out, err := p.solve(t.Context(), time.Now(), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, plan := range out.Plans { // the limit can be reached just before the plans are described
+			for _, b := range p.policy.soft {
+				clear(b.score)
+			}
+			p.policy.forgetTotals()
+			if notes := p.policy.notes(plan.state); !slices.Equal(notes, plan.Notes) {
+				t.Fatalf("%+v, want %+v", notes, plan.Notes)
+			}
+		}
+		return out, asJSON(t, out.Plans)
+	}
+	all, want := search(0)
+	if len(all.Plans[0].Notes) < 2 {
+		t.Fatalf("the soft rules have nothing to say: %+v", all.Plans[0])
+	}
+	for left := 0; left < all.Rules.Evaluations; left += 211 { // the memory is full after so many more
+		if out, got := search(cacheLimit - left); got != want {
+			t.Fatalf("after %d of %d answers:\n%s\nwant\n%s", left, out.Rules.Evaluations, got, want)
+		}
+	}
 }
 
 func TestWithoutTimeThereIsStillAPlan(t *testing.T) {
@@ -374,6 +431,165 @@ func TestASearchEndsWhenItsClientLeaves(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 		cancel()
+	}
+}
+
+// inTheMiddle is a client who hangs up right after somebody has made sure that they are still there.
+type inTheMiddle struct {
+	context.Context // over
+	asked           int
+}
+
+func (c *inTheMiddle) Err() error {
+	if c.asked++; c.asked == 1 {
+		return nil
+	}
+	return c.Context.Err()
+}
+
+func TestAClientWhoLeavesIsNotTheRulesFault(t *testing.T) {
+	over, leave := context.WithCancel(t.Context())
+	leave()
+	if _, err := Solve(over, week(Task{ID: 1, Minutes: 50})); !errors.Is(err, context.Canceled) { // there are no rules to notice it
+		t.Error(err)
+	}
+	r := week(Task{ID: 1, Minutes: 50})
+	r.Rules = rules(takesLong)
+	r.Rules[0].Name = "takes-long"
+	if x := solve(t, r).Rules; len(x.Disabled) != 0 {
+		t.Fatalf("the rule doesn't work: %+v", x)
+	}
+	ctx := &inTheMiddle{Context: over}
+	p, err := newProblem(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.solve(ctx, time.Now(), false); !errors.Is(err, context.Canceled) || p.policy.evaluations != 1 || len(p.policy.disabled) != 0 {
+		t.Errorf("%v after %d evaluations, %d rules switched off", err, p.policy.evaluations, len(p.policy.disabled))
+	}
+}
+
+// broken stands for a bug in the search.
+type broken struct{ context.Context }
+
+func (broken) Err() error { panic("index out of range") }
+
+func TestABugInRescueCostsOneRequestNotTheEngine(t *testing.T) {
+	var written bytes.Buffer
+	log.SetOutput(&written)
+	defer log.SetOutput(os.Stderr)
+	r := &RescueRequest{Request: *week(Task{ID: 1, Minutes: 50})}
+	out, err := Rescue(broken{t.Context()}, r)
+	if out != nil || err == nil || err.Error() != "internal error" {
+		t.Errorf("%+v, %v", out, err)
+	}
+	if text := written.String(); strings.Count(text, "panic: index out of range") != 3 || !strings.Contains(text, "mcts_test.go") {
+		t.Errorf("the log doesn't say where it is: %s", text)
+	}
+	if out, err := Rescue(t.Context(), r); err != nil || len(out.Plans) != 3 {
+		t.Errorf("the next request got %+v, %v", out, err)
+	}
+}
+
+func TestMoreTasksThanBitsInAWord(t *testing.T) {
+	b := make(bitset, 3)
+	if b.first() != -1 || b.nth(0) != -1 {
+		t.Error("there is something in an empty set")
+	}
+	for _, i := range []int{130, 0, 63, 64, 5, 191} {
+		b.add(i)
+	}
+	b.remove(5)
+	want := []int{0, 63, 64, 130, 191}
+	if got := slices.Collect(b.all()); !slices.Equal(got, want) || b.first() != 0 || b.nth(len(want)) != -1 {
+		t.Errorf("%v, want %v", got, want)
+	}
+	for n, x := range want {
+		if got := b.nth(n); got != x {
+			t.Errorf("no. %d is %d, want %d", n, got, x)
+		}
+	}
+
+	var tasks []Task
+	for i := range 200 {
+		x := Task{ID: int64(i), Minutes: 15 + 5*(i%4), Priority: 1 + i%3, Deadline: number((3 + i*7%25) * day)}
+		if i >= 130 {
+			x.DependsOn = []int64{int64(i - 130), int64(i - 65)}
+		}
+		tasks = append(tasks, x)
+	}
+	r := week(tasks...)
+	r.Config.HorizonDays, r.Config.MaxDailyMinutes = 28, 480
+	for _, plan := range solve(t, r).Plans {
+		check(t, r, plan)
+		planned := map[int]bool{}
+		for _, b := range plan.Blocks {
+			planned[b[0]] = true
+		}
+		if len(planned) != len(tasks) {
+			t.Errorf("%s: %d of %d tasks are planned, and there is room for all", plan.Profile, len(planned), len(tasks))
+		}
+	}
+}
+
+func TestAScheduleIsScoredByItsPrerequisites(t *testing.T) {
+	p, err := newProblem(t.Context(), week(Task{ID: 1, Minutes: 50}, Task{ID: 2, Minutes: 50, DependsOn: []int64{1}}, Task{ID: 3, Minutes: 50, DependsOn: []int64{1}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const first, second, third = 0, 1, 2
+	score := func(starts map[int]int) float64 {
+		s := p.initialState()
+		for task := first; task <= third; task++ {
+			if start, ok := starts[task]; ok {
+				p.commit(s, task, start/day, 0, start, 50, earliest)
+			}
+		}
+		style := profiles["recommended"]
+		_, parts := p.evaluate(s, &style.weights)
+		return parts[prereqScore]
+	}
+	for _, c := range []struct {
+		starts map[int]int
+		want   float64
+	}{
+		{map[int]int{first: 600, second: day + 600, third: 2*day + 600}, 1},
+		{map[int]int{first: day + 600, second: 600, third: 2*day + 600}, 0.5}, // the second comes too early
+		{map[int]int{second: 600, third: day + 600}, 0},                       // what they wait for is not planned
+		{map[int]int{first: 600}, 1},
+	} {
+		if got := score(c.starts); got != c.want {
+			t.Errorf("%v: %v, want %v", c.starts, got, c.want)
+		}
+	}
+}
+
+func TestStrategiesAreDrawnByTheirShares(t *testing.T) {
+	x := search{problem: &problem{strategies: []strategy{earliest, peak, balanced}}, rng: py.NewRandom(big.NewInt(7))}
+	const draws = 20_000
+	count := func(bias [3]float64) (out [len(strategyNames)]float64) {
+		for range draws {
+			out[x.draw(bias)] += 1. / draws
+		}
+		return out
+	}
+	near := func(got, want [len(strategyNames)]float64) bool {
+		for i := range got {
+			if math.Abs(got[i]-want[i]) > 0.01 {
+				return false
+			}
+		}
+		return true
+	}
+	if got := count([3]float64{0.5, 0.3, 0.2}); !near(got, [...]float64{0.5, 0.3, 0.2, 0, 0}) {
+		t.Errorf("%v", got)
+	}
+	if got := count([3]float64{0, 0.25, 0.25}); !near(got, [...]float64{0.5, 0.25, 0.25, 0, 0}) { // the rest is the earliest slot's
+		t.Errorf("%v", got)
+	}
+	x.strategies = append(x.strategies, byRules)
+	if got := count([3]float64{0.5, 0.3, 0.2}); !near(got, [...]float64{0.35, 0.21, 0.14, 0.3, 0}) {
+		t.Errorf("with soft rules: %v", got)
 	}
 }
 

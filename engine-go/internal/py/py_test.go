@@ -71,7 +71,7 @@ func TestNumberText(t *testing.T) {
 	}
 	for s, want := range map[string]string{
 		"it's": `"it's"`, `say "hi"`: `'say "hi"'`, `it's "x"`: `'it\'s "x"'`, "tab\there\n": `'tab\there\n'`,
-		"\x00\x7f\u00a0\u2028": `'\x00\x7f\xa0\u2028'`, "日本 🧪": "'日本 🧪'", `\`: `'\\'`,
+		"\x00\x7f\u00a0\u2028": `'\x00\x7f\xa0\u2028'`, "日本 🧪": "'日本 🧪'", `\`: `'\\'`, "\r\U000e0001": `'\r\U000e0001'`,
 	} {
 		same(t, "repr", Repr(s), want)
 	}
@@ -159,6 +159,7 @@ func TestWhitespaceAndSlices(t *testing.T) {
 	same(t, "strip", Strip("\x1c\u00a0 a b \u2003\u0085"), "a b")
 	same(t, "split", strings.Join(Fields(" a\x1fb\u3000 c "), "|"), "a|b|c")
 	same(t, "s[:n]", Head("日本語", 2)+Head("abc", 5)+Head("é", 0), "日本abc")
+	same(t, "s[:n]", Head("é", 1)+Head("日本", 9)+Head("", 0), "é日本") // fewer characters than n, more bytes
 	if Len("日本 🧪") != 4 {
 		t.Error("Len counts characters")
 	}

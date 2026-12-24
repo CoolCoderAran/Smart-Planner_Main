@@ -5,7 +5,9 @@ from types import SimpleNamespace
 import pytest
 
 import mcts_scheduler as m
-from lisp_engine import Now, Prefs, RuleBinding, Slot, State, Task, validate_program
+import symbolic_policy
+from lisp_engine import EvalTimeout, Now, Prefs, RuleBinding, Slot, State, Task, validate_program
+from lisp_engine.rules import CompiledRule
 from support.perf import cpu_clock, min_iterations
 from support.samples import MONDAY_8AM as NOW, NEW_YORK as TZ, RULES, binding, scheduler_config
 
@@ -177,6 +179,36 @@ def test_policy_primitives_match_scheduler_state(monkeypatch):
 def test_every_profile_respects_hard_rules(profile):
     res = m.optimize(TASKS, EVENINGS, cfg(profiles=(profile,)), rules=[binding(NO_LATE_MATH)])
     assert all(not (b["task_id"] == 1 and hours(b) >= 19) for b in all_blocks(res))
+
+
+def test_a_rule_that_runs_out_of_time_while_it_explains_itself_is_still_named(monkeypatch):
+    """The plan is finished by then: a missing detail is no reason to lose it."""
+    monkeypatch.setenv("USE_GO_ENGINE", "0")
+
+    def too_slow(_rule, _values):
+        raise EvalTimeout("rule took longer than 5 ms")
+    monkeypatch.setattr(CompiledRule, "explain", too_slow)
+    res = m.optimize(TASKS, EVENINGS, cfg(), rules=[binding(NO_LATE_MATH, rid=1), binding(AFTERNOON_HISTORY, rid=2)])
+    assert {t["message"] for t in res.symbolic["trace"]} == {"Blocked by rule `no-late-math`"}
+    notes = [note for b in res.options[0]["blocks"] for note in b.get("rules") or ()]
+    assert notes and {n["message"] for n in notes} == {"Rule `afternoon-history` +40"}
+
+
+def test_remembered_rule_results_are_limited_and_forgetting_them_changes_nothing(monkeypatch):
+    monkeypatch.setenv("USE_GO_ENGINE", "0")
+    rules = [binding(NO_LATE_MATH, rid=1), binding(AFTERNOON_HISTORY, rid=2)]
+    plans = lambda r: [[(b["task_id"], b["start"], b.get("rules")) for b in o["blocks"]] for o in r.options]  # noqa: E731
+    before = m.optimize(TASKS, EVENINGS, cfg(), rules=rules)
+    assert any(notes for plan in plans(before) for _task, _start, notes in plan)                # what a soft rule says about a block
+    for limit in (0, 3, 11, 21, 34, 20):
+        monkeypatch.setattr(symbolic_policy, "CACHE_LIMIT", limit)
+        after = m.optimize(TASKS, EVENINGS, cfg(), rules=rules)
+        assert plans(before) == plans(after) and after.symbolic["evaluations"] > before.symbolic["evaluations"]
+    problem = m.build_problem(TASKS, EVENINGS, cfg(), rules)[0]
+    for start in range(9 * 60, 21 * 60, 5):
+        problem.policy.allows(problem.initial_state(), 1, start, start + 50)
+        problem.policy.candidate_score(problem.initial_state(), 2, start, start + 50)
+    assert 0 < len(problem.policy.hard_cache) <= 21 and 0 < len(problem.policy.soft_cache) <= 21
 
 
 def test_a_slow_rule_is_dropped_before_it_can_hold_the_server(monkeypatch):

@@ -5,19 +5,21 @@ encryption at rest (secret_box)."""
 import random
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
+from zoneinfo import ZoneInfo
 
 import icalendar
 import pytest
+import requests
 from cryptography.fernet import Fernet
 
 import auth
 import calendar_engine as eng
 import calendar_providers
 import secret_box
-from calendar_providers import google, ics, microsoft
+from calendar_providers import apple, google, ics, microsoft
 from calendar_providers.base import Connection, ProviderError, Window, http
-from support.calendar_fakes import vcal, vevent
+from support.calendar_fakes import multistatus, prop, vcal, vevent
 from support.fakes import FakeResp
 
 JUNE = Window(datetime(2030, 6, 1, tzinfo=timezone.utc), datetime(2030, 6, 30, tzinfo=timezone.utc))
@@ -127,6 +129,185 @@ def test_without_a_refresh_token_nothing_is_sent_and_the_student_connects_again(
     assert e.value.needs_reauth and oauth.name in str(e.value).lower() and not oauth.sent
 
 
+# --------------------------------------------------------------------------- what an answer means
+LAB = {"id": 1, "title": "Lab", "description": "", "location": "", "start_time": "2030-06-03 15:00:00", "end_time": "2030-06-03 16:00:00",
+       "is_all_day": 0, "external_id": "https://p01-caldav.icloud.com/1/lab.ics", "etag": '"1"', "creation_key": "0" * 32}
+SECRET = "ya29.secret-access-token-0123456789"
+
+
+def google_error(reason, message="No."):
+    return {"error": {"errors": [{"reason": reason}], "message": message}}
+
+
+@pytest.fixture
+def push(monkeypatch):
+    """``push("google", answer)``: one event is sent there and the server answers with that. Returns the ProviderError."""
+    for name in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "MS_CLIENT_ID", "MS_CLIENT_SECRET"):
+        monkeypatch.setenv(name, "x")
+
+    def send(name, answer):
+        def server(method, url, **_kw):
+            if "token" in url:
+                return FakeResp(200, {"access_token": SECRET, "expires_in": 3600})
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        monkeypatch.setattr(http, "request", server)
+        conn = Connection("https://p01-caldav.icloud.com/1/" if name == "apple" else "primary", access_token=SECRET, refresh_token="r",
+                          credentials={"username": "ada@icloud.com", "password": "abcd-efgh-ijkl-mnop"})
+        with pytest.raises(ProviderError) as info:
+            calendar_providers.get_provider(name).push_create(conn, LAB)
+        assert SECRET not in str(info.value) and "abcd-efgh" not in str(info.value)
+        return info.value
+    return send
+
+
+STOP, LATER, REFUSED = (True, False), (False, True), (False, False)          # connect again / we try again / neither helps
+
+
+@pytest.mark.parametrize("name, answer, code, then", [
+    ("google", FakeResp(401), "reauth", STOP), ("google", FakeResp(403, google_error("insufficientPermissions")), "scope", STOP),
+    ("google", FakeResp(403, google_error("userRateLimitExceeded")), "rate_limited", LATER), ("google", FakeResp(403, content=b"<html>"), "scope", STOP),
+    ("google", FakeResp(404, google_error("notFound")), "gone", REFUSED), ("google", FakeResp(412), "conflict", REFUSED),
+    ("google", FakeResp(429), "rate_limited", LATER), ("google", FakeResp(502, content=b"<html>"), "rate_limited", LATER),
+    ("google", FakeResp(400, google_error("invalid", f"Bad start for {SECRET}")), "bad_request", REFUSED),
+    ("google", FakeResp(400, {"error": "invalid_request"}), "bad_request", REFUSED), ("google", requests.ConnectTimeout(), "network", LATER),
+    ("microsoft", FakeResp(401), "reauth", STOP), ("microsoft", FakeResp(403), "scope", STOP),
+    ("microsoft", FakeResp(404), "gone", REFUSED), ("microsoft", FakeResp(400, {"error": {"code": "ErrorItemNotFound"}}), "gone", REFUSED),
+    ("microsoft", FakeResp(410), "sync_token_expired", REFUSED), ("microsoft", FakeResp(400, {"error": {"code": "syncStateNotFound"}}), "sync_token_expired", REFUSED),
+    ("microsoft", FakeResp(412), "conflict", REFUSED), ("microsoft", FakeResp(429), "rate_limited", LATER),
+    ("microsoft", FakeResp(503, content=b"<html>"), "rate_limited", LATER),
+    ("microsoft", FakeResp(400, {"error": {"code": "ErrorInvalidRequest", "message": f"Bad start for {SECRET}"}}), "bad_request", REFUSED),
+    ("microsoft", FakeResp(400, {"error": "invalid_request"}), "bad_request", REFUSED), ("microsoft", requests.ReadTimeout(), "network", LATER),
+    ("apple", FakeResp(401), "auth", STOP), ("apple", FakeResp(403), "forbidden", STOP), ("apple", FakeResp(404), "gone", REFUSED),
+    ("apple", FakeResp(409), "conflict", REFUSED), ("apple", FakeResp(412), "conflict", REFUSED), ("apple", FakeResp(503), "rate_limited", LATER),
+    ("apple", FakeResp(422), "bad_request", REFUSED), ("apple", requests.ConnectionError(), "network", LATER),
+    ("apple", FakeResp(301, headers={"Location": "/1/again"}), "bad_host", REFUSED),
+    ("apple", FakeResp(302, headers={"Location": "https://icloud.com.evil.example/"}), "bad_host", REFUSED),
+])
+def test_every_answer_of_a_calendar_server_has_a_meaning(push, name, answer, code, then):
+    error = push(name, answer)
+    assert error.code == code and (error.needs_reauth, error.retryable) == then and error.message
+    if "Bad start" in error.message:
+        assert "[redacted]" in error.message                                        # what the server says is shown, but not our key
+
+
+def test_an_event_that_is_gone_already_is_as_good_as_deleted(monkeypatch):
+    for name in ("google", "microsoft", "apple"):
+        monkeypatch.setattr(http, "request", lambda *a, **kw: FakeResp(404))
+        provider = calendar_providers.get_provider(name)
+        conn = Connection("primary", access_token="a", credentials={"username": "ada@icloud.com", "password": "abcd-efgh-ijkl-mnop"})
+        assert provider.push_delete(conn, LAB) is None and provider.fetch(conn, LAB["external_id"]) is None
+
+
+@pytest.mark.parametrize("name, pages", [
+    ("google", [{"items": [{"id": "a", "status": "cancelled"}], "nextPageToken": "p2"}, {"items": [{"id": "b", "status": "cancelled"}], "nextSyncToken": "t"}]),
+    ("microsoft", [{"value": [{"id": "a", "@removed": {}}], "@odata.nextLink": "https://graph.microsoft.com/next"},
+                   {"value": [{"id": "b", "@removed": {}}], "@odata.deltaLink": "t"}]),
+])
+def test_a_long_calendar_arrives_page_by_page(monkeypatch, name, pages):
+    asked = []
+
+    def server(method, url, params=None, **_kw):
+        asked.append((url, dict(params or {})))
+        return FakeResp(200, pages[len(asked) - 1])
+    monkeypatch.setattr(http, "request", server)
+    result = calendar_providers.get_provider(name).pull(Connection("primary", access_token="a"), JUNE)
+    assert [e.external_id for e in result.events] == ["a", "b"] and all(e.deleted for e in result.events)
+    assert (result.next_sync_token, result.full) == ("t", True)
+    assert asked[1][1].get("pageToken") == "p2" if name == "google" else asked[1] == ("https://graph.microsoft.com/next", {})
+
+
+def test_a_calendar_that_no_longer_exists_is_an_error_not_an_empty_calendar(monkeypatch):
+    """An empty one would delete everything that was imported from it."""
+    monkeypatch.setattr(http, "request", lambda *a, **kw: FakeResp(404))
+    for name in ("google", "microsoft"):
+        with pytest.raises(ProviderError) as info:
+            calendar_providers.get_provider(name).pull(Connection("school", access_token="a"), JUNE)
+        assert info.value.code == "gone"
+
+
+def test_items_without_a_usable_time_are_left_out():
+    for item in ({}, {"start": {}, "end": {}}, {"start": {"dateTime": "soon"}, "end": {"dateTime": "2030-06-03T16:00:00Z"}}):
+        assert google._to_remote({"id": "x", **item}).deleted and microsoft._to_remote({"id": "x", **item}).deleted
+    assert microsoft._to_remote({"id": "x", "isCancelled": True}).deleted
+
+
+def test_whole_days_there_and_back():
+    day = {"title": "Reading week", "start_time": "2030-06-03", "end_time": "2030-06-03", "is_all_day": 1}                 # no end: one day
+    assert google._body(day)["start"] == {"date": "2030-06-03"} and google._body(day)["end"] == {"date": "2030-06-04"}
+    outlook = microsoft._body(day)
+    assert outlook["isAllDay"] and outlook["end"] == {"dateTime": "2030-06-04T00:00:00", "timeZone": "UTC"}
+    back = microsoft._to_remote({"id": "o", **outlook})
+    assert (back.start_time, back.end_time, back.is_all_day, back.title) == ("2030-06-03", "2030-06-04", 1, "Reading week")
+    back = google._to_remote({"id": "g", **google._body(day)})
+    assert (back.start_time, back.end_time, back.is_all_day, back.title) == ("2030-06-03", "2030-06-04", 1, "Reading week")
+
+
+def test_an_icloud_connection_without_its_password_asks_for_it():
+    for credentials in ({}, {"username": "ada@icloud.com"}):
+        with pytest.raises(ProviderError) as info:
+            calendar_providers.get_provider("apple").pull(Connection("https://p01-caldav.icloud.com/1/", credentials=credentials), JUNE)
+        assert info.value.needs_reauth
+
+
+@pytest.mark.parametrize("answers, code", [
+    ([b"<html>not xml"], "bad_response"), ([multistatus("")], "discovery"),
+    ([multistatus(prop("/", "<d:current-user-principal><d:href>/1/</d:href></d:current-user-principal>")), multistatus("")], "discovery"),
+], ids=["no XML", "no account", "no calendar home"])
+def test_icloud_that_answers_without_what_we_need(monkeypatch, answers, code):
+    replies = iter(answers)
+    monkeypatch.setattr(http, "request", lambda *a, **kw: FakeResp(207, content=next(replies) if isinstance(answers[0], bytes) else next(replies).encode()))
+    with pytest.raises(ProviderError) as info:
+        apple.discover("ada@icloud.com", "abcd-efgh-ijkl-mnop")
+    assert info.value.code == code
+
+
+def test_icloud_lists_only_calendars_that_can_hold_events(monkeypatch):
+    def calendar(href, name="", parts='<c:comp name="VEVENT"/>', kind="<d:collection/><c:calendar/>"):
+        return prop(href, f"<d:resourcetype>{kind}</d:resourcetype>{name}" + (
+            f"<c:supported-calendar-component-set>{parts}</c:supported-calendar-component-set>" if parts else ""))
+    replies = iter([multistatus(prop("/", "<d:current-user-principal><d:href>/1/</d:href></d:current-user-principal>")),
+                    multistatus(prop("/1/", "<c:calendar-home-set><d:href>/1/calendars/</d:href></c:calendar-home-set>")),
+                    multistatus(calendar("/1/calendars/") + calendar("/1/calendars/home/", "<d:displayname>Home</d:displayname>")
+                                + calendar("/1/calendars/old/", parts="") + calendar("/1/calendars/todo/", parts='<c:comp name="VTODO"/>')
+                                + calendar("/1/calendars/inbox/", kind="<d:collection/>"))])
+    monkeypatch.setattr(http, "request", lambda *a, **kw: FakeResp(207, content=next(replies).encode()))
+    found = apple.discover("ada@icloud.com", "abcd-efgh-ijkl-mnop")
+    assert [(url.partition(".com")[2], name) for url, name in found] == [("/1/calendars/home/", "Home"), ("/1/calendars/old/", "Calendar")]
+
+
+def test_an_icloud_server_that_does_not_say_the_new_version_is_asked_for_it(monkeypatch):
+    asked = []
+
+    def server(method, url, **_kw):
+        asked.append(method)
+        return FakeResp(200, content=b"", headers={"ETag": '"7"'} if method == "GET" else {})
+    monkeypatch.setattr(http, "request", server)
+    conn = Connection("https://p01-caldav.icloud.com/1/", credentials={"username": "ada@icloud.com", "password": "abcd-efgh-ijkl-mnop"})
+    assert calendar_providers.get_provider("apple").push_create(conn, LAB).etag == '"7"' and asked == ["PUT", "GET"]
+
+
+def test_an_icloud_event_loses_what_the_student_deleted_and_keeps_the_rest(monkeypatch):
+    kept = "DESCRIPTION:Old notes\r\nLOCATION:Room 4\r\nX-APPLE-TRAVEL:yes\r\n"
+    there, sent = vcal(vevent("lab", "Lab", "20300603T150000Z", "20300603T160000Z", kept)), []
+
+    def server(method, url, data=None, **_kw):
+        sent.append(data)
+        return FakeResp(200, content=there.encode(), headers={"ETag": '"2"'})
+    monkeypatch.setattr(http, "request", server)
+    conn = Connection("https://p01-caldav.icloud.com/1/", credentials={"username": "ada@icloud.com", "password": "abcd-efgh-ijkl-mnop"})
+    provider = calendar_providers.get_provider("apple")
+    provider.push_update(conn, {**LAB, "is_all_day": 1, "start_time": "2030-06-05", "end_time": "2030-06-07"})
+    event = icalendar.Calendar.from_ical(sent[-1]).walk("VEVENT")[0]
+    assert "DESCRIPTION" not in event and "LOCATION" not in event and event["X-APPLE-TRAVEL"] == "yes"
+    assert (str(event["DTSTART"].dt), str(event["DTEND"].dt)) == ("2030-06-05", "2030-06-07")
+    there = vcal()                                                                  # somebody emptied it
+    with pytest.raises(ProviderError) as info:
+        provider.push_update(conn, LAB)
+    assert info.value.code == "bad_response" and provider.fetch(conn, LAB["external_id"]) is None
+
+
 def test_providers_list_offers_four_sources_with_setup_hints(monkeypatch):
     for key in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "MS_CLIENT_ID", "MS_CLIENT_SECRET"):
         monkeypatch.delenv(key, raising=False)
@@ -166,7 +347,56 @@ def test_a_public_looking_name_that_resolves_to_a_private_ip_is_blocked(monkeypa
 
 def test_webcal_is_upgraded_to_https_for_public_hosts(monkeypatch):
     monkeypatch.setattr(ics.socket, "getaddrinfo", lambda host, port, **kw: [(2, 1, 6, "", ("93.184.216.34", port))])
-    assert ics.validate_public_url("webcal://university.example/feed.ics").startswith("https://university.example")
+    for scheme in ("webcal", "webcals", "WEBCAL", "https"):
+        assert ics.validate_public_url(f" {scheme}://university.example/feed.ics ") == "https://university.example/feed.ics"
+
+
+@pytest.mark.parametrize("answer, code, later", [
+    (FakeResp(401), "auth", False), (FakeResp(403), "auth", False), (FakeResp(404), "not_found", False), (FakeResp(410), "http", False),
+    (FakeResp(503), "http", True), (requests.ConnectionError("https://x.example/secret-token.ics"), "network", True),
+    (FakeResp(302, headers={"Location": "/secret-token.ics"}), "bad_url", False),
+], ids=["login", "expired", "missing", "gone", "busy", "down", "in circles"])
+def test_a_calendar_link_that_does_not_lead_to_a_calendar(monkeypatch, answer, code, later):
+    monkeypatch.setattr(ics.socket, "getaddrinfo", lambda host, port, **kw: [(2, 1, 6, "", ("93.184.216.34", port))])
+
+    def server(*_args, **_kw):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    monkeypatch.setattr(http, "request", server)
+    with pytest.raises(ProviderError) as info:
+        ics.safe_fetch("https://x.example/secret-token.ics")
+    assert (info.value.code, info.value.retryable) == (code, later) and "secret-token" not in info.value.message
+
+
+@pytest.mark.parametrize("to, reached", [
+    ("https://cdn.example/feed.ics", True), ("/2027/feed.ics", True), ("feed2.ics", True), ("//cdn.example/feed.ics", True),
+    ("http://169.254.169.254/latest/meta-data", False), ("http://localhost:5432/", False), ("https://inside.example/feed.ics", False),
+    ("file:///etc/passwd", False), ("", False),
+])
+def test_a_redirect_is_followed_but_only_to_public_addresses(monkeypatch, to, reached):
+    """The first address is fine, but the server behind it may send us into our own network."""
+    monkeypatch.delenv("ICS_ALLOW_PRIVATE_HOSTS", raising=False)
+    private = {"169.254.169.254": "169.254.169.254", "localhost": "127.0.0.1", "inside.example": "10.0.0.7"}
+    monkeypatch.setattr(ics.socket, "getaddrinfo", lambda host, port, **kw: [(2, 1, 6, "", (private.get(host, "93.184.216.34"), port))])
+    asked, start, feed = [], "https://school.example/old/feed.ics", vcal(vevent("a", "Lab", "20300602T100000Z", "20300602T110000Z"))
+
+    def server(_method, url, **_kw):
+        asked.append(url)
+        return FakeResp(302, headers={"Location": to}) if url == start else FakeResp(200, content=feed.encode())
+    monkeypatch.setattr(http, "request", server)
+    if reached:
+        assert ics.safe_fetch(start) == feed and asked == [start, urljoin(start, to)]
+    else:
+        with pytest.raises(ProviderError):
+            ics.safe_fetch(start)
+        assert set(asked) == {start}
+
+
+def test_a_subscription_without_its_link_says_so():
+    with pytest.raises(ProviderError) as info:
+        calendar_providers.get_provider("ics").pull(Connection("feed"), JUNE)
+    assert info.value.code == "no_source"
 
 
 def test_responses_over_5_mb_are_refused(monkeypatch):
@@ -186,6 +416,40 @@ def test_invalid_ics_is_a_clean_provider_error(bad):
     with pytest.raises(ProviderError) as info:
         ics.parse_ics(bad, timezone.utc, JUNE)
     assert info.value.code == "invalid_ics"
+
+
+@pytest.mark.parametrize("broken", [
+    "DTSTART:soon", "DTSTART:20300603T100000Z\r\nDTEND:soon", "DTSTART:20300603T100000Z\r\nDTEND:20300603T110000Z\r\nDTEND:20300603T120000Z",
+    "DTSTART:20300603T100000Z\r\nDURATION:long", "DTSTART:20300603T100000Z\r\nDURATION:P99999999D", "DTSTART:20300603T100000Z\r\nSEQUENCE:first",
+    "DTSTART:20300603T100000Z\r\nRRULE:FREQ=NEVER", "DTSTART:20300603T100000Z\r\nRRULE:FREQ=DAILY\r\nEXDATE:soon",
+    "DTSTART:20300603T100000Z\r\nRECURRENCE-ID:soon", "DTSTART:20300603T100000Z\r\nUID:second", "DTSTART:20300603T100000Z\r\nLAST-MODIFIED:soon",
+], ids=lambda text: text.replace("DTSTART:20300603T100000Z\r\n", "").replace("\r\n", " + "))
+def test_one_event_that_nobody_can_read_does_not_sink_the_others(broken):
+    """A school calendar with 200 events must not stay empty because of one."""
+    series = vevent("w", "Weekly", "20300604T100000Z", "20300604T110000Z", "RRULE:FREQ=WEEKLY;COUNT=2\r\n")
+    parsed, skipped = ics.parse_ics(vcal(vevent("a", "Before", "20300602T100000Z", "20300602T110000Z"),
+                                         f"BEGIN:VEVENT\r\nUID:x\r\n{broken}\r\nSUMMARY:Broken\r\nEND:VEVENT\r\n", series), timezone.utc, JUNE)
+    assert [(e.title, e.start_time[:10]) for e in parsed] == [("Before", "2030-06-02"), ("Weekly", "2030-06-04"), ("Weekly", "2030-06-11")]
+    assert skipped == 1
+
+
+def test_a_feed_without_ids_that_lists_a_class_twice_has_it_once():
+    """An event is recognised by its title and time then, the next time the feed is read, too."""
+    lab, essay = (vevent("x", title, f"20300603T{hour}0000Z", f"20300603T{hour}3000Z").replace("UID:x\r\n", "") for title, hour in (("Lab", 10), ("Essay", 12)))
+    parsed, skipped = ics.parse_ics(vcal(lab, essay, lab), timezone.utc, JUNE)
+    assert ([e.title for e in parsed], skipped) == (["Lab", "Essay"], 1)
+    again, _skipped = ics.parse_ics(vcal(essay, lab), timezone.utc, JUNE)
+    assert {e.title: e.external_id for e in again} == {e.title: e.external_id for e in parsed} and len({e.external_id for e in parsed}) == 2
+
+
+def test_times_without_a_zone_are_the_students_own_and_a_day_without_an_end_is_one_day():
+    text = vcal(vevent("a", "Practice", "20300603T100000", "20300603T113000"), vevent("b", "Lab", "20300604T100000", "20300604T110000").replace(
+        "DTSTART:", "DTSTART;TZID=Our School:"), vevent("c", "Holiday", "20300605", "20300605").replace("DTSTART:", "DTSTART;VALUE=DATE:").replace(
+        "DTEND:", "DTEND;VALUE=DATE:"))
+    parsed, _skipped = ics.parse_ics(text, ZoneInfo("America/New_York"), JUNE)
+    assert {e.title: (e.start_time, e.end_time, e.is_all_day) for e in parsed} == {
+        "Practice": ("2030-06-03 14:00:00", "2030-06-03 15:30:00", 0), "Lab": ("2030-06-04 14:00:00", "2030-06-04 15:00:00", 0),
+        "Holiday": ("2030-06-05", "2030-06-06", 1)}
 
 
 def test_one_malformed_vevent_does_not_sink_the_file():

@@ -94,17 +94,13 @@ def checksum(snap):
 
 
 def _matches(current, expected):
-    """Does the live row equal an expected snapshot? ``None`` = absent/deleted."""
+    """Does the live row equal an expected snapshot? ``None`` = deleted."""
     if expected is None:
-        return current is None or bool(current.get("is_deleted"))
-    if current is None:
-        return False
+        return bool(current.get("is_deleted"))
     return checksum(current) == checksum(expected)
 
 
 def _diff(current, expected):
-    if current is None or expected is None:
-        return []
     return [k for k in current
             if not k.startswith("_") and _norm(current.get(k)) != _norm(expected.get(k))]
 
@@ -279,15 +275,14 @@ def plan_revert(conn, user_id, revision_id, direction="undo"):
             "target": target,
             "current": current,
         }
-        if _matches(current, target):
+        if current is None or _matches(current, target):        # None: deleted for good, nothing is left to decide
             entry["noop"] = True
             steps.append(entry)
         elif _matches(current, base):
             steps.append(entry)
         else:
-            entry["changed_fields"] = (_diff(current, base) if base
-                                       else ["deleted" if current is None else "is_deleted"])
-            ai_at, cur_at = item["entity_updated_at"], (current or {}).get("_updated_at")
+            entry["changed_fields"] = _diff(current, base) if base else ["is_deleted"]
+            ai_at, cur_at = item["entity_updated_at"], current.get("_updated_at")
             entry["ai_updated_at"] = ai_at
             entry["current_updated_at"] = cur_at
             entry["edited_after_ai"] = bool(ai_at and cur_at and cur_at > ai_at)

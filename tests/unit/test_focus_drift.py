@@ -6,6 +6,7 @@ import copy
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import focus_cockpit
 import focus_drift as fd
 import mcts_scheduler as m
 from lisp_engine import RuleBinding, validate_program
@@ -18,6 +19,16 @@ NOW = datetime(2027, 1, 4, 14, 0, tzinfo=TZ)      # Monday 2 PM
 # ---------------------------------------------------------------------------- drift
 def block(title, start, minutes, task_id):
     return fd.Upcoming(title, start, start + timedelta(minutes=minutes), "block", task_id)
+
+
+def test_the_queue_has_every_open_task_once():
+    """The essay is planned twice today, and the lab was finished in the meantime."""
+    now, day = datetime(2027, 1, 4, 9, 0, tzinfo=TZ), datetime(2027, 1, 4, tzinfo=TZ)
+    tasks = {i: {"id": i, "title": title, "subject": "", "estimated_minutes": 50, "due_date": None, "due_time": None, "priority": 2, "parent_id": None}
+             for i, title in ((1, "Essay"), (2, "Reading"), (3, "Problems"))}
+    blocks = [(task, day + timedelta(hours=hour), day + timedelta(hours=hour + 1)) for task, hour in ((1, 9), (7, 10), (1, 11), (2, 13))]
+    queue = focus_cockpit.next_up(tasks, blocks, TZ, now)
+    assert [(q["task_id"], q["source"], q["live"]) for q in queue] == [(1, "mcts", True), (2, "mcts", False), (3, "planner", False)]
 
 
 def test_drift_fires_15_minutes_past_the_slot_and_names_the_collision():
@@ -51,6 +62,9 @@ def test_extend_triggers_the_check_and_ignores_the_tasks_own_blocks():
     assert d["drift"] and d["reason"] == "extended" and d["conflict"]["title"] == "Lecture"
     assert not d["can_shift"]                       # only the session's own block is movable today
     assert d["message"] == "Runs into Lecture at 2:20 PM."
+    later = block("Chem Reading", NOW + timedelta(minutes=100), 50, 2)
+    d = fd.detect(NOW, NOW + timedelta(minutes=30), [own, lecture, later], extended=True, focus_task_id=1, tz=TZ)
+    assert d["can_shift"] and d["message"] == "Runs into Lecture at 2:20 PM. Shift the rest of today's study blocks?"
 
 
 def cfg(**kw):

@@ -117,6 +117,40 @@ def test_init_db_does_not_report_success_when_a_migration_failed(app, sql, monke
     assert sql("SELECT version FROM schema_migrations WHERE version LIKE '099%%'") == []
 
 
+def test_the_command_can_be_run_on_a_database_in_use(app, sql):
+    def rows():
+        return sql.one("SELECT (SELECT COUNT(*) FROM achievements) AS badges, (SELECT COUNT(*) FROM schema_migrations) AS migrations")
+    before = rows()
+    result = app.test_cli_runner().invoke(args=["init-db"])
+    assert result.exit_code == 0 and "schema initialized" in result.output and rows() == before
+
+
+def test_the_first_request_after_an_update_applies_what_the_new_version_brings(client, sql, monkeypatch):
+    version, index = "0006_foreign_key_indexes", "idx_chat_messages_user"
+    sql(f"DROP INDEX {index}")
+    sql("DELETE FROM schema_migrations WHERE version = %s", version)
+    monkeypatch.setattr(db, "_sql_migrations_ready", False)
+    assert client.get("/planner/view").status_code == 200 and db._sql_migrations_ready
+    assert sql.scalar("SELECT to_regclass(%s)::text", index) == index
+    assert sql.scalar("SELECT COUNT(*) FROM schema_migrations WHERE version = %s", version) == 1
+
+
+def test_two_processes_that_start_together_change_the_schema_one_after_the_other(app):
+    seen, number = {}, 987654321
+
+    def apply(connection):
+        seen["gives up after"] = connection.execute("SHOW lock_timeout").fetchone()["lock_timeout"]
+        with db.get_pool().connection() as other:
+            seen["the other one could, too"] = other.execute("SELECT pg_try_advisory_xact_lock(%s) AS free", (number,)).fetchone()["free"]
+    assert db._bring_up("something new", number, lambda _connection: False, apply) is True
+    assert seen == {"gives up after": "5s", "the other one could, too": False}
+
+
+def test_a_database_from_before_the_migrations_counts_as_having_none(scratch_database):
+    with connect(scratch_database("bare")) as conn:
+        assert db._applied_migrations(conn) == set()
+
+
 # --------------------------------------------------------------------------- constraints (session database)
 def _rejects(sql_text, *args):
     with db.get_pool().connection() as conn:

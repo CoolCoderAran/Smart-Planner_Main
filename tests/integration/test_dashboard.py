@@ -8,10 +8,12 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
+from flask import render_template_string, session
 
 import dashboard_data
 import db
 import settings_store
+from support.clock import days_ahead, noon_zone
 
 TZ = ZoneInfo("America/New_York")
 
@@ -141,3 +143,65 @@ class TestDashboard:
         assert 'id="spvb-x"' in html and 'data-endpoint="/resend-verification"' in html
         sql("UPDATE users SET email_verified = TRUE WHERE id = %s", dash.uid)
         assert 'id="spvb"' not in dash.c.get("/dashboard").get_data(as_text=True)
+
+
+# --------------------------------------------------------------------------- the model at a fixed moment
+MONDAY = datetime(2027, 1, 4, 8, 0, tzinfo=TZ)
+
+
+@pytest.fixture
+def workspace(app, make_client, sql):
+    """``workspace(minutes_due=..., events=[...])`` -> the dashboard's data on Monday 8 AM (working hours 8 AM to 10 PM)."""
+    def build(minutes_due=0, events=()):
+        c = make_client("America/New_York")
+        if minutes_due:
+            sql.insert("planner_tasks", user_id=c.user_id, title="Paper", due_date="2027-01-06", due_time="17:00", estimated_minutes=minutes_due)
+        for title, start, end, all_day in events:
+            sql.insert("events", user_id=c.user_id, title=title, start_time=start, end_time=end, is_all_day=all_day)
+        with app.test_request_context("/"):
+            conn = db.get_db()
+            rows = [dict(r) for r in conn.execute("SELECT * FROM planner_tasks WHERE user_id = %s", (c.user_id,)).fetchall()]
+            return dashboard_data.build(conn, c.user_id, TZ, MONDAY, settings_store.get_settings(conn, c.user_id), rows)
+    return build
+
+
+@pytest.mark.parametrize("minutes, level", [(0, "light"), (875, "light"), (885, "steady"), (1760, "steady"), (1770, "tight"), (2515, "tight"), (2525, "over")])
+def test_deadline_pressure_is_the_work_due_against_the_time_left(workspace, minutes, level):
+    pressure = workspace(minutes)["pressure"]                                             # 3 days of 14 hours: 2,520 minutes
+    assert (pressure["level"], pressure["pct"]) == (level, round(minutes / 25.2)) and pressure["bar_pct"] <= 100
+
+
+def test_no_time_left_is_full_pressure_only_if_something_is_due(workspace):
+    trip = [("Trip", "2027-01-04 13:00:00", "2027-01-05 03:00:00", 0), ("Trip", "2027-01-05 13:00:00", "2027-01-06 03:00:00", 0),
+            ("Trip", "2027-01-06 13:00:00", "2027-01-07 03:00:00", 0)]                     # 8 AM to 10 PM on all three days
+    assert workspace(30, trip)["pressure"]["level"] == "over" and workspace(0, trip)["pressure"]["level"] == "light"
+
+
+def test_events_with_odd_times_do_not_break_the_week(workspace):
+    """An end before its start is drawn as half an hour, one after midnight up to midnight. What can't be read is left out."""
+    monday, tuesday, wednesday = workspace(events=[
+        ("Ends before it starts", "2027-01-04 15:00:00", "2027-01-04 14:00:00", 0), ("No end", "2027-01-04 17:00:00", "", 0),
+        ("Party", "2027-01-05 03:00:00", "2027-01-05 07:00:00", 0), ("Unreadable", "2027-01-04 soon", "2027-01-04 17:00:00", 0),
+        ("Unreadable day", "2027-01-0x", "2027-01-05", 1), ("Holiday", "2027-01-04", "2027-01-05", 1), ("No end", "2027-01-05", "2027-01-05", 1),
+    ])["week"][:3]
+    assert {e["title"]: (e["start_label"], e["end_label"]) for e in monday["events"]} == {
+        "Ends before it starts": ("10:00 AM", "10:30 AM"), "No end": ("12:00 PM", "12:30 PM"), "Party": ("10:00 PM", "12:00 AM")}
+    assert [[e["title"] for e in day["all_day"]] for day in (monday, tuesday, wednesday)] == [["Holiday"], ["No end"], []]
+
+
+def test_the_suggestion_for_a_day_with_events_but_no_tasks(make_client, seed):
+    c = make_client(noon_zone())
+    assert "Your plan is clear right now" in c.raw.get("/dashboard").get_data(as_text=True)
+    seed.event(c.user_id, "Practice", days_ahead(0, datetime.now(timezone.utc).strftime("%H:%M")), days_ahead(0, "23:59"), source="calendar")
+    assert "Your task list is light today" in c.raw.get("/dashboard").get_data(as_text=True)
+
+
+def test_times_follow_the_students_clock_everywhere(client, app):
+    def shown(*values):
+        with app.test_request_context("/"):
+            session["user_id"], session["sv"] = client.user_id, 0
+            return [render_template_string("{{ value | clock }}", value=v) for v in values]
+    odd = datetime(2027, 1, 4, 9, 5)
+    assert shown("17:30", "09:05:00", odd, "soon", "", None) == ["5:30 PM", "9:05 AM", "9:05 AM", "soon", "", ""]
+    client.post("/api/settings", json={"changes": {"time_format": "24h"}})
+    assert shown("17:30", odd, "soon") == ["17:30", "09:05", "soon"]

@@ -244,6 +244,17 @@ def test_sample_sessions_end_before_now_and_never_overlap_around_a_clock_change(
     assert all(a[1] <= b[0] for a, b in zip(sorted(sessions), sorted(sessions)[1:]))
 
 
+@pytest.mark.parametrize("mode", ["finals_crunch", "daily_flow", "balanced"])
+def test_a_student_who_signs_up_right_after_midnight_has_not_studied_today_yet(mode):
+    midnight = datetime(2027, 1, 4, tzinfo=TZ)
+    for minutes in (1, 40, 90, 600):
+        now = midnight + timedelta(minutes=minutes)
+        sessions = sample_seeder._build_sessions(mode, now.date(), now, TZ)
+        todays = [(start, end) for start, end, _minutes in sessions if end > midnight]
+        assert all(midnight <= start < end < now for start, end in todays) and len(sessions) > len(todays)
+        assert todays == [] if minutes == 1 else todays or minutes < 600, minutes
+
+
 def test_seeding_is_atomic(signup, sql, app, monkeypatch):
     c, uid = signup("atomic")
 

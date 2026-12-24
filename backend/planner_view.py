@@ -658,6 +658,7 @@ def task_details(user_id, task_id):
     try:
         rc = _RuleContext(conn, user_id)
     except Exception:  # noqa: BLE001 - rules are optional context for the inspector
+        conn.rollback()
         current_app.logger.exception("Rule context failed for planner details")
     rules = []
     if rc is not None and rc.bindings:
