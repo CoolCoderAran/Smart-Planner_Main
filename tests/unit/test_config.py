@@ -1,6 +1,7 @@
 """The environment is read in one place (backend/config.py), and .env.example explains all of it."""
 import inspect
 import re
+import runpy
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,8 @@ import config
 ROOT = Path(config.__file__).resolve().parent.parent
 EXAMPLE = (ROOT / ".env.example").read_text(encoding="utf-8")
 VARIABLES = set(re.findall(r'\("([A-Z][A-Z0-9_]+)"', Path(config.__file__).read_text(encoding="utf-8")))
+DEPLOYMENT = {name for file in ("gunicorn.conf.py", "docker-compose.yml", "start.sh") for name in
+              re.findall(r"""environ\.get\(['"]([A-Z_]+)|\$\{([A-Z_]+):[-?]""", (ROOT / file).read_text(encoding="utf-8")) for name in name if name}
 
 
 def settings():
@@ -38,15 +41,15 @@ def test_nothing_else_reads_the_environment():
 
 def test_every_variable_is_explained_and_none_is_left_over():
     assert {name for name in VARIABLES if not re.search(rf"\b{name}\b", EXAMPLE)} == set()
-    assert set(re.findall(r"^([A-Z0-9_]+)=", EXAMPLE, re.M)) - VARIABLES == set()
+    ours = {"GOMAXPROCS", "GOMEMLIMIT", "ENV_FILE_READ"}                                     # Go's own, and one that start.sh sets itself
+    assert {name for name in DEPLOYMENT - ours if not re.search(rf"^{name}=", EXAMPLE, re.M)} == set()
+    assert set(re.findall(r"^([A-Z0-9_]+)=", EXAMPLE, re.M)) - VARIABLES - DEPLOYMENT == set()
 
 
 def test_the_example_file_names_the_real_defaults(nothing_set, monkeypatch):
     """Copying it and filling in the first two lines gives a site that behaves like one without the rest."""
-    mine = {"SECRET_KEY", "DATABASE_URL", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI", "GOOGLE_SIGNIN_REDIRECT_URI"}
     for name, value in re.findall(r"^([A-Z0-9_]+)=(.*)$", EXAMPLE, re.M):
-        if name not in mine:
-            monkeypatch.setenv(name, value)
+        monkeypatch.setenv(name, value)
     assert settings() == nothing_set
 
 
@@ -68,6 +71,30 @@ def test_switches(monkeypatch, value, on):
 def test_the_secret_key_is_taken_literally(monkeypatch):
     monkeypatch.setenv("SECRET_KEY", " with spaces ")
     assert config.secret_key() == " with spaces "
+
+
+def test_a_public_server_refuses_what_is_only_for_development(monkeypatch):
+    """The key of an old .env.example, which everybody can read, and the debugger, which runs what a visitor types."""
+    monkeypatch.setenv("SECRET_KEY", "your_secure_random_flask_secret_key_here")
+    monkeypatch.setenv("FLASK_DEBUG", "1")
+    monkeypatch.delenv("RENDER", raising=False)
+    monkeypatch.setenv("FLASK_ENV", "development")
+    assert config.secret_key() and config.debug()
+    monkeypatch.setenv("FLASK_ENV", "production")
+    assert not config.debug()
+    with pytest.raises(RuntimeError, match="SECRET_KEY must be configured"):
+        config.secret_key()
+
+
+@pytest.mark.parametrize("env, bind, workers, threads", [({}, "0.0.0.0:8000", 1, 12), ({"PORT": "10000", "WEB_CONCURRENCY": "4", "WEB_THREADS": "8"}, "0.0.0.0:10000", 4, 8),
+                                                        ({"PORT": "", "WEB_CONCURRENCY": "", "WEB_THREADS": ""}, "0.0.0.0:8000", 1, 12)])
+def test_the_size_of_the_server(monkeypatch, env, bind, workers, threads):
+    for name in ("PORT", "WEB_CONCURRENCY", "WEB_THREADS"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    server = runpy.run_path(str(ROOT / "gunicorn.conf.py"))
+    assert (server["bind"], server["workers"], server["threads"], server["accesslog"]) == (bind, workers, threads, None)
 
 
 @pytest.mark.parametrize("client_id, secret, configured", [("id", "secret", True), (" ", "secret", False), ("id", "", False)])

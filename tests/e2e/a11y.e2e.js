@@ -21,11 +21,30 @@ const PAGES = {
   "planner, a task": [student, "/planner", async p => { await planner(p); await p.locator(".pl-title").first().click(); await p.waitForSelector("#plInspMemory, #plInspRules"); }],
   "planner, two ticked": [student, "/planner", async p => { await planner(p); await p.evaluate(() => document.querySelectorAll(".pl-select").forEach((box, i) => i < 2 && box.click())); }],
   "calendar": [student, "/calendar"], "syllabix ai": [student, "/ai"],
+  "calendar, every kind of event": [student, "/calendar", p => everyKind(p, "week")], "calendar month, every kind of event": [student, "/calendar", p => everyKind(p, "month")],
   "focus": [student, "/focus", p => p.waitForSelector("#fxQueueList .fx-qitem")],
   "focus, check-in": [student, "/focus", p => p.evaluate(() => openCheckin(1, { title: "Final exam", subject: "Calculus BC" }, 25))],
   "analytics": [student, "/analytics", async p => { await p.waitForSelector("#anCal .an-cal-row"); await p.waitForSelector("#anBadgeGroups *"); }],
   "settings": [student, "/settings"], "docs": [student, "/docs"], "shortcuts": [student, "/docs", p => p.click("[data-shortcuts-open]")],
 };
+/* What is on the calendar depends on the day. So: everything it can show, today and on the day before. (Only tasks can be done.) */
+async function everyKind(page, view) {
+  const feed = await page.evaluate(() => {
+    const today = SPCal.dayStartMs(SPCal.keyOf(Date.now())), out = [], kinds = [...[true, false].flatMap(done => [["task", true, "local", done], ["task", false, "local", done]]),
+      ["calendar", true, "local", false], ...["google", "microsoft", "apple", "ics", "detached", "local"].map(p => ["calendar", false, p, false])];
+    for (const day of [0, -1]) for (const [entity_type, is_sample, provider, completed] of kinds) {
+      const start = today + day * 864e5 + (out.length % 22 + 1) * 36e5;
+      out.push({ id: out.length + 1, entity_type, is_sample, provider, completed, title: `${provider} ${entity_type}${is_sample ? ", sample" : ""}${completed ? ", done" : ""}`,
+        start_time: new Date(start).toISOString(), end_time: new Date(start + 3e6).toISOString() });
+    }
+    return out;
+  });
+  const answer = r => r.fulfill({ json: { feed } });
+  await page.route("**/api/calendar/feed*", answer);
+  await page.evaluate(v => { SPCal.state.view = v; SPCal.go(0); }, view);
+  await page.waitForFunction(() => [...document.querySelectorAll(".is-today .is-done")].some(el => /local task, sample, done/.test(el.textContent)));
+  await page.unroute("**/api/calendar/feed*", answer);
+}
 const CORE = ["login", "forgot password", "welcome 1", "welcome 2", "welcome 3", "dashboard", "planner", "planner, next 7 days", "planner, a task", "planner, two ticked", "focus", "focus, check-in", "analytics", "calendar", "syllabix ai", "docs", "shortcuts"];
 
 /* A signed-in browser of one size for each kind of visitor, and a way to bring its page into one of the states above. */

@@ -33,6 +33,13 @@ npx tailwindcss \
 
 test -s static/landing-tailwind.css || { echo "ERROR: Tailwind output is empty." >&2; exit 1; }
 
+# --- The Go engine (optional) -----------------------------------------------
+if command -v go >/dev/null 2>&1; then
+    (cd engine-go && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ../bin/engine ./cmd/engine)
+else
+    echo "WARNING: Go is not installed here, so there is no bin/engine: everything will run in Python."
+fi
+
 # --- Fail fast on a broken layout ---------------------------------------------
 # These are loaded by name at runtime. A missing one doesn't fail the build on its
 # own, it 500s a page later (this is how /about and every email silently broke),

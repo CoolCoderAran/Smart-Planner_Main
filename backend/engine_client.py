@@ -112,6 +112,21 @@ def _post(path, payload):
         return None
 
 
+def state() -> str:
+    """For the health check: "off", "up", or "down" while Python does all the work."""
+    if not (config.use_go_engine() or config.use_go_ai_stream()):
+        return "off"
+    conn = _open(config.go_engine_url(), 0.25)
+    try:
+        conn.request("GET", "/healthz")
+        reply = json.loads(conn.getresponse().read())
+        return "up" if reply["status"] == "ok" and reply["lisp_engine"] == ENGINE_VERSION else "down"
+    except (OSError, HTTPException, ValueError, KeyError, TypeError):
+        return "down"
+    finally:
+        conn.close()
+
+
 class _Stream:
     """The events of a streamed reply, as ``(name, data)``. Closing it hangs up."""
 

@@ -29,36 +29,15 @@ USE_GO_ENGINE=1 GO_ENGINE_URL=http://127.0.0.1:8088 python backend/app.py
 
 ## Deploy on 0.5 vCPU
 
-**One container** (Render, or any host with a build and a start command). Build, after `./build.sh`:
+`start.sh` in the main folder runs it beside Gunicorn and starts it again whenever it stops; `Dockerfile` and `docker-compose.yml` use
+that script. There, `USE_GO_ENGINE` is 1 unless you say otherwise and `GO_ENGINE_TIMEOUT_MS` is 400. Set `USE_GO_AI_STREAM=1` as well to
+spare Python the work of streaming chat replies.
 
-```bash
-(cd engine-go && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o ../bin/engine ./cmd/engine)
-```
+One Gunicorn process, because a second one costs about 100 MB and half a processor can't keep even one busy. Threads,
+because requests mostly wait for PostgreSQL or OpenAI: every open chat reply holds a thread until it is finished and saved.
+(Two process types of a Procfile don't work here: they get a container each, and the engine is only for its own machine.)
 
-Start, with the sidecar restarted whenever it stops:
-
-```bash
-(while :; do GOMAXPROCS=1 GOMEMLIMIT=64MiB bin/engine; sleep 1; done) & exec gunicorn --chdir backend -k gthread -w 1 --threads 12 -b 0.0.0.0:$PORT app:app
-```
-
-and set `USE_GO_ENGINE=1`, `USE_GO_AI_STREAM=1` and `GO_ENGINE_TIMEOUT_MS=400`.
-
-One worker, because a second one costs about 100 MB and half a processor can't keep even one busy. Threads,
-because requests mostly wait for PostgreSQL or OpenAI: every open chat reply holds a thread until it is
-finished and saved. (A Procfile with two process types doesn't work here: they get a container each.)
-
-**Docker Compose**, next to a web container. Sharing its network is what makes `127.0.0.1` the same place:
-
-```yaml
-  engine:
-    build: ./engine-go
-    network_mode: "service:web"
-    environment: [USE_GO_AI_STREAM=1, OPENAI_API_KEY]
-    restart: always
-    read_only: true
-    cap_drop: [ALL]
-    mem_limit: 96m
-```
+With more processors, set `GOMAXPROCS` to let it use more than one.
 
 ## API
 

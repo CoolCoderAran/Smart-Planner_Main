@@ -2,8 +2,8 @@
 #
 #   docker build -t syllabix-engine engine-go
 #
-# It only listens on loopback or a Unix socket, so it has to share one of the two with the web container:
-# see "Docker Compose" in README.md.
+# The Dockerfile in the main folder has the engine beside Flask already; that is how Syllabix is deployed. This one is for
+# a host that runs the two apart. It only listens on loopback or a Unix socket, so it has to share one of them with Flask.
 FROM golang:1.25-alpine AS build
 WORKDIR /src
 COPY go.mod ./
