@@ -365,11 +365,11 @@ def test_self_application_and_mutual_recursion_hit_the_depth_limit():
         evaluate("(defun a (n) (b n)) (defun b (n) (a n)) (a 1)")
 
 
-def test_infinite_recursion_hidden_behind_higher_order_calls_is_still_bounded():
+@pytest.mark.parametrize("program", ["(defun spin (xs) (mapcar #'spin (list xs))) (spin '(1))",
+                                     "(defun spin (n) (reduce (lambda (a b) (spin (+ a b))) (list n 1))) (spin 0)"], ids=["mapcar", "reduce"])
+def test_infinite_recursion_hidden_behind_higher_order_calls_is_still_bounded(program):
     with pytest.raises((DepthLimitExceeded, StepLimitExceeded)):
-        evaluate("(defun spin (xs) (mapcar #'spin (list xs))) (spin '(1))")
-    with pytest.raises((DepthLimitExceeded, StepLimitExceeded)):
-        evaluate("(defun spin (n) (reduce (lambda (a b) (spin (+ a b))) (list n 1))) (spin 0)")
+        evaluate(program, timeout=5.0)          # time to spare: on a slow processor 5 ms were over before the limit was reached
 
 
 def test_string_doubling_hits_the_memory_budget():

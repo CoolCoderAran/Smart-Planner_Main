@@ -1,4 +1,5 @@
 """Symbolic rules inside the MCTS scheduler: hard pruning, soft scoring, traces, robustness."""
+import threading
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
@@ -8,7 +9,7 @@ import mcts_scheduler as m
 import symbolic_policy
 from lisp_engine import EvalTimeout, Now, Prefs, RuleBinding, Slot, State, Task, validate_program
 from lisp_engine.rules import CompiledRule
-from support.perf import cpu_clock, min_iterations
+from support.perf import cpu_clock
 from support.samples import MONDAY_8AM as NOW, NEW_YORK as TZ, RULES, binding, scheduler_config
 
 NO_LATE_MATH = RULES["no_late_math"]
@@ -138,13 +139,18 @@ def test_rules_keep_the_scheduler_within_its_time_budget(monkeypatch):
                         deadline=NOW + timedelta(days=2 + i % 10)) for i in range(1, 21)]
     rules = [binding(NO_LATE_MATH, rid=1), binding(AFTERNOON_HISTORY, rid=2),
              binding(RULES["daily_budget"], rid=3), binding(RULES["fewer_switches"], rid=4)]
-    config = cfg(horizon_days=14, iterations=1500, time_budget_ms=400)
     clock = cpu_clock(monkeypatch, m)
-    t0 = clock()
-    res = m.optimize(tasks, [], config, rules=rules)
-    elapsed = clock() - t0
-    assert elapsed < 1.5, elapsed                     # the time budget is a product requirement
-    assert res.iterations >= min_iterations(10)      # throughput (meaningless under a coverage tracer)
+
+    def plan(seconds):
+        started = clock()
+        result = m.optimize(tasks, [], cfg(horizon_days=14, iterations=1500, time_budget_ms=1000 * seconds), rules=rules)
+        return result, clock() - started
+    # The yardstick is the work before the search. How long that takes depends on the processor and on coverage, how much
+    # it is doesn't, and both slow down the search just as much.
+    start, unit = plan(0)
+    assert start.iterations == 0 and start.symbolic["evaluations"] < 20_000
+    res, elapsed = plan(4 * unit)
+    assert res.iterations >= 10 and elapsed < 8 * unit, (res.iterations, elapsed / unit)
     for b in all_blocks(res):
         assert not (b["title"] in {"T4", "T8", "T12", "T16", "T20"} and hours(b) >= 19)  # Math tasks
 
@@ -216,7 +222,7 @@ def test_a_slow_rule_is_dropped_before_it_can_hold_the_server(monkeypatch):
     turn a 0.4 s rebalance into 45 s."""
     monkeypatch.setenv("USE_GO_ENGINE", "0")
     clock = [0.0]
-    monkeypatch.setattr("symbolic_policy.perf_counter", lambda: clock[0])
+    monkeypatch.setattr("symbolic_policy.thread_time", lambda: clock[0])
 
     def rule(seconds, verdict):
         def allows(_values):
@@ -233,3 +239,18 @@ def test_a_slow_rule_is_dropped_before_it_can_hold_the_server(monkeypatch):
         assert res.symbolic["errors"] == [{"rule": "slow", "error": "EvalTimeout: rule is too slow to check for every possible time"}]
         assert {r["name"]: r["disabled"] for r in res.symbolic["rules"]} == {"slow": True, "cheap": False}
         assert any("'slow' was skipped" in w for w in res.warnings) and not res.options[0]["unscheduled"]
+
+
+def test_a_busy_server_does_not_cost_a_student_their_rules(monkeypatch):
+    """That limit is processor time. By the wall clock, rules that cost nothing were "too slow" as soon as the server had
+    done something else for two seconds, and the plan ignored them."""
+    monkeypatch.setenv("USE_GO_ENGINE", "0")
+    monkeypatch.setattr("symbolic_policy.MIN_RUN_SECONDS", 1.0)
+    rule, waits = binding(NO_LATE_MATH).rule, iter([1.1])
+
+    def other_work_comes_first(values):
+        threading.Event().wait(next(waits, 0))
+        return rule.allows(values)
+    patient = SimpleNamespace(allows=other_work_comes_first, explain=rule.explain, uses_state=False, uses_prev=False)
+    res = m.optimize(TASKS[:1], [], cfg(horizon_days=1, iterations=1, time_budget_ms=100), rules=[RuleBinding(1, "no-late-math", "hard", 0, patient)])
+    assert next(waits, None) is None and res.symbolic["errors"] == []
