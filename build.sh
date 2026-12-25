@@ -63,6 +63,7 @@ static/vendor/driver/driver.js.iife.js static/vendor/driver/driver.css
 backend/sample_seeder.py backend/terra_context.py backend/onboarding.py
 templates/docs.html static/docs.css static/docs.js backend/guide.py
 templates/partials/shortcuts.html templates/partials/shortcut_groups.html static/shortcuts.js
+templates/partials/demo_banner.html templates/partials/demo_button.html static/demo.js backend/demo.py
 templates/calendar.html static/calendar.js static/calendar.css static/shell.js
 backend/calendar_engine.py backend/calendar_hub.py backend/calendar_stats.py backend/secret_box.py
 backend/calendar_providers/__init__.py backend/calendar_providers/base.py backend/calendar_providers/google.py

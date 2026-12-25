@@ -915,6 +915,7 @@
     renderMemberSince();
     loadUsage();
     loadGoogle();
+    $$(".is-demo [data-own-account]").forEach(el => el.remove());      // everything above has what it needs, and the search won't find them
     if (window.lucide) window.lucide.createIcons({ attrs: { "aria-hidden": "true" } });
 })();
 

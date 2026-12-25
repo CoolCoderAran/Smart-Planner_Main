@@ -80,6 +80,16 @@ def test_the_client_ip_comes_from_the_trusted_proxy_hop_only(monkeypatch, truste
         assert throttle.client_ip() == expected
 
 
+@pytest.mark.parametrize("ip, place", [
+    ("203.0.113.9", "203.0.113.9"), ("::ffff:203.0.113.9", "203.0.113.9"),
+    ("2001:db8:1:2:3:4:5:6", "2001:db8:1:2::/64"), ("2001:db8:1:2:ffff::1", "2001:db8:1:2::/64"), ("2001:db8:1:3::1", "2001:db8:1:3::/64"),
+    ("fe80::1%eth0", "fe80::/64"), ("::1", "::/64"), ("not an address", "not an address"), ("203.0.113.9:5123", "203.0.113.9:5123"),
+])
+def test_an_ipv6_connection_is_one_place_whichever_of_its_addresses_it_uses(ip, place):
+    with Flask(__name__).test_request_context(headers={"X-Forwarded-For": ip}):
+        assert throttle.visitor() == place
+
+
 @pytest.mark.parametrize("seconds, text", [
     (1, "1 seconds"), (59, "59 seconds"), (60, "1 minute"), (61, "2 minutes"), (3599, "60 minutes"),
     (3600, "1 hour"), (3601, "2 hours"), (7200, "2 hours"), (86400, "24 hours"),

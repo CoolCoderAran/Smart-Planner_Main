@@ -18,7 +18,7 @@
     <!-- Compiled Tailwind (build.sh) for layout utilities; colours come from theme tokens -->
     <link rel="stylesheet" href="{{ url_for('static', filename='landing-tailwind.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.4">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.5">
     <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}?v=3.5">
     <!-- Driver.js (vendored, pinned) + our theme-aware skin -->
     <link rel="stylesheet" href="{{ url_for('static', filename='vendor/driver/driver.css') }}">
@@ -64,6 +64,7 @@
 
     <!-- ========================================================== MAIN -->
     <div class="ws-main">
+        {% include 'partials/demo_banner.html' %}
         {% include 'partials/verify_banner.html' %}
         {% include 'partials/sample_banner.html' %}
 

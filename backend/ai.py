@@ -31,8 +31,9 @@ import milestones
 import planner
 import settings_store
 import terra_context
+import throttle
 from api import api_error, json_body, whole_number
-from auth import require_auth, require_auth_page
+from auth import is_guest, require_auth, require_auth_page
 from db import get_db
 import openai_client
 from openai_client import AIError, AIRefusal
@@ -61,6 +62,9 @@ MAX_IMPORTS_PER_DAY = 3        # one per device; the browser clears its copy aft
 MAX_DAILY_REQUESTS = 50
 MAX_SHORT_TERM_REQUESTS = 10
 SHORT_TERM_SECONDS = 60
+# Guests of the demo, per day: those from one place together, and all of them together. The second one is the most that
+# strangers can spend of the site's OpenAI budget.
+GUEST_REQUESTS, ALL_GUEST_REQUESTS = 20, 200
 
 DETAIL_INSTRUCTIONS = {
     "concise": "RESPONSE LENGTH: Keep 'message' to one to three short sentences. No preamble.",
@@ -766,7 +770,15 @@ def build_terra_messages(user_query, task_context, user_tz=timezone.utc, profile
     ]
 
 
+def daily_limit():
+    return GUEST_REQUESTS if is_guest() else MAX_DAILY_REQUESTS
+
+
 def check_rate_limit(user_id):
+    day = 24 * 60 * 60
+    if is_guest() and throttle.acquire(("ai/guests here", throttle.who(user_id), GUEST_REQUESTS, day),
+                                       ("ai/guests", "everybody", ALL_GUEST_REQUESTS, day)):
+        return False, "The demo's AI requests for today are used up. A free account has its own."
     conn = get_db()
     db.lock(conn, "ai-quota", user_id)      # questions sent together are counted one after the other
     # ai_request_log.requested_at is TIMESTAMP WITHOUT TIME ZONE holding UTC.

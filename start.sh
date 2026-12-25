@@ -18,7 +18,7 @@ web="" engine="" stopping=""
 trap 'stopping=1; [ -z "$web" ] || kill -TERM "$web"' TERM
 trap 'stopping=1; [ -z "$web" ] || kill -INT "$web"' INT
 
-python -m flask --app backend/app.py init-db
+python -m flask --app backend/app.py init-db            # deletes old demo accounts, too: nothing else has to clean up
 code=$?
 if [ "$code" = 75 ]; then
     echo "Starting without the database: pages say so, and the schema is checked when it is back." >&2

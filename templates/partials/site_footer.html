@@ -14,7 +14,7 @@
 
                     <div x-data="newsletter">
                         {# Server-rendered flash: keeps the form working without JS and is what the inline handler reads. #}
-                        {% with messages = get_flashed_messages() %}
+                        {% with messages = get_flashed_messages(category_filter=['message', 'error', 'success']) %}
                           {% if messages %}
                             <p id="updates" class="mb-3 rounded-lg border border-hair bg-white/[0.04] px-3 py-2 text-sm text-zinc-200" role="status">{{ messages[0] }}</p>
                           {% endif %}

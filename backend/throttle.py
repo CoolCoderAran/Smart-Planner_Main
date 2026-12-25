@@ -24,12 +24,14 @@ the Nth trusted proxy from the right (``TRUSTED_PROXY_COUNT``, default 1; set
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import logging
 import random
 from datetime import datetime, timedelta, timezone
 
 from flask import current_app, request
 
+import auth
 import config
 import db
 from api import api_error
@@ -51,6 +53,24 @@ def client_ip() -> str:
         if len(parts) >= trusted:
             return parts[-trusted]
     return request.remote_addr or "unknown"
+
+
+def visitor() -> str:
+    """Where a request comes from, for limits on people nobody knows. An IPv6 connection has 2**64 addresses of its own and
+    can take a new one every time, so there it is the network."""
+    ip = client_ip()
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    address = getattr(address, "ipv4_mapped", None) or address
+    return str(address if address.version == 4 else ipaddress.IPv6Network((int(address), 64), strict=False))
+
+
+def who(user_id):
+    """Whose allowance a request uses up: that of the account. Guests of the demo share one for each place they come from,
+    or a new demo would bring a new allowance."""
+    return f"guests at {visitor()}" if auth.is_guest() else user_id
 
 
 def _digest(key) -> str:
@@ -141,7 +161,7 @@ def release(bucket: str, key) -> None:
 
 def quota_error(what: str, user_id: int, per_minute: int, per_day: int):
     """For work that keeps a processor busy: None (which takes a slot), or what to tell the student."""
-    wait = acquire((f"{what}/minute", user_id, per_minute, 60), (f"{what}/day", user_id, per_day, 24 * 60 * 60))
+    wait = acquire((f"{what}/minute", who(user_id), per_minute, 60), (f"{what}/day", who(user_id), per_day, 24 * 60 * 60))
     if not wait:
         return None
     if wait < 120:
@@ -149,7 +169,7 @@ def quota_error(what: str, user_id: int, per_minute: int, per_day: int):
     return f"You've asked for a lot of {what} today. Try again tomorrow."
 
 
-def retry_message(seconds: int) -> str:
+def retry_message(seconds: int, why: str = "Too many attempts") -> str:
     if seconds >= 3600:
         wait = f"{(seconds + 3599) // 3600} hour" + ("s" if seconds > 3600 else "")
     elif seconds >= 60:
@@ -157,7 +177,7 @@ def retry_message(seconds: int) -> str:
         wait = f"{minutes} minute" + ("s" if minutes != 1 else "")
     else:
         wait = f"{seconds} seconds"
-    return f"Too many attempts. Please try again in {wait}."
+    return f"{why}. Please try again in {wait}."
 
 
 def refusal(seconds: int):

@@ -46,6 +46,11 @@
             New to Syllabix?
             <a href="/signup" class="auth-link">Create an account</a>
         </p>
+        {% if demo_enabled() %}
+        <div class="auth-divider" role="separator"><span>or have a look first</span></div>
+        {% set demo_class = 'auth-btn auth-btn--ghost' %}
+        {% include 'partials/demo_button.html' %}
+        {% endif %}
     </div>
 </div>
 {% endblock %}

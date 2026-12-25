@@ -12,7 +12,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.4">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.5">
     <link rel="stylesheet" href="{{ url_for('static', filename='planner-workspace.css') }}?v=1.7">
 </head>
 <body class="ws-body planner-body pl-body">
@@ -46,6 +46,7 @@
 
     <!-- =========================================================== MAIN -->
     <div class="ws-main">
+        {% include 'partials/demo_banner.html' %}
         {% include 'partials/verify_banner.html' %}
         <header class="ws-topbar">
             <button type="button" class="icon-btn only-compact" id="railOpen" aria-label="Open navigation" aria-controls="rail">{{ icon('menu') }}</button>
@@ -172,6 +173,6 @@
 <script src="{{ url_for('static', filename='shell.js') }}?v=1.1"></script>
 <script src="{{ url_for('static', filename='planner_nlp.js') }}?v=1.0"></script>
 <script src="{{ url_for('static', filename='toast.js') }}?v=1.0"></script>
-<script src="{{ url_for('static', filename='planner_app.js') }}?v=1.6"></script>
+<script src="{{ url_for('static', filename='planner_app.js') }}?v=1.7"></script>
 </body>
 </html>

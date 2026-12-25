@@ -14,6 +14,7 @@
 
     var ws = document.getElementById("workspace");
     if (!ws) return;
+    var DEMO = ws.getAttribute("data-demo") === "true";        // a guest has no calendars to connect (backend/demo.py)
     var $ = function (s, r) { return (r || document).querySelector(s); };
     var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
@@ -375,7 +376,7 @@
         });
         var have = {}; state.connections.forEach(function (c) { have[c.provider] = true; });
         ["google", "microsoft", "apple"].forEach(function (p) {
-            if (have[p] || !state.providers.length) return;
+            if (have[p] || !state.providers.length || DEMO) return;
             rows.push('<li class="cal-row p-' + p + ' is-idle"><span class="dot"></span><button type="button" class="cal-row-main rail-label" style="background:none;border:0;padding:0;text-align:left" data-add="' + p + '"><span class="cal-row-name">' + esc(PROVIDER_NAMES[p]) + '</span><span class="cal-row-sub">Not connected</span></button></li>');
         });
         list.innerHTML = rows.join("");
@@ -439,6 +440,12 @@
     function sayCopied(url) { state.copied = url; var b = $('[data-action="copy-feed"]'); if (b) b.lastChild.textContent = copyLabel(); }
     function renderConnectPanel() {
         var el = $("#inspConnect"); if (!el) return;
+        var files = '<a class="btn btn-ghost btn-block" href="/calendar/export.ics" download><svg class="ic" aria-hidden="true"><use href="#i-download"/></svg> Download .ics</a><p class="insp-note">Your events, study blocks and open deadlines, once. Your <a class="link" href="/planner/export?format=csv" download>tasks as a table (.csv)</a>.</p></section>';
+        if (DEMO) {
+            el.innerHTML = '<section class="insp-section" data-stat="connect"><div class="insp-title"><h3>Calendars</h3></div><p class="insp-note">Google, Outlook, iCloud and .ics links can be connected with an account of your own. <a class="link" href="/signup">Create one for free</a>.</p></section>' +
+                '<section class="insp-section" data-stat="export"><div class="insp-title"><h3>Export</h3></div>' + files;
+            return;
+        }
         var writable = state.connections.filter(function (c) { return c.can_write; });
         var target = state.connections.filter(function (c) { return c.is_default_target; })[0];
         var provs = state.providers.filter(function (p) { return p.id !== "ics"; }).map(function (p) {
@@ -454,8 +461,7 @@
             '<div class="field-row"><label class="f-label" style="margin:0" for="targetSelect">New events go to</label><select id="targetSelect" class="f-select"><option value="">Syllabix only</option>' +
             writable.map(function (c) { return '<option value="' + c.id + '"' + (target && target.id === c.id ? " selected" : "") + ">" + esc(c.name + (c.account ? " (" + c.account + ")" : "")) + "</option>"; }).join("") + "</select>" +
             '<p class="insp-note">Edits and deletes sync both ways. Sample events never leave Syllabix.</p></div><div class="prov-list">' + provs + '<button type="button" class="prov-btn p-ics" data-add="ics"><span class="dot"></span><span class="grow">Import or subscribe (.ics)</span></button></div></section>' +
-            '<section class="insp-section" data-stat="export"><div class="insp-title"><h3>Subscribe &amp; export</h3></div>' + feed +
-            '<a class="btn btn-ghost btn-block" href="/calendar/export.ics" download><svg class="ic" aria-hidden="true"><use href="#i-download"/></svg> Download .ics</a><p class="insp-note">Your events, study blocks and open deadlines, once. Your <a class="link" href="/planner/export?format=csv" download>tasks as a table (.csv)</a>.</p></section>';
+            '<section class="insp-section" data-stat="export"><div class="insp-title"><h3>Subscribe &amp; export</h3></div>' + feed + files;
     }
 
     /* ================================================================== modals */

@@ -56,6 +56,7 @@ VERIFY_SALT = "smartplanner-email-verify-v1"
 UNSUBSCRIBE_SALT = "smartplanner-newsletter-unsubscribe-v1"
 
 VERIFY_MAX_AGE_SECONDS = 48 * 60 * 60   # verification links: 48 hours
+NOWHERE = ".invalid"                    # no mail can reach such an address (RFC 2606): what guests of the demo have
 SEND_TIMEOUT_SECONDS = 5
 SMTP_TIMEOUT_SECONDS = 15               # for each step; many mail servers let new clients wait a few seconds
 
@@ -154,6 +155,11 @@ def _log_unconfigured(kind: str, to: str, link: Optional[str]) -> None:
         logger.warning("DEV EMAIL (not sent) [%s] to=%s link=%s", kind, to, link)
 
 
+def _nobody_there(email: str) -> bool:
+    """The last line of defence for the demo: whoever asks, and for whatever reason, nothing leaves for one of its guests."""
+    return email.strip().lower().endswith(NOWHERE)
+
+
 def _send_by_smtp(server: config.SmtpServer, payload: dict) -> None:
     message = EmailMessage()
     message["From"], message["To"], message["Subject"] = payload["from"], ", ".join(payload["to"]), payload["subject"]
@@ -190,6 +196,8 @@ def _post_email(payload: dict) -> None:
 def _queue_email(kind: str, to: str, subject: str, html: str, text: str, *,
                  link: Optional[str] = None, headers: Optional[dict] = None) -> bool:
     """Queue one message. Returns True if handed to the background sender."""
+    if _nobody_there(to):
+        return False
     if not is_configured():
         _log_unconfigured(kind, to, link)
         return False
@@ -379,6 +387,8 @@ def _delete_contact(email: str, audience_id: str) -> None:
 
 def _change_contact(kind: str, change: Callable, email: str, *args) -> bool:
     """Queue a change of the contact list. Never raises; returns True when it was queued."""
+    if _nobody_there(email):
+        return False
     if not (is_configured() and config.resend_api_key()):
         _log_unconfigured(kind, email, None)
         return False

@@ -94,11 +94,12 @@
                            class="inline-flex h-11 items-center justify-center rounded-lg bg-fg px-6 text-sm font-semibold text-ink transition-colors hover:bg-white">
                             Build Your Week Free
                         </a>
-                        <a href="#demo"
-                           class="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-hair bg-white/[0.03] px-5 text-sm font-semibold text-fg transition-colors hover:bg-white/[0.07]">
-                            <i data-lucide="play" class="h-3.5 w-3.5"></i>
-                            Explore Live Demo
-                        </a>
+                        {% set demo_class = 'inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg border border-hair bg-white/[0.03] px-5 text-sm font-semibold text-fg transition-colors hover:bg-white/[0.07]' %}
+                        {% if demo_enabled() %}
+                        {% include 'partials/demo_button.html' %}
+                        {% else %}
+                        <a href="#demo" class="{{ demo_class }}">Explore Live Demo</a>
+                        {% endif %}
                     </div>
                     <p class="mt-4 text-xs text-mute">Free forever for basic use. No credit card required.</p>
                 </div>
@@ -511,7 +512,7 @@
 
                     <div x-data="newsletter">
                         {# Server-rendered flash: keeps the form working without JS and is what the inline handler reads. #}
-                        {% with messages = get_flashed_messages() %}
+                        {% with messages = get_flashed_messages(category_filter=['message', 'error', 'success']) %}
                           {% if messages %}
                             <p id="updates" class="mb-3 rounded-lg border border-hair bg-white/[0.04] px-3 py-2 text-sm text-zinc-200" role="status">{{ messages[0] }}</p>
                           {% endif %}

@@ -8,7 +8,7 @@ covered the day it is added:
 * a dead session (revoked, deleted account, expired, forged) opens nothing anywhere;
 * User B can never read or modify any of User A's tasks, rules, sessions, memory units, chat
   threads, revisions, calendar events or proposals (checked against a database snapshot), can't
-  tell whether an id of A's exists, and never has A's data in their own schedule;
+  tell whether an id of A's exists, and never has A's data in their own schedule; neither can a guest of the demo;
 * security headers on every response.
 """
 import json
@@ -27,7 +27,7 @@ from support.fakes import completion
 
 PUBLIC = {"home", "about", "login", "signup", "forgot_password", "reset_password", "verify_email", "terms", "privacy",
           "contact", "favicon", "static", "google_signin", "google_signin_callback", "subscribe", "unsubscribe",
-          "api_newsletter", "calendar_feed.private_feed", "logout", "health.healthz"}
+          "api_newsletter", "calendar_feed.private_feed", "logout", "health.healthz", "start_demo", "exit_demo"}
 CSRF_EXEMPT = {"unsubscribe"}                    # RFC 8058 one-click: the signed token in the URL is the credential
 SAMPLE_ARGS = {"int": "999999", "default": "x", "path": "x"}
 
@@ -160,17 +160,19 @@ def with_cookie(app, value):
     return c
 
 
-@pytest.mark.parametrize("dead", ["revoked", "account deleted", "expired", "forged signature"])
-def test_a_dead_session_opens_nothing_anywhere(app, make_user, sql, dead):
+@pytest.mark.parametrize("dead", ["revoked", "account deleted", "expired", "forged signature", "demo over"])
+def test_a_dead_session_opens_nothing_anywhere(app, make_user, sql, start_demo, dead):
     """Every protected route in the app, reads and writes, with a cookie that used to be good."""
-    uid = make_user()
-    data = {"user_id": uid, "username": "u", "sv": 0, "csrf_token": "T"}
+    uid = start_demo().user_id if dead == "demo over" else make_user()
+    data = {"user_id": uid, "username": "u", "sv": 0, "csrf_token": "T", **({"demo": True} if dead == "demo over" else {})}
     headers = {"X-CSRF-Token": "T", "X-Requested-With": "XMLHttpRequest"}
     assert with_cookie(app, signed_cookie(app, data)).get("/api/settings").status_code == 200       # the live control
     if dead == "revoked":
         sql("UPDATE users SET session_version = 1 WHERE id = %s", uid)
     elif dead == "account deleted":
         sql("DELETE FROM users WHERE id = %s", uid)
+    elif dead == "demo over":
+        sql("UPDATE users SET created_at = created_at - interval '1 day' WHERE id = %s", uid)
     cookie = signed_cookie(app, data, age_days=31 if dead == "expired" else 0,
                            secret="not-the-secret-key" if dead == "forged signature" else None)
     opened = []
@@ -379,6 +381,16 @@ ATTACKS = [
 ]
 
 
+@pytest.fixture(scope="module")
+def guest(start_demo):
+    return start_demo()
+
+
+@pytest.fixture(params=["another student", "a guest of the demo"])
+def stranger(request, make_client):
+    return make_client() if request.param == "another student" else request.getfixturevalue("guest")
+
+
 def fill(value, ids):
     if isinstance(value, str):
         m = re.fullmatch(r"\{(\w+)\}", value)
@@ -391,10 +403,10 @@ def fill(value, ids):
 
 
 @pytest.mark.parametrize("method, path, body", ATTACKS, ids=[f"{m} {p}" for m, p, _ in ATTACKS])
-def test_another_student_can_never_read_or_change_my_data(owned, make_client, method, path, body):
+def test_nobody_else_can_ever_read_or_change_my_data(owned, stranger, method, path, body):
     a, ids, snapshot = owned
     before = snapshot()
-    b = make_client()
+    b = stranger
     url = path.format(**ids)
     r = b.raw.open(url, method=method, json=fill(body, ids) if body is not None else {},
                    headers={"X-CSRF-Token": b.csrf, "X-Requested-With": "XMLHttpRequest"})
@@ -405,8 +417,8 @@ def test_another_student_can_never_read_or_change_my_data(owned, make_client, me
     assert snapshot() == before
 
 
-def test_listings_only_ever_show_my_own_rows(owned, make_client):
-    b = make_client()
+def test_listings_only_ever_show_my_own_rows(owned, stranger):
+    b = stranger
     for url in ("/planner", "/planner/view", "/api/rules", "/api/fsrs/units", "/api/ai/threads", "/api/intelligence/revisions",
                 "/api/calendar/connections", "/api/calendar/sync-history", "/planner/insights/rules", "/api/analytics/summary",
                 "/api/achievements", "/focus/active", "/get_recent_sessions", "/settings/export", "/planner/export"):
@@ -414,11 +426,11 @@ def test_listings_only_ever_show_my_own_rows(owned, make_client):
         assert "A's essay" not in text and "A's event" not in text and "a-rule" not in text and "A's feed event" not in text, url
 
 
-def test_the_answer_never_tells_whether_another_students_id_exists(owned, make_client):
+def test_the_answer_never_tells_whether_another_students_id_exists(owned, stranger):
     """Same status and same body for A's real ids as for ids that don't exist at all."""
     _a, ids, _snapshot = owned
     nobody = dict.fromkeys(ids, 2_000_000_000)
-    b = make_client()
+    b = stranger
     headers = {"X-CSRF-Token": b.csrf, "X-Requested-With": "XMLHttpRequest"}
     tells = []
     for method, path, body in ATTACKS:

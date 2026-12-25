@@ -44,6 +44,28 @@ def engine_binary(tmp_path_factory):
     return binary(str(tmp_path_factory.mktemp("engine") / "engine"))
 
 
+@pytest.fixture(scope="session")
+def start_demo(app, sql, login):
+    """``start_demo(place="203.0.113.7", **fields)``: somebody presses "Try Live Demo" on the login page, at an address of their
+    own if none is given -> a Client signed in as that guest. Its ``raw`` is the browser that pressed the button."""
+    places = (f"198.18.{n // 250}.{n % 250 + 1}" for n in itertools.count())
+
+    def start(place=None, **fields):
+        sql("DELETE FROM auth_throttle WHERE bucket LIKE 'demos/%'")                 # the tests are many visitors in a short time
+        browser = app.test_client()
+        browser.environ_base["HTTP_X_FORWARDED_FOR"] = place or next(places)
+        browser.get("/login")
+        with browser.session_transaction() as session:
+            token = session["csrf_token"]
+        answer = browser.post("/demo", data={"csrf_token": token, "timezone": "America/New_York", **fields})
+        assert (answer.status_code, answer.headers["Location"]) == (302, "/planner"), answer.get_data(as_text=True)[:500]
+        with browser.session_transaction() as session:
+            guest = login(session["user_id"])
+            guest.raw, guest.csrf = browser, session["csrf_token"]
+        return guest
+    return start
+
+
 @pytest.fixture
 def quota_used(app, sql):
     """``quota_used(user_id, "rebalances", 6, "2 hours")``: the student asked for six of them two hours ago."""

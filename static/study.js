@@ -49,8 +49,10 @@ const FX = {
     checkin: null,
     statusTimer: null
 };
-const LIVE_KEY = "sp_focus_live";
-const PENDING_KEY = "sp_focus_pending";
+// A guest of the demo has a place of their own: what a student who uses this browser finished offline waits for that student.
+const MINE = PREFS.demo ? "sp_demo_focus_" : "sp_focus_";
+const LIVE_KEY = MINE + "live";
+const PENDING_KEY = MINE + "pending";
 const KIND_KEY = "sp_focus_kind";
 const HEARTBEAT_MS = 60000;
 

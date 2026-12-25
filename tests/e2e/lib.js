@@ -20,13 +20,13 @@ const LOCAL = [
 let pass = 0, fail = 0;
 function check(name, ok, detail) {
   ok ? pass++ : fail++;
-  console.log((ok ? "PASS " : "FAIL ") + name + (!ok && detail !== undefined ? "  [" + String(detail).slice(0, 400) + "]" : ""));
+  console.log((ok ? "PASS " : "FAIL ") + name + (!ok && detail !== undefined ? "  [" + String(detail).replace(/\s+/g, " ").slice(0, 400) + "]" : ""));
   return ok;
 }
 
-async function open(base, viewport, { isMobile = false } = {}) {
+async function open(base, viewport, { isMobile = false, javaScriptEnabled = true } = {}) {
   const browser = await chromium.launch();
-  const context = await browser.newContext({ viewport, isMobile, hasTouch: isMobile, deviceScaleFactor: 1,
+  const context = await browser.newContext({ viewport, isMobile, hasTouch: isMobile, javaScriptEnabled, deviceScaleFactor: 1,
                                              timezoneId: "America/New_York", locale: "en-US" });
   const problems = [];
   await context.route(/^https?:\/\//, async route => {

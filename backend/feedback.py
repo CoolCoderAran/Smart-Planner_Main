@@ -3,7 +3,8 @@
     POST /api/feedback    {message, kind: "idea" | "bug", route}
 
 Of the page only the pattern of its address is kept ("/reset-password/<token>"), so that no key, number or search in it is
-ever stored. Things that look like a password or a key are taken out of the message, too.
+ever stored. Things that look like a password or a key are taken out of the message, too. What a guest of the demo writes
+has no ``user_id``: it would be deleted with the account a day later.
 """
 from flask import Blueprint, current_app, jsonify
 from werkzeug.exceptions import HTTPException
@@ -12,7 +13,7 @@ from werkzeug.routing import RequestRedirect
 import db
 import throttle
 from api import api_error, json_body
-from auth import require_auth
+from auth import is_guest, require_auth
 from calendar_providers.base import redact
 from settings_store import CONTROL_CHARS_RE
 
@@ -45,11 +46,11 @@ def send_feedback(user_id):
         return api_error(f"Keep it under {MAX_MESSAGE_LENGTH:,} characters, please.", "MESSAGE_TOO_LONG", 400)
     if kind not in KINDS:
         return api_error("Choose an idea or a bug.", "INVALID_KIND", 400)
-    wait = throttle.acquire(*((f"feedback/{seconds}", user_id, count, seconds) for count, seconds in LIMITS))
+    wait = throttle.acquire(*((f"feedback/{seconds}", throttle.who(user_id), count, seconds) for count, seconds in LIMITS))
     if wait:
         return throttle.refusal(wait)
     conn = db.get_db()
     conn.execute("INSERT INTO user_feedback (user_id, kind, message, route) VALUES (%s, %s, %s, %s)",
-                 (user_id, kind, message, route_pattern(data.get("route"))))
+                 (None if is_guest() else user_id, kind, message, route_pattern(data.get("route"))))
     conn.commit()
     return jsonify({"success": True, "message": "Thank you. We read every message."}), 201
