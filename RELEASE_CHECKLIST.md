@@ -15,6 +15,9 @@ The commands are for Docker Compose; for Render see the notes in [README.md](REA
 - [ ] **4. Sign-in, calendars and AI**, as far as you offer them. Register `/auth/google/callback`, `/api/calendar/google/callback` and
       `/api/calendar/microsoft/callback` with Google and Microsoft. Connect one real calendar of each kind, then create, move
       and delete an event on both sides. Set `OPENAI_API_KEY` and a monthly spending limit at OpenAI.
+      For the microphone in the chat, set `ASSEMBLYAI_API_KEY`. The key's account should be on a paid plan with *Data Controls* set to
+      no model training: then AssemblyAI keeps neither recordings nor texts. (On its servers in the EU, which Syllabix uses, it trains
+      no models either way; the privacy policy says so.) Say a sentence with a correction in it: "Friday, no, Monday".
 - [ ] **5. Backups.** Run the backup below every day and copy it to another machine. Restore one now, before you need it.
 - [ ] **6. Monitoring.** Have an outside service ask `https://.../healthz` every minute. `200` is good, `503` means the database is away.
       `"engine": "down"` is no emergency (Python does its work), but look into the log.

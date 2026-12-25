@@ -47,6 +47,14 @@ was taken back. So the first rule is about looking.
     Everything works with a finger, with a keyboard and from 320 pixels on. Nothing depends on hovering, and hovering never looks
     like a choice.
 
+## Voice
+
+17. **Two ears.** In the bars on the dashboard and in the Planner the browser itself recognises speech. In Syllabix AI, and only there,
+    AssemblyAI does, which also tidies the text up. Without a key for it, the chat simply has no microphone.
+18. **An honest microphone.** It listens only while its button is lit, and says where the recording goes. What was understood can be
+    read before anything is saved or sent. Nothing is read aloud while it listens, or it would hear that.
+19. **Nobody says it twice.** If something goes wrong, the recording is still there for “Try again”. Cancel throws it away.
+
 ## What is tested
 
 | Rules | Where |
@@ -57,5 +65,6 @@ was taken back. So the first rule is about looking.
 | 11, 12 | `tests/unit/test_energy.py`, and `tests/property/test_energy_invariants.py` for hundreds of awkward weeks |
 | 12, 13, 15 | `tests/integration/test_energy_api.py` |
 | 16 | `tests/e2e/a11y.e2e.js`, and `tests/unit/test_static_contract.py` for the colors |
+| 17, 18, 19 | `tests/integration/test_voice.py`, `tests/e2e/voice.e2e.js` (with a real recorder), and the suites of the bars |
 
 How the levels plan a day is in `backend/energy.py`, and what is stored in `backend/energy_api.py`.

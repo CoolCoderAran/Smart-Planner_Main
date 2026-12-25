@@ -7,6 +7,7 @@ carried. Nothing here touches the network.
 import json
 import threading
 from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
 from pydantic_core import from_json
@@ -212,3 +213,80 @@ def openai_error(kind):
         "invalid_json": lambda: __import__("json").JSONDecodeError("Expecting value", "{not json", 1),
     }
     return makers[kind]()
+
+
+# ---------------------------------------------------------------------------
+# AssemblyAI's Dictation API: a real little web server, so that the request itself is checked, byte by byte
+# ---------------------------------------------------------------------------
+
+class FakeAssemblyAI:
+    """Built after their Python SDK 1.12.1 and their documentation. It takes what the real one takes and turns down the rest in the
+    same words: the bare key (no "Bearer"), first the settings with no unknown name among them, then the audio, two minutes at most.
+
+    ``answers`` are given one after the other, the last one again and again. A text is what the student meant to say; a dict changes
+    the usual answer; (status, body) or (status, body, headers) is an error; a function gets the request and returns one of these.
+    ``heard`` is what came in."""
+
+    SETTINGS = {"sample_rate", "channels", "language_codes", "stt_prompt", "keyterms_prompt", "llm_instruction", "llm", "rewrite_mode"}
+
+    def __init__(self, *answers, key="aai-test-key"):
+        self.key, self.answers, self.heard = key, list(answers) or ["Plan my week."], []
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                status, answer, *more = fake._answer(self.path, self.headers, self.rfile.read(int(self.headers["Content-Length"])))
+                data = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
+                self.send_response(status)
+                for name, value in {"Content-Length": len(data), **(more[0] if more else {})}.items():
+                    self.send_header(name, str(value))
+                self.end_headers()
+                try:
+                    self.wfile.write(data)
+                except OSError:             # the one who asked has given up
+                    pass
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.address = f"http://127.0.0.1:{self.server.server_port}/v1/transcribe/live"
+        threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    @staticmethod
+    def problem(status, title, detail):
+        return status, {"status": status, "title": title, "detail": detail}
+
+    def _answer(self, path, headers, body):
+        if path != "/v1/transcribe/live":
+            return self.problem(404, "Not Found", "Not Found")
+        if headers["Authorization"] != self.key:
+            return self.problem(401, "Unauthorized", "Invalid API key" if headers["Authorization"] else "Missing Authorization header")
+        boundary = b"--" + headers["Content-Type"].partition("boundary=")[2].encode()
+        parts = [part[2:-2].partition(b"\r\n\r\n") for part in body.split(boundary)[1:-1]]
+        if len(parts) != 2 or b'name="config"' not in parts[0][0] or b'name="audio"; filename=' not in parts[1][0]:
+            return self.problem(400, "Bad Request", "config has to come before audio")
+        settings, audio = json.loads(parts[0][2]), parts[1][2]
+        if set(settings) - self.SETTINGS or settings.get("rewrite_mode", "fast") not in ("fast", "smart") or len(settings.get("llm_instruction", "")) > 2048:
+            return self.problem(400, "Invalid Config", "config does not validate")
+        if not parts[1][0].endswith(b"Content-Type: audio/pcm"):
+            return self.problem(415, "Unsupported Media Type", "this stand-in only takes audio/pcm")
+        if not {"sample_rate", "channels"} <= set(settings):
+            return self.problem(400, "Bad Audio", "PCM needs sample_rate and channels")
+        seconds = len(audio) / 2 / settings["channels"] / settings["sample_rate"]
+        if not 0.08 <= seconds <= 120:
+            return self.problem(413, "Audio Too Large", "120 s") if seconds > 120 else self.problem(400, "Audio Too Short", "80 ms")
+        heard = SimpleNamespace(settings=settings, audio=audio, seconds=seconds, headers=dict(headers), body=body)
+        self.heard.append(heard)
+        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        if callable(answer):
+            answer = answer(heard)
+        if isinstance(answer, tuple):
+            return answer
+        usual = {"text": "um plan my my week", "llm_response": "Plan my week.", "llm_error": None, "words": [], "confidence": 0.97,
+                 "audio_duration_ms": int(seconds * 1000), "session_id": "11111111-2222-3333-4444-555555555555", "request_time_ms": 900.0}
+        return 200, {**usual, **(answer if isinstance(answer, dict) else {"llm_response": answer})}

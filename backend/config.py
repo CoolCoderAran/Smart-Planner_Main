@@ -102,6 +102,11 @@ def openai_model() -> str:
     return _text("OPENAI_MODEL", "gpt-6-luna")
 
 
+def assemblyai_api_key() -> str:
+    """Empty without one: then Syllabix AI has no microphone (voice.py)."""
+    return _text("ASSEMBLYAI_API_KEY")
+
+
 def ai_timeout_seconds() -> float:
     return _number("AI_REQUEST_TIMEOUT_SECONDS", 25.0, 3.0)
 

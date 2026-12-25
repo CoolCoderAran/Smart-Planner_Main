@@ -32,6 +32,7 @@ CLOSED = {
     "calendar_hub.sync_everything", "calendar_hub.sync_one", "calendar_hub.update_connection", "calendar_hub.delete_connection",
     "calendar_hub.default_target", "calendar_hub.dismiss_conflict",                                                         # other services
     "calendar_hub.subscription_enable", "calendar_hub.subscription_regenerate", "calendar_hub.subscription_disable",        # a link for anybody
+    "voice.listen",                                                            # costs money, and it is somebody's voice
     "ai.import_local_history",                                                 # chats a student has left in this browser long ago
 }
 
