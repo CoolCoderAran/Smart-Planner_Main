@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 import db
 import streaks
-from timezones import minutes_of_day, to_local, user_zone
+from timezones import count, minutes_of_day, to_local, user_zone
 
 
 def unlock(conn, user_id, achievement_ids):
@@ -174,23 +174,19 @@ CALIBRATED_TOLERANCE = 0.10
 _catalog_synced = False
 
 
-def _plural(n, word):
-    return f"{n} {word}{'' if n == 1 else 's'}"
-
-
 def hint_for(metric, current, target, peak_label=None):
     """How to earn a locked badge, in plain words."""
     left = max(0, target - current)
     if metric == "best_streak":
-        return f"{_plural(left, 'more study day')} in a row"
+        return f"{count(left, 'more study day')} in a row"
     if metric == "longest_session":
         return f"Stay with one session for {target} minutes" + (f" (your longest is {current})" if current else "")
     if metric == "early_sessions":
-        return f"{_plural(left, 'more session')} started before 8 AM"
+        return f"{count(left, 'more session')} started before 8 AM"
     if metric == "night_sessions":
-        return f"{_plural(left, 'more session')} started after 10 PM"
+        return f"{count(left, 'more session')} started after 10 PM"
     if metric == "peak_sessions":
-        return f"{_plural(left, 'more session')} in your peak window" + (f" ({peak_label})" if peak_label else "")
+        return f"{count(left, 'more session')} in your peak window" + (f" ({peak_label})" if peak_label else "")
     if metric == "flow_sessions":
         return f"One {FLOW_MIN_MINUTES}+ minute session without pausing"
     if metric == "rules_created":
@@ -198,8 +194,8 @@ def hint_for(metric, current, target, peak_label=None):
     if metric == "rescues_applied":
         return "Run Rescue My Week when a week gets crowded"
     if metric == "calibrated_sessions":
-        return f"{_plural(left, 'more session')} within 10% of the calibrated time"
-    return _plural(left, "more memory review")          # reviews_done
+        return f"{count(left, 'more session')} within 10% of the calibrated time"
+    return count(left, "more memory review")          # reviews_done
 
 
 def evaluate(stats, earned=None, unseen=(), peak_label=None):

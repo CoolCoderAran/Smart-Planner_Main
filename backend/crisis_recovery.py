@@ -21,10 +21,10 @@ prerequisites), so the risk view and the schedule never disagree.
 Rescue: three plans from the same optimizer, side by side, with Pareto flags over
 (missed deadline minutes, moved blocks, peak daily load):
 
-1. **Minimal Churn**: keeps existing blocks, weights churn heavily, shifts only what breaks.
-2. **Protected Sleep & Buffer**: daily cap = sustainable load, +10 min buffers; P3 / undated
+1. **Fewest changes** (``minimal_churn``): keeps existing blocks, weights churn heavily, shifts only what breaks.
+2. **Lighter days** (``protected``): daily cap = sustainable load, +10 min buffers; P3 / undated
    work that no longer fits is flagged to defer.
-3. **Sprint Mode**: P1 before deadline order, soft Lisp rules relaxed (listed as overridden);
+3. **Deadlines first** (``sprint``): P1 before deadline order, soft Lisp rules relaxed (listed as overridden);
    hard rules always hold.
 
 Plans only ever touch Syllabix study blocks (calendar events are inputs, never moved) and are
@@ -42,7 +42,7 @@ import config
 import engine_client
 import mcts_scheduler as mcts
 import trust
-from timezones import utc_text
+from timezones import duration, utc_text
 
 RHO = 0.5
 SPIKE_FACTOR = 1.3
@@ -272,7 +272,8 @@ def _pareto(plans):
 
 
 def propose(tasks, events, cfg, existing=(), rules=(), sustainable_minutes=None):
-    """Three Rescue plans (dicts with ``option`` = an optimizer option ready for apply)."""
+    """Three Rescue plans (dicts with ``option`` = an optimizer option ready for apply). ``label`` is what the engines call
+    them, ``name`` and ``note`` are for students."""
     base = replace(cfg, iterations=RESCUE_ITERATIONS, time_budget_ms=RESCUE_BUDGET_MS, priority_first=False)
     by_id = {t.id: t for t in tasks}
     today, end = cfg.now.astimezone(cfg.tz).date(), cfg.horizon_days * mcts.DAY
@@ -280,16 +281,15 @@ def propose(tasks, events, cfg, existing=(), rules=(), sustainable_minutes=None)
     soft = [b for b in rules if b.kind == "soft"]
     hard = [b for b in rules if b.kind == "hard"]
     sustainable = sustainable_minutes or int(round(0.75 * cfg.max_daily_minutes))
-    cap = max(60, min(cfg.max_daily_minutes, sustainable))
+    cap, pause = max(60, min(cfg.max_daily_minutes, sustainable)), min(45, cfg.buffer_minutes + 10)
     runs = [
-        ("minimal_churn", replace(base, profiles=("rescue_minimal_churn",), churn_horizon_hours=cfg.horizon_days * 24),
+        ("minimal_churn", "Fewest changes", replace(base, profiles=("rescue_minimal_churn",), churn_horizon_hours=cfg.horizon_days * 24),
          list(rules), [],
-         "Keeps your existing blocks; only what no longer fits moves."),
-        ("protected", replace(base, profiles=("rescue_protected",), max_daily_minutes=cap,
-                              buffer_minutes=min(45, cfg.buffer_minutes + 10)), list(rules), [],
-         f"At most {cap} min of study a day with {min(45, cfg.buffer_minutes + 10)}-min breaks."),
-        ("sprint", replace(base, profiles=("rescue_sprint",), priority_first=True), hard, [b.name for b in soft],
-         "P1 work first; soft rules are relaxed until the crunch is over."),
+         "Your study blocks stay where they are. Only what no longer fits moves."),
+        ("protected", "Lighter days", replace(base, profiles=("rescue_protected",), max_daily_minutes=cap, buffer_minutes=pause),
+         list(rules), [], f"At most {duration(cap)} of study a day, with breaks of {pause} minutes."),
+        ("sprint", "Deadlines first", replace(base, profiles=("rescue_sprint",), priority_first=True), hard,
+         [b.name for b in soft], "Top priorities come first" + (", and your wishes about times have to wait." if soft else ".")),
     ]
     solutions = {}
     if config.use_go_engine():
@@ -297,13 +297,12 @@ def propose(tasks, events, cfg, existing=(), rules=(), sustainable_minutes=None)
         blocks = [(tid, mcts._to_abs(s, cfg, day0), mcts._to_abs(e, cfg, day0)) for tid, s, e in existing]
         solutions = engine_client.rescue(problem, blocks, sustainable) or {}
     plans = []
-    for key, run_cfg, run_rules, overridden, note in runs:
+    for key, name, run_cfg, run_rules, overridden, note in runs:
         result = mcts.optimize(tasks, events, run_cfg, existing_blocks=existing, rules=run_rules, solution=solutions.get(key))
         option = trust.explain_option(result.options[0], tasks, run_cfg, run_rules, result.symbolic)
-        meta = mcts.profile_meta(run_cfg.profiles[0])
-        plan = {"key": key, "label": meta["label"], "description": meta["description"], "note": note,
-                "option": option, "metrics": _plan_metrics(option, existing, by_id, due),
-                "overridden_rules": overridden, "warnings": result.warnings, "deferred": [],
+        plan = {"key": key, "label": mcts.profile_meta(run_cfg.profiles[0])["label"], "name": name, "note": note, "option": option,
+                "metrics": _plan_metrics(option, existing, by_id, due), "overridden_rules": overridden,
+                "wishes_left_out": [trust.rule_words(b.rule) for b in soft if b.name in overridden], "warnings": result.warnings, "deferred": [],
                 "highlights": trust.highlights(option, existing, cfg)}
         if key == "protected":
             plan["deferred"] = [

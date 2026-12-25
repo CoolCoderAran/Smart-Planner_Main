@@ -27,6 +27,7 @@ import planner
 import planner_view
 import scheduling_data
 import telemetry_engine
+import trust
 from api import api_error, json_body, whole_number
 from auth import require_auth
 from timezones import clock, minutes_of_day, parse_utc, user_zone, utc_text
@@ -120,7 +121,7 @@ def next_up(open_tasks, blocks, tz, now):
 
 
 def _rule_chips(conn, user_id, task_row, start, end):
-    """Soft Lisp rules that reward this slot, and hard rules it satisfies, as short chips."""
+    """The student's rule that says most about this time, as a short chip. (One that has nothing to do with the task is no reason.)"""
     try:
         rc = planner_view._RuleContext(conn, user_id)
     except Exception:  # noqa: BLE001 - rules are optional context
@@ -129,13 +130,8 @@ def _rule_chips(conn, user_id, task_row, start, end):
         return [], None
     if not rc.bindings:
         return [], rc
-    chips = []
-    for b, info in rc.explain(task_row, start, end):
-        if b.kind == "soft" and (info.get("delta") or 0) > 0:
-            chips.append(f"Rule {b.name}")
-        elif b.kind == "hard" and info.get("allowed"):
-            chips.append(f"Respects {b.name}")
-    return chips, rc
+    about, rule = trust.telling_rule(rc, task_row, start, end) or ("breaks", None)
+    return ([] if about == "breaks" else [f"Your {'wish' if about == 'wish' else 'rule'}: {trust.rule_words(rule)}"]), rc
 
 
 def why_now(conn, user_id, task, tz, now, blocks):

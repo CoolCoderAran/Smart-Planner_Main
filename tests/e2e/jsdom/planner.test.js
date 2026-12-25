@@ -467,7 +467,7 @@ const undoOf = (action, ids, created = []) => ({ action, task_ids: ids, created_
     apply();
     ok("rescue: the panel closes at once, and the rows have the plan's times and reasons", $(w, "#plRescue").hidden && why("Plain task").textContent === "Why here: " + block.why.text, rowText(w, "Plain task"));
     (await post(w)).answer(REFUSED, 409); await until(() => $(w, ".toast.error"));
-    ok("rescue refused: the panel and the old times are back", !$(w, "#plRescue").hidden && !why("Plain task") && toasts(w)[0] === `Couldn’t apply ${plan.label}: Not now.`, toasts(w));
+    ok("rescue refused: the panel and the old times are back", !$(w, "#plRescue").hidden && !why("Plain task") && toasts(w)[0] === `Couldn’t use “${plan.name}”: Not now.`, toasts(w));
     apply();
     const sent = await post(w);
     ok("rescue: applies the plan that was chosen", sent.url === "/api/rescue/apply" && sent.body.plan === plan.key && sent.body.proposal_id === API.rescue.proposal_id, sent.body);

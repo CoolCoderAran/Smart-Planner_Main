@@ -90,6 +90,8 @@
         clock: clock,
         time: formatTime,
         date: function (date, options) { return date.toLocaleDateString("en-US", options); },
+        /** "1 task", "3 tasks" (as timezones.count) */
+        count: function (n, what) { return n.toLocaleString("en-US") + " " + what + (n === 1 ? "" : "s"); },
         number: function (n) { return Number(n).toLocaleString("en-US"); }
     };
 

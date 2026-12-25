@@ -70,7 +70,7 @@ def test_a_refused_answer_is_no_milestone(make_client, reached):
 
 
 @pytest.mark.parametrize("url, body", [("/planner/add", {"title": "Essay"}), ("/planner/quick-add", {"title": "Essay"}),
-                                       ("/api/ai/accept_task", {"proposed_tasks": [{"title": "Essay"}]})])
+                                       ("/planner/accept-proposal", {"proposed_tasks": [{"title": "Essay"}]})])
 def test_every_way_to_add_a_task_counts(client, reached, url, body):
     assert client.post(url, json=body).status_code == 201
     assert reached(client) == {"first_task": "ok"}

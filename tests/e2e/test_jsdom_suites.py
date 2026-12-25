@@ -9,10 +9,15 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+import ai
 import calendar_engine as eng
 import db
+import openai_client
+import syllabus_ingest
 from support.clock import noon_zone
+from support.fakes import FakeOpenAI, completion
 from support.node import E2E, checks_from, run_node
+from support.samples import RULES, SYLLABUS_EXTRACTION
 
 TZ = ZoneInfo("America/New_York")
 
@@ -197,6 +202,47 @@ def write_reset_fixtures(out, app, sql, make_user):
     json.dump({"answer": answer, "id": ids[1], "moved": "Older poem"}, open(os.path.join(out, "reset_api.json"), "w"))
 
 
+def write_assistant_fixtures(out, app, sql, make_user, mp):
+    """The real /ai page of a student with two conversations (the newer one with proposals), a rule, plans, a syllabus with an item
+    that is over, and three changes, one of them undone. And of a new student, with and without an AI service."""
+    def page(name, client):
+        open(os.path.join(out, name), "w").write(client.get("/ai").get_data(as_text=True))
+    page("assistant_off.html", signed_in(app, make_user("America/New_York")))
+    mp.setenv("OPENAI_API_KEY", "x")
+    page("assistant_new.html", signed_in(app, make_user("America/New_York")))
+    uid, headers = make_user("America/New_York"), {"X-CSRF-Token": "T", "X-Requested-With": "XMLHttpRequest"}
+    c, today = signed_in(app, uid), datetime.now(TZ).date()
+    for title, days, minutes in (("Essay draft", 4, 120), ("Problem set 5", 3, 90), ("Lab report", 5, 60)):
+        sql.insert("planner_tasks", user_id=uid, title=title, subject="Math", estimated_minutes=minutes, due_date=(today + timedelta(days=days)).isoformat())
+    call = lambda url, body: c.post(url, json=body, headers=headers).get_json()                                             # noqa: E731
+    call("/api/rules", {"lisp_code": RULES["no_morning_math"]})
+
+    task = dict(subject=None, due_date=None, due_time=None, estimated_minutes=30, priority=2)
+    says = [ai.TerraReply(message="It is on Friday.", suggested_actions=[], proposed_schedule=[], proposed_tasks=None),
+            ai.TerraReply(message="Two steps.", suggested_actions=["Make it three"], proposed_tasks=[
+                dict(task, title="Outline", subject="English", due_date="2030-01-02", due_time="17:00", estimated_minutes=90, priority=1), dict(task, title="Draft")],
+                proposed_schedule=[dict(task_id=None, title="Write", date="2030-01-03", start_time="16:00", end_time="18:00")])]
+    past = today - timedelta(days=9)            # (the AI's own dates in the sample are from January 2026, so they stay out)
+    syllabus = {**SYLLABUS_EXTRACTION, "items": [dict(
+        item, due_date=None, subtasks=[dict(s, due_date=None) for s in item["subtasks"]],
+        due_expression=f"{past:%B} {past.day}" if item["ref"] == "t4" else item["due_expression"]) for item in SYLLABUS_EXTRACTION["items"]]}
+    replies = {ai.TerraReply: iter(says), syllabus_ingest.SyllabusExtraction: iter([syllabus_ingest.SyllabusExtraction.model_validate(syllabus)])}
+    mp.setattr(openai_client, "get_client", lambda: FakeOpenAI(parse_fn=lambda **kw: completion(parsed=next(replies[kw["response_format"]]))))
+    for question in "When is my exam?", "Break down my essay":
+        call("/api/ai/chat", {"query": question})
+    threads = c.get("/api/ai/threads").get_json()
+    page("assistant_page.html", c)
+    api = {"threads": threads, "messages": {t["id"]: c.get(f"/api/ai/threads/{t['id']}/messages").get_json() for t in threads["threads"]},
+           "preferences": c.get("/api/intelligence/preferences").get_json(), "plan": call("/api/intelligence/rebalance", {"horizon_days": 7})}
+    api["used"] = call("/api/intelligence/rebalance/apply", {"proposal_id": api["plan"]["proposal_id"]})
+    api["syllabus"] = call("/api/intelligence/ingest", {"text": "PSYC 101. Problem Set 1 is due Friday."})
+    api["added"] = call("/api/intelligence/ingest/apply", {"proposal_id": api["syllabus"]["proposal_id"], "refs": ["t1", "t2", "t3", "t5"]})
+    call(f"/api/intelligence/revisions/{call('/planner/accept-proposal', {'title': 'Spare'})['revision_id']}/undo", {})
+    api["revisions"] = c.get("/api/intelligence/revisions").get_json()
+    assert len(api["revisions"]["revisions"]) == 3 and [t["message_count"] for t in threads["threads"]] == [2, 2]
+    json.dump(api, open(os.path.join(out, "assistant_api.json"), "w"), default=str)
+
+
 @pytest.fixture(scope="module")
 def fixtures(app, sql, make_user, tmp_path_factory):
     out = str(tmp_path_factory.mktemp("jsdom"))
@@ -209,10 +255,12 @@ def fixtures(app, sql, make_user, tmp_path_factory):
         write_energy_round_trip(out, app, sql, make_user)
         write_planner_fixtures(out, app, sql, make_user)
         write_reset_fixtures(out, app, sql, make_user)
+        write_assistant_fixtures(out, app, sql, make_user, mp)
     return out
 
 
-@pytest.mark.parametrize("suite, minimum", [("calendar", 150), ("onboarding_tour", 65), ("dashboard_rebalance", 85), ("dashboard_panel", 34), ("planner", 185), ("retention", 27)])
+@pytest.mark.parametrize("suite, minimum", [("calendar", 150), ("onboarding_tour", 65), ("dashboard_rebalance", 85), ("dashboard_panel", 34), ("planner", 185), ("retention", 27),
+                                            ("assistant", 74)])
 def test_jsdom_suite(node, jsdom_node, fixtures, suite, minimum):
     env = dict(jsdom_node, SYLLABIX_JSDOM_FIXTURES=fixtures)
     code, stdout, stderr = run_node(node, os.path.join(E2E, "jsdom", f"{suite}.test.js"), env=env, timeout=180)

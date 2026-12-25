@@ -281,6 +281,7 @@ def rebalance_preview(user_id):
         "timezone": meta["timezone"],
         "generated_at": now.isoformat(timespec="seconds"),
         "task_count": len(tasks),
+        "rules_at_work": trust.rules_at_work(result.symbolic, rules),
         "existing_block_count": len(existing),
     })
     proposal_id = _store_proposal(conn, user_id, "rebalance", {**payload, **seen})
@@ -331,10 +332,7 @@ def ingest_preview(user_id):
     import ai  # local import keeps blueprint modules independent at import time
 
     if not openai_client.is_configured():
-        return api_error(
-            "Syllabus import needs Syllabix AI, and the AI service isn't set up on this server (OPENAI_API_KEY).",
-            "AI_NOT_CONFIGURED", 503, ai_configured=False,
-        )
+        return api_error("Reading a syllabus needs Syllabix AI, which isn’t available right now.", "AI_NOT_CONFIGURED", 503, ai_configured=False)
     conn = db.get_db()
     data = sent_fields()
     text = str(data.get("text") or "").strip()
@@ -351,7 +349,8 @@ def ingest_preview(user_id):
     except syllabus_ingest.IngestInputError as exc:
         return api_error(str(exc), "INVALID_PDF", 400)
     if len(text) < 20:
-        return api_error("Paste the syllabus text or upload a PDF.", "SOURCE_REQUIRED", 400)
+        return api_error("That’s very short for a syllabus. Paste all of its text, or upload the PDF." if text
+                         else "Paste the text of your syllabus, or upload the PDF.", "SOURCE_REQUIRED", 400)
 
     prefs = scheduling_data.get_prefs(conn, user_id)
     semester_raw = data.get("semester_start_date") or prefs.get("semester_start_date")
@@ -405,16 +404,7 @@ def ingest_apply(user_id):
     refs = data.get("refs")
     if refs is not None and not isinstance(refs, list):
         return api_error("refs must be a list.", "VALIDATION_ERROR", 400)
-    selected = None if refs is None else {str(r) for r in refs}
-    if selected is not None:
-        # Keep the DAG closed: pull in prerequisites of selected items.
-        by_ref = {it["ref"]: it for it in preview["items"]}
-        stack = list(selected)
-        while stack:
-            for dep in by_ref.get(stack.pop(), {}).get("depends_on", []):
-                if dep not in selected:
-                    selected.add(dep)
-                    stack.append(dep)
+    selected = None if refs is None else {str(r) for r in refs}            # only what was ticked, whatever else it may build on
     db.lock_user_schedule(conn, user_id)
     if not _consume(conn, user_id, data["proposal_id"], "ingest"):
         return _already_applied("ingest")

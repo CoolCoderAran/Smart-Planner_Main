@@ -7,8 +7,9 @@ is also right for a block that the student has moved by hand.
     for_blocks(conn, user_id, tz, now, blocks)      study blocks on the calendar
     explain_option(option, tasks, cfg, ...)         the blocks of a Rebalance or Rescue proposal
     highlights(option, existing, cfg)               what such a proposal changes first
+    rules_at_work(symbolic, rules)                  what the student's rules did to such a proposal
 
-Each returns or adds ``{"kind", "icon", "text", "facts"}``: what it is mostly about, the line and everything that holds. The most telling fact comes first; a deadline that is met is always mentioned.
+The first three return or add ``{"kind", "icon", "text", "facts"}``: what it is mostly about, the line and everything that holds. The most telling fact comes first; a deadline that is met is always mentioned.
 """
 import logging
 from datetime import datetime, timezone
@@ -84,7 +85,7 @@ def reason(start, end, now, *, deadline=None, best_hours=False, review=False, ru
 # Study blocks on the calendar
 # ---------------------------------------------------------------------------
 
-def _telling_rule(rc, row, start, end):
+def telling_rule(rc, row, start, end):
     """The rule that says most about this block: one that it breaks, else the soft rule that likes it best, else the hard rule
     that leaves the fewest other hours of that day. A hard rule that would allow the whole day has nothing to do with it."""
     s, e = rc.to_abs(start), rc.to_abs(end)
@@ -160,7 +161,7 @@ def _for_blocks(conn, user_id, tz, now, blocks):
         out[key] = reason(
             start, end, now, deadline=scheduling_data.task_deadline(task["due_date"], task["due_time"], tz),
             best_hours=_in_best_hours(start, end, energy, peak), review=(task_id, utc_text(start)) in reviews,
-            rule=_telling_rule(rc, task, start, end) if rc.bindings else None,
+            rule=telling_rule(rc, task, start, end) if rc.bindings else None,
             unlocks=waiting.get(task_id) or waiting.get(task["parent_id"]) or ())
     return out
 
@@ -168,6 +169,18 @@ def _for_blocks(conn, user_id, tz, now, blocks):
 # ---------------------------------------------------------------------------
 # Proposals
 # ---------------------------------------------------------------------------
+
+def rules_at_work(symbolic, rules):
+    """Which rules kept study time out of how many possible times, and how many tasks that was about. The one that did most comes first.
+    ``symbolic["trace"]`` only has the rules and tasks with the most of them, so the numbers of a rule are "at least"."""
+    named, out = {b.name: b.rule for b in rules}, {}
+    for t in (symbolic or {}).get("trace", ()):
+        if t["rule"] in named:
+            row = out.setdefault(t["rule"], {"words": rule_words(named[t["rule"]]), "times": 0, "tasks": []})
+            row["times"] += t["pruned_candidates"]
+            row["tasks"].append(t["task"])
+    return sorted(out.values(), key=lambda row: -row["times"])
+
 
 def explain_option(option, tasks, cfg, rules=(), symbolic=None):
     """Add ``why`` to every block of a plan. The rules come from the scheduler's own proof: the points that soft rules gave

@@ -1,7 +1,7 @@
 """Students live in every time zone. The night the clocks are set forward has an hour that doesn't exist, the night they
 are set back has one twice, some offsets are no whole hours, "today" is two different days around the world, and browsers
 still report names that were given up long ago."""
-from datetime import datetime, timezone
+from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import pytest

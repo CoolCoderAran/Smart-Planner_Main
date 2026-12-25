@@ -174,7 +174,7 @@
         if ((mm = full("(this|next|the)\\s+weekend", body))) return [add(monday(today), mm[1] === "next" ? 13 : 6), null];
         if ((mm = full("(?:" + WD + "\\s+(?:of\\s+|in\\s+)?)?week\\s+(\\d{1,2})(?:,?\\s+" + WD + ")?", body))) {
             var week = parseInt(mm[2], 10);
-            if (!semester) return [null, "“week " + week + "” needs your semester start date (Syllabix AI → Rebalance week → Scheduling preferences)."];
+            if (!semester) return [null, "“week " + week + "” needs your semester start date (Syllabix AI → Rebalance → Scheduling preferences)."];
             if (week < 1 || week > 30) return [null, null];
             var wd = mm[1] || mm[3];
             return [add(monday(semester), (week - 1) * 7 + (wd ? WEEKDAYS[wd.toLowerCase()] : 4)), null];

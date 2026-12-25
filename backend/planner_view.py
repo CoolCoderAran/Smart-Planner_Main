@@ -342,7 +342,7 @@ def _clean_ai(parsed, ctx):
         try:
             out["due_date"] = date.fromisoformat(parsed.due_date).isoformat()
         except ValueError:
-            out["warnings"].append("Syllabix AI returned a date that isn't valid; it was left out.")
+            out["warnings"].append("That date doesn’t exist, so there is none.")
     if parsed.due_time and not out["due_time"] and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", parsed.due_time):
         out["due_time"] = parsed.due_time
     if parsed.recurrence and planner.RECURRENCE_RE.match(parsed.recurrence):
@@ -369,7 +369,7 @@ def parse_text_ai(user_id):
     local = _local_parse(text, ctx)
     if not openai_client.is_configured():
         # Not an error for the student: the local parse is always available.
-        return api_error("Syllabix AI isn't set up on this server, so the quick parser was used.",
+        return api_error("Syllabix AI isn’t available right now, so only the bar itself has read this.",
                          "AI_NOT_CONFIGURED", 503, ai_configured=False, parsed=local, source="local")
     allowed, rate_error = ai.check_rate_limit(user_id)
     if not allowed:
@@ -490,15 +490,14 @@ class _RuleContext:
         return RuleTask(row["id"], row["title"], row.get("subject") or "", row.get("priority") or 2,
                         2, row.get("estimated_minutes") or 0, self.to_abs(due) if due else None, ())
 
-    def explain(self, row, start, end):
-        """``(rule, what it says)`` about a scheduled block of the planner row; without rules that fail on it."""
+    def verdicts(self, row, start, end):
+        """``(rule, points or whether it allows this)`` for a scheduled block of the planner row; without rules that fail on it."""
         values = self.values(self.task_of(row), self.to_abs(start), self.to_abs(end), own_block=True)
         for b in self.bindings:
             try:
-                info = b.rule.explain(values)
+                yield b, b.rule.score(values) if b.kind == "soft" else b.rule.allows(values)
             except LispError:
                 continue
-            yield b, info
 
     def grid(self):
         cfg, out = self.cfg, []
@@ -527,23 +526,22 @@ def _rule_findings(rc, tasks):
         return out, len(grid), budget[0] <= 0
     for x in reply["findings"]:
         b, found = rc.bindings[x["rule"]], out.setdefault(tasks[x["task"]].id, [])
-        base = {"rule": b.name, "rule_id": b.id, "kind": b.kind, "checked": len(grid), "doc": b.rule.doc}
+        base = {"rule": b.name, "words": trust.rule_words(b.rule), "rule_id": b.id, "kind": b.kind, "checked": len(grid)}
         if "error" in x:
             found.append(dict(base, error=x["error"]["message"]))
         elif "slot" in x and b.kind == "hard":
-            found.append(dict(base, blocked=x["blocked"], message=x.get("message", "")))
+            found.append(dict(base, blocked=x["blocked"]))
         elif "slot" in x:
-            found.append(dict(base, delta_min=float(x["min"]), delta_max=float(x["max"]), message=x.get("message", "")))
+            found.append(dict(base, delta_min=float(x["min"]), delta_max=float(x["max"])))
     return out, len(grid), reply["evaluations"] >= MAX_RULE_EVALS
 
 
 def _task_rule_findings(rc, task, grid, budget):
-    """[{rule, kind, blocked | delta_min/delta_max, checked, message}] for one task. ``budget`` caps the
-    evaluations of all tasks together."""
+    """[{rule, words, kind, blocked | delta_min/delta_max, checked}] for one task. ``budget`` caps the evaluations of
+    all tasks together."""
     findings = []
     for b in rc.bindings:
-        blocked, deltas, example, best = 0, [], None, 0.0
-        error = None
+        blocked, deltas, error = 0, [], None
         for s, e in grid:
             if budget[0] <= 0:
                 break
@@ -551,25 +549,19 @@ def _task_rule_findings(rc, task, grid, budget):
             values = rc.values(task, s, e)
             try:
                 if b.kind == "hard":
-                    if not b.rule.allows(values):
-                        blocked += 1
-                        example = example or values
+                    blocked += not b.rule.allows(values)
                 else:
-                    d = b.rule.score(values)
-                    deltas.append(d)
-                    if d and abs(d) > best:
-                        best, example = abs(d), values
+                    deltas.append(b.rule.score(values))
             except LispError as exc:
                 error = str(exc)
                 break
-        base = {"rule": b.name, "rule_id": b.id, "kind": b.kind, "checked": len(grid), "doc": b.rule.doc}
+        base = {"rule": b.name, "words": trust.rule_words(b.rule), "rule_id": b.id, "kind": b.kind, "checked": len(grid)}
         if error:
             findings.append(dict(base, error=error))
-        elif b.kind == "hard" and blocked:
-            findings.append(dict(base, blocked=blocked, message=b.rule.explain(example)["message"]))
-        elif b.kind == "soft" and example is not None:
-            findings.append(dict(base, delta_min=min(deltas), delta_max=max(deltas),
-                                 message=b.rule.explain(example)["message"]))
+        elif blocked:
+            findings.append(dict(base, blocked=blocked))
+        elif any(deltas):
+            findings.append(dict(base, delta_min=min(deltas), delta_max=max(deltas)))
     return findings
 
 
@@ -578,7 +570,7 @@ def _task_rule_findings(rc, task, grid, budget):
 def rules_insight(user_id):
     conn = db.get_db()
     rc = _RuleContext(conn, user_id)
-    rules = [{"id": b.id, "name": b.name, "kind": b.kind, "doc": b.rule.doc} for b in rc.bindings]
+    rules = [{"id": b.id, "name": b.name, "kind": b.kind, "words": trust.rule_words(b.rule)} for b in rc.bindings]
     if not rc.bindings:
         return jsonify({"rules": [], "tasks": {}, "warnings": rc.warnings})
     parents = {r["id"]: r["parent_id"] for r in conn.execute(
@@ -605,14 +597,16 @@ def _placement_reasons(rc, prefs, task_row, start, end, tz, constraining=None):
         reasons.append(f"Late: ends {_human_span(slack)} after the deadline." if slack < 0
                        else f"Finishes {_human_span(slack)} before the deadline.")
     if rc is not None and rc.bindings:
-        for b, info in rc.explain(task_row, start, end):
-            if b.kind == "soft" and info.get("delta"):
-                reasons.append(info["message"])
-            elif b.kind == "hard" and not info.get("allowed"):
-                reasons.append(info["message"] + " (placed before this rule existed: rebalance to fix)")
-            elif b.kind == "hard" and b.name in constraining:
+        for b, verdict in rc.verdicts(task_row, start, end):
+            words = f"“{trust.rule_words(b.rule)}”"
+            if b.kind == "soft":
+                if verdict:
+                    reasons.append(f"Fits your wish {words}." if verdict > 0 else f"Not what you wished for, {words}, but other reasons weighed more.")
+            elif not verdict:
+                reasons.append(f"Breaks your rule {words}. It was planned before you had the rule. Rebalance week moves it.")
+            elif b.name in constraining:
                 f = constraining[b.name]
-                reasons.append(f"Keeps your rule “{trust.rule_words(b.rule)}”, which rules out {f['blocked']} of {f['checked']} possible times.")
+                reasons.append(f"Keeps your rule {words}, which rules out {f['blocked']} of {f['checked']} possible times.")
     return reasons
 
 

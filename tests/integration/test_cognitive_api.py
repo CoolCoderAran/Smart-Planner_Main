@@ -131,7 +131,7 @@ def test_nothing_is_reviewed_once_the_exam_is_over_or_the_task_is_done(bio, sql)
         task = bio.post("/planner/add", json={"title": title, "estimated_minutes": 30, **fields}).get_json()["task"]["id"]
         bio.post("/api/fsrs/units", json={"task_id": task, "enabled": True})
         return task
-    ahead, _over, done = add("Chem final", due_date=soon(9)), add("Physics final", due_date=soon(-1)), add("Spanish vocab")
+    ahead, _, done = add("Chem final", due_date=soon(9)), add("Physics final", due_date=soon(-1)), add("Spanish vocab")
     sql("UPDATE planner_tasks SET completed = 1 WHERE id = %s", done)
     plan = bio.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
     assert [b["task_id"] for b in plan["options"][0]["blocks"] if b.get("kind") == "review"] == [ahead] and plan["reviews"] == 1

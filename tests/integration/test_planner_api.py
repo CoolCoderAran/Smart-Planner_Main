@@ -450,11 +450,11 @@ def test_details_explain_block_placement_and_rule_traces(inspected):
     block = det["blocks"][0] if det["blocks"] else {}
     assert block.get("task_id") == inspected.ids["sub"]
     assert any("before the deadline" in x for x in block["reasons"])
-    assert any("Rule `early-math` +20" in x for x in block["reasons"])
+    assert any(re.fullmatch(r"Fits your wish “.+”\.", x) for x in block["reasons"]), block["reasons"]
     assert any(re.match(r"Keeps your rule “.+”, which rules out \d+ of \d+ possible times\.$", x) for x in block["reasons"]), block["reasons"]
     names = {(f["rule"], f["kind"]) for f in det["rules"]}
     assert ("no-late-math", "hard") in names and ("early-math", "soft") in names
-    assert any(f.get("blocked") and f["message"].startswith("Blocked by rule `no-late-math`") for f in det["rules"])
+    assert any(f.get("blocked") and f["words"] == "No math after 7 PM" for f in det["rules"])
 
 
 def test_a_block_in_the_best_hours_says_so(inspected):
@@ -467,9 +467,9 @@ def test_a_block_in_the_best_hours_says_so(inspected):
 
 
 def test_a_block_is_judged_without_its_own_minutes_in_the_load_of_its_day(inspected):
-    inspected.post("/api/rules", json={"lisp_code": "(defrule empty-day :soft (state slot) (if (= (slot-load-today state slot) 0) 7 0))"})
+    inspected.post("/api/rules", json={"lisp_code": "(defrule empty-day :soft \"Empty days first.\" (state slot) (if (= (slot-load-today state slot) 0) 7 0))"})
     block = inspected.get(f"/planner/task/{inspected.ids['main']}/details").get_json()["blocks"][0]
-    assert any("Rule `empty-day` +7" in x for x in block["reasons"])
+    assert "Fits your wish “Empty days first”." in block["reasons"]
 
 
 def test_a_block_of_a_task_that_the_scheduler_does_not_plan_now_is_judged_by_the_tasks_own_fields(inspected, seed):
@@ -479,20 +479,22 @@ def test_a_block_of_a_task_that_the_scheduler_does_not_plan_now_is_judged_by_the
     inspected.post("/api/rules", json={"lisp_code": '(defrule big-and-soon :soft (task now) (if (and (= (task-duration task) 100) '
                                                     '(= (task-priority-level task) 2) (< 0 (task-due-in-hours task now) 96)) 9 0))'})
     blocks = inspected.get(f"/planner/task/{main}/details").get_json()["blocks"]
-    assert {b["task_id"]: any("Rule `big-and-soon` +9" in x for x in b["reasons"]) for b in blocks} == {main: True, inspected.ids["sub"]: False}
+    assert {b["task_id"]: "Fits your wish “big and soon”." in b["reasons"] for b in blocks} == {main: True, inspected.ids["sub"]: False}
 
 
 def test_a_block_from_before_a_rule_says_how_to_fix_it_and_a_broken_rule_says_nothing(inspected):
     main = f"/planner/task/{inspected.ids['main']}/details"
     inspected.post("/api/rules", json={"lisp_code": RULES["never_math"]})
     inspected.post("/api/rules", json={"lisp_code": "(defrule always :soft (task) 5)", "priority": 9})
+    inspected.post("/api/rules", json={"lisp_code": "(defrule better-not :soft (task) -5)", "priority": 8})
     # Passes the check when it is saved, but fails for a task with exactly this title.
     inspected.post("/api/rules", json={"lisp_code": '(defrule bug :soft (task) (if (string-equal (task-title task) "Problems 1-5") (car 5) 0))', "priority": 8})
     det = inspected.get(main).get_json()
     reasons = det["blocks"][0]["reasons"]
-    assert any(x.startswith("Blocked by rule `never-math`") and x.endswith("(placed before this rule existed: rebalance to fix)") for x in reasons)
+    assert any(re.fullmatch(r"Breaks your rule “.+”\. It was planned before you had the rule\. Rebalance week moves it\.", x) for x in reasons), reasons
+    assert "Not what you wished for, “better not”, but other reasons weighed more." in reasons
     assert not any("bug" in x for x in reasons) and any(f["rule"] == "bug" and "car: 5 is not a list" in f["error"] for f in det["rules"])
-    assert sum("`always`" in x for x in reasons) == 1                                       # and doesn't repeat the one before it
+    assert reasons.count("Fits your wish “always”.") == 1                                   # and doesn't repeat the one before it
 
 
 def test_rules_are_checked_on_working_days_only_and_up_to_a_limit(inspected, monkeypatch):

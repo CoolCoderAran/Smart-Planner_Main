@@ -11,7 +11,7 @@ import trust
 from revisions import RevisionRecorder, revive_events
 import db
 from scheduling_data import STUDY_BLOCK_SOURCES, task_deadline
-from timezones import parse_utc, plausible, user_zone, utc_iso, utc_text
+from timezones import count, parse_utc, plausible, user_zone, utc_iso, utc_text
 
 
 calendar_bp = Blueprint("calendar", __name__, url_prefix="/api/calendar")
@@ -510,6 +510,8 @@ def restore_calendar_event(user_id, event_id):
 @calendar_bp.route("/apply-schedule", methods=["POST"])
 @require_auth
 def apply_schedule(user_id):
+    import ai  # local import: ai.py depends on modules that use this one
+
     payload = json_body()
     blocks = payload.get("blocks")
 
@@ -542,7 +544,7 @@ def apply_schedule(user_id):
         if block["end"] <= block["start"]:
             return api_error(CLOCKS_CHANGE, "VALIDATION_ERROR", 400)
     db.lock_user_schedule(conn, user_id)
-    recorder = RevisionRecorder(conn, user_id, "chat_apply", f"Syllabix AI added {len(sanitized)} study block(s)")
+    recorder = RevisionRecorder(conn, user_id, "chat_apply", f"Syllabix AI added {count(len(sanitized), 'study block')}")
     owned = planner.owned_ids(conn, user_id, {block["task_id"] for block in sanitized} - {None})
     created_ids = [row["id"] for row in db.each(
         conn,
@@ -555,15 +557,13 @@ def apply_schedule(user_id):
         recorder.created("event", new_id)
     queued = calendar_engine.after_local_change(conn, user_id, created_ids, "create")
     revision_id = recorder.finish()
+    ai.settle_proposals(conn, user_id, payload.get("message_id"), blocks=blocks)
     conn.commit()
     if queued:
         calendar_engine.schedule_push(user_id)
 
     return jsonify({
-        "message": (
-            f"Applied {len(created_ids)} "
-            "schedule block(s) to your Calendar."
-        ),
+        "message": f"{count(len(created_ids), 'study block')} added to your calendar.",
         "event_ids": created_ids,
         "revision_id": revision_id,
     }), 201

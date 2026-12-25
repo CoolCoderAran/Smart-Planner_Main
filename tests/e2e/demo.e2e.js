@@ -83,6 +83,7 @@ async function desktop() {
   await page.click("#themeBtn");                                                  // a guest can choose a theme, and keeps it
   await Promise.all([page.waitForResponse(r => r.url().endsWith("/api/settings") && r.ok()), page.click('[data-theme-choice="glass"]')]);
   await page.goto(base + "/calendar");
+  await page.click("#inspectorToggle");
   await page.waitForSelector("#inspConnect section");
   check("the theme a guest picks stays", await page.evaluate(() => document.documentElement.dataset.theme) === "glass");
   check("the calendar says what needs an account", /with an account of your own/.test(await page.textContent("#inspConnect")) && !(await page.isVisible("#addCalendarBtn")) && await page.locator("[data-add]").count() === 0);

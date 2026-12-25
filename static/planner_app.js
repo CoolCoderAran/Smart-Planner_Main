@@ -283,11 +283,10 @@
         var findings = state.rulesByTask[t.id] || [];
         if (!findings.length) return null;
         var hard = findings.filter(function (f) { return f.kind === "hard"; }).length;
-        var names = findings.map(function (f) { return f.rule; }).filter(function (n, i, a) { return a.indexOf(n) === i; });
+        var words = findings.map(function (f) { return f.words; }).filter(function (n, i, a) { return a.indexOf(n) === i; });
         return el("button", { type: "button", class: "pl-chip pl-rulechip" + (hard ? " is-hard" : " is-soft"), "data-action": "rules",
-                              title: findings.map(function (f) { return f.message || f.error || f.rule; }).join("\n"),
-                              "aria-label": "Rules shaping this task: " + names.join(", ") },
-                  icon("brain"), el("span", { class: "pl-rulechip-label", text: names.length === 1 ? names[0] : names.length + " rules" }));
+                              title: words.join("\n"), "aria-label": "Your rules for this task: " + words.join(", ") },
+                  icon("shield-check"), el("span", { class: "pl-rulechip-label", text: words.length === 1 ? words[0] : words.length + " rules" }));
     }
     function dueChip(t) {
         if (t.completed || !t.due_date) return null;
@@ -594,11 +593,11 @@
         state.allRules.forEach(function (r) {
             box.appendChild(el("div", { class: "pl-rulerow" + (r.is_active ? "" : " is-off") },
                 el("button", { type: "button", class: "pl-switch pl-switch-sm", role: "switch", "aria-checked": String(!!r.is_active),
-                               "aria-label": (r.is_active ? "Turn off " : "Turn on ") + r.name, onclick: function () { toggleRule(r); } }),
+                               "aria-label": r.words, onclick: function () { toggleRule(r); } }),
                 el("button", { type: "button", class: "pl-fchip pl-fchip-rule is-" + r.kind, "data-filter": "rule", "data-value": r.name,
                                "aria-pressed": String(state.filters.rule.has(r.name)), disabled: !r.is_active,
-                               title: KIND[r.kind] + " · click to show the tasks it is about" },
-                    el("span", { class: "pl-rule-name", text: r.name }),
+                               title: KIND[r.kind] + ": " + r.words + ". Click to show the tasks it is about." },
+                    el("span", { class: "pl-rule-name", text: r.words }),
                     affected[r.name] ? el("span", { class: "pl-count", text: String(affected[r.name]) }) : null)));
         });
         box.appendChild(addRule);
@@ -613,7 +612,7 @@
     async function toggleRule(r) {
         var res = await request("/api/rules/" + r.id, "POST", { is_active: !r.is_active });
         if (!res.ok) { status(res.data.error || "Couldn’t update the rule.", "error"); return; }
-        status("Rule “" + r.name + "” is " + (r.is_active ? "off" : "on") + ". Rebalance Week will " + (r.is_active ? "ignore" : "respect") + " it.", "success");
+        status("“" + r.words + "” is " + (r.is_active ? "off" : "on") + " from the next plan on.", "success");
         loadRuleInsights();
         loadRisk(true);
     }
@@ -1005,27 +1004,26 @@
         // One entry per rule; subtasks it also applies to are listed instead of repeated.
         var grouped = [], byKey = {};
         rules.forEach(function (r) {
-            var key = r.rule + "|" + (r.message || r.error || "");
+            var key = [r.rule, r.error, r.blocked, r.delta_min, r.delta_max].join("|");
             if (byKey[key]) { byKey[key].others.push(r.task_title); return; }
             byKey[key] = Object.assign({ others: [] }, r);
             grouped.push(byKey[key]);
         });
         var ul = el("ul", { class: "pl-rule-list" });
         grouped.forEach(function (r) {
-            var detail = r.error ? "Skipped: " + r.error
-                : r.kind === "hard" ? "Rules out " + r.blocked + " of " + r.checked + " possible times"
-                : "Gives a time " + (r.delta_min === r.delta_max ? "" : fmtDelta(r.delta_min) + " to ") + fmtDelta(r.delta_max) + " points";
+            var detail = r.error ? "Left out, because it doesn’t work: " + r.error
+                : r.kind === "hard" ? (r.blocked === r.checked ? "Leaves no time for this in the next 7 days." : "Rules out " + r.blocked + " of " + r.checked + " possible times.")
+                : r.delta_min === r.delta_max ? "Counts the same for every time, so it doesn’t move this."
+                : r.delta_min >= 0 ? "Prefers some times." : r.delta_max <= 0 ? "Avoids some times if it can." : "Prefers some times and avoids others.";
             ul.appendChild(el("li", { class: "is-" + r.kind },
-                el("div", { class: "pl-rule-head" }, el("span", { class: "pl-kind", text: KIND[r.kind] }), el("code", { text: r.rule })),
+                el("div", { class: "pl-rule-head" }, el("span", { class: "pl-kind", text: KIND[r.kind] }), el("strong", { text: r.words })),
                 r.task_id !== state.selectedId || r.others.length
                     ? el("p", { class: "pl-muted", text: "Applies to: " + [r.task_title].concat(r.others).join(", ") }) : null,
-                r.message ? el("p", { class: "pl-rule-msg", text: r.message }) : null,
                 el("p", { class: "pl-muted", text: detail })));
         });
         s.appendChild(ul);
         return s;
     }
-    function fmtDelta(n) { return (n > 0 ? "+" : "") + (Math.round(n * 10) / 10); }
 
     /* ------------------------------------------------------------------ rule insights (badges) */
     async function loadRuleInsights() {
@@ -1223,7 +1221,7 @@
         if (!res.ok) { status(res.data.error || "Couldn’t save the rule.", "error"); return; }
         if (parseLocal(input.value).rule_text === code) input.value = "";      // otherwise the next thing is being typed already
         onBarInput();
-        status("Rule “" + res.data.rule.name + "” is active. Rebalance Week will respect it.", "success");
+        status("“" + res.data.rule.words + "” counts from the next plan on.", "success");
         loadRuleInsights();
     }
     async function compileRule(text) {
@@ -1250,7 +1248,7 @@
                 var s = await request("/api/rules", "POST", { lisp_code: r.lisp_code, source_nl: text });
                 if (!s.ok) { saveBtn.disabled = false; status(s.data.error || "Couldn’t save the rule.", "error"); return; }
                 saveBtn.textContent = "Saved";
-                status("Rule “" + r.name + "” is active. Rebalance Week will respect it.", "success");
+                status("“" + s.data.rule.words + "” counts from the next plan on.", "success");
                 loadRuleInsights();
             });
             return card;
@@ -1365,7 +1363,7 @@
         var r = state.risk || {}, s = r.summary || {}, waiting = waitingTasks(), n = waiting.length, lines = [];
         if (s.rescue_recommended || s.bottlenecks) lines.push(s.headline);
         (r.top_risks || []).filter(function (x) { return x.level !== "low"; }).slice(0, 2).forEach(function (x) {
-            var day = fmtDay(x.due.slice(0, 10), true);              // (the server writes these in the student's zone)
+            var day = fmtDay(x.due.slice(0, 10), true).replace(/^(Today|Tomorrow|Yesterday)$/, function (d) { return d.toLowerCase(); });       // (the server writes these in the student's zone)
             lines.push(quoted(x.title) + (new Date(x.due) < new Date() ? " was due " + day : " is due " + day + ": " + Math.round(x.probability * 100) + "% risk that the time won’t be enough"));
         });
         if (r.next_spike) lines.push(fmtDay(r.next_spike.date, true) + " has " + fmtMinutes(r.next_spike.planned_minutes) + " of study. Your daily limit is " + fmtMinutes(data.max_daily_minutes) + ".");
@@ -1404,18 +1402,18 @@
         var cards = res.data.plans.map(function (p) {
             var m = p.metrics;
             return el("div", { class: "pl-plan" },
-                el("div", { class: "pl-plan-head" }, el("strong", { text: p.label })),
+                el("div", { class: "pl-plan-head" }, el("strong", { text: p.name })),
                 el("p", { class: "pl-muted", text: p.note }),
                 el("dl", { class: "pl-plan-metrics" },
-                    el("dt", { text: "Deadline work missed" }), el("dd", { text: m.missed_minutes ? fmtMinutes(m.missed_minutes) + " (" + m.deadlines_missed + ")" : "None" }),
-                    el("dt", { text: "Blocks moved" }), el("dd", { text: String(m.moved_blocks) }),
+                    el("dt", { text: "Too late for a deadline" }), el("dd", { text: m.missed_minutes ? fmtMinutes(m.missed_minutes) + " (" + plural(m.deadlines_missed, "task") + ")" : "Nothing" }),
+                    el("dt", { text: "Study blocks moved" }), el("dd", { text: String(m.moved_blocks) }),
                     el("dt", { text: "Busiest day" }), el("dd", { text: fmtMinutes(m.peak_daily_minutes) })),
-                p.overridden_rules.length ? el("p", { class: "pl-plan-note" }, "Leaves these wishes out: ", p.overridden_rules.map(function (n) { return el("code", { text: n }); })) : null,
+                p.wishes_left_out.length ? el("p", { class: "pl-plan-note", text: "Leaves out: " + p.wishes_left_out.map(function (w) { return "“" + w + "”"; }).join(", ") }) : null,
                 p.deferred.length ? el("p", { class: "pl-plan-note", text: "For later: " + p.deferred.map(function (x) { return x.title; }).join(", ") }) : null,
                 p.highlights.length ? el("ul", { class: "pl-plan-why", "aria-label": "Why these times" }, p.highlights.map(function (h) {
                     return el("li", {}, el("span", { class: "pl-plan-slot" }, el("strong", { text: h.when }), " " + h.title), whyLine(h.why));
                 })) : null,
-                el("button", { type: "button", class: "btn btn-primary btn-sm", onclick: function () { applyRescue(res.data.proposal_id, p); } }, "Apply " + p.label));
+                el("button", { type: "button", class: "btn btn-primary btn-sm", onclick: function () { applyRescue(res.data.proposal_id, p); } }, "Use “" + p.name + "”"));
         });
         rescueEl.replaceChildren(
             el("div", { class: "pl-rescue-head" }, el("h3", { text: "Rescue my week" }),
@@ -1427,7 +1425,7 @@
     async function applyRescue(proposalId, plan) {
         rescueEl.hidden = true;
         list.focus({ preventScroll: true });
-        status("Applying " + plan.label + "…", "info");
+        status("Putting “" + plan.name + "” into your calendar…", "info");
         var next = {};
         plan.option.blocks.slice().sort(function (a, b) { return a.start_utc < b.start_utc ? -1 : 1; }).forEach(function (b) {
             var slot = fmtDay(b.start.slice(0, 10)) + " " + fmtTime(b.start.slice(11, 16));
@@ -1442,7 +1440,7 @@
             window.SPToast.applied(res.data.summary + ".", res.data.revision_id, function () { status("Your week is as it was before.", "success"); refresh(true); loadRisk(true); });
         } else {
             rescueEl.hidden = false;
-            refused("Couldn’t apply " + plan.label, res);
+            refused("Couldn’t use “" + plan.name + "”", res);
         }
         settled();
         loadRisk(true);

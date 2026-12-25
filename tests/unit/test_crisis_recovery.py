@@ -104,6 +104,14 @@ def test_three_plans_side_by_side(plans):
     assert any(p["pareto_optimal"] for p in result)
 
 
+def test_the_plans_have_names_and_sentences_for_students(plans):
+    *_x, result = plans
+    assert [p["name"] for p in result] == ["Fewest changes", "Lighter days", "Deadlines first"]
+    assert result[1]["note"] == "At most 2 h 30 min of study a day, with breaks of 25 minutes."
+    assert [p["wishes_left_out"] for p in result] == [[], [], ["history evening"]] and "wishes" in result[2]["note"]
+    assert "wishes" not in cr.propose(*crunch(), cfg())[2]["note"]                            # without any there is nothing to leave out
+
+
 def test_plans_are_valid_and_prerequisite_safe(plans):
     tasks, events, _b, _x, result = plans
     for p in result:

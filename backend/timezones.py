@@ -68,6 +68,11 @@ def duration(minutes):
     return " ".join(filter(None, (f"{hours} h" if hours else "", f"{rest} min" if rest or not hours else "")))
 
 
+def count(number, what):
+    """"1 task", "3 tasks"."""
+    return f"{number:,} {what}" + ("" if number == 1 else "s")
+
+
 def day_label(day, today):
     """A day in a few letters that can only mean one: Today, Tomorrow, Fri (of the next six days), Jan 15, or Jan 15, 2028."""
     ahead = (day - today).days

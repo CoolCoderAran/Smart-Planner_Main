@@ -129,7 +129,7 @@ def test_a_rule_that_fails_at_runtime_is_skipped_with_a_warning():
     tasks = TASKS + [m.TaskSpec(id=9, title="Lab", remaining_minutes=50, course="Chem")]
     res = m.optimize(tasks, EVENINGS, cfg(), rules=[flaky])
     assert any(b["task_id"] == 9 for b in res.options[0]["blocks"])
-    assert any("chem-bug" in w for w in res.warnings)
+    assert any("“chem bug” was left out" in w for w in res.warnings)
     assert res.symbolic["rules"][0]["disabled"] is True
 
 
@@ -239,7 +239,7 @@ def test_a_slow_rule_is_dropped_before_it_can_hold_the_server(monkeypatch):
         assert limit < clock[0] < limit + 0.1
         assert res.symbolic["errors"] == [{"rule": "slow", "error": "EvalTimeout: rule is too slow to check for every possible time"}]
         assert {r["name"]: r["disabled"] for r in res.symbolic["rules"]} == {"slow": True, "cheap": False}
-        assert any("'slow' was skipped" in w for w in res.warnings) and not res.options[0]["unscheduled"]
+        assert any(w.startswith("Your rule “slow” was left out, because it doesn’t work: ") for w in res.warnings) and not res.options[0]["unscheduled"]
 
 
 def test_a_busy_server_does_not_cost_a_student_their_rules(monkeypatch):

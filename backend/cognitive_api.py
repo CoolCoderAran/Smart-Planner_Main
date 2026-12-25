@@ -7,7 +7,7 @@
     POST /api/fsrs/units                    {task_id, enabled, desired_retention?}
     POST /api/fsrs/review                   {task_id, rating: again|hard|good|easy|1-4}
     GET  /api/risk/summary                  14-day forecast (?compact=1 for the Dashboard panel)
-    POST /api/rescue/propose                three Rescue plans (Minimal Churn / Protected / Sprint)
+    POST /api/rescue/propose                three Rescue plans (crisis_recovery.py)
     POST /api/rescue/apply                  {proposal_id, plan}  -> revision log (undoable)
 """
 from __future__ import annotations
@@ -256,7 +256,7 @@ def rescue_apply(user_id):
     if not intelligence._consume(conn, user_id, data["proposal_id"], "rescue"):
         return intelligence._already_applied("rescue")
     try:
-        summary = rebalance.apply_option(conn, user_id, dict(plan["option"], label=plan["label"]),
+        summary = rebalance.apply_option(conn, user_id, dict(plan["option"], label=plan["name"]),
                                          fingerprint=payload.get("blocks_fingerprint"),
                                          fingerprint_since=payload.get("blocks_since"),
                                          kind="rescue", verb="Rescued")

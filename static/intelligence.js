@@ -1,7 +1,6 @@
 // ==========================================
-// SYLLABIX INTELLIGENCE v2 PANELS
-// Rebalance (MCTS), syllabus ingest, and conflict-safe undo/restore.
-// Depends on postJson/getJson from ai.js. All dynamic text uses textContent.
+// THE PANEL BESIDE THE CHAT: plans to choose from, the syllabus import, and the history with undo and restore.
+// Depends on ai.js (postJson, getJson, TEXT, dayText, dueText). All dynamic text uses textContent.
 // ==========================================
 
 (function () {
@@ -32,12 +31,8 @@
     }
 
     function fmtTime(iso) {
-        const d = new Date(iso);
-        const opts = { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
-        if (profileTz) {
-            try { return d.toLocaleString(undefined, { ...opts, timeZone: profileTz }); } catch (e) { /* unknown zone */ }
-        }
-        return d.toLocaleString(undefined, opts);
+        const d = new Date(iso), zone = profileTz ? { timeZone: profileTz } : {};
+        return `${TEXT.date(d, { weekday: "short", month: "short", day: "numeric", ...zone })}, ${TEXT.time(d, zone)}`;
     }
 
     function pct(x) { return `${Math.round((x || 0) * 100)}%`; }
@@ -91,9 +86,9 @@
             });
 
             const v = data.velocity;
-            document.getElementById("velocityNote").textContent = v.samples
-                ? `Focus velocity: tasks take you ${v.ratio}× your estimates (from ${v.samples} completed task${v.samples === 1 ? "" : "s"}). Durations are scaled automatically.`
-                : "Focus velocity: link focus sessions to tasks to calibrate time estimates automatically.";
+            document.getElementById("velocityNote").textContent = !v.samples ? "After some focus sessions, plans use the time you really need for a task."
+                : Math.abs(v.ratio - 1) < 0.05 ? `Your tasks take about as long as you say (${TEXT.count(v.samples, "finished task")}).`
+                : `Your tasks take ${Math.round(v.ratio * 10) / 10} times as long as you say (${TEXT.count(v.samples, "finished task")}). Plans allow for that.`;
             prefsLoaded = true;
         } catch (e) {
             notice(document.getElementById("rebalanceResult"), e.message, "error");
@@ -108,7 +103,7 @@
             const { calendars } = await getJson("/api/intelligence/calendars");
             box.replaceChildren();
             if (!calendars.length) return;
-            box.appendChild(el("p", { class: "intel-note", text: "Hidden calendars are ignored when finding busy time (same switch as on the Calendar page):" }));
+            box.appendChild(el("p", { class: "intel-note", text: "Plan around these calendars (the same switches as on the Calendar page):" }));
             calendars.forEach(c => {
                 const cb = el("input", { type: "checkbox", checked: !c.is_hidden });
                 cb.addEventListener("change", async () => {
@@ -116,10 +111,10 @@
                         await postJson(`/api/intelligence/calendars/${c.id}`, { is_hidden: !cb.checked });
                     } catch (e) {
                         cb.checked = !cb.checked;
-                        alert(e.message);
+                        window.SPToast.error(e.message);
                     }
                 });
-                box.appendChild(el("label", { class: "calendar-toggle" }, cb, `${c.name || c.provider} (${c.provider})`));
+                box.appendChild(el("label", { class: "calendar-toggle" }, cb, c.name || c.provider));
             });
         } catch (e) { /* non-critical */ }
     }
@@ -133,7 +128,7 @@
         payload.work_days = [...form.querySelectorAll('input[name="work_days"]:checked')].map(i => Number(i.value));
         try {
             await postJson("/api/intelligence/preferences", payload);
-            notice(document.getElementById("rebalanceResult"), "Preferences saved.", "success");
+            notice(document.getElementById("rebalanceResult"), "Saved. The next plan uses them.", "success");
         } catch (e) {
             notice(document.getElementById("rebalanceResult"), e.message, "error");
         }
@@ -146,7 +141,7 @@
         const btn = document.getElementById("rebalanceBtn");
         const out = document.getElementById("rebalanceResult");
         btn.disabled = true;
-        notice(out, "Searching thousands of schedule variations…");
+        notice(out, "Trying out plans…");
         try {
             const plan = await postJson("/api/intelligence/rebalance", {});
             lastPlan = plan;
@@ -171,87 +166,75 @@
         const out = document.getElementById("rebalanceResult");
         out.replaceChildren();
         if (plan.empty) {
-            notice(out, plan.message || "Nothing to schedule.");
+            notice(out, plan.message);
             return;
         }
-        out.appendChild(el("p", { class: "intel-note",
-            text: `${plan.iterations.toLocaleString()} MCTS iterations in ${plan.elapsed_ms} ms · ${plan.task_count} task(s)` }));
-        (plan.warnings || []).forEach(w => out.appendChild(el("div", { class: "intel-notice warn", text: w })));
-        renderRuleTrace(out, plan.symbolic);
+        out.appendChild(el("p", { class: "intel-note", text: `${TEXT.count(plan.task_count, "open task")}, planned for the next ${TEXT.count(plan.preferences.horizon_days, "day")}.` }));
+        plan.warnings.forEach(w => out.appendChild(el("div", { class: "intel-notice warn", text: w })));
+        renderRules(out, plan.rules_at_work);
 
         plan.options.forEach((opt, idx) => {
             const card = el("div", { class: `plan-option${idx === 0 ? " best" : ""}` });
-            card.appendChild(el("div", { class: "plan-head" },
-                el("strong", { text: opt.label }),
-                el("span", { class: "score", text: `Score ${opt.reward.toFixed(2)}` })));
+            card.appendChild(el("div", { class: "plan-head" }, el("strong", { text: opt.label })));
             card.appendChild(el("p", { class: "intel-note", text: opt.description }));
             if (opt.equivalent_to && opt.equivalent_to.length) {
-                card.appendChild(el("p", { class: "intel-note",
-                    text: `${opt.equivalent_to.join(" and ")} produced this same plan, so only one option is shown.` }));
+                card.appendChild(el("p", { class: "intel-note", text: `${opt.equivalent_to.map(name => `“${name}”`).join(" and ")} would be the same plan.` }));
             }
-
-            const comps = el("div", { class: "components" });
-            [["deadline", "Deadlines"], ["prereq", "Order"], ["peak", "Energy"], ["balance", "Balance"],
-             ["churn", "Stability"], ["earliness", "Slack"], ["calibration", "Calibration"]].forEach(([k, label]) => {
-                comps.appendChild(el("span", { class: "component", title: label },
-                    el("span", { text: label }), el("b", { text: pct(opt.components[k]) })));
-            });
-            card.appendChild(comps);
-
-            const lateNote = opt.late_blocks ? ` · ${opt.late_blocks} late` : "";
-            const moved = opt.moved_near_blocks ? ` · moves ${opt.moved_near_blocks} block(s) in the next 48h` : "";
-            card.appendChild(el("p", { class: "intel-note",
-                text: `${opt.blocks.length} block(s)${lateNote}${moved}${opt.unscheduled.length ? ` · ${opt.unscheduled.length} unscheduled` : ""}` }));
+            const summary = facts(
+                TEXT.count(opt.blocks.length, "study block"), opt.late_blocks && `${opt.late_blocks} after the deadline`,
+                opt.moved_near_blocks && `moves ${TEXT.count(opt.moved_near_blocks, "block")} in the next 48 hours`,
+                opt.unscheduled.length && `${TEXT.count(opt.unscheduled.length, "task")} without enough time`);
+            summary.classList.add("plan-facts");
+            card.appendChild(summary);
 
             card.appendChild(renderDayMetrics(opt.day_metrics));
+            card.appendChild(el("details", { class: "plan-rating" }, el("summary", { text: "How good is it?" }), el("div", { class: "components" },
+                [["deadline", "In time"], ["prereq", "In the right order"], ["peak", "In your best hours"], ["balance", "Even days"],
+                 ["churn", "Few changes"], ["earliness", "Time to spare"], ["calibration", "Realistic"]].map(([key, label]) =>
+                    el("span", { class: "component" }, el("span", { text: label }), el("b", { text: pct(opt.components[key]) }))))));
 
             const list = el("ol", { class: "plan-blocks" });
-            opt.blocks.slice(0, 12).forEach(b => list.appendChild(el("li", { class: b.late ? "late" : "" },
+            opt.blocks.slice(0, 12).forEach(b => list.appendChild(el("li", {},
                 el("span", { text: fmtTime(b.start) }),
                 ` ${b.title}${b.chunk_count > 1 ? ` (${b.chunk_index}/${b.chunk_count})` : ""}`,
-                ...(b.why ? [whyLine(b.why)] : []),
-                ...(b.rules || []).slice(0, 2).map(r => el("small", { class: "rule-why", text: r.message })))));
+                b.why ? whyLine(b.why) : null)));
             if (opt.blocks.length > 12) list.appendChild(el("li", { class: "more", text: `+${opt.blocks.length - 12} more` }));
             card.appendChild(list);
 
             card.appendChild(el("button", {
                 type: "button", class: `glass-btn ${idx === 0 ? "primary" : ""} full-width`,
-                text: `Apply ${opt.label}`, onclick: () => applyPlan(opt.key),
+                text: "Use this plan", "aria-label": `Use this plan: ${opt.label}`, onclick: () => applyPlan(opt.key),
             }));
             out.appendChild(card);
         });
     }
 
-    /** Glass-box view of the student's symbolic rules: which fired and exactly why. */
-    function renderRuleTrace(out, symbolic) {
-        if (!symbolic || !(symbolic.rules || []).length) return;
-        const active = symbolic.rules.filter(r => !r.disabled).length;
-        const box = el("div", { class: "intel-notice rule-trace" },
-            el("strong", { text: `Your rules: ${active} active · ${symbolic.pruned_candidates} slot(s) ruled out` }));
-        (symbolic.trace || []).slice(0, 5).forEach(t => box.appendChild(
-            el("p", { class: "intel-note", text: `${t.task}: ${t.message}` })));
-        out.appendChild(box);
+    /** What the student's own rules did: which kept how many tasks away from times they rule out. */
+    function renderRules(out, rules) {
+        if (!rules.length) return;
+        out.appendChild(el("div", { class: "intel-notice rule-trace" }, el("strong", { text: "Your rules at work" }),
+            rules.map(r => el("p", { class: "intel-note", text: `“${r.words}” kept ${r.tasks.length > 1 ? `${r.tasks.length} tasks` : `“${r.tasks[0]}”`} out of those times.` }))));
     }
 
     function renderDayMetrics(days) {
-        const name = d => { const day = new Date(`${d.date}T12:00:00`); return `${day.toLocaleDateString(undefined, { weekday: "short" })} ${day.getDate()}`; };
+        const name = d => TEXT.date(new Date(`${d.date}T12:00:00Z`), { weekday: "short", day: "numeric", timeZone: "UTC" }).replace(/^(\d+) (.*)$/, "$2 $1");       // "Sat 26"
+        const full = { high: "very full", medium: "quite full", low: "fine" };
         const wrap = el("div", { class: "day-metrics", role: "img",
-            "aria-label": "Daily load. " + days.map(d => `${name(d)}: ${d.scheduled_minutes} of ${d.capacity_minutes} minutes, ${d.risk_level} risk`).join(". ") });
+            "aria-label": "How full each day gets. " + days.map(d => `${name(d)}: ${TEXT.duration(d.scheduled_minutes)} of ${TEXT.duration(d.capacity_minutes)}, ${full[d.risk_level] || "fine"}`).join(". ") });
         days.forEach(d => {
-            const date = new Date(`${d.date}T12:00:00`);
             const height = Math.min(100, Math.round((d.load_ratio || 0) * 100));
             wrap.appendChild(el("div", {
                 class: `day risk-${d.risk_level}`,
-                title: `${d.date}: ${d.scheduled_minutes} min planned of ${d.capacity_minutes} free · risk ${d.risk_level}`,
+                title: `${name(d)}: ${TEXT.duration(d.scheduled_minutes)} of study, ${TEXT.duration(d.capacity_minutes)} free`,
             },
                 el("div", { class: "bar" }, el("span", { style: `height:${height}%` })),
-                el("small", { text: date.toLocaleDateString(undefined, { weekday: "narrow" }) })));
+                el("small", { text: name(d)[0] })));
         });
         // The numbers are tooltips: without a mouse, the days that matter have to be written out.
         const at = level => days.filter(d => d.risk_level === level), worst = at("high").length ? at("high") : at("medium");
         const more = worst.length > 4 ? ` and ${worst.length - 4} more` : "";
         return el("div", {}, wrap, el("p", { class: "intel-note", text: worst.length
-            ? `${worst[0].risk_level === "high" ? "High" : "Medium"} risk: ${worst.slice(0, 4).map(name).join(", ")}${more}` : "No day at risk." }));
+            ? `${worst[0].risk_level === "high" ? "Very full" : "Quite full"}: ${worst.slice(0, 4).map(name).join(", ")}${more}` : "No day gets too full." }));
     }
 
     async function applyPlan(optionKey) {
@@ -260,7 +243,7 @@
         try {
             const res = await postJson("/api/intelligence/rebalance/apply", { proposal_id: lastPlan.proposal_id, option: optionKey });
             lastPlan = null;
-            notice(out, `${res.summary}. You can undo this from History.`, "success");
+            notice(out, `${res.summary}. You can undo this under History.`, "success");
             window.SPToast.applied(`${res.summary}.`, res.revision_id, () => { notice(out, "Your schedule is as it was before."); refreshRevisions(); });
             refreshRevisions();
         } catch (e) {
@@ -284,7 +267,7 @@
             return;
         }
         btn.disabled = true;
-        notice(out, file ? "Reading your PDF and extracting tasks…" : "Extracting tasks…");
+        notice(out, file ? "Reading your PDF…" : "Reading…");
         try {
             const res = await fetch("/api/intelligence/ingest", {
                 method: "POST",
@@ -293,8 +276,8 @@
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok) {
-                if (data.code === "AI_NOT_CONFIGURED" && window.setAiConfigured) setAiConfigured(false);
-                throw new Error(data.error || "Import failed.");
+                if (data.code === "AI_NOT_CONFIGURED") setAiConfigured(false);
+                throw new Error(data.error || "That didn’t work. Please try again.");
             }
             lastIngest = data;
             renderIngest(data);
@@ -308,27 +291,31 @@
     function renderIngest(data) {
         const out = document.getElementById("ingestResult");
         out.replaceChildren();
-        out.appendChild(el("h4", { text: data.course_name || "Extracted items" }));
+        out.appendChild(el("h4", { text: data.course_name || "What’s in it" }));
+        if (!data.items.length) {
+            out.appendChild(el("p", { class: "intel-notice", text: "No assignments or exams were found in it." }));
+            return;
+        }
         (data.warnings || []).forEach(w => out.appendChild(el("div", { class: "intel-notice warn", text: w })));
 
         const byRef = Object.fromEntries(data.items.map(i => [i.ref, i]));
+        const over = data.items.filter(i => i.is_over).length;
+        if (over) out.appendChild(el("p", { class: "intel-note", text: `${over === data.items.length ? "All" : over} of these are over already. Tick the ones that are still open.` }));
         const list = el("div", { class: "ingest-items" });
         data.items.forEach(item => {
             const deps = item.depends_on.map(r => byRef[r]?.title || r).join(", ");
             list.appendChild(el("label", { class: "ingest-item" },
-                el("input", { type: "checkbox", value: item.ref, checked: true }),
+                el("input", { type: "checkbox", value: item.ref, checked: !item.is_over }),
                 el("div", {},
                     el("strong", { text: item.title }),
-                    el("p", { class: "intel-note", text:
-                        `${item.kind} · ${item.due_date ? `due ${item.due_date}${item.due_time ? " " + item.due_time : ""}` : "no date"}`
-                        + (item.due_expression ? ` (“${item.due_expression}”)` : "")
-                        + ` · ~${item.estimated_minutes} min`
-                        + (item.subtasks.length ? ` · ${item.subtasks.length} step(s)` : "") }),
+                    facts(item.kind[0].toUpperCase() + item.kind.slice(1),
+                          (item.due_date ? `${item.is_over ? "was " : ""}due ${dueText(item.due_date, item.due_time)}` : "no date") + (item.due_expression ? ` (“${item.due_expression}”)` : ""),
+                          `about ${TEXT.duration(item.estimated_minutes)}`, item.subtasks.length && TEXT.count(item.subtasks.length, "step")),
                     deps ? el("p", { class: "intel-note deps", text: `After: ${deps}` }) : null)));
         });
         out.appendChild(list);
         out.appendChild(el("button", {
-            type: "button", class: "glass-btn primary full-width", text: "Add selected to Planner",
+            type: "button", class: "glass-btn primary full-width", text: "Add to my Planner",
             onclick: applyIngest,
         }));
     }
@@ -338,13 +325,14 @@
         if (!lastIngest) return;
         const refs = [...out.querySelectorAll(".ingest-item input:checked")].map(i => i.value);
         if (!refs.length) {
-            notice(out, "Select at least one item.", "warn");
+            window.SPToast.show("Tick at least one of them.");
             return;
         }
         try {
             const res = await postJson("/api/intelligence/ingest/apply", { proposal_id: lastIngest.proposal_id, refs });
             lastIngest = null;
-            notice(out, `${res.summary}. Prerequisites were added automatically. Open Rebalance to schedule study time.`, "success");
+            notice(out, `${res.summary}. Rebalance finds study time for them.`, "success");
+            window.SPToast.applied(`${res.summary}.`, res.revision_id, () => { notice(out, "They are out of your Planner again."); refreshRevisions(); });
             refreshRevisions();
         } catch (e) {
             notice(out, e.message, "error");
@@ -361,24 +349,24 @@
             const { revisions } = await getJson("/api/intelligence/revisions");
             box.replaceChildren();
             if (!revisions.length) {
-                notice(box, "No Syllabix AI changes yet.");
+                notice(box, "Nothing yet.");
                 return;
             }
             revisions.forEach(rev => {
-                const linked = rev.linked_blocks ? `, ${rev.linked_blocks} linked study block(s)` : "";
-                const changes = (rev.changes.map(c => `${c.n} ${c.entity_type} ${c.action}`).join(", ") || "no changes") + linked;
+                const what = { task: "task", event: "study block" }, done = { create: "added", update: "changed", delete: "removed" };
+                const status = { undone: "Undone", partially_undone: "Partly undone" }[rev.status];
+                const changes = rev.changes.map(c => `${TEXT.count(c.n, what[c.entity_type])} ${done[c.action]}`);
+                if (rev.linked_blocks && status) changes.push(`${TEXT.count(rev.linked_blocks, "study block")} went with them`);
                 const row = el("div", { class: `revision status-${rev.status}` },
-                    el("div", { class: "plan-head" },
-                        el("strong", { text: rev.summary || rev.kind }),
-                        el("span", { class: "badge", text: rev.status.replace("_", " ") })),
-                    el("p", { class: "intel-note", text: `${fmtTime(rev.created_at)} · ${changes}` }));
+                    el("div", { class: "plan-head" }, el("strong", { text: rev.summary || "A change" }), status ? el("span", { class: "badge", text: status }) : null),
+                    el("p", { class: "intel-note", text: [fmtTime(rev.created_at), changes.join(", ")].filter(Boolean).join(" · ") }));
                 const actions = el("div", { class: "revision-actions" });
                 if (rev.status !== "undone") {
                     actions.appendChild(el("button", { type: "button", class: "glass-btn", text: "Undo",
                         onclick: () => revert(rev.id, "undo", row) }));
                 }
                 if (rev.status !== "applied") {
-                    actions.appendChild(el("button", { type: "button", class: "glass-btn", text: "Restore Syllabix AI version",
+                    actions.appendChild(el("button", { type: "button", class: "glass-btn", text: "Do it again",
                         onclick: () => revert(rev.id, "restore", row) }));
                 }
                 row.appendChild(actions);
@@ -393,43 +381,45 @@
     async function revert(revisionId, direction, row, resolutions = {}) {
         try {
             const res = await postJson(`/api/intelligence/revisions/${revisionId}/${direction}`, { resolutions });
-            const sync = res.pending_calendar_sync
-                ? ` ${res.pending_calendar_sync} synced calendar event(s) are being updated on your connected calendar.` : "";
-            const kept = res.kept_manual ? ` Kept ${res.kept_manual} manual edit(s).` : "";
-            const linkedNote = res.linked_blocks_removed
-                ? ` Also removed ${res.linked_blocks_removed} study block(s) scheduled for those tasks.` : "";
             await refreshRevisions();
-            const box = document.getElementById("revisionList");
-            box.prepend(el("div", { class: "intel-notice success",
-                text: `${direction === "undo" ? "Undone" : "Restored"}: ${res.changed} change(s).${kept}${linkedNote}${sync}` }));
+            document.getElementById("revisionList").prepend(el("div", { class: "intel-notice success", text: [
+                direction === "undo" ? "Undone." : "Done again.",
+                res.linked_blocks_removed && `${TEXT.count(res.linked_blocks_removed, "study block")} for those tasks went with them.`,
+                res.kept_manual && `${TEXT.count(res.kept_manual, "change")} of yours stayed.`,
+                res.pending_calendar_sync && "Your connected calendar follows in a moment.",
+            ].filter(Boolean).join(" ") }));
         } catch (e) {
             if (e.code === "REVISION_CONFLICT") {
                 showConflicts(revisionId, direction, row, e.data.conflicts);
             } else {
-                alert(e.message);
+                window.SPToast.error(e.message);
             }
         }
     }
 
+    // what a student calls the columns they can change
+    const FIELDS = { title: "title", subject: "course", priority: "priority", due_date: "due date", due_time: "due date", estimated_minutes: "length", notes: "notes",
+                     completed: "done or not", start_time: "time", end_time: "time", location: "place", description: "notes", is_deleted: "deleted", recurrence: "repeats" };
+
     function showConflicts(revisionId, direction, row, conflicts) {
         row.querySelector(".conflict-box")?.remove();
         const box = el("div", { class: "conflict-box", role: "group", "aria-label": "Resolve conflicts" },
-            el("p", { text: `${conflicts.length} item(s) were edited after this Syllabix AI change. Choose what to keep:` }));
+            el("p", { text: `You’ve changed ${conflicts.length === 1 ? "one of these" : `${conflicts.length} of these`} since. What do you want to keep?` }));
         const choices = {};
         conflicts.forEach(c => {
             choices[c.item_id] = "keep_manual";
             const name = `conflict-${revisionId}-${c.item_id}`;
-            const fields = c.changed_fields.length ? `Changed: ${c.changed_fields.join(", ")}` : "";
+            const fields = [...new Set(c.changed_fields.map(f => FIELDS[f]).filter(Boolean))].join(", ");
             const keep = el("input", { type: "radio", name, value: "keep_manual", checked: true });
             const over = el("input", { type: "radio", name, value: "overwrite" });
             [keep, over].forEach(r => r.addEventListener("change", () => { choices[c.item_id] = r.value; }));
             box.appendChild(el("div", { class: "conflict" },
-                el("strong", { text: `${c.entity_type === "task" ? "Task" : "Event"}: ${c.title || "#" + c.entity_id}` }),
-                fields ? el("p", { class: "intel-note", text: fields }) : null,
-                el("label", {}, keep, " Keep my manual edit"),
-                el("label", {}, over, direction === "undo" ? " Restore the version from before Syllabix AI" : " Restore the Syllabix AI version")));
+                el("strong", { text: c.title || (c.entity_type === "task" ? "A task" : "A study block") }),
+                fields ? el("p", { class: "intel-note", text: `You changed: ${fields}` }) : null,
+                el("label", {}, keep, " Keep it as I changed it"),
+                el("label", {}, over, direction === "undo" ? " Put it back to how it was before" : " Put it back to how Syllabix had it")));
         });
-        box.appendChild(el("button", { type: "button", class: "glass-btn primary", text: "Apply choices",
+        box.appendChild(el("button", { type: "button", class: "glass-btn primary", text: "Go on",
             onclick: () => revert(revisionId, direction, row, choices) }));
         row.appendChild(box);
     }
@@ -440,7 +430,7 @@
         const file = document.getElementById("syllabusFile");
         if (file) file.addEventListener("change", () => {
             const label = document.getElementById("syllabusFileLabel");
-            label.textContent = file.files[0] ? `📄 ${file.files[0].name}` : "Choose a PDF (max 10 MB)";  // textContent: file names are untrusted
+            label.textContent = file.files[0] ? file.files[0].name : "Choose a PDF (up to 10 MB)";  // textContent: file names are untrusted
         });
     });
 })();

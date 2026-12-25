@@ -8,27 +8,25 @@ All routes are JSON, authenticated, user-scoped and CSRF-protected (app.protect_
     POST   /api/rules/<id>   (or PATCH)  {is_active?, priority?, lisp_code?, source_nl?}
     DELETE /api/rules/<id>   (or POST /api/rules/<id>/delete)
     POST   /api/rules/compile            {text, save?}  natural language -> validated defrules
-    POST   /api/rules/dry-run            {rule_id} or {lisp_code}  -> 14-day before/after preview
 
 Nothing reaches PostgreSQL until it has passed lisp_engine.validate_program (read, compile,
 static types, smoke run under budget), whether it came from the student or from the model.
 """
 from __future__ import annotations
 
-import dataclasses
 from typing import List, Literal
 
 import psycopg
-from flask import Blueprint, current_app, jsonify
+from flask import Blueprint, jsonify
 from pydantic import BaseModel, ConfigDict, Field
 
 import config
 import db
 import milestones
 import openai_client
-import throttle
+import trust
 from ai_metrics import Timer, log_request
-from api import api_error, json_body, whole_number
+from api import api_error, json_body
 from auth import require_auth
 from lisp_engine import LispError, RuleBinding, compile_cached, rule_for, validate_program
 
@@ -36,11 +34,6 @@ rules_bp = Blueprint("rules", __name__, url_prefix="/api/rules")
 
 MAX_RULES_PER_USER = 25
 MAX_NL_CHARS = 500
-DRY_RUN_HORIZON_DAYS = 14
-DRY_RUN_ITERATIONS = 300
-DRY_RUN_BUDGET_MS = 1200
-DRY_RUN_PER_MINUTE = 6
-DRY_RUN_PER_DAY = 150
 _COLUMNS = "id, name, kind, source_nl, lisp_code, is_active, priority, version, created_at, updated_at"
 
 
@@ -61,8 +54,13 @@ def _priority(value):
 
 
 def _row(r, detail=False):
+    try:
+        rule = compile_cached(r["lisp_code"])
+        words = trust.rule_words(rule)
+    except LispError:                     # stored before an engine change
+        words = r["name"].replace("-", " ")
     out = {
-        "id": r["id"], "name": r["name"], "kind": r["kind"], "source_nl": r["source_nl"],
+        "id": r["id"], "name": r["name"], "words": words, "kind": r["kind"], "source_nl": r["source_nl"],
         "lisp_code": r["lisp_code"], "is_active": r["is_active"], "priority": r["priority"],
         "version": r["version"],
         "created_at": r["created_at"].isoformat() if r.get("created_at") else None,
@@ -95,7 +93,7 @@ def active_rules(conn, user_id):
         try:
             rule = rule_for(user_id, r["id"], r["version"], r["lisp_code"])
         except LispError as exc:
-            warnings.append(f"Rule '{r['name']}' was skipped: {exc}")
+            warnings.append(f"Your rule “{r['name'].replace('-', ' ')}” was left out, because it doesn’t work: {exc}")
             continue
         bindings.append(RuleBinding(r["id"], rule.name, rule.kind, r["priority"], rule))
     return bindings, warnings
@@ -276,6 +274,7 @@ PRIMITIVES
 
 GUIDANCE
 - "never / always / don't / no" -> :hard. "prefer / try to / front-load / avoid if possible" -> :soft.
+- "Not after 7 PM" and "until 7 PM" are about when a block ENDS (slot-end-hour); "not before 9 AM" and "from 9 AM on" are about when it starts (slot-hour).
 - Match courses case-insensitively. When the student names a kind of work ("problem sets"), you may also test the title with (search "problem set" (string-downcase (task-title task))).
 - Find exams with (search "exam" (string-downcase (event-title e))).
 - One rule per independent preference, at most 5. Anything you cannot express goes in "unsupported"; never guess.
@@ -283,7 +282,7 @@ GUIDANCE
 EXAMPLES
 "No math after 7pm" ->
 (defrule no-late-math :hard "No math after 7 PM." (task slot)
-  (not (and (string-equal (task-course task) "Math") (>= (slot-hour slot) 19.0))))
+  (not (and (string-equal (task-course task) "Math") (> (slot-end-hour slot) 19.0))))
 "Give me 30 minutes after exams" ->
 (defrule exam-recovery :hard "Leave 30 minutes free after an exam." (slot state)
   (every (lambda (e)
@@ -361,8 +360,8 @@ def compile_rules(user_id):
     if len(text) > MAX_NL_CHARS:
         return api_error(f"Please keep it under {MAX_NL_CHARS} characters.", "TEXT_TOO_LONG", 400)
     if not openai_client.is_configured():
-        return api_error("Rule compilation needs Syllabix AI, and the AI service isn't set up on this "
-                         "server (OPENAI_API_KEY).", "AI_NOT_CONFIGURED", 503, ai_configured=False)
+        return api_error("Writing a rule from your words needs Syllabix AI, which isn’t available right now. The Quick start has rules "
+                         "to copy.", "AI_NOT_CONFIGURED", 503, ai_configured=False)
     allowed, rate_error = ai.check_rate_limit(user_id)
     if not allowed:
         return api_error(rate_error, "RATE_LIMITED", 429)
@@ -400,115 +399,3 @@ def compile_rules(user_id):
         conn.commit()
     log_request(user_id, "rules_compile", "ok", model=model, latency_ms=timer.ms, usage=usage)
     return jsonify({"success": True, "rules": results, "unsupported": unsupported, "saved": saved})
-
-
-# ---------------------------------------------------------------------------
-# Dry run: how would this rule change my next 14 days?
-# ---------------------------------------------------------------------------
-
-def _summary(result):
-    opt = result.options[0]
-    return {
-        "reward": opt["reward"],
-        "rule_score": opt.get("rule_score"),
-        "blocks": [{k: b[k] for k in ("task_id", "title", "chunk_index", "start", "end", "date", "start_time",
-                                      "end_time", "late")} | {"rules": b.get("rules", [])} for b in opt["blocks"]],
-        "unscheduled": opt["unscheduled"],
-    }
-
-
-def _diff(before, after, trace):
-    key = lambda b: (b["task_id"], b["chunk_index"])  # noqa: E731
-    old = {key(b): b for b in before["blocks"]}
-    new = {key(b): b for b in after["blocks"]}
-    why_task = {}
-    for t in trace:
-        why_task.setdefault(t["task_id"], []).append(t["message"])
-    moved, added, removed = [], [], []
-    for k, b in new.items():
-        reasons = [n["message"] for n in b.get("rules", [])] + why_task.get(b["task_id"], [])
-        if k not in old:
-            added.append({"task_id": b["task_id"], "title": b["title"], "to": b["start"], "why": reasons[:3]})
-        elif old[k]["start"] != b["start"]:
-            moved.append({"task_id": b["task_id"], "title": b["title"], "chunk_index": b["chunk_index"],
-                          "from": old[k]["start"], "to": b["start"], "why": reasons[:3]})
-    for k, b in old.items():
-        if k not in new:
-            removed.append({"task_id": b["task_id"], "title": b["title"], "from": b["start"],
-                            "why": why_task.get(b["task_id"], [])[:3]})
-    return {"moved": moved, "added": added, "removed": removed}
-
-
-@rules_bp.route("/dry-run", methods=["POST"])
-@require_auth
-def dry_run(user_id):
-    import mcts_scheduler
-    import scheduling_data
-
-    data = json_body()
-    conn = db.get_db()
-    baseline, warnings = active_rules(conn, user_id)
-    if data.get("rule_id") not in (None, ""):
-        rule_id = whole_number(data["rule_id"])
-        if rule_id is None:
-            return api_error("rule_id must be an integer.", "VALIDATION_ERROR", 400)
-        row = _owned(conn, user_id, rule_id)
-        if row is None:
-            return api_error("Rule not found.", "RULE_NOT_FOUND", 404)
-        try:
-            rule = rule_for(user_id, row["id"], row["version"], row["lisp_code"])
-        except LispError as exc:
-            return _invalid(exc)
-        candidate = RuleBinding(row["id"], rule.name, rule.kind, row["priority"], rule)
-        baseline = [b for b in baseline if b.id != row["id"]]
-    elif str(data.get("lisp_code") or "").strip():
-        try:
-            rule = validate_program(str(data["lisp_code"]).strip())
-            priority = _priority(data.get("priority"))
-        except LispError as exc:
-            return _invalid(exc)
-        except ValueError as exc:
-            return api_error(str(exc), "VALIDATION_ERROR", 400)
-        candidate = RuleBinding(None, rule.name, rule.kind, priority, rule)
-        baseline = [b for b in baseline if b.name != rule.name]
-    else:
-        return api_error("Send a rule_id or lisp_code to preview.", "VALIDATION_ERROR", 400)
-
-    timer = Timer()
-    tasks, events, existing, cfg, _meta = scheduling_data.load_inputs(
-        conn, user_id, overrides={"horizon_days": DRY_RUN_HORIZON_DAYS})
-    rule_info = candidate.rule.describe() | {"id": candidate.id, "priority": candidate.priority}
-    if not tasks:
-        log_request(user_id, "rules_dry_run", "empty", latency_ms=timer.ms)
-        return jsonify({"success": True, "empty": True, "rule": rule_info,
-                        "message": "No open tasks need study time, so there is nothing to preview."})
-    rate_error = throttle.quota_error("rule previews", user_id, DRY_RUN_PER_MINUTE, DRY_RUN_PER_DAY)
-    if rate_error:
-        return api_error(rate_error, "RATE_LIMITED", 429)
-    db.release_db()   # CPU-bound from here on
-    # Fixed seed and an iteration (not wall-clock) bound, so both runs see the same search.
-    cfg = dataclasses.replace(cfg, profiles=("recommended",), iterations=DRY_RUN_ITERATIONS,
-                              time_budget_ms=DRY_RUN_BUDGET_MS)
-    try:
-        before = mcts_scheduler.optimize(tasks, events, cfg, existing_blocks=existing, rules=baseline)
-        after = mcts_scheduler.optimize(tasks, events, cfg, existing_blocks=existing, rules=baseline + [candidate])
-    except Exception:  # noqa: BLE001
-        current_app.logger.exception("Rule dry-run failed")
-        log_request(user_id, "rules_dry_run", "error", error_code="SCHEDULER_ERROR", latency_ms=timer.ms)
-        return api_error("The scheduler hit an unexpected problem.", "SCHEDULER_ERROR", 500)
-    trace = [t for t in (after.symbolic or {}).get("trace", []) if t["rule"] == candidate.name]
-    b_sum, a_sum = _summary(before), _summary(after)
-    log_request(user_id, "rules_dry_run", "ok", latency_ms=timer.ms,
-                mcts_iterations=before.iterations + after.iterations, reward_score=after.reward)
-    return jsonify({
-        "success": True,
-        "rule": rule_info,
-        "horizon_days": cfg.horizon_days,
-        "baseline": b_sum,
-        "with_rule": a_sum,
-        "changes": _diff(b_sum, a_sum, trace),
-        "trace": trace,
-        "evaluations": (after.symbolic or {}).get("evaluations", 0),
-        "warnings": warnings + after.warnings,
-    })
-

@@ -33,7 +33,6 @@ CLOSED = {
     "calendar_hub.default_target", "calendar_hub.dismiss_conflict",                                                         # other services
     "calendar_hub.subscription_enable", "calendar_hub.subscription_regenerate", "calendar_hub.subscription_disable",        # a link for anybody
     "voice.listen",                                                            # costs money, and it is somebody's voice
-    "ai.import_local_history",                                                 # chats a student has left in this browser long ago
 }
 
 
@@ -91,7 +90,7 @@ def student(make_client, sql):
         "event_id": a.post("/api/calendar/events/add", json={"title": "PRIVATE event", "start_time": "2030-01-05T10:00",
                                                              "end_time": "2030-01-05T11:00"}).get_json()["event_id"],
         "revision_id": a.post("/planner/accept-proposal", json={"title": "PRIVATE from the chat"}).get_json()["revision_id"],
-        "thread_id": a.post("/api/ai/threads", json={"title": "PRIVATE talk"}).get_json()["thread"]["id"],
+        "thread_id": sql.scalar("INSERT INTO chat_threads (user_id, title) VALUES (%s, 'PRIVATE talk') RETURNING id", a.user_id),
         "connection_id": sql.insert("calendar_connections", user_id=a.user_id, provider="google", display_name="PRIVATE calendar", can_write=True),
         "proposal_id": sql.insert("ai_proposals", user_id=a.user_id, kind="rebalance", payload=json.dumps({"options": []})),
     }
@@ -440,9 +439,10 @@ def test_a_new_demo_brings_no_new_allowance(start_demo, sql):
     assert again.post("/api/feedback", json={"message": "Hello again"}).status_code == 429
     assert elsewhere.post("/api/feedback", json={"message": "Hello from elsewhere"}).status_code == 201
 
-    broken = {"lisp_code": "(defrule ok :hard (task) t)"}
-    tries = [guest.post("/api/rules/dry-run", json=broken).status_code for guest in [wrote] * 3 + [again] * 4]
-    assert tries == [200] * 6 + [429]
+    allowed = intelligence.REBALANCE_PER_MINUTE
+    tries = [guest.post("/api/intelligence/rebalance", json={"time_budget_ms": 250, "horizon_days": 2}).status_code
+             for guest in [wrote] * 3 + [again] * (allowed - 2)]
+    assert tries == [200] * allowed + [429]
 
 
 def test_what_a_guest_writes_to_us_outlives_the_demo(guest, sql):
@@ -488,7 +488,7 @@ def test_guests_cannot_keep_the_server_busy_with_files(guest, client, cheap_ai, 
 # --------------------------------------------------------------------------- leaving
 def test_exit_deletes_everything_and_ends_the_session(guest, client, start_demo, everything, sql):
     guest.post("/planner/add", json={"title": "Mine"})
-    guest.post("/api/ai/threads", json={"title": "Talk"})
+    sql("INSERT INTO chat_threads (user_id, title) VALUES (%s, 'Talk')", guest.user_id)
     other = start_demo()
     student, another = everything(client.user_id), everything(other.user_id)
     r = guest.raw.post("/demo/exit", data={"csrf_token": guest.csrf})

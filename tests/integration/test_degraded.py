@@ -116,15 +116,15 @@ def test_the_ordinary_badges_do_not_depend_on_the_mastery_badges(student, sql, s
 
 # --------------------------------------------------------------------------- focus
 def test_the_focus_cockpit_without_its_rules(student, times_out, caplog):
-    add_rule(student, "anything_goes")
+    student.post("/api/rules", json={"lisp_code": '(defrule any-time :soft "Any time is fine." (task) 5)'})
 
     def why():
         r = student.get(f"/focus/cockpit?task_id={student.essay}")
         assert r.status_code == 200
         return r.get_json()["task"]["why"]
-    assert "Respects anything-goes" in why()["chips"]
+    assert "Your wish: Any time is fine" in why()["chips"]
     times_out(RULE_QUERY)
-    assert why()["chips"][0].startswith("Scheduled block until") and "Respects anything-goes" not in why()["chips"]
+    assert why()["chips"][0].startswith("Scheduled block until") and not any("wish" in chip for chip in why()["chips"])
     assert why()["detail"] and "Rule context failed for the focus cockpit" in caplog.text
 
 

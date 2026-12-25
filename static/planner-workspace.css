@@ -34,10 +34,10 @@
 .pl-course-dot { width: 8px; height: 8px; border-radius: 3px; background: var(--course, var(--text-muted)); flex: none; }
 .pl-course-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 .pl-rulerow { display: flex; align-items: center; gap: 8px; padding: 2px 4px 2px 8px; }
-.pl-rulerow .pl-fchip { flex: 1; min-width: 0; justify-content: space-between; height: 28px; border-color: transparent; background: transparent; padding: 0 6px; border-radius: 8px; }
+.pl-rulerow .pl-fchip { flex: 1; min-width: 0; justify-content: space-between; height: auto; min-height: 28px; border-color: transparent; background: transparent; padding: 0 6px; border-radius: 8px; }
 .pl-rulerow .pl-fchip:hover:not(:disabled) { background: var(--bg-elevated); }
 .pl-rulerow.is-off .pl-fchip { color: var(--text-muted); text-decoration: line-through; cursor: default; }
-.pl-rule-name { overflow: hidden; text-overflow: ellipsis; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+.pl-rule-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; text-align: left; line-height: 1.3; font-size: 12.5px; }
 .pl-addrule { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; margin: 4px 0 0 8px; height: 26px; padding: 0 10px; border-radius: 99px;
               border: 1px dashed var(--border-strong); background: transparent; color: var(--text-secondary); font-size: 12px; font-weight: 600; }
 .pl-addrule .ic { width: 12px; height: 12px; }
@@ -51,7 +51,7 @@
 .pl-fchip:hover { border-color: var(--border-strong); color: var(--text-primary); }
 .pl-fchip[aria-pressed="true"] { background: var(--accent-soft); border-color: transparent; color: var(--accent-text); }
 .pl-fchip .ic { width: 12px; height: 12px; }
-.pl-fchip-rule.is-hard .ic { color: var(--danger); }
+.pl-fchip-rule.is-hard .ic { color: var(--text-secondary); }
 .pl-fchip-rule.is-soft .ic { color: var(--accent-text); }
 .pl-empty-note { font-size: 12px; color: var(--text-muted); padding: 2px 0; }
 .pl-linkbtn { border: 0; background: none; padding: 0; color: var(--accent-text); font-size: 12px; font-weight: 600; }
@@ -232,7 +232,7 @@ html:has(> .pl-body) { scroll-padding-top: 168px; }        /* the bar is sticky 
 .pl-lock { color: var(--warning); background: var(--warning-soft); }
 .pl-unlock { color: var(--success); background: var(--success-soft); }
 .pl-rulechip { cursor: pointer; }
-.pl-rulechip.is-hard { color: var(--danger); background: var(--danger-soft); }
+.pl-rulechip.is-hard { color: var(--text-secondary); background: var(--bg-elevated); }
 .pl-rulechip.is-soft { color: var(--accent-text); background: var(--accent-soft); }
 .pl-rulechip:hover { filter: brightness(1.08); }
 /* Progressive disclosure: the rule badge is an icon until the row is hovered or focused. */
@@ -315,14 +315,13 @@ html:has(> .pl-body) { scroll-padding-top: 168px; }        /* the bar is sticky 
 .pl-reasons { margin-top: 6px; display: flex; flex-direction: column; gap: 3px; padding-left: 20px; }
 .pl-reasons li { font-size: 12.5px; color: var(--text-secondary); list-style: disc; }
 .pl-rule-list > li { padding: 10px 12px; border-radius: 12px; background: var(--bg-surface); border: 1px solid var(--border-hairline); display: flex; flex-direction: column; gap: 4px; }
-.pl-rule-list > li.is-hard { border-left: 3px solid var(--danger); }
+.pl-rule-list > li.is-hard { border-left: 3px solid var(--text-secondary); }
 .pl-rule-list > li.is-soft { border-left: 3px solid var(--accent-primary); }
 .pl-rule-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.pl-rule-head code { font: 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--text-primary); }
+.pl-rule-head strong { font-size: 13px; font-weight: 600; color: var(--text-primary); }
 .pl-code summary { width: fit-content; min-height: 28px; padding: 4px 0; font-size: 12.5px; color: var(--text-secondary); cursor: pointer; }
 .pl-kind { font-size: 10.5px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; padding: 1px 6px; border-radius: 6px; background: var(--bg-elevated); color: var(--text-secondary); }
 .is-hard > .pl-rule-head .pl-kind, .pl-rulecard .pl-kind { color: var(--accent-text); }
-.pl-rule-msg { font-size: 13px; color: var(--text-primary); }
 
 /* ------------------------------------------------------------------ responsive */
 @media (max-width: 1279px) { .pl-bar { top: 82px; } }

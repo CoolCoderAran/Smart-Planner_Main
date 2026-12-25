@@ -102,6 +102,16 @@ def test_a_rule_about_a_day_is_no_reason_for_a_block_on_another_one(scheduler_co
     assert option["blocks"] and not any("Monday" in fact for b in option["blocks"] for fact in b["why"]["facts"])
 
 
+def test_the_rules_at_work_are_named_by_their_words_and_the_busiest_comes_first():
+    no_math, fridays = binding(RULES["no_morning_math"], rid=1), binding('(defrule fridays-off :hard (slot) (not (eq (slot-day-of-week slot) :fri)))', rid=2)
+    def cut(rule, task, times):
+        return {"rule": rule.name, "task": task, "task_id": 1, "pruned_candidates": times, "message": "Blocked by rule `x`: slot-hour 9.0 < 12.0"}
+    trace = [cut(fridays, "Essay", 30), cut(no_math, "Proof", 25), cut(no_math, "Problem set", 20)]
+    assert trust.rules_at_work({"trace": trace}, [no_math, fridays]) == [
+        {"words": "No math before noon", "times": 45, "tasks": ["Proof", "Problem set"]}, {"words": "fridays off", "times": 30, "tasks": ["Essay"]}]
+    assert trust.rules_at_work(None, [no_math]) == [] and trust.rules_at_work({"trace": trace}, []) == []        # (one deleted meanwhile)
+
+
 def test_the_highlights_are_what_a_plan_changes(scheduler_config):
     tasks = [TaskSpec(i, f"Task {i}", 50, NOW + timedelta(days=4)) for i in range(1, 6)]
     option, cfg = plan(scheduler_config, tasks)

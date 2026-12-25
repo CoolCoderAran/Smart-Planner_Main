@@ -1,6 +1,5 @@
 /* ==========================================================================
-   TERRA AI MODULE STYLES (static/ai.css)
-   Fully standardized with hub.css design system variables
+   Syllabix AI: the chat, and the panel beside it (plans, syllabus, history)
    ========================================================================== */
 
 .ai-body {
@@ -13,7 +12,8 @@
     width: 100%;
     margin: 0 auto;
     display: grid;
-    grid-template-columns: 1fr 360px;
+    grid-template-columns: minmax(0, 1fr) 360px;
+    grid-template-rows: minmax(0, 1fr);        /* a long plan scrolls inside its panel, and the message field stays in sight */
     box-sizing: border-box;
 }
 
@@ -92,13 +92,13 @@
     transition: all 0.2s ease;
 }
 
-.glass-icon-btn:hover {
-    background: var(--priority-high-bg);
-    border-color: var(--priority-high);
-    color: var(--priority-high-text);
-}
+.glass-icon-btn .ic { width: 18px; height: 18px; }
+.glass-icon-btn:hover { border-color: var(--border-strong); color: var(--text-main); }
+.glass-icon-btn.is-delete:hover { background: var(--priority-high-bg); border-color: var(--priority-high); color: var(--priority-high-text); }
 
 /* Chat Messages */
+.chat-messages[data-loading] > * { visibility: hidden; }       /* no greeting for the moment until the last conversation is there */
+[data-ai-configured="false"] .suggestion-chips { display: none; }
 .chat-messages {
     flex: 1;
     overflow-y: auto;
@@ -142,6 +142,8 @@
     flex-shrink: 0;
 }
 
+.msg-avatar .ic { width: 18px; height: 18px; }
+
 .user-message .msg-avatar {
     background: var(--card-border-light);
     color: var(--text-main);
@@ -155,7 +157,11 @@
     color: var(--text-main);
     font-size: 0.92rem;
     line-height: 1.5;
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
+.msg-bubble p { white-space: pre-wrap; margin: 0; }
+.msg-bubble p + p { margin-top: 8px; }
 
 .user-message .msg-bubble {
     background: var(--accent);
@@ -188,6 +194,9 @@
     color: var(--on-accent);
     transform: translateY(-1px);
 }
+
+.chip.is-pointer { margin-top: 12px; background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.chip.is-pointer:hover { background: var(--accent-hover); }
 
 /* Input Bar */
 .chat-input-area {
@@ -245,6 +254,9 @@
     background: var(--accent-hover);
     transform: scale(1.05);
 }
+.send-btn .ic { width: 18px; height: 18px; }
+.input-note { margin: 8px 4px 0; font-size: 0.78rem; color: var(--text-muted); }
+.input-note.is-over { color: var(--warning); font-weight: 600; }
 .input-wrapper > button { flex: none; align-self: flex-end; }       /* beside the last line of a long message */
 .glass-textarea { min-width: 0; }
 .glass-textarea:placeholder-shown { white-space: nowrap; overflow: hidden; }       /* one line of it, not one and a half */
@@ -318,6 +330,8 @@
     color: var(--text-muted);
 }
 
+.proposal-meta span { display: inline-block; max-width: 100%; }
+
 /* Multi-task proposals (1-5): each task card has its own "Add" button. */
 .proposal-task {
     display: flex;
@@ -334,7 +348,9 @@
     border-radius: 8px;
 }
 
-/* Standardized Accept Button Container */
+.empty-proposal-state { font-size: 0.82rem; color: var(--text-muted); }
+
+.proposal-actions[hidden] { display: none; }
 .proposal-actions {
     margin-top: 16px;
     padding-top: 12px;
@@ -421,7 +437,8 @@
     font-size: 0.85rem;
     line-height: 1.4;
 }
-.ai-banner code { font-size: 0.8rem; }
+.ai-banner .ic { flex: none; width: 18px; height: 18px; margin-top: 1px; color: var(--warning); }
+.ai-banner p { margin: 2px 0 0; }
 
 @media (max-width: 560px) {
     .chat-header { flex-wrap: wrap; gap: 12px; }
@@ -477,7 +494,9 @@
     border-radius: 9px;
     cursor: pointer;
 }
-.intel-tab svg { width: 16px; height: 16px; }
+.intel-tab .ic { width: 16px; height: 16px; }
+.intel-panel .glass-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.intel-panel .glass-btn .ic, .file-drop .ic { flex: none; width: 17px; height: 17px; }
 .intel-tab.active { background: var(--accent); color: var(--on-accent); box-shadow: 0 2px 8px var(--accent-glow); }
 .intel-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
@@ -523,7 +542,7 @@
 }
 .plan-option.best { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent-glow); }
 .plan-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 0.88rem; color: var(--text-main); }
-.plan-head .score, .badge {
+.badge {
     font-size: 0.72rem;
     padding: 2px 8px;
     border-radius: 999px;
@@ -533,21 +552,24 @@
     white-space: nowrap;
     text-transform: capitalize;
 }
-.components { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
-.component { display: flex; justify-content: space-between; font-size: 0.72rem; color: var(--text-muted); padding: 3px 6px; border-radius: 6px; background: var(--card-bg); }
+.plan-facts { margin: 0; font-size: 0.8rem; font-weight: 600; color: var(--text-main); }
+.plan-rating summary { cursor: pointer; font-size: 0.76rem; font-weight: 600; color: var(--accent-text); }
+.components { display: grid; gap: 4px; margin-top: 6px; }
+.component { display: flex; justify-content: space-between; gap: 8px; font-size: 0.72rem; color: var(--text-muted); padding: 3px 6px; border-radius: 6px; background: var(--card-bg); }
 .component b { color: var(--text-main); font-weight: 600; }
 
 .day-metrics { display: flex; gap: 3px; align-items: flex-end; height: 56px; padding-top: 4px; }
 .day-metrics .day { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; height: 100%; }
 .day-metrics .bar { flex: 1; width: 100%; display: flex; align-items: flex-end; background: var(--card-bg); border-radius: 4px; overflow: hidden; }
 .day-metrics .bar span { display: block; width: 100%; min-height: 2px; background: var(--success); }
-.day-metrics .risk-medium .bar span { background: var(--warning); }
-.day-metrics .risk-high .bar span { background: var(--danger); }
+.day-metrics .risk-medium .bar span { background: color-mix(in srgb, var(--warning) 50%, var(--success)); }
+.day-metrics .risk-high .bar span { background: var(--warning); }
 .day-metrics small { font-size: 0.62rem; color: var(--text-muted); }
 
 .plan-blocks { margin: 0; padding-left: 18px; font-size: 0.76rem; color: var(--text-main); display: flex; flex-direction: column; gap: 2px; }
 .plan-blocks li span { color: var(--text-muted); }
-.plan-blocks li.late { color: var(--danger); }
+.plan-blocks .why { display: flex; }
+.plan-blocks .why > span { white-space: normal; }
 .plan-blocks li.more { list-style: none; color: var(--text-muted); }
 .full-width { width: 100%; justify-content: center; }
 
@@ -592,6 +614,4 @@
 .conflict { display: flex; flex-direction: column; gap: 3px; }
 .conflict label { display: flex; gap: 6px; align-items: center; font-size: 0.78rem; }
 
-/* Symbolic rule explanations in the Rebalance panel */
 .rule-trace p { margin: 4px 0 0; }
-.plan-blocks .rule-why { display: block; font-size: 0.72rem; color: var(--text-muted); margin-left: 2px; }

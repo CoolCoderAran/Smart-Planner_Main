@@ -356,7 +356,6 @@ ATTACKS = [
     ("POST", "/api/fsrs/review", {"task_id": "{task}", "rating": "good"}), ("POST", "/api/fsrs/units", {"task_id": "{task}", "enabled": False}),
     ("GET", "/api/rules/{rule}", None), ("POST", "/api/rules/{rule}", {"is_active": False}), ("DELETE", "/api/rules/{rule}", None),
     ("PATCH", "/api/rules/{rule}", {"priority": 9}), ("POST", "/api/rules/{rule}/delete", None),
-    ("POST", "/api/rules/dry-run", {"rule_id": "{rule}"}),
     ("POST", "/focus/start", {"task_id": "{task}", "planned_minutes": 25}), ("POST", "/focus/resume", {"session_id": "{session}"}),
     ("POST", "/focus/checkin", {"session_id": "{session}", "outcome": "done", "rating": "easy"}),
     ("POST", "/focus/pause", {"session_id": "{session}"}), ("POST", "/focus/complete", {"session_id": "{session}"}),
@@ -445,7 +444,7 @@ def test_the_answer_never_tells_whether_another_students_id_exists(owned, strang
 
 def test_my_schedule_is_planned_from_my_data_only(make_client, seed):
     """Alice's week is packed, has her own tasks and a rule that forbids everything. None of it
-    reaches Bob's rebalance, rescue plans, risk forecast or rule preview."""
+    reaches Bob's rebalance, rescue plans or risk forecast."""
     alice, bob = make_client(), make_client()
     day = datetime.now(timezone.utc).date()
     for offset in range(8):
@@ -457,13 +456,12 @@ def test_my_schedule_is_planned_from_my_data_only(make_client, seed):
 
     plan = bob.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
     rescue = bob.post("/api/rescue/propose", json={}).get_json()
-    preview = bob.post("/api/rules/dry-run", json={"lisp_code": "(defrule ok :hard (task) t)"}).get_json()
     risk = bob.get("/api/risk/summary").get_json()
-    assert plan["task_count"] == 1 and plan["options"][0]["blocks"] and preview["baseline"]["blocks"]
+    assert plan["task_count"] == 1 and plan["options"][0]["blocks"] and plan["rules_at_work"] == []
     for option in plan["options"] + [p["option"] for p in rescue["plans"]]:
         assert {b["task_id"] for b in option["blocks"]} == {mine} and option["unscheduled"] == []
     assert {d["task_id"] for d in risk["deadlines"]} == {mine}
-    for answer in (plan, rescue, preview, risk):
+    for answer in (plan, rescue, risk):
         assert "ALICE" not in json.dumps(answer) and "alice-says-no" not in json.dumps(answer)
 
 

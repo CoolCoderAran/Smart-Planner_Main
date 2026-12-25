@@ -63,9 +63,9 @@ setTimeout(() => { console.log("FAIL watchdog: the first visit hung"); process.e
     check("the planner says calmly that the week is full", /This week is fuller than it fits/.test(calm) && /Rescue my week/.test(calm) && !/at risk|overdue/i.test(calm), calm);
     await page.click("#plRisk summary");
     const risk = await page.locator("#plRisk").innerText();
-    check("...and has the reasons for whoever asks", /\d deadlines at risk/.test(risk) && /\d bottlenecks/.test(risk) && /Research paper/.test(risk) && /Return library book: was due Yesterday/.test(risk), risk);
+    check("...and has the reasons for whoever asks", /\d deadlines at risk/.test(risk) && /\d bottlenecks/.test(risk) && /Research paper/.test(risk) && /“Return library book” was due yesterday/.test(risk), risk);
     await some("#plRuleChips .pl-rulerow", 3);
-    check("three rules are active", (await texts("#plRuleChips .pl-rule-name")).sort().join() === "friday-evenings-off,no-late-calculus,p1-in-my-best-hours" &&
+    check("three rules are active", (await texts("#plRuleChips .pl-rule-name")).sort().join() === "Keep Friday evenings free,No Calculus after 8 PM,The most important work goes where I focus best" &&
           (await page.locator('#plRuleChips .pl-switch[aria-checked="true"]').count()) === 3);
     await page.click('.pl-view[data-view="blocked"]');
     const waiting = await texts("#plList .pl-row");

@@ -100,7 +100,7 @@ def write_down(sound: bytes) -> str:
 def listen(user_id):
     """The recording is the body of the request. The answer: {"success": true, "text": "..."}."""
     if not is_configured():
-        return api_error("Voice input isn’t set up on this server.", "VOICE_NOT_CONFIGURED", 503)
+        return api_error("Voice input isn’t available right now. Please type your message.", "VOICE_NOT_CONFIGURED", 503)
     request.max_content_length = MOST_BYTES + 1                 # it reads no further than this if the size isn't announced
     sound = request.get_data(cache=False) if (request.content_length or 0) <= MOST_BYTES else None
     if sound is None or len(sound) > MOST_BYTES:

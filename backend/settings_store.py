@@ -26,7 +26,7 @@ import password_reset
 import throttle
 from api import api_error, json_body
 from auth import get_authenticated_user_id, is_guest, require_auth
-from timezones import utc_iso, zone
+from timezones import user_zone, utc_iso, zone
 from validator import email_is_plausible
 
 settings_bp = Blueprint("settings_api", __name__)
@@ -506,15 +506,11 @@ def usage_summary(user_id):
     )
     badges = scalar("SELECT COUNT(*) FROM user_achievements WHERE user_id = %s")
 
-    day_start = datetime.now(timezone.utc).replace(
-        hour=0, minute=0, second=0, microsecond=0, tzinfo=None
-    )
+    import ai  # imported lazily: ai.py depends on planner, which uses this module
     ai_today = scalar(
         "SELECT COUNT(*) FROM ai_request_log WHERE user_id = %s AND requested_at >= %s",
-        (user_id, day_start),
+        (user_id, ai.day_start(conn, user_id)),
     )
-
-    import ai  # imported lazily: ai.py depends on planner, which uses this module
     return jsonify({
         "tasks_open": tasks_open,
         "tasks_completed": tasks_done,
@@ -751,8 +747,9 @@ def _csv_section(writer, title, columns, rows):
 @settings_bp.route("/settings/export", methods=["GET"])
 @require_auth
 def export_data(user_id):
-    export = _collect_export(db.get_db(), user_id)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
+    conn = db.get_db()
+    export = _collect_export(conn, user_id)
+    stamp = datetime.now(user_zone(conn, user_id)).strftime("%Y%m%d")
 
     if request.args.get("format", "csv").lower() == "json":
         return Response(

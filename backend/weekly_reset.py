@@ -24,7 +24,7 @@ from planner_nlp import next_occurrence
 from revisions import RevisionRecorder
 from scheduling_data import STUDY_BLOCK_SOURCES, task_deadline
 from settings_store import get_settings
-from timezones import clock, day_bounds, plausible, to_local, user_zone, utc_text
+from timezones import clock, count, day_bounds, plausible, to_local, user_zone, utc_text
 
 weekly_reset_bp = Blueprint("weekly_reset", __name__)
 
@@ -65,10 +65,6 @@ def next_time(due_date, due_time, recurrence, now):
 # Looking back
 # ---------------------------------------------------------------------------
 
-def _count(count, what):
-    return f"{count} {what}{'' if count == 1 else 's'}"
-
-
 def _duration(minutes):
     hours, rest = divmod(minutes, 60)
     return " ".join(filter(None, [f"{hours} h" if hours else "", f"{rest} min" if rest else ""]))
@@ -76,8 +72,8 @@ def _duration(minutes):
 
 def _headline(back):
     """Last week in a few words, for the dashboard."""
-    facts = [_count(back["tasks_done"], "task") + " done" if back["tasks_done"]
-             else _count(back["steps_done"], "step") + " done" if back["steps_done"] else "",
+    facts = [count(back["tasks_done"], "task") + " done" if back["tasks_done"]
+             else count(back["steps_done"], "step") + " done" if back["steps_done"] else "",
              _duration(back["focus_minutes"]) + " of focus" if back["focus_minutes"] else ""]
     return "Last week: " + (" and ".join(filter(None, facts)) or "a quiet one")
 
@@ -163,7 +159,7 @@ def move(conn, user_id, tasks, now):
         [(day.isoformat(), task_id, user_id) for task_id, day in new_days.items()])
     for task_id in new_days:
         recorder.updated("task", task_id, before[task_id])
-    summary = f"Moved {_count(len(tasks), 'task')} to the days ahead"
+    summary = f"Moved {count(len(tasks), 'task')} to the days ahead"
     return {"revision_id": recorder.finish(summary), "summary": summary, "needs_push": False}
 
 
@@ -182,7 +178,7 @@ def archive(conn, user_id, tasks, now):
     for kind, snapshots in before.items():
         for entity_id, snapshot in snapshots.items():
             recorder.updated(kind, entity_id, snapshot)
-    summary = f"Archived {_count(len(tasks), 'task')}"
+    summary = f"Archived {count(len(tasks), 'task')}"
     return {"revision_id": recorder.finish(summary), "summary": summary, "needs_push": needs_push}
 
 
@@ -214,7 +210,7 @@ def weekly_reset_page(user_id):
     for t in left:
         t["at"] = "" if t["due_time"] in (None, "", "23:59") else clock(task_deadline(t["moves_to"], t["due_time"], now.tzinfo), use_24h)
     return render_template("weekly_reset.html", back=back, left=left[:SHOWN_OPEN], left_count=len(left),
-                           word=_word(back["days_active"], left), waiting_word=_count(len(left), "task"))
+                           word=_word(back["days_active"], left), waiting_word=count(len(left), "task"))
 
 
 def _chosen(value, tasks):

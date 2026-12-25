@@ -67,7 +67,7 @@ def test_a_dependency_cycle_never_hangs_and_leaves_both_tasks_unscheduled():
                       cfg(horizon_days=3))
     assert result.options[0]["blocks"] == []
     assert {u["task_id"] for u in result.options[0]["unscheduled"]} == {1, 2}
-    assert any("could not be fully scheduled" in w for w in result.warnings)
+    assert result.warnings == ["2 tasks don’t fit completely into the next 3 days."]
 
 
 def test_unknown_and_finished_prerequisites_do_not_block():
@@ -113,7 +113,7 @@ def test_a_fully_booked_calendar_schedules_nothing_and_says_so():
     result = optimize([TaskSpec(1, "A", 60)], busy, cfg(horizon_days=3))
     assert result.options[0]["blocks"] == []
     assert result.options[0]["unscheduled"] == [{"task_id": 1, "title": "A", "minutes": 60}]
-    assert result.warnings == ["1 task(s) could not be fully scheduled in the 3-day window."]
+    assert result.warnings == ["1 task doesn’t fit completely into the next 3 days."]
 
 
 def test_no_tasks_is_a_valid_empty_plan():

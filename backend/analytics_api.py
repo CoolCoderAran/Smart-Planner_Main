@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import io
 import json
-from datetime import datetime, timezone
+from datetime import datetime
 
 from flask import Blueprint, current_app, jsonify, request, send_file
 
@@ -19,6 +19,7 @@ import analytics_engine
 import db
 from api import api_error, json_body
 from auth import require_auth
+from timezones import user_zone
 
 analytics_bp = Blueprint("analytics_api", __name__, url_prefix="/api")
 
@@ -57,7 +58,7 @@ def export(user_id):
     range_key, course = _range_arg(), _course_arg()
     ctx = analytics_engine.prepare(conn, user_id, range_key, course)
     rows = analytics_engine.export_rows(ctx["sessions"], ctx["tasks"], ctx["rng"])
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
+    stamp = datetime.now(user_zone(conn, user_id)).strftime("%Y%m%d")
     name = f"syllabix-study-summary-{range_key}{'-' + ctx['course'] if ctx['course'] else ''}-{stamp}"
     if fmt == "csv":
         body = analytics_engine.to_csv(rows)

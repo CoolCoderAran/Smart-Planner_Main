@@ -279,7 +279,7 @@ def test_the_cockpit_says_why_this_task_and_why_now(make_client, seed):
     c.post("/api/rules", json={"lisp_code": '(defrule english-first :soft (task) (if (string-equal (task-course task) "English") 30 0))'})
     c.post("/api/rules", json={"lisp_code": '(defrule no-math :soft (task) (if (string-equal (task-course task) "Math") 30 0))'})
     ctx = c.get(f"/focus/cockpit?task_id={late}").get_json()
-    assert ctx["task"]["why"]["chips"] == ["Peak focus window", "Was due yesterday", "Rule english-first"]
+    assert ctx["task"]["why"]["chips"] == ["Peak focus window", "Was due yesterday", "Your wish: english first"]
     assert ctx["queue"][0]["label"] == "Was due yesterday"
 
 
