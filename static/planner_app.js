@@ -253,6 +253,12 @@
         return [{ key: "done", label: "Completed", tasks: data.tasks.filter(function (t) { return t.completed; }) }];
     }
 
+    /* The tasks of a view, without those that wait behind the line. The number on its tab and the line above the list both
+       come from here, so they can't tell two different stories. */
+    function tasksOf(view) {
+        return groupsFor(view).reduce(function (all, g) { return g.key === "waiting" ? all : all.concat(g.tasks); }, []);
+    }
+
     function matches(t) {
         var f = state.filters;
         if (f.priority.size && !f.priority.has(String(t.priority))) return false;
@@ -457,15 +463,12 @@
         $$(".pl-view").forEach(function (b) { b.setAttribute("aria-selected", String(b.dataset.view === state.view)); });
         var counts = {};
         Object.keys(VIEWS).forEach(function (v) {
-            var seen = {};
-            groupsFor(v).forEach(function (g) { if (g.key !== "waiting") g.tasks.forEach(function (t) { seen[t.id] = 1; }); });
-            counts[v] = Object.keys(seen).length;
+            counts[v] = new Set(tasksOf(v)).size;
         });
         $$("[data-count]").forEach(function (c) { var n = counts[c.dataset.count]; c.textContent = n ? String(n) : ""; });
         var meta = "";
         if (state.view === "today") {
-            var waiting = waitingTasks(), mins = openTasks().filter(function (t) { return t.due_date && t.due_date <= data.today && waiting.indexOf(t) < 0; })
-                .reduce(function (s, t) { return s + (t.estimated_minutes || 0); }, 0);
+            var mins = tasksOf("today").reduce(function (s, t) { return s + (t.due_date && t.due_date <= data.today ? t.estimated_minutes || 0 : 0); }, 0);
             var load = data.days[0] ? data.days[0].scheduled_minutes : 0;
             meta = fmtMinutes(mins) + " of work due · " + fmtHours(load) + " / " + fmtHours(data.max_daily_minutes) + "h scheduled";
         } else if (state.view === "next7" && CAN_DRAG) {

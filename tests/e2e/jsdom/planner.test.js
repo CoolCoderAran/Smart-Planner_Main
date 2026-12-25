@@ -354,13 +354,15 @@ const undoOf = (action, ids, created = []) => ({ action, task_ids: ids, created_
     await until(() => !banner().hidden);
     ok("a full week: one calm line, no alarm", title() === "This week is fuller than it fits" && !!act("Rescue my week") && !act("Look through them") && !banner().querySelector("[class*=danger], .is-high"), title());
     ok("...the numbers are there on request", !banner().querySelector("details").open && banner().querySelector("li").textContent === API.risk.summary.headline);
-    const count0 = count(w, "today"), late = (id, t, n, more) => ({ ...copy(task(w, IDS.plain)), id, title: t, due_date: ago(n), is_overdue: true, ...more });
+    const workDue = () => { const m = /^(?:(\d+) h ?)?(?:(\d+) m(?:in)?)? of work due/.exec($(w, "#plViewMeta").textContent) || []; return +(m[1] || 0) * 60 + +(m[2] || 0); };
+    const count0 = count(w, "today"), work0 = workDue(), late = (id, t, n, more) => ({ ...copy(task(w, IDS.plain)), id, title: t, due_date: ago(n), is_overdue: true, ...more });
     w.server.tasks.push(late(8001, "Old poem", 9), late(8002, "Older poem", 40), late(8003, "Planned poem", 9, { next_block: copy(task(w, IDS.essay).next_block) }), late(8004, "Fresh poem", 1));
     w.server.waiting = [8001, 8002, 8003];
     await w.SyllabixPlanner.refresh();
     ok("late for days: they wait behind the line, not in the list", title() === "2 tasks from earlier are waiting" && !row(w, "Old poem") && !row(w, "Older poem"), title());
     ok("...a fresh one is among today's tasks, without a red word", /Was due yesterday/.test(rowText(w, "Fresh poem")) && !/overdue/i.test($(w, "#plList").textContent + banner().textContent));
     ok("...and only that one is counted", Number(count(w, "today")) === Number(count0) + 1, count(w, "today"));
+    ok("...so is its work: not that of a task which waits, or is planned for another day", workDue() === work0 + task(w, 8004).estimated_minutes, $(w, "#plViewMeta").textContent);
     banner().querySelector("details").open = true;
     act("Look through them").focus(); press(w, act("Look through them"));
     ok("look through them: they are listed, with a way back", !!row(w, "Old poem") && row(w, "Old poem").closest(".pl-group").dataset.group === "waiting" && act("Put them away").getAttribute("aria-expanded") === "true");
@@ -379,6 +381,10 @@ const undoOf = (action, ids, created = []) => ({ action, task_ids: ids, created_
     ok("“All active” leaves nothing out", !!row(w, "Old poem") && !!row(w, "Planned poem"));
     press(w, act("Look through them"));
     ok("from another view, the button leads to them", w.SyllabixPlanner.state.view === "today" && !!row(w, "Old poem"));
+    press(w, act("Put them away"));
+    w.server.tasks = w.server.tasks.filter(t => t.id === 8003);          // late in the evening: what was left is planned for tomorrow
+    await w.SyllabixPlanner.refresh();
+    ok("nothing listed today: no work due either", /Nothing due today/.test($(w, "#plList").textContent) && /^0 min of work due/.test($(w, "#plViewMeta").textContent), $(w, "#plViewMeta").textContent);
     ok("late tasks: no script errors", !w.__errors.length, w.__errors);
   }
   {
