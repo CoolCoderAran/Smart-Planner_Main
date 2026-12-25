@@ -19,6 +19,7 @@
 {% block title %}Privacy Policy{% endblock %}
 {% block description %}What Syllabix collects, how it is used, and the controls you have. Your syllabi, schedules, and voice transcripts are never sold or used to train public AI models.{% endblock %}
 {% block heading %}Privacy Policy{% endblock %}
+{% block version %}3.1{% endblock %}
 
 {% block related %}
 <a href="/terms" class="lg-btn">Read the Terms of Service</a>
@@ -36,7 +37,7 @@
 <!-- 1 -->
 <h2 id="overview">1. Overview &amp; Scope</h2>
 <p class="c"><span class="n">1.1</span>This Privacy Policy applies to information collected through the Syllabix web platform. By creating an account or using our web services, you acknowledge that you have read and understood how your personal information is handled as described here. Our <a href="/terms">Terms of Service</a> govern your use of the Service.</p>
-<p class="c"><span class="n">1.2</span>Some features described below, such as voice dictation, wellness integrations, and email delivery, are optional and may not be available in your account yet. Where that is the case, the text tells you how we will handle the data <em>if and when you use</em> the feature.</p>
+<p class="c"><span class="n">1.2</span>Some features described below, such as the microphone in Syllabix AI, wellness integrations, and email delivery, are optional and may not be available in your account yet. Where that is the case, the text tells you how we will handle the data <em>if and when you use</em> the feature.</p>
 
 <!-- 2 -->
 <h2 id="data-collection">2. Information We Collect</h2>
@@ -62,12 +63,17 @@
 <h3>2.3 Syllabix AI interaction data</h3>
 <ul>
     <li><strong>Your messages</strong> to the Syllabix AI assistant and the task and calendar context sent with them so that it can plan accurately.</li>
-    <li><strong>Request counts:</strong> we log the time of each AI request (without its content) to enforce fair-use limits.</li>
+    <li><strong>Request counts:</strong> we log the time of each AI request, including each use of the microphone in Syllabix AI, to enforce fair-use limits. The content is not part of these logs.</li>
     <li><strong>Chat history:</strong> your conversations with the assistant (your messages and its replies) are stored in our database with your account, so that you can continue them on any device. You can delete one of them or all of them at any time (see Section 8).</li>
 </ul>
 
-<h3>2.4 Voice dictation data (optional feature)</h3>
-<p>Where voice dictation is available and you use it, your audio is streamed to a third-party speech-to-text provider (for example, AssemblyAI) <strong>solely to transcribe what you say into text</strong> so that it can be used as a task or command. We do not keep raw audio recordings: audio is processed transiently for transcription, and only the resulting text is handled like the rest of your User Content. The provider’s own policy governs its processing of that audio.</p>
+<h3 id="voice">2.4 Voice input (optional)</h3>
+<p>You can speak instead of typing. How your voice becomes text depends on where you do it. In both cases, listening starts only when you press a microphone button, and <strong>we never store a recording of your voice</strong>.</p>
+<ul>
+    <li><strong>In Syllabix AI</strong> (the chat): your browser records you from the moment you press the microphone until you press it again, for at most two minutes. The finished recording is sent through our server to <strong>AssemblyAI, Inc.</strong>, a speech-to-text provider, <strong>solely to turn it into text</strong>. AssemblyAI also uses an AI language model to tidy the text up: it leaves out filler words and false starts and adds punctuation. We send AssemblyAI the recording and general instructions, but not your name, your email address, or anything else from your account. The text appears in the message field, where you can check and change it, and it becomes part of your chat history only if you send it. If you cancel while you are speaking, the recording is discarded on your device and is not sent.</li>
+    <li><strong>On the dashboard and in the Planner:</strong> we use the speech recognition built into your own browser. Depending on your browser and device, your voice is recognized on the device itself or sent to the company that makes the browser (for example, Google for Chrome, Microsoft for Edge, or Apple for Safari), under that company’s privacy policy. That audio never reaches us or AssemblyAI. We only receive the text.</li>
+</ul>
+<p>AssemblyAI processes the recordings on servers in the European Union. According to its documentation, it does not use what is sent to those servers to train its models. It keeps technical records of each request for logging and billing. How it handles recordings beyond that is set out in <a href="https://www.assemblyai.com/legal/privacy-policy" target="_blank" rel="noopener noreferrer">its privacy policy</a>.</p>
 
 <h3>2.5 Optional context &amp; integrations</h3>
 <ul>
@@ -113,7 +119,7 @@
     <p class="lg-callout-title">Our data commitments</p>
     <ul>
         <li>We <strong>never sell</strong>, rent, or trade your personal data.</li>
-        <li>Your syllabi, personal schedules, voice transcripts, and student records are used <strong>only to operate and personalize your planner</strong>.</li>
+        <li>Your syllabi, personal schedules, voice recordings and transcripts, and student records are used <strong>only to operate and personalize your planner</strong>.</li>
         <li>They are <strong>never used to train public foundation AI models</strong>. We do not opt in to any provider program that would allow it.</li>
         <li>They are never used for advertising, marketing profiles, or data-broker distribution.</li>
     </ul>
@@ -124,13 +130,14 @@
 <p class="c"><span class="n">4.1</span>Our AI tools (Syllabix AI and Syllabix Intelligence) analyze the text you submit, your deadlines, and your task constraints to generate automated schedules and prioritize your workload.</p>
 <p class="c"><span class="n">4.2</span><strong>Processing scope.</strong> The messages and task context you submit for AI analysis are processed exclusively to generate contextual schedules, task estimates, and insights for you.</p>
 <p class="c"><span class="n">4.3</span><strong>Model provider.</strong> To do this we send the relevant request to a third-party AI model provider (currently OpenAI) through its business API. That provider processes the data under its API terms, which at the time of writing state that data sent through the API is not used to train its models by default. We do not opt in to any training or data-sharing program.</p>
-<p class="c"><span class="n">4.4</span><strong>No ad targeting.</strong> Data processed through AI Features is never used for targeted advertising, marketing profiles, or data-broker distribution.</p>
+<p class="c"><span class="n">4.4</span><strong>Voice provider.</strong> If you use the microphone in Syllabix AI, AssemblyAI turns your recording into text, as described in Section 2.4. It receives neither your chat history nor your tasks.</p>
+<p class="c"><span class="n">4.5</span><strong>No ad targeting.</strong> Data processed through AI Features is never used for targeted advertising, marketing profiles, or data-broker distribution.</p>
 
 <!-- 5 -->
 <h2 id="data-sharing">5. Information Sharing &amp; Disclosure</h2>
 <p class="c"><span class="n">5.1</span>Syllabix does not sell, rent, or trade your personal data. We disclose personal data only in these limited circumstances:</p>
 <ul>
-    <li><strong>Service providers:</strong> we share what is necessary with vetted infrastructure and technology partners so that we can host and deliver the Service: cloud and database hosting (currently Render), the AI model provider (Section 4), and, when you use the related feature, Google (Calendar), a speech-to-text provider, or an email delivery provider. They may use the data only to provide their service to us.</li>
+    <li><strong>Service providers:</strong> we share what is necessary with vetted infrastructure and technology partners so that we can host and deliver the Service: cloud and database hosting (currently Render), the AI model provider (Section 4), and, when you use the related feature, Google (Calendar), AssemblyAI (the microphone in Syllabix AI), or an email delivery provider. They may use the data only to provide their service to us.</li>
     <li><strong>Legal obligations:</strong> we may disclose data if required by a court order, subpoena, or lawful government investigation.</li>
     <li><strong>Platform protection:</strong> we may disclose information when necessary to enforce our Terms of Service or to protect the security and safety of our servers and users.</li>
 </ul>
@@ -164,7 +171,8 @@
 <p class="c"><span class="n">8.3</span><strong>Items you delete along the way.</strong> Tasks and events you delete inside the app may be retained in a hidden state until your account is deleted. If you want something removed sooner, contact us. Syllabix AI conversations are not kept that way: the ones you delete in the assistant, or all at once in your account settings, are removed from our primary database immediately.</p>
 <p class="c"><span class="n">8.4</span><strong>Backups and logs.</strong> Copies that exist only in provider-managed backups are overwritten in the ordinary backup cycle. We may retain limited records where needed to meet legal obligations, resolve disputes, or keep the Service secure.</p>
 <p class="c"><span class="n">8.5</span><strong>Disconnecting an integration.</strong> Disconnecting Google Calendar in the Service removes the stored access tokens from our database. You can also revoke access in your Google Account permissions.</p>
-<p class="c"><span class="n">8.6</span><strong>The demo.</strong> “Exit Demo” deletes the temporary account and everything you entered in it immediately. Otherwise the demo ends after 24 hours, and its account is deleted the next time our cleanup runs.</p>
+<p class="c"><span class="n">8.6</span><strong>Voice recordings.</strong> We do not store them. A recording made in Syllabix AI is in our server’s memory only until AssemblyAI has answered. The text is stored only if you send it, as part of your chat history.</p>
+<p class="c"><span class="n">8.7</span><strong>The demo.</strong> “Exit Demo” deletes the temporary account and everything you entered in it immediately. Otherwise the demo ends after 24 hours, and its account is deleted the next time our cleanup runs.</p>
 
 <!-- 9 -->
 <h2 id="rights">9. Your Rights &amp; Controls</h2>
@@ -184,7 +192,7 @@
     </dl>
 </div>
 <p class="c"><span class="n">9.2</span><strong>Making a request.</strong> To exercise a right you cannot complete yourself, contact us using Section 13. We may need to verify your identity first, and we will respond within a reasonable time and in any event within the period required by law.</p>
-<p class="c"><span class="n">9.3</span><strong>Where your data is processed.</strong> We operate from the United States, and your information may be processed and stored there. By using the Service from outside the United States you understand that your information will be transferred to and handled in the United States.</p>
+<p class="c"><span class="n">9.3</span><strong>Where your data is processed.</strong> We operate from the United States, and your information may be processed and stored there. By using the Service from outside the United States you understand that your information will be transferred to and handled in the United States. Recordings you make in Syllabix AI are, in addition, processed by AssemblyAI in the European Union (Section 2.4).</p>
 
 <!-- 10 -->
 <h2 id="children">10. Children’s &amp; Student Privacy</h2>
