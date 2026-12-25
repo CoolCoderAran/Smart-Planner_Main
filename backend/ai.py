@@ -32,6 +32,7 @@ import planner
 import settings_store
 import terra_context
 import throttle
+import voice
 from api import api_error, json_body, whole_number
 from auth import is_guest, require_auth, require_auth_page
 from db import get_db
@@ -167,7 +168,8 @@ def _personalisation_block(profile):
 @ai_bp.route("/ai")
 @require_auth_page
 def ai_page(user_id):
-    return render_template("ai.html", ai_configured=openai_client.is_configured(),
+    configured = openai_client.is_configured()
+    return render_template("ai.html", ai_configured=configured, voice=configured and voice.is_configured() and not is_guest(),
                            user_timezone=str(user_zone(db.get_db(), user_id)))
 
 

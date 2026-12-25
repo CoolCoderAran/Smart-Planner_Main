@@ -68,6 +68,7 @@ import terra_context
 import settings_store
 import streaks
 import throttle
+import voice
 import weekly_reset
 from timezones import clock, day_bounds, user_zone, zone
 
@@ -175,6 +176,7 @@ app.register_blueprint(calendar_sync.calendar_bp)
 app.register_blueprint(calendar_hub.calendar_hub_bp)
 app.register_blueprint(calendar_hub.calendar_feed_bp)
 app.register_blueprint(ai.ai_bp)
+app.register_blueprint(voice.voice_bp)
 app.register_blueprint(focus.focus_bp)
 app.register_blueprint(focus_cockpit.focus_cockpit_bp)
 app.register_blueprint(analytics_api.analytics_bp)

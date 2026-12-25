@@ -24,8 +24,8 @@ function check(name, ok, detail) {
   return ok;
 }
 
-async function open(base, viewport, { isMobile = false, javaScriptEnabled = true } = {}) {
-  const browser = await chromium.launch();
+async function open(base, viewport, { isMobile = false, javaScriptEnabled = true, args = [] } = {}) {
+  const browser = await chromium.launch({ args });
   const context = await browser.newContext({ viewport, isMobile, hasTouch: isMobile, javaScriptEnabled, deviceScaleFactor: 1,
                                              timezoneId: "America/New_York", locale: "en-US" });
   const problems = [];

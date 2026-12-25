@@ -29,7 +29,7 @@ for _path in (BACKEND, TESTS):
 # Deterministic, offline defaults. Backend modules read these at import or call time; tests
 # that need a provider "configured" set it with monkeypatch for their own duration.
 os.environ.update(SECRET_KEY="syllabix-test-secret", CALENDAR_SYNC_INLINE="1", EMAIL_SEND_SYNC="1")
-for _key in ("OPENAI_API_KEY", "OPENAI_MODEL", "OPENAI_BASE_URL", "USE_GO_AI_STREAM", "RESEND_API_KEY", "RESEND_FROM_EMAIL", "RESEND_FROM",
+for _key in ("ASSEMBLYAI_API_KEY", "OPENAI_API_KEY", "OPENAI_MODEL", "OPENAI_BASE_URL", "USE_GO_AI_STREAM", "RESEND_API_KEY", "RESEND_FROM_EMAIL", "RESEND_FROM",
              "RESEND_AUDIENCE_ID", "EMAIL_FROM", "SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASS", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "MS_CLIENT_ID", "MS_CLIENT_SECRET",
              "APP_BASE_URL", "FLASK_ENV", "RENDER", "RENDER_EXTERNAL_URL", "CALENDAR_ENCRYPTION_KEY", "ICS_ALLOW_PRIVATE_HOSTS",
              "APPLE_CALDAV_BASE_URL", "APPLE_CALDAV_ALLOW_HOSTS", "DEMO_MODE"):
@@ -312,6 +312,20 @@ def use_ai(monkeypatch):
         return fake
 
     return install
+
+
+@pytest.fixture
+def assemblyai(monkeypatch):
+    """Voice input switched on, and a stand-in for AssemblyAI behind it: set ``.answers``, look at ``.heard``. The chat itself has a
+    key as well, or its page would have no microphone."""
+    import voice
+    from support.fakes import FakeAssemblyAI
+    fake = FakeAssemblyAI()
+    monkeypatch.setenv("ASSEMBLYAI_API_KEY", fake.key)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-key")
+    monkeypatch.setattr(voice, "ADDRESS", fake.address)
+    yield fake
+    fake.close()
 
 
 @pytest.fixture

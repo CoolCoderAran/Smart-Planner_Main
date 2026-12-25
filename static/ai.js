@@ -518,7 +518,7 @@ async function handleChatSubmit(event) {
     }
 
     appendUserBubbleUI(query);
-    inputArea.value = "";
+    fillInput("");
     inputArea.disabled = true;
     if (sendBtn) sendBtn.disabled = true;
     setStreaming(true);
@@ -542,10 +542,23 @@ async function handleChatSubmit(event) {
     }
 }
 
+/** Puts a text into the message field as if it had been typed there. */
+function fillInput(text) {
+    const inputArea = document.getElementById("userInput");
+    inputArea.value = text;
+    inputArea.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+/** The message field is as high as its text, up to six lines, so that a long message can be read before it is sent. */
+function fitInput(event) {
+    event.target.style.height = "auto";
+    event.target.style.height = `${Math.min(event.target.scrollHeight, 136)}px`;
+}
+
 function usePrompt(promptText) {
     const inputArea = document.getElementById("userInput");
     if (inputArea && !inputArea.disabled) {          // disabled: a reply is still on its way
-        inputArea.value = promptText;
+        fillInput(promptText);
         handleChatSubmit();
     }
 }
@@ -558,6 +571,7 @@ function handleKeyDown(event) {
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
+    document.getElementById("userInput")?.addEventListener("input", fitInput);
     setAiConfigured(aiConfigured);
     getJson("/api/ai/status").then(s => setAiConfigured(Boolean(s.configured))).catch(() => {});
 

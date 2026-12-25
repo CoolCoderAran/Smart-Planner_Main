@@ -13,7 +13,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.7">
-    <link rel="stylesheet" href="{{ url_for('static', filename='ai.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='ai.css') }}?v=2.1">
     <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
 </head>
 <body class="ws-body ai-body" data-ai-configured="{{ 'true' if ai_configured else 'false' }}" data-timezone="{{ user_timezone }}">
@@ -92,6 +92,16 @@
 
             <!-- CHAT INPUT AREA -->
             <footer class="chat-input-area">
+                {% if voice %}
+                <!-- What the microphone does (voice.js). Above the field, so that the buttons stay where they are -->
+                <div class="voice-line" id="voiceLine" hidden>
+                    <p><span class="voice-dot" aria-hidden="true"></span><span id="voiceText"></span></p>
+                    <button type="button" class="voice-btn" id="voiceAgain" hidden>Try again</button>
+                    <button type="button" class="voice-btn" id="voiceCancel" hidden>Cancel</button>
+                    <p class="voice-note" id="voiceNote" hidden>Press again when you’re done. AssemblyAI turns it into text, and we don’t keep the recording. <a href="/privacy#voice" target="_blank" rel="noopener">Privacy</a></p>
+                </div>
+                <p class="sr-only" id="voiceSaid" role="status"></p>
+                {% endif %}
                 <form id="aiForm" onsubmit="handleChatSubmit(event)">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="input-wrapper">
@@ -103,6 +113,11 @@
                             required
                             onkeydown="handleKeyDown(event)"></textarea>
                         
+                        {% if voice %}
+                        <button type="button" class="voice-mic" id="voiceMic" aria-pressed="false" aria-label="Speak your message" title="Speak your message">
+                            <svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg>
+                        </button>
+                        {% endif %}
                         <button type="submit" id="sendBtn" class="send-btn" aria-label="Send Message">
                             <i data-lucide="send"></i>
                         </button>
@@ -211,7 +226,8 @@
 
     <!-- FRONTEND LOGIC SCRIPT -->
     {% include 'partials/page_close.html' %}
-    <script src="{{ url_for('static', filename='ai.js') }}"></script>
+    <script src="{{ url_for('static', filename='ai.js') }}?v=2.1"></script>
+    {% if voice %}<script src="{{ url_for('static', filename='voice.js') }}?v=1.0"></script>{% endif %}
     <script src="{{ url_for('static', filename='intelligence.js') }}"></script>
     <script>
         // Initial render for Lucide SVG icons
