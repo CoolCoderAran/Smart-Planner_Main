@@ -28,32 +28,41 @@
     function buildSteps() {
         return [
             {
-                element: "#addBar",
+                element: "#dictation",
                 popover: {
-                    title: "Add a task in one line",
-                    description: "Type it the way you’d say it, like “Chem lab report tomorrow p1”. Syllabix picks out the day and the priority.",
-                    side: "bottom", align: "center"
-                }
-            },
-            {
-                element: "#startWith",
-                popover: {
-                    title: "Start with this",
-                    description: "One task at a time: the one that comes first in your plan or is due next. Tick it off, and the next one is here.",
+                    title: "Capture anything, hands-free",
+                    description: "Say or type a task or a brain dump and it lands in your planner. Typing works today; " +
+                        "voice capture switches on in an upcoming update.",
                     side: "bottom", align: "center"
                 }
             },
             {
                 element: "#schedule",
                 popover: {
-                    title: "Your week",
-                    description: "What is due today, and your timeline. Pick another day at the top. “Plan my week” finds time for your tasks, " +
-                        "and you can undo it.",
-                    side: "top", align: "start",
+                    title: "Your adaptive schedule",
+                    description: "See overlapping blocks side by side, jump between the next 7 days with the tabs, " +
+                        "and use Rebalance Week to let Syllabix Intelligence fix a crowded week in one click.",
+                    side: "top", align: "start"
+                }
+            },
+            {
+                element: "#inspector",
+                popover: {
+                    title: "Syllabix Intelligence context",
+                    description: "Live 72-hour deadline pressure, focus velocity and proactive pacing advice, " +
+                        "all built from your real tasks, events and focus sessions.",
+                    side: "left", align: "start",
                     doneBtnText: "Keep exploring"
+                },
+                onHighlightStarted: function () {
+                    if (window.SPWorkspace) window.SPWorkspace.openInspector();
+                },
+                // The inspector column animates open; re-measure once it has settled.
+                onHighlighted: function () {
+                    window.setTimeout(function () { if (active) active.refresh(); }, 340);
                 }
             }
-        ].filter(function (step) { return document.querySelector(step.element); });         // (“Start with this” can be switched off)
+        ];
     }
 
     /* Final step: offer "Clear sample data & start fresh" next to "Keep exploring". */
@@ -93,8 +102,10 @@
         var onboarding = document.getElementById("onboarding");
         if (onboarding && !onboarding.hidden && onboarding.getAttribute("data-required") === "true") return false;
 
+        var inspectorWasOpen = window.SPWorkspace ? window.SPWorkspace.isInspectorOpen() : true;
+        var steps = buildSteps();
         active = factory({
-            steps: buildSteps(),
+            steps: steps,
             showProgress: true,
             progressText: "{{current}} of {{total}}",
             nextBtnText: "Next",
@@ -110,7 +121,11 @@
             smoothScroll: !reducedMotion(),
             allowClose: true,
             onPopoverRender: decoratePopover,
-            onDestroyed: function () { active = null; }
+            onDestroyed: function () {
+                active = null;
+                // Put the drawer back the way the student had it.
+                if (!inspectorWasOpen && window.SPWorkspace) window.SPWorkspace.closeInspector();
+            }
         });
         active.drive();
         return true;

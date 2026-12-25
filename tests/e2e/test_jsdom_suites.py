@@ -94,7 +94,7 @@ def write_calendar_fixtures(out, app, sql, make_user, monkeypatch):
     open(os.path.join(out, "cal_page.html"), "w").write(html)
 
 
-def write_welcome_pages(out, app, sql):
+def write_dashboard_pages(out, app, sql):
     """The dashboard for a brand-new student, with sample data, and after clearing it."""
     sql("DELETE FROM auth_throttle")
     c = app.test_client()
@@ -116,28 +116,20 @@ def write_welcome_pages(out, app, sql):
     dump("dom_clear.html")
 
 
-def write_dashboard_fixtures(out, app, sql, make_user):
-    """The dashboard of a student with three tasks; after one is done; the real answers to "Plan my week", and after that."""
+def write_rebalance_round_trip(out, app, sql, make_user):
+    """The dashboard before, the real /api/intelligence/rebalance preview and /apply, and after."""
     uid = make_user()
-    ids = {title: sql.insert("planner_tasks", user_id=uid, title=title, priority=1, estimated_minutes=minutes,
-                             due_date=(datetime.now(timezone.utc).date() + timedelta(days=days)).isoformat())
-           for title, days, minutes in [("Essay draft", 3, 120), ("Problem set 5", 2, 90), ("Lab report", 5, 60)]}
+    for title, days, minutes in [("Essay draft", 3, 120), ("Problem set 5", 2, 90), ("Lab report", 5, 60)]:
+        sql.insert("planner_tasks", user_id=uid, title=title, priority=1, estimated_minutes=minutes,
+                   due_date=(datetime.now(timezone.utc).date() + timedelta(days=days)).isoformat())
     c = signed_in(app, uid, "dom-csrf")
     headers = {"X-CSRF-Token": "dom-csrf", "X-Requested-With": "XMLHttpRequest"}
-
-    def dump(name):
-        open(os.path.join(out, name), "w").write(c.get("/dashboard").get_data(as_text=True))
-    for completed, name in (1, "dash_ticked.html"), (0, "dash_before.html"):
-        sql("UPDATE planner_tasks SET completed = %s WHERE id = %s", completed, ids["Problem set 5"])
-        dump(name)
+    open(os.path.join(out, "rebal_before.html"), "w").write(c.get("/dashboard").get_data(as_text=True))
     preview = c.post("/api/intelligence/rebalance", json={"horizon_days": 7}, headers=headers).get_json()
     applied = c.post("/api/intelligence/rebalance/apply", headers=headers,
                      json={"proposal_id": preview["proposal_id"], "option": preview["best"]}).get_json()
-    dump("dash_planned.html")
-    sql.insert("planner_tasks", user_id=uid, title="Old quiz", completed=1, completed_at=datetime.now(timezone.utc) - timedelta(days=7))
-    sql("UPDATE users SET onboarding_completed = TRUE WHERE id = %s", uid)
-    dump("dash_look_back.html")
-    json.dump({"preview": preview, "apply": applied}, open(os.path.join(out, "dash_api.json"), "w"), default=str)
+    open(os.path.join(out, "rebal_after.html"), "w").write(c.get("/dashboard").get_data(as_text=True))
+    json.dump({"preview": preview, "apply": applied}, open(os.path.join(out, "rebal_api.json"), "w"), default=str)
     assert applied["created"] >= 1
 
 
@@ -185,10 +177,6 @@ def write_reset_fixtures(out, app, sql, make_user):
     open(os.path.join(out, "reset_after.html"), "w").write(c.get("/weekly-reset").get_data(as_text=True))
     assert answer["left"] == 2
     json.dump({"answer": answer, "id": ids[1], "moved": "Older poem"}, open(os.path.join(out, "reset_api.json"), "w"))
-    sql.insert("planner_tasks", user_id=uid, title="Late poem", due_date=(today - timedelta(days=11)).isoformat())
-    open(os.path.join(out, "dash_late.html"), "w").write(c.get("/dashboard").get_data(as_text=True))
-    c.post("/weekly-reset", json={"done": True}, headers={"X-CSRF-Token": "T", "X-Requested-With": "XMLHttpRequest"})
-    open(os.path.join(out, "dash_skipped.html"), "w").write(c.get("/dashboard").get_data(as_text=True))
 
 
 @pytest.fixture(scope="module")
@@ -197,15 +185,15 @@ def fixtures(app, sql, make_user, tmp_path_factory):
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("OPENAI_API_KEY", "x")
         write_calendar_fixtures(out, app, sql, make_user, mp)
-        write_welcome_pages(out, app, sql)
+        write_dashboard_pages(out, app, sql)
         mp.delenv("OPENAI_API_KEY")
-        write_dashboard_fixtures(out, app, sql, make_user)
+        write_rebalance_round_trip(out, app, sql, make_user)
         write_planner_fixtures(out, app, sql, make_user)
         write_reset_fixtures(out, app, sql, make_user)
     return out
 
 
-@pytest.mark.parametrize("suite, minimum", [("calendar", 120), ("onboarding_tour", 64), ("dashboard", 55), ("planner", 112), ("retention", 27)])
+@pytest.mark.parametrize("suite, minimum", [("calendar", 120), ("onboarding_tour", 65), ("dashboard_rebalance", 36), ("planner", 112), ("retention", 27)])
 def test_jsdom_suite(node, jsdom_node, fixtures, suite, minimum):
     env = dict(jsdom_node, SYLLABIX_JSDOM_FIXTURES=fixtures)
     code, stdout, stderr = run_node(node, os.path.join(E2E, "jsdom", f"{suite}.test.js"), env=env, timeout=180)

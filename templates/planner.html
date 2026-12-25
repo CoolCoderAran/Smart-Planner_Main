@@ -12,7 +12,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.6">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.5">
     <link rel="stylesheet" href="{{ url_for('static', filename='planner-workspace.css') }}?v=1.7">
 </head>
 <body class="ws-body planner-body pl-body">
@@ -95,7 +95,7 @@
                         <span class="sr-only">Sort tasks</span>
                         {{ icon('list', 'ic ic-sm') }}
                         <select id="plSort">
-                            <option value="mcts">Planned order</option>
+                            <option value="mcts">MCTS order</option>
                             <option value="due">Due date</option>
                             <option value="priority">Priority</option>
                         </select>

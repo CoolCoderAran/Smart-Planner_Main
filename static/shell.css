@@ -54,7 +54,7 @@ html:has(> .ws-body) { scroll-padding: 96px 0 24px; }
 }
 .ws-rail { border-right: 1px solid var(--border-hairline); display: flex; flex-direction: column; padding: 20px 14px 16px; z-index: 40; }
 .ws-inspector { border-left: 1px solid var(--border-hairline); z-index: 40; min-width: 0; }
-.ws[data-inspector="closed"] .ws-inspector { visibility: hidden; border-left-width: 0; transition: visibility 0s linear 0.28s; }
+.ws[data-inspector="closed"] .ws-inspector { visibility: hidden; border-left-color: transparent; transition: visibility 0s linear 0.28s; }
 
 .ws-main { min-width: 0; display: flex; flex-direction: column; min-height: 100vh; }
 .ws-canvas { flex: 1; padding: 8px var(--pad-x) 80px; display: flex; flex-direction: column; gap: clamp(28px, 4vw, 48px); }
@@ -212,7 +212,7 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; border: 1px soli
         transition: transform 0.28s cubic-bezier(0.4, 0, 0.2, 1), visibility 0s linear 0.28s;
     }
     .ws[data-inspector="open"] .ws-inspector { transform: none; visibility: visible; transition-delay: 0s; }
-    .ws[data-inspector="closed"] .ws-inspector { border-left-width: 1px; }
+    .ws[data-inspector="closed"] .ws-inspector { border-left-color: var(--border-hairline); }
 }
 
 @media (max-width: 899px) {

@@ -44,7 +44,7 @@ def _busy_now(conn, user_id, lo, hi, tz):
 
 
 def apply_option(conn, user_id, option, *, fingerprint=None, fingerprint_since=None, now=None,
-                 kind="rebalance", verb="Planned"):
+                 kind="rebalance", verb="Rebalanced"):
     """Write ``option['blocks']`` as study blocks. Returns a summary dict.
 
     Raises StalePlanError if, since the preview: the study blocks changed (``fingerprint``

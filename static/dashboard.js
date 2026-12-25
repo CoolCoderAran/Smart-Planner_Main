@@ -2,7 +2,8 @@
  * Everything here is progressive enhancement: with JavaScript off, the page still
  * renders today's schedule and every task checkbox still works (plain form POSTs).
  *
- * What the page looks like and why: DESIGN_RULES.md
+ * document "sp:rebalance-week" is fired by the Rebalance Week button before it runs the MCTS rebalance
+ * (/api/intelligence/rebalance + /apply); a handler that calls preventDefault() takes over instead.
  */
 (function () {
     "use strict";
@@ -63,18 +64,27 @@
         ws.setAttribute("data-inspector", open ? "open" : "closed");
         inspToggle.setAttribute("aria-expanded", String(open));
         if (open) inspector.removeAttribute("inert"); else inspector.setAttribute("inert", "");
-        if (remember) store("sp_dash_panel", open ? "open" : "closed");
+        if (remember) store("sp_ws_inspector", open ? "open" : "closed");
         syncScrim();
     }
-    // Closed until somebody asks for it. Wide screens then remember it; on narrower ones it lies on top of the page.
-    var startsOpen = function () { return WIDE.matches && store("sp_dash_panel") === "open"; };
-    setInspector(startsOpen(), false);
+    // Wide screens remember the last choice (open by default); narrower ones start closed.
+    setInspector(WIDE.matches ? store("sp_ws_inspector") !== "closed" : false, false);
     inspToggle.addEventListener("click", function () {
         setInspector(ws.getAttribute("data-inspector") !== "open", true);
         if (ws.getAttribute("data-inspector") === "open" && !WIDE.matches) inspector.focus();
     });
     $("#inspectorClose").addEventListener("click", function () { setInspector(false, true); inspToggle.focus(); });
-    WIDE.addEventListener("change", function () { setInspector(startsOpen(), false); });
+    WIDE.addEventListener("change", function (e) {
+        setInspector(e.matches ? store("sp_ws_inspector") !== "closed" : false, false);
+    });
+
+    /* Small public API for other modules (the guided tour opens the inspector for step 3).
+       It never persists: a tour must not change the student's saved layout. */
+    window.SPWorkspace = {
+        openInspector: function () { setInspector(true, false); },
+        closeInspector: function () { setInspector(false, false); },
+        isInspectorOpen: function () { return ws.getAttribute("data-inspector") === "open"; }
+    };
 
     /* Scrim only exists for the overlay drawers. */
     function syncScrim() {
@@ -165,20 +175,33 @@
     }
     bindWeekTabs();
 
-    /* ------------------------------------------------ the bar that adds */
-    var input = $("#addInput"), added = $("#addStatus");
-    function say(text) { added.textContent = text; }
+    /* ------------------------------------- Syllabix dictation bar */
+    var bar = $("#dictation"), input = $("#dictInput"), mic = $("#dictMic"), send = $("#dictSend");
+    var transcript = $("#dictTranscript");
+    var IDLE_TEXT = transcript.textContent;
+    var resetTimer = null;
+
+    function say(text, kind) {
+        transcript.textContent = text;
+        bar.classList.toggle("is-error", kind === "error");
+        bar.classList.toggle("is-final", kind === "final");
+    }
+
+    mic.addEventListener("click", function () {
+        clearTimeout(resetTimer);
+        mic.setAttribute("aria-pressed", "true");
+        say("Voice capture isn’t switched on yet. Type your task and press Enter.", "");
+        input.focus();
+        resetTimer = setTimeout(function () { mic.setAttribute("aria-pressed", "false"); say(IDLE_TEXT); }, 3500);
+    });
 
     function csrf() {
         var m = $('meta[name="csrf-token"]');
         return m ? m.content : "";
     }
 
-    function dueWords(date) {
-        return date ? ", due " + new Date(date + "T12:00").toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" }) : "";
-    }
-
-    /* The planner API understands "tomorrow" and "p1" in the text. */
+    /* The text goes through the existing planner API, which already understands shortcuts
+       like "p1" and "tomorrow". */
     async function addFromBar() {
         var text = input.value.trim();
         if (!text) return;
@@ -187,24 +210,24 @@
         row.innerHTML = '<li class="task-row"><span class="task-title"></span></li>';
         $(".task-title", row).textContent = text;
         input.value = "";
-        say("Adding…");
+        say("Adding…", "");
         try {
             var data = await change(function () {
                 var head = $(".day-panel:not([hidden]) .tasks-col .col-head");
                 if (head) head.insertAdjacentElement("afterend", row);
             }, "/planner/add", { title: text });
-            say("Added “" + data.task.title + "”" + dueWords(data.task.due_date) + ".");
+            say("Added “" + data.task.title + "”" + (data.task.due_date ? " · due " + data.task.due_date : "") + ".", "final");
         } catch (err) {
             row.remove();
             window.SPToast.error("Couldn’t add “" + text + "”: " + err.message);
-            say("");
+            say(IDLE_TEXT);
             if (!input.value.trim()) input.value = text;            // otherwise the next one is being typed already
         }
     }
 
     /* ------------------------------------------------ changes show at once
        Whoever ticks or adds a task sees it right away; it is saved meanwhile, one change after the other. When the last
-       one is saved, the page is renewed in place. A refused change is taken back and says why. */
+       one is saved, the schedule and the numbers are renewed in place. A refused change is taken back and says why. */
     var line = Promise.resolve(), unsaved = [];
     async function change(show, url, body) {
         unsaved.push(show);
@@ -218,7 +241,7 @@
             return answer;
         } finally {
             unsaved.splice(unsaved.indexOf(show), 1);
-            if (!unsaved.length) refresh().catch(function (err) { if (saved) window.SPToast.error(err.message); });
+            if (!unsaved.length) refreshSchedule().catch(function (err) { if (saved) window.SPToast.error(err.message); });
         }
     }
     function markDone(id, done) {
@@ -250,23 +273,29 @@
             if (!takenBack) window.SPToast.error("Couldn’t complete “" + title + "”: " + err.message);
         }
     });
-    $("#addBtn").addEventListener("click", addFromBar);
-    input.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); addFromBar(); } });
-
-    /* "Skip" the look back at last week: the line is gone at once, and the button becomes the one for this week. */
-    document.addEventListener("submit", async function (e) {
-        if (e.target.id !== "resetNote") return;
+    /* "Skip this week": the card is gone at once. */
+    var resetCard = $("#resetCard");
+    if (resetCard) $("form", resetCard).addEventListener("submit", async function (e) {
         e.preventDefault();
-        e.target.hidden = true;
-        ($("#weekFix > .btn") || input).focus({ preventScroll: true });
+        resetCard.hidden = true;
+        input.focus({ preventScroll: true });
         try { await postJSON("/weekly-reset", { done: true }); }
         catch (err) {
-            e.target.hidden = false;
+            resetCard.hidden = false;
             window.SPToast.error("Couldn’t save that: " + err.message);
-            return;
         }
-        refresh().catch(function (err) { window.SPToast.error(err.message); });
     });
+    send.addEventListener("click", addFromBar);
+    input.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); addFromBar(); } });
+    input.addEventListener("input", function () { if (bar.classList.contains("is-error")) say(IDLE_TEXT); });
+
+    /* ------------------------------------------------ Rebalance Week
+       Runs the existing MCTS engine: POST /api/intelligence/rebalance builds a 7-day plan
+       (stored server-side as a proposal), POST /api/intelligence/rebalance/apply saves its
+       recommended option as one undoable revision, then the 7-day schedule is re-rendered
+       in place from a fresh copy of this page. */
+    var rebalance = $("#rebalanceBtn"), rebalanceStatus = $("#rebalanceStatus");
+    var REBALANCE_HORIZON_DAYS = 7;
 
     async function postJSON(url, body) {
         var res = await fetch(url, {
@@ -291,73 +320,99 @@
         return data;
     }
 
-    /* ------------------------------------------ what changes with the tasks
-       These parts are taken over from a freshly rendered page. The rest stays as it is, and so do the day that was chosen, the
-       place of the keyboard and what isn't saved yet. */
-    var LIVE = ["startWith", "figures", "weekFix", "weekBody", "nextDays"], turns = 0;
-    async function refresh() {
-        var turn = ++turns, stale = "Saved, but the page couldn’t be refreshed. Reload it to see the change.";
+    function setRebalanceStatus(text, kind) {
+        rebalanceStatus.textContent = text;
+        rebalanceStatus.classList.toggle("is-error", kind === "error");
+        rebalanceStatus.classList.toggle("is-success", kind === "success");
+    }
+
+    /* Swap the numbers, the week tabs and the day panels for freshly rendered ones, keeping the selected day. */
+    var schedules = 0;
+    async function refreshSchedule() {
+        var lookingThrough = function () { return $(".waiting details"); };
+        var turn = ++schedules;
+        var current = $("#schedule");
+        var selected = $(".week-day.is-selected");
+        var selectedDay = selected ? selected.getAttribute("data-day") : null;
         var res = await fetch(window.location.pathname, {
             credentials: "same-origin",
             headers: { "Accept": "text/html", "X-Requested-With": "XMLHttpRequest" }
         }).catch(function () { return { ok: false }; });
-        if (!res.ok) throw new Error(stale);
+        if (!res.ok) throw new Error("Saved, but the schedule couldn’t be refreshed. Reload the page to see it.");
         var doc = new DOMParser().parseFromString(await res.text(), "text/html");
-        if (!doc.getElementById("weekBody") || !$("#weekBody")) throw new Error(stale);
-        if (turn !== turns) return;                                 // a newer one is on its way
-        var focused = document.activeElement, place = focused && focused.closest(LIVE.map(function (id) { return "#" + id; }).join());
-        var task = focused && focused.closest("[data-task]"), day = $(".week-day.is-selected").dataset.day, open = $(".waiting[open]");
-        LIVE.forEach(function (id) {
-            var old = document.getElementById(id), fresh = doc.getElementById(id);
-            if (old && fresh) old.replaceChildren.apply(old, Array.from(document.importNode(fresh, true).childNodes));
-        });
+        var fresh = doc.getElementById("schedule");
+        var head = current && $(".section-head", current);
+        if (!fresh || !head) throw new Error("Saved, but the schedule couldn’t be refreshed. Reload the page to see it.");
+        if (turn !== schedules) return;                             // a newer one is on its way
+        var focused = document.activeElement && document.activeElement.closest(".task-check-form, .week-day, .tl-event");
+        var numbers = doc.querySelector(".metrics");
+        if (numbers) $(".metrics").replaceChildren.apply($(".metrics"), Array.from(document.importNode(numbers, true).childNodes));
+        var wasOpen = lookingThrough() && lookingThrough().open;
+        while (head.nextSibling) current.removeChild(head.nextSibling);
+        var freshHead = $(".section-head", fresh);
+        var node = freshHead ? freshHead.nextSibling : fresh.firstChild;
+        while (node) {
+            var next = node.nextSibling;
+            current.appendChild(document.importNode(node, true));
+            node = next;
+        }
         bindWeekTabs();
-        var tab = tabs.filter(function (t) { return t.dataset.day === day; })[0];
-        if (tab) selectDay(tab, false);
-        if (open && $(".waiting")) $(".waiting").open = true;
+        var keep = selectedDay && tabs.filter(function (t) { return t.getAttribute("data-day") === selectedDay; })[0];
+        if (keep) selectDay(keep, false);
+        if (wasOpen && lookingThrough()) lookingThrough().open = true;
         unsaved.forEach(function (show) { show(); });
-        if (place && !focused.isConnected) {                        // whoever works with the keyboard goes on from there
-            var list = place.id === "weekBody" ? $(".day-panel:not([hidden])") : place;
-            var next = task && ($('[data-task="' + task.dataset.task + '"] .task-check', list) || $(".task-check", list));
-            (next || (place.id !== "weekBody" && $(".btn", place)) || $(".week-day.is-selected")).focus({ preventScroll: true });
+        if (focused && !focused.isConnected) {                      // whoever works with the keyboard goes on from there
+            var id = focused.dataset.task, panel = $(".day-panel:not([hidden])");
+            var same = id && ($('.task-check-form[data-task="' + id + '"] .task-check', panel) || $(".task-check", panel));
+            (same || $(".week-day.is-selected")).focus({ preventScroll: true });
         }
     }
 
-    /* ------------------------------------------------ Plan my week
-       POST /api/intelligence/rebalance builds a plan for 7 days (kept on the server as a proposal), and .../apply saves its best
-       option as one revision that can be undone. */
-    var week = $("#schedule"), weekStatus = $("#weekStatus");
-    function sayWeek(text, kind) {
-        weekStatus.textContent = text;
-        weekStatus.classList.toggle("is-error", kind === "error");
-    }
-    function whatChanged(plan) {
-        var blocks = function (n) { return n + " study block" + (n === 1 ? "" : "s"); };
-        var parts = [[plan.created, blocks(plan.created) + " added"], [plan.moved, plan.moved + " moved"], [plan.removed, plan.removed + " removed"]];
-        return parts.filter(function (p) { return p[0]; }).map(function (p) { return p[1]; }).join(", ");
-    }
-    async function planWeek() {
-        if (week.hasAttribute("aria-busy")) return;                 // (disabling the button would take the keyboard away from it)
-        week.setAttribute("aria-busy", "true");
-        sayWeek("Planning your week…");
+    async function runRebalance() {
+        if (rebalance.disabled) return;
+        rebalance.disabled = true;
+        rebalance.setAttribute("aria-busy", "true");
+        $("#schedule").setAttribute("aria-busy", "true");
+        setRebalanceStatus("Rebalancing your week…", "");
         try {
-            var plan = await postJSON("/api/intelligence/rebalance", { horizon_days: 7 });
-            if (plan.empty) { sayWeek(plan.message); return; }
-            var saved = await postJSON("/api/intelligence/rebalance/apply", { proposal_id: plan.proposal_id, option: plan.best });
-            await refresh();
-            var changed = whatChanged(saved), text = changed ? "Your week is planned: " + changed + "." : "Your week is already well planned. Nothing had to change.";
-            sayWeek(text + (changed ? " You can undo it later, too: Syllabix AI → History." : ""));
-            window.SPToast.applied(text, changed ? saved.revision_id : null, function () {
-                sayWeek("Your week is as it was before.");
-                refresh().catch(function (err) { sayWeek(err.message, "error"); });
+            var plan = await postJSON("/api/intelligence/rebalance", { horizon_days: REBALANCE_HORIZON_DAYS });
+            if (plan.empty) {
+                setRebalanceStatus(plan.message || "No open tasks need study time right now.", "");
+                return;
+            }
+            setRebalanceStatus("Saving the new plan…", "");
+            var result = await postJSON("/api/intelligence/rebalance/apply", {
+                proposal_id: plan.proposal_id,
+                option: plan.best
+            });
+            await refreshSchedule();
+            var summary = (result.summary || "Week rebalanced") + ".";
+            setRebalanceStatus(summary + " Undo anytime from Syllabix AI → History.", "success");
+            window.SPToast.applied(summary, result.revision_id, function () {
+                setRebalanceStatus("Your week is as it was before.", "");
+                refreshSchedule().catch(function (err) { setRebalanceStatus(err.message, "error"); });
             });
         } catch (err) {
-            sayWeek(err.code === "PLAN_STALE" ? "Your schedule changed in the meantime. Press “Plan my week” again." : err.message, "error");
+            var message = err.message || "Couldn’t reach the server. Check your connection.";
+            if (err.code === "PLAN_STALE") message = "Your schedule changed while planning. Press Rebalance Week again.";
+            setRebalanceStatus(message, "error");
         } finally {
-            week.removeAttribute("aria-busy");
+            rebalance.disabled = false;
+            rebalance.removeAttribute("aria-busy");
+            $("#schedule").removeAttribute("aria-busy");
         }
     }
-    week.addEventListener("click", function (e) { if (e.target.closest("#planBtn")) planWeek(); });
+
+    if (rebalance) rebalance.addEventListener("click", function () {
+        var event = new CustomEvent("sp:rebalance-week", { cancelable: true });
+        document.dispatchEvent(event);
+        // A module that handles the event calls preventDefault() and owns the UI.
+        if (!event.defaultPrevented) runRebalance();
+    });
+
+    $("#terraConnect").addEventListener("click", function () {
+        $("#terraConnectStatus").textContent = "Wearable connections aren’t available yet. We’ll tell you when they are.";
+    });
 })();
 
 

@@ -12,7 +12,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.6">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.5">
     <link rel="stylesheet" href="{{ url_for('static', filename='ai.css') }}">
     <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
 </head>
@@ -57,7 +57,7 @@
                 <i data-lucide="plug-zap"></i>
                 <div>
                     <strong>Syllabix Intelligence isn't connected on this server.</strong>
-                    <p>Chat and syllabus import need an <code>OPENAI_API_KEY</code>. Planning your week, undo and history still work.</p>
+                    <p>Chat and syllabus import need an <code>OPENAI_API_KEY</code>. Rebalancing your schedule, undo and history still work.</p>
                 </div>
             </div>
 
@@ -119,7 +119,7 @@
                     <i data-lucide="calendar-check"></i> Proposals
                 </button>
                 <button type="button" role="tab" class="intel-tab" data-tab="rebalance" aria-selected="false">
-                    <i data-lucide="shuffle"></i> Week plan
+                    <i data-lucide="shuffle"></i> Rebalance
                 </button>
                 <button type="button" role="tab" class="intel-tab" data-tab="syllabus" aria-selected="false">
                     <i data-lucide="file-text"></i> Syllabus
@@ -150,7 +150,7 @@
             <!-- REBALANCE (MCTS) -->
             <section class="intel-panel" data-panel="rebalance" role="tabpanel" hidden>
                 <p class="proposal-intro">
-                    Finds time for your tasks around your calendar and shows you more than one plan. Your own calendar events are never moved.
+                    Re-plans your Syllabix study blocks around your calendar using Monte Carlo Tree Search. Your own calendar events are never moved.
                 </p>
                 <details class="intel-prefs">
                     <summary>Scheduling preferences</summary>
@@ -174,7 +174,7 @@
                     <p class="intel-note" id="velocityNote"></p>
                 </details>
                 <button type="button" id="rebalanceBtn" class="glass-btn primary full-width" onclick="runRebalance()">
-                    <i data-lucide="sparkles"></i> Plan my week
+                    <i data-lucide="sparkles"></i> Optimize my schedule
                 </button>
                 <div id="rebalanceResult" class="intel-result" aria-live="polite"></div>
             </section>

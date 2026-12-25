@@ -262,10 +262,10 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     await page.goto(base + "/dashboard");
     await page.evaluate(() => { window.samePage = true; });
     const chore = page.locator(".task-row", { hasText: "Water the plants" }), numbers = page.locator(".metrics .metric-value").first(), pending = Number(await numbers.innerText());
-    await page.fill("#addInput", "Water the plants today");
-    await page.press("#addInput", "Enter");
+    await page.fill("#dictInput", "Water the plants today");
+    await page.press("#dictInput", "Enter");
     await chore.locator(".task-check").waitFor();
-    check("dashboard: a new task is there, counted, and the bar is empty", Number(await numbers.innerText()) === pending + 1 && (await page.inputValue("#addInput")) === "", await numbers.innerText());
+    check("dashboard: a new task is there, counted, and the bar is empty", Number(await numbers.innerText()) === pending + 1 && (await page.inputValue("#dictInput")) === "", await numbers.innerText());
     await chore.locator(".task-check").click();
     await chore.first().waitFor({ state: "detached" });
     await undo();
@@ -277,10 +277,9 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     const daysAgo = n => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
     for (const [title, days] of [["Old poem", 9], ["Older poem", 11]]) await api(page, "POST", "/planner/add", { title, due_date: daysAgo(days) });
     await page.reload();
-    const fix = page.locator("#weekFix");
-    check("the dashboard offers to sort out last week, with one button", /Last week: .*2 still open/.test(await fix.innerText()) && (await fix.locator(".btn").count()) === 1, await fix.innerText());
+    check("the dashboard offers the weekly reset", /2 tasks from before this week are still open/.test(await page.locator("#resetCard").innerText()));
     check("...and keeps late tasks behind one line", /2 tasks from earlier are waiting/.test(await page.locator(".waiting").innerText()) && !(await page.locator(".waiting .task-row").first().isVisible()));
-    await fix.getByRole("link", { name: "Sort out last week" }).click();
+    await page.locator("#resetCard a").click();
     await page.locator('.rs-open li').first().waitFor();
     const reset = async act => check("...it is saved", (await Promise.all([page.waitForResponse(r => r.url().endsWith("/weekly-reset") && r.request().method() === "POST"), act()]))[0].status() === 200);
     await reset(() => page.click('[name="archive"][value="all"]'));
@@ -291,7 +290,7 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     await reset(() => page.click('[name="move"][value="all"]'));
     await page.getByText("Nothing left over").waitFor();
     await Promise.all([page.waitForURL(/\/dashboard$/), page.getByRole("button", { name: "Done, on to this week" }).click()]);
-    check("done: it isn't offered again, the button plans the week now", (await fix.innerText()).trim() === "Plan my week" && (await page.locator(".waiting").count()) === 0, await fix.innerText());
+    check("done: it isn't offered again", (await page.locator("#resetCard").count()) === 0 && (await page.locator(".waiting").count()) === 0);
     clean("weekly reset");
 
     /* ---- Feedback / Report a bug ---- */

@@ -23,7 +23,7 @@
     <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
 
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.6">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.5">
     <link rel="stylesheet" href="{{ url_for('static', filename='settings.css') }}?v=3.5">
 </head>
 
@@ -195,11 +195,11 @@
                         {{ segmented('week_start', [('sunday', 'Sunday'), ('monday', 'Monday')]) }}
                     {% endcall %}
 
-                    {% call row('dashboard_show_ai_tip', 'Dashboard: start with this', 'Show one task to begin with on top of your dashboard.', 'home tip card suggestion next task') %}
+                    {% call row('dashboard_show_ai_tip', 'Dashboard: Syllabix AI suggestion', 'Show the daily suggestion card on your dashboard.', 'home tip card') %}
                         {{ switch('dashboard_show_ai_tip') }}
                     {% endcall %}
 
-                    {% call row('dashboard_show_events', 'Dashboard: timeline', 'Show your calendar events beside your tasks.', 'home events agenda schedule') %}
+                    {% call row('dashboard_show_events', 'Dashboard: schedule', 'Show today’s or upcoming calendar events on your dashboard.', 'home events agenda') %}
                         {{ switch('dashboard_show_events') }}
                     {% endcall %}
                 </div>

@@ -309,7 +309,7 @@ def course_insight(name, multiplier, samples):
     if multiplier is None or samples < 2:
         return None
     if multiplier >= 1.1:
-        return f"{tag} takes ~{_x(multiplier)} your estimate. Your plan already allows for that."
+        return f"{tag} takes ~{_x(multiplier)} your estimate. MCTS already sizes its blocks to match."
     if multiplier <= 0.9:
         return f"{tag} runs ~{_x(multiplier)} your estimate. You're quicker than you think."
     return f"{tag} lands right on your estimates."
@@ -456,7 +456,7 @@ def load(conn, user_id, tz):
              FROM planner_tasks WHERE user_id = %s AND is_deleted = 0""",
         (user_id,),
     ).fetchall()
-    rows = [r for r in rows if not scheduling_data.is_appointment(r)]
+    rows = [r for r in rows if r["subject"] not in scheduling_data.EXCLUDED_TASK_SUBJECTS and r["origin"] != "google"]
     parents = {r["id"]: r["parent_id"] for r in rows}
     subject_of = {r["id"]: r["subject"] for r in rows}
     names = {}

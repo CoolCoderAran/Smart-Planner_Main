@@ -21,6 +21,8 @@ from timezones import minutes_of_day, parse_day, parse_utc, user_zone, utc_text
 # Event sources that are Syllabix-owned study blocks ('ai' is what this repo's AI schedule
 # writes). Only these are ever moved or deleted by the optimizer; every other event is the user's.
 STUDY_BLOCK_SOURCES = ("ai", "syllabix")
+# Tasks mirrored from external calendars are appointments, not work to schedule.
+EXCLUDED_TASK_SUBJECTS = ("Google Calendar",)
 
 DEFAULT_PREFS = {
     "work_start": "08:00",
@@ -284,11 +286,6 @@ def top_level(parents, task_id):
     return task_id
 
 
-def is_appointment(task):
-    """Mirrored from an external calendar: nothing to work on, so nothing to plan, to measure or to recommend."""
-    return task["subject"] == "Google Calendar" or task.get("origin") == "google"
-
-
 def dependency_edges(conn, user_id):
     """Pairs of a task and the task that has to be done before it (either may be deleted by now)."""
     return [(r["task_id"], r["depends_on_task_id"]) for r in conn.execute(
@@ -317,6 +314,9 @@ def load_inputs(conn, user_id, now=None, overrides=None):
     for r in rows:
         if r["parent_id"] is not None and not r["completed"]:
             children.setdefault(r["parent_id"], []).append(r["id"])
+
+    def excluded(r):
+        return r["subject"] in EXCLUDED_TASK_SUBJECTS or r.get("origin") == "google"
 
     def leaves(tid):
         return [leaf for child in children.get(tid, ()) for leaf in leaves(child)] or [tid]
@@ -349,7 +349,7 @@ def load_inputs(conn, user_id, now=None, overrides=None):
 
     candidates = []
     for r in rows:
-        if r["completed"] or is_appointment(r) or children.get(r["id"]):
+        if r["completed"] or excluded(r) or children.get(r["id"]):
             continue
         deps = set(leaf_deps.get(r["id"], set()))
         for anc in ancestors(r["id"]):

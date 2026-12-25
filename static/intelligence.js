@@ -92,8 +92,8 @@
 
             const v = data.velocity;
             document.getElementById("velocityNote").textContent = v.samples
-                ? `Your pace: tasks take you ${v.ratio}× as long as you estimate (from ${v.samples} finished task${v.samples === 1 ? "" : "s"}). Your plan allows for that.`
-                : "Your pace: pick a task when you start a focus session, and Syllabix learns how long things really take you.";
+                ? `Focus velocity: tasks take you ${v.ratio}× your estimates (from ${v.samples} completed task${v.samples === 1 ? "" : "s"}). Durations are scaled automatically.`
+                : "Focus velocity: link focus sessions to tasks to calibrate time estimates automatically.";
             prefsLoaded = true;
         } catch (e) {
             notice(document.getElementById("rebalanceResult"), e.message, "error");
@@ -175,7 +175,7 @@
             return;
         }
         out.appendChild(el("p", { class: "intel-note",
-            text: `${plan.iterations.toLocaleString()} ways tried in ${plan.elapsed_ms} ms, for ${plan.task_count} task${plan.task_count === 1 ? "" : "s"}` }));
+            text: `${plan.iterations.toLocaleString()} MCTS iterations in ${plan.elapsed_ms} ms · ${plan.task_count} task(s)` }));
         (plan.warnings || []).forEach(w => out.appendChild(el("div", { class: "intel-notice warn", text: w })));
         renderRuleTrace(out, plan.symbolic);
 
@@ -344,7 +344,7 @@
         try {
             const res = await postJson("/api/intelligence/ingest/apply", { proposal_id: lastIngest.proposal_id, refs });
             lastIngest = null;
-            notice(out, `${res.summary}. Prerequisites were added automatically. Open Week plan to find study time.`, "success");
+            notice(out, `${res.summary}. Prerequisites were added automatically. Open Rebalance to schedule study time.`, "success");
             refreshRevisions();
         } catch (e) {
             notice(out, e.message, "error");

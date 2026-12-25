@@ -18,8 +18,8 @@
     <!-- Compiled Tailwind (build.sh) for layout utilities; colours come from theme tokens -->
     <link rel="stylesheet" href="{{ url_for('static', filename='landing-tailwind.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.6">
-    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}?v=4.0">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.5">
+    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}?v=3.5">
     <!-- Driver.js (vendored, pinned) + our theme-aware skin -->
     <link rel="stylesheet" href="{{ url_for('static', filename='vendor/driver/driver.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='tour.css') }}?v=1.0">
@@ -32,16 +32,14 @@
 <svg class="{{ cls }}" aria-hidden="true" focusable="false"><use href="#i-{{ name }}"/></svg>
 {%- endmacro %}
 
-{% macro task_check(task) %}
-<form method="POST" action="{{ url_for('planner.toggle_task', task_id=task.id) }}" class="task-check-form" data-task="{{ task.id }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <button type="submit" class="task-check" aria-label="Mark “{{ task.title }}” complete" title="Mark complete">{{ icon('check') }}</button>
-</form>
-{% endmacro %}
-
 {% macro task_row(task) %}
 <li class="task-row">
-    {{ task_check(task) }}
+    <form method="POST" action="{{ url_for('planner.toggle_task', task_id=task.id) }}" class="task-check-form" data-task="{{ task.id }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="task-check" aria-label="Mark “{{ task.title }}” complete" title="Mark complete">
+            {{ icon('check') }}
+        </button>
+    </form>
     <div class="task-body">
         <span class="task-title">{{ task.title }}</span>
         <span class="task-meta">
@@ -84,184 +82,191 @@
                 <button type="button" class="icon-btn hide-phone" id="tourBtn" aria-label="Take the 3-step tour" title="Take the tour">
                     {{ icon('circle-help') }}
                 </button>
-                <button type="button" class="icon-btn" id="inspectorToggle" aria-label="The next 3 days" aria-expanded="false" aria-controls="inspector" title="The next 3 days">
+                <a href="/planner" class="btn btn-ghost hide-compact">{{ icon('plus') }} New task</a>
+                <a href="/focus" class="btn btn-primary">{{ icon('play') }} <span class="hide-compact">Start focus</span><span class="only-compact">Focus</span></a>
+                <button type="button" class="icon-btn" id="inspectorToggle" aria-label="Toggle Syllabix Intelligence context panel" aria-expanded="false" aria-controls="inspector" title="Syllabix Intelligence context">
                     {{ icon('panel-right-open') }}
                 </button>
             </div>
         </header>
 
-        <main class="ws-canvas dash" id="main">
+        <main class="ws-canvas" id="main">
 
-            <!-- ------------------------------------------------- one line adds a task -->
-            <section class="add-bar" id="addBar" aria-label="Add a task">
-                <div class="add-field">
-                    <label class="sr-only" for="addInput">Add a task</label>
-                    <input id="addInput" type="text" autocomplete="off" spellcheck="false" maxlength="255"
-                           placeholder="Add a task: “Chem lab report tomorrow p1”">
-                    <p class="add-status" id="addStatus" aria-live="polite"></p>
+            <!-- ------------------------------------------ Syllabix dictation bar -->
+            <section class="dictation" id="dictation" aria-label="Syllabix command bar">
+                <button type="button" class="mic" id="dictMic" aria-pressed="false" aria-label="Start voice capture" title="Voice capture">
+                    {{ icon('mic') }}<span class="mic-ring" aria-hidden="true"></span>
+                </button>
+                <div class="dict-field">
+                    <label class="sr-only" for="dictInput">Tell Syllabix what to plan</label>
+                    <input id="dictInput" type="text" autocomplete="off" spellcheck="false" maxlength="255"
+                           placeholder="Say or type a task: “Chem lab report p1 tomorrow”">
+                    <div class="dict-transcript" aria-live="polite">
+                        <span class="live-dot" aria-hidden="true"></span>
+                        <span id="dictTranscript" data-slot="transcript">Live transcript appears here when voice capture is on.</span>
+                    </div>
                 </div>
-                <button type="button" class="btn btn-ghost" id="addBtn">{{ icon('plus') }} Add</button>
+                <button type="button" class="btn btn-primary dict-send" id="dictSend">{{ icon('send') }} Add</button>
             </section>
 
-            {% if user_prefs.dashboard_show_ai_tip and (start or not pending_tasks_count) %}
-            <!-- ----------------------------------- the only recommendation on the page -->
-            <section class="start" id="startWith" aria-labelledby="startTitle">
-                {% if start %}
-                <div class="task-row">
-                    {{ task_check(start) }}
-                    <div class="task-body">
-                        <h2 class="start-label" id="startTitle">Start with this</h2>
-                        <p class="task-title">{{ start.title }}</p>
-                        <p class="task-meta">{{ start.facts | join(' · ') }}</p>
-                    </div>
-                    <a class="btn btn-primary" href="/focus?task_id={{ start.id }}" aria-label="Start with “{{ start.title }}”">{{ icon('play') }} Start</a>
+            {% if reset %}
+            <!-- ------------------------------------------- last week, once a week -->
+            <section class="reset-card" id="resetCard" aria-labelledby="resetTitle">
+                <div>
+                    <p class="eyebrow">Weekly Reset · about a minute</p>
+                    <h2 id="resetTitle">{{ reset.headline }}</h2>
+                    {% if reset.left %}<p>{{ reset.left }} task{{ '' if reset.left == 1 else 's' }} from before this week {{ 'is' if reset.left == 1 else 'are' }} still open. Move or archive {{ 'it' if reset.left == 1 else 'them' }} in one go.</p>{% endif %}
                 </div>
-                {% else %}
-                <div class="task-row">
-                    <div class="task-body">
-                        <h2 class="start-label" id="startTitle">{{ 'All done' if completion_rate else 'Nothing here yet' }}</h2>
-                        <p class="task-meta">Add your {{ 'next' if completion_rate else 'first' }} task above, or just start a focus session.</p>
-                    </div>
-                    <a class="btn btn-ghost" href="/focus">{{ icon('play') }} Focus</a>
-                </div>
-                {% endif %}
+                <form method="POST" action="/weekly-reset">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" name="done" value="1" class="btn btn-ghost">Skip this week</button>
+                    <a href="/weekly-reset" class="btn btn-primary">Take a look</a>
+                </form>
             </section>
             {% endif %}
 
-            <!-- --------------------------------------------- five figures in one slim row -->
-            <ul class="metrics" id="figures" aria-label="At a glance">
-                <li class="metric">{{ icon('list-checks', 'ic ic-sm') }}<span class="metric-value">{{ pending_tasks_count }}</span>
-                    <span class="metric-label">open<span class="metric-word"> task{{ '' if pending_tasks_count == 1 else 's' }}</span>{% if estimated_workload_mins >= 60 %}<span class="metric-more"> · {{ (estimated_workload_mins / 60) | round | int }} h</span>{% endif %}</span></li>
-                <li class="metric">{{ icon('clock', 'ic ic-sm') }}<span class="metric-value">{{ today_focus_mins }}<small>/{{ user_prefs.daily_goal_mins }}</small></span>
-                    <span class="metric-label"><span class="metric-word">min </span>focus<span class="metric-more"> today</span></span></li>
-                <li class="metric">{{ icon('flame', 'ic ic-sm') }}<span class="metric-value">{{ current_streak }}</span>
-                    <span class="metric-label"><span class="metric-word">day </span>streak</span></li>
-                <li class="metric">{{ icon('calendar-days', 'ic ic-sm') }}<span class="metric-value">{{ today_events_count }}</span>
-                    <span class="metric-label">event{{ '' if today_events_count == 1 else 's' }}<span class="metric-more"> today</span></span></li>
-                <li class="metric">{{ icon('circle-check', 'ic ic-sm') }}<span class="metric-value">{{ completion_rate | round | int }}<small>%</small></span>
-                    <span class="metric-label">done</span></li>
-            </ul>
+            <!-- ----------------------------------------------------- metric strip -->
+            <section class="metrics" aria-label="Today at a glance">
+                <div class="metric">
+                    <span class="metric-label">{{ icon('list-checks', 'ic ic-sm') }} Pending tasks</span>
+                    <span class="metric-value">{{ pending_tasks_count or 0 }}</span>
+                    <span class="metric-sub">{{ estimated_workload_mins or 0 }} min of work</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">{{ icon('clock', 'ic ic-sm') }} Focus today</span>
+                    <span class="metric-value">{{ today_focus_mins or 0 }}<small>m</small></span>
+                    <span class="metric-sub">goal {{ user_prefs.daily_goal_mins }} min</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">{{ icon('flame', 'ic ic-sm') }} Streak</span>
+                    <span class="metric-value">{{ current_streak or 0 }}<small> days</small></span>
+                    <span class="metric-sub">{{ 'in a row' if current_streak else 'starts with your next session' }}</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">{{ icon('calendar-days', 'ic ic-sm') }} Events today</span>
+                    <span class="metric-value">{{ today_events_count or 0 }}</span>
+                    <span class="metric-sub">{% if user_prefs.dashboard_show_events %}on your calendar{% else %}hidden in Settings{% endif %}</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">{{ icon('circle-check', 'ic ic-sm') }} Completed</span>
+                    <span class="metric-value">{{ completion_rate or 0 }}<small>%</small></span>
+                    <span class="bar" role="img" aria-label="{{ completion_rate or 0 }} percent of tasks completed"><span style="width: {{ completion_rate or 0 }}%"></span></span>
+                </div>
+            </section>
 
-            <!-- --------------------------------- the week: today first, one button to fix it -->
+            <!-- ------------------------------------------- Adaptive schedule canvas -->
             <section class="schedule" id="schedule" aria-labelledby="scheduleTitle">
                 <div class="section-head">
-                    <h2 id="scheduleTitle">Your week</h2>
-                    <div class="week-fix" id="weekFix">
-                        {% if reset %}
-                        <form method="POST" action="/weekly-reset" class="week-note" id="resetNote">
-                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                            <span>{{ reset.headline }}{% if reset.left %} · {{ reset.left }} still open{% endif %}</span>
-                            {% if not reset.left %}<a href="/weekly-reset" class="link">Look back</a>{% endif %}
-                            <button type="submit" name="done" value="1" class="link link-btn">Skip</button>
-                        </form>
-                        {% endif %}
-                        {% if reset and reset.left %}
-                        <a href="/weekly-reset" class="btn btn-ghost">{{ icon('calendar-clock') }} Sort out last week</a>
-                        {% elif waiting %}
-                        <a href="/planner?rescue=1" class="btn btn-ghost">{{ icon('wand-sparkles') }} Rescue my week</a>
-                        {% elif pending_tasks_count %}
-                        <button type="button" class="btn btn-ghost" id="planBtn">{{ icon('calendar-check') }} Plan my week</button>
-                        {% endif %}
+                    <div>
+                        <p class="eyebrow">Adaptive schedule</p>
+                        <h2 id="scheduleTitle">Your next 7 days</h2>
+                    </div>
+                    <div class="section-actions">
+                        <p class="rebalance-status" id="rebalanceStatus" role="status" aria-live="polite"></p>
+                        <button type="button" class="btn btn-primary btn-lg" id="rebalanceBtn" data-action="rebalance-week">
+                            {{ icon('scale') }} Rebalance Week
+                        </button>
                     </div>
                 </div>
-                <p class="week-status" id="weekStatus" role="status" aria-live="polite"></p>
 
                 {% if week %}
-                <div id="weekBody">
                 <div class="week" role="tablist" aria-label="Choose a day">
                     {% for day in week %}
                     <button type="button" role="tab" id="tab-{{ day.date }}" class="week-day {% if day.is_today %}is-today is-selected{% endif %}"
                             data-day="{{ day.date }}" aria-selected="{{ 'true' if day.is_today else 'false' }}"
                             aria-controls="day-{{ day.date }}" tabindex="{{ 0 if day.is_today else -1 }}">
-                        <span class="wd-name">{{ 'Today' if day.is_today else day.weekday }}</span>
+                        <span class="wd-name">{{ day.weekday }}{% if day.is_today %} · today{% endif %}</span>
                         <span class="wd-num">{{ day.day_num }}</span>
                         <span class="wd-load" aria-hidden="true"><span class="{{ 'is-high' if day.load_pct >= 85 else '' }}" style="width: {{ day.load_pct }}%"></span></span>
-                        {% set tasks, events = day.task_count ~ ' task' ~ ('' if day.task_count == 1 else 's'), day.event_count ~ ' event' ~ ('' if day.event_count == 1 else 's') %}
-                        <span class="wd-counts">{% if day.task_count %}{{ tasks }}{% if day.event_count %}<span class="wd-more"> · {{ events }}</span>{% endif %}{% else %}{{ events if day.event_count else 'Free' if user_prefs.dashboard_show_events else 'No tasks' }}{% endif %}</span>
+                        <span class="wd-counts">{{ day.task_count }} task{{ '' if day.task_count == 1 else 's' }}{% if user_prefs.dashboard_show_events %} · {{ day.event_count }} event{{ '' if day.event_count == 1 else 's' }}{% endif %}</span>
                     </button>
                     {% endfor %}
                 </div>
 
-                {% for day in week %}
-                <section class="day-panel" id="day-{{ day.date }}" role="tabpanel" aria-labelledby="tab-{{ day.date }}" data-day-panel="{{ day.date }}" {% if not day.is_today %}hidden{% endif %}>
-                    <div class="day-grid">
+                <div class="day-panels">
+                    {% for day in week %}
+                    <section class="day-panel" id="day-{{ day.date }}" role="tabpanel" aria-labelledby="tab-{{ day.date }}" data-day-panel="{{ day.date }}" {% if not day.is_today %}hidden{% endif %}>
+                        <div class="day-grid">
 
-                        <div class="col tasks-col">
-                            {# The task of the card above isn't listed a second time. #}
-                            {% set undated = unscheduled if day.is_today else [] %}
-                            {% set first = start.id if day.is_today and start else none %}
-                            {% set above = first in (day.overdue + day.tasks + undated) | map(attribute='id') | list %}
-                            {% set late, due, undated = day.overdue | rejectattr('id', 'equalto', first) | list, day.tasks | rejectattr('id', 'equalto', first) | list, undated | rejectattr('id', 'equalto', first) | list %}
-                            <div class="col-head">
-                                <h3>{{ 'Also today' if above else 'Tasks' }}</h3>
-                                <a href="/planner" class="link">Open planner {{ icon('arrow-right', 'ic ic-sm') }}</a>
-                            </div>
-
-                            {% if late %}
-                            <p class="group-label">From earlier</p>
-                            <ul class="tasks">{% for task in late %}{{ task_row(task) }}{% endfor %}</ul>
-                            {% endif %}
-
-                            {% if due %}
-                            <p class="group-label">Due {{ 'today' if day.is_today else day.weekday }} <span>· {{ due | sum(attribute='estimated_minutes') }} min</span></p>
-                            <ul class="tasks">{% for task in due %}{{ task_row(task) }}{% endfor %}</ul>
-                            {% endif %}
-
-                            {% if undated %}
-                            <p class="group-label">No due date</p>
-                            <ul class="tasks">{% for task in undated %}{{ task_row(task) }}{% endfor %}</ul>
-                            {% endif %}
-
-                            {% if not late and not due and not undated %}
-                            <p class="empty">Nothing {{ 'else for today' if above else 'due today' if day.is_today else 'due on ' ~ day.long_label.split(',')[0] }}.</p>
-                            {% endif %}
-
-                            {% if day.is_today and waiting %}
-                            <details class="waiting">
-                                <summary>{% if waiting|length == 1 %}“{{ waiting[0].title }}” is waiting from earlier{% else %}{{ waiting|length }} tasks from earlier are waiting{% endif %}</summary>
-                                <ul class="tasks">{% for task in waiting %}{{ task_row(task) }}{% endfor %}</ul>
-                            </details>
-                            {% endif %}
-                        </div>
-
-                        <div class="col timeline-col">
-                            <div class="col-head">
-                                <h3>Timeline</h3>
-                                {% if not day.is_today %}<span class="col-sub">{{ day.long_label }}</span>{% endif %}
-                            </div>
-                            {% if day.all_day %}
-                            <ul class="allday">
-                                {% for ev in day.all_day %}<li>{{ ev.title }}</li>{% endfor %}
-                            </ul>
-                            {% endif %}
-                            {% if day.timeline %}
-                            <div class="timeline" style="height: {{ day.timeline.height_px + 16 }}px">
-                                {% for h in day.timeline.hours %}
-                                <div class="tl-hour" style="top: {{ h.top + 8 }}px"><span>{{ h.label }}</span></div>
-                                {% endfor %}
-                                <div class="tl-events">
-                                    {% for ev in day.events %}
-                                    <a href="/calendar" class="tl-event{% if ev.height < 40 %} is-short{% endif %}" title="{{ ev.title }} · {{ ev.start_label }} – {{ ev.end_label }}{% if ev.why %} · Why here? {{ ev.why.facts | join(' · ') }}{% endif %}"
-                                       style="top: {{ ev.top + 8 }}px; height: {{ ev.height }}px; left: calc({{ ev.left_pct }}% + 2px); width: calc({{ ev.width_pct }}% - 4px)">
-                                        <strong>{{ ev.title }}</strong>
-                                        <span class="tl-sub"><span>{{ ev.start_label }} – {{ ev.end_label }}</span>
-                                            {% if ev.why %}<span class="why why-{{ ev.why.kind }}">{{ icon(ev.why.icon) }}<span><span class="sr-only">Why here: </span>{{ ev.why.text }}</span></span>{% endif %}</span>
-                                    </a>
-                                    {% endfor %}
-                                    {% if day.timeline.now_px is not none %}
-                                    <div class="tl-now" style="top: {{ day.timeline.now_px + 8 }}px" role="img" aria-label="Current time"></div>
-                                    {% endif %}
+                            <div class="col timeline-col">
+                                <div class="col-head">
+                                    <h3>{{ icon('calendar-days', 'ic ic-sm') }} Timeline</h3>
+                                    <span class="col-sub">{{ day.long_label }}</span>
                                 </div>
+                                {% if day.all_day %}
+                                <ul class="allday">
+                                    {% for ev in day.all_day %}<li>{{ ev.title }}</li>{% endfor %}
+                                </ul>
+                                {% endif %}
+                                {% if user_prefs.dashboard_show_events and timeline %}
+                                <div class="timeline" style="height: {{ timeline.height_px + 16 }}px">
+                                    {% for h in timeline.hours %}
+                                    <div class="tl-hour" style="top: {{ h.top + 8 }}px"><span>{{ h.label }}</span></div>
+                                    {% endfor %}
+                                    <div class="tl-events">
+                                        {% for ev in day.events %}
+                                        <a href="/calendar" class="tl-event{% if ev.height < 40 %} is-short{% endif %}" title="{{ ev.title }} · {{ ev.start_label }} – {{ ev.end_label }}{% if ev.why %} · Why here? {{ ev.why.facts | join(' · ') }}{% endif %}"
+                                           style="top: {{ ev.top + 8 }}px; height: {{ ev.height }}px; left: calc({{ ev.left_pct }}% + 2px); width: calc({{ ev.width_pct }}% - 4px)">
+                                            <strong>{{ ev.title }}</strong>
+                                            <span class="tl-sub"><span>{{ ev.start_label }} – {{ ev.end_label }}</span>
+                                                {% if ev.why %}<span class="why why-{{ ev.why.kind }}">{{ icon(ev.why.icon) }}<span><span class="sr-only">Why here: </span>{{ ev.why.text }}</span></span>{% endif %}</span>
+                                        </a>
+                                        {% endfor %}
+                                        {% if day.is_today and timeline.now_px is not none %}
+                                        <div class="tl-now" style="top: {{ timeline.now_px + 8 }}px" role="img" aria-label="Current time"></div>
+                                        {% endif %}
+                                    </div>
+                                </div>
+                                {% if not day.events %}
+                                <p class="empty">Nothing on the calendar. A clear runway for focus blocks.</p>
+                                {% endif %}
+                                {% else %}
+                                <p class="empty">Calendar events are hidden. Turn them on under Settings → Appearance.</p>
+                                {% endif %}
                             </div>
-                            {% elif not user_prefs.dashboard_show_events %}
-                            <p class="empty">Calendar events are hidden. Turn them on under Settings → Appearance.</p>
-                            {% elif not day.all_day %}
-                            <p class="empty">Nothing on your calendar.</p>
-                            {% endif %}
+
+                            <div class="col tasks-col">
+                                <div class="col-head">
+                                    <h3>{{ icon('list-checks', 'ic ic-sm') }} Tasks</h3>
+                                    <a href="/planner" class="link">Open planner {{ icon('arrow-right', 'ic ic-sm') }}</a>
+                                </div>
+
+                                {% if day.overdue %}
+                                <p class="group-label">From earlier</p>
+                                <ul class="tasks">{% for task in day.overdue %}{{ task_row(task) }}{% endfor %}</ul>
+                                {% endif %}
+
+                                {% if day.tasks %}
+                                <p class="group-label">{% if day.is_today %}Due today{% else %}Due {{ day.weekday }}{% endif %}
+                                    <span>· {{ day.est_minutes }} min</span></p>
+                                <ul class="tasks">{% for task in day.tasks %}{{ task_row(task) }}{% endfor %}</ul>
+                                {% endif %}
+
+                                {% if day.is_today and unscheduled %}
+                                <p class="group-label">No due date</p>
+                                <ul class="tasks">{% for task in unscheduled %}{{ task_row(task) }}{% endfor %}</ul>
+                                {% endif %}
+
+                                {% if day.is_today and waiting %}
+                                <div class="waiting">
+                                    <details>
+                                        <summary>{% if waiting|length == 1 %}“{{ waiting[0].title }}” is waiting from earlier{% else %}{{ waiting|length }} tasks from earlier are waiting{% endif %}</summary>
+                                        <ul class="tasks">{% for task in waiting %}{{ task_row(task) }}{% endfor %}</ul>
+                                    </details>
+                                    <a href="/planner?rescue=1" class="btn btn-ghost btn-sm">{{ icon('wand-sparkles', 'ic ic-sm') }} Rescue my week</a>
+                                </div>
+                                {% endif %}
+
+                                {% if not day.tasks and not day.overdue and not (day.is_today and (unscheduled or waiting)) %}
+                                <div class="empty empty-center">
+                                    {{ icon('circle-check', 'ic ic-lg') }}
+                                    <p>Nothing due{% if day.is_today %} today{% endif %}. Add a task above, or use the time to get ahead.</p>
+                                </div>
+                                {% endif %}
+                            </div>
                         </div>
-                    </div>
-                </section>
-                {% endfor %}
+                    </section>
+                    {% endfor %}
                 </div>
                 {% else %}
                 <p class="empty">We couldn’t load your schedule just now. Your tasks are still available in the <a class="link" href="/planner">planner</a>.</p>
@@ -271,18 +276,34 @@
         </main>
     </div>
 
-    <!-- ================================== THE NEXT 3 DAYS (closed until somebody asks) -->
-    <aside class="ws-inspector" id="inspector" aria-labelledby="panelTitle" tabindex="-1">
+    <!-- ===================================================== INSPECTOR -->
+    <aside class="ws-inspector" id="inspector" aria-label="Syllabix Intelligence context and focus" tabindex="-1">
         <div class="insp-head">
-            <h2 id="panelTitle">The next 3 days</h2>
+            <div>
+                <p class="eyebrow">Syllabix Intelligence</p>
+                <h2>Context &amp; focus</h2>
+            </div>
             <button type="button" class="icon-btn" id="inspectorClose" aria-label="Close panel">{{ icon('x') }}</button>
         </div>
 
-        <section class="insp-section" id="nextDays" aria-label="How full they are">
+        <!-- 72-hour deadline pressure -->
+        <section class="insp-section" aria-labelledby="pressureTitle">
+            <div class="insp-title">
+                <h3 id="pressureTitle">{{ icon('gauge', 'ic ic-sm') }} Deadline pressure · 72h</h3>
+                {% if pressure %}<span class="chip chip-{{ pressure.level }}">{{ pressure.label }}</span>{% endif %}
+            </div>
             {% if pressure %}
-            <p class="insp-title"><span class="insp-note">{{ pressure.pct }}% of your free time is taken</span> <span class="chip chip-{{ pressure.level }}">{{ pressure.label }}</span></p>
-            <div class="meter meter-{{ pressure.level }}" aria-hidden="true"><span style="width: {{ pressure.bar_pct }}%"></span></div>
-            <p class="insp-note">{{ pressure.work_hours }} h of work for {{ pressure.task_count }} task{{ '' if pressure.task_count == 1 else 's' }}, {{ pressure.capacity_hours }} h free.</p>
+            <div class="pressure-figure">
+                <span class="big">{{ pressure.pct }}<small>%</small></span>
+                <span class="muted">of your available time</span>
+            </div>
+            <div class="meter meter-{{ pressure.level }}" role="img" aria-label="{{ pressure.pct }} percent of available time is committed to deadlines in the next 72 hours">
+                <span style="width: {{ pressure.bar_pct }}%"></span>
+            </div>
+            <p class="insp-note">
+                {{ pressure.task_count }} deadline{{ '' if pressure.task_count == 1 else 's' }} · {{ pressure.work_hours }} h of work
+                vs {{ pressure.capacity_hours }} h free{% if pressure.overdue_count %} · {{ pressure.overdue_count }} from earlier{% endif %}
+            </p>
             {% if pressure.top %}
             <ul class="due-list">
                 {% for t in pressure.top %}
@@ -291,17 +312,91 @@
                     <span class="due-when">{{ t.due_label }}</span></li>
                 {% endfor %}
             </ul>
+            {% else %}
+            <p class="insp-note">No deadlines in the next 72 hours.</p>
             {% endif %}
             {% else %}
-            <p class="insp-note">We couldn’t load this just now.</p>
+            <p class="insp-note">Pressure summary is unavailable right now.</p>
             {% endif %}
         </section>
 
+        <!-- Pacing advice (rule-based from the same context Syllabix AI sees) -->
         {% if terra %}
-        <section class="insp-section" aria-labelledby="tipTitle" data-slot="pacing">
-            <h3 class="insp-h" id="tipTitle">Tip</h3>
-            <p class="insp-note" id="pacingText">{{ terra.pacing_advice }}</p>
-            <p class="insp-note">Study mode: <strong>{{ terra.study_mode_label }}</strong> · <button type="button" class="link link-btn" id="changeFocus">Change</button></p>
+        <section class="insp-section" aria-labelledby="pacingTitle" data-slot="pacing">
+            <div class="insp-title">
+                <h3 id="pacingTitle">{{ icon('wand-sparkles', 'ic ic-sm') }} Pacing advice</h3>
+                <span class="chip chip-steady">{{ terra.study_mode_label }}</span>
+            </div>
+            <p class="ai-text" id="pacingText">{{ terra.pacing_advice }}</p>
+            <button type="button" class="link link-btn" id="changeFocus">Change focus {{ icon('arrow-right', 'ic ic-sm') }}</button>
+        </section>
+        {% endif %}
+
+        <!-- Focus velocity -->
+        <section class="insp-section" aria-labelledby="velocityTitle" data-slot="focus-velocity">
+            <div class="insp-title">
+                <h3 id="velocityTitle">{{ icon('activity', 'ic ic-sm') }} Focus velocity</h3>
+                {% if velocity and velocity.delta_pct is not none %}
+                <span class="trend {{ 'is-up' if velocity.delta_pct >= 0 else 'is-down' }}">
+                    {{ icon('trending-up' if velocity.delta_pct >= 0 else 'trending-down', 'ic ic-sm') }}
+                    {{ '+' if velocity.delta_pct > 0 }}{{ velocity.delta_pct }}% <span class="sr-only">versus the previous 7 days</span>
+                </span>
+                {% endif %}
+            </div>
+            {% if velocity %}
+            <div class="spark" role="img" aria-label="Focus minutes per day over the last 7 days">
+                {% for b in velocity.bars %}
+                <span class="spark-col {{ 'is-today' if b.is_today }}" title="{{ b.minutes }} min">
+                    <span class="spark-bar" style="height: {{ [b.pct, 4]|max if b.minutes else 4 }}%"></span>
+                    <span class="spark-label">{{ b.label }}</span>
+                </span>
+                {% endfor %}
+            </div>
+            <p class="insp-note">
+                {% if velocity.has_data %}{{ velocity.avg }} min/day average · {{ velocity.total }} min this week
+                {% else %}No focus sessions yet this week. Your first one sets the baseline.{% endif %}
+            </p>
+            <div class="goal">
+                <div class="goal-row"><span>Today</span><span>{{ velocity.today }} / {{ velocity.goal }} min</span></div>
+                <div class="meter"><span style="width: {{ velocity.goal_pct }}%"></span></div>
+            </div>
+            {% endif %}
+        </section>
+
+        <!-- Readiness -->
+        <section class="insp-section" aria-labelledby="readinessTitle" data-slot="readiness">
+            <div class="insp-title">
+                <h3 id="readinessTitle">{{ icon('heart-pulse', 'ic ic-sm') }} Readiness</h3>
+                <span class="chip chip-soon">Coming soon</span>
+            </div>
+            <p class="insp-note">Connect a wearable and Syllabix Intelligence can pace your plan to your sleep and recovery, scheduling deep work when you’re sharpest.</p>
+            <button type="button" class="btn btn-ghost btn-block" id="terraConnect" data-terra-connect>
+                {{ icon('watch') }} Connect a wearable
+            </button>
+            <p class="insp-note" id="terraConnectStatus" role="status" aria-live="polite"></p>
+        </section>
+
+        <!-- Next up -->
+        <section class="insp-section" aria-labelledby="nextTitle">
+            <div class="insp-title"><h3 id="nextTitle">{{ icon('zap', 'ic ic-sm') }} Next up</h3></div>
+            {% if next_up_task %}
+            <p class="next-title">{{ next_up_task.title }}</p>
+            <p class="insp-note">{{ (next_up_task.due_time | clock) or next_up_task.due_date or 'Upcoming' }}{% if next_up_task.due_date %} · {{ next_up_task.due_date }}{% endif %}</p>
+            <a href="/focus?task_id={{ next_up_task.id }}" class="btn btn-primary btn-block">
+                Start session ({{ next_up_task.estimated_minutes or 25 }}m) {{ icon('arrow-right') }}
+            </a>
+            {% else %}
+            <p class="insp-note">No urgent tasks scheduled next.</p>
+            {% endif %}
+        </section>
+
+        {% if user_prefs.dashboard_show_ai_tip %}
+        <section class="insp-section" aria-labelledby="aiTitle">
+            <div class="insp-title">
+                <h3 id="aiTitle">{{ icon('sparkles', 'ic ic-sm') }} Syllabix AI suggestion</h3>
+                <a href="/ai" class="link">Ask Syllabix AI</a>
+            </div>
+            <p class="ai-text">{{ ai_suggestion_text }}</p>
         </section>
         {% endif %}
     </aside>
@@ -315,11 +410,11 @@
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <script src="{{ url_for('static', filename='prefs.js') }}"></script>
 <script src="{{ url_for('static', filename='toast.js') }}?v=1.0"></script>
-<script src="{{ url_for('static', filename='dashboard.js') }}?v=3.0"></script>
+<script src="{{ url_for('static', filename='dashboard.js') }}?v=2.6"></script>
 <script src="{{ url_for('static', filename='vendor/driver/driver.js.iife.js') }}"></script>
 {% if show_onboarding %}<script src="{{ url_for('static', filename='planner_nlp.js') }}?v=1.0"></script>{% endif %}
 <script src="{{ url_for('static', filename='onboarding.js') }}?v=2.0"></script>
-<script src="{{ url_for('static', filename='tour.js') }}?v=1.1"></script>
+<script src="{{ url_for('static', filename='tour.js') }}?v=1.0"></script>
 </body>
 </html>
 

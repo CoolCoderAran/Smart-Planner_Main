@@ -12,8 +12,8 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.6">
-    <link rel="stylesheet" href="{{ url_for('static', filename='analytics.css') }}?v=2.3">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.5">
+    <link rel="stylesheet" href="{{ url_for('static', filename='analytics.css') }}?v=2.2">
 </head>
 <body class="ws-body analytics-body">
 {% set shell_title = 'Analytics' %}
@@ -111,22 +111,13 @@
         </section>
 
         <div class="an-grid2">
-            <div class="an-stack">
-                <section class="an-card" aria-labelledby="anEnergyTitle">
-                    <header class="an-card-head">
-                        <h2 id="anEnergyTitle">Energy &amp; peak focus</h2>
-                        <p class="an-card-meta" id="anPeak">&nbsp;</p>
-                    </header>
-                    <div class="an-energy" id="anEnergy"></div>
-                </section>
-                <section class="an-card" aria-labelledby="anWeekTitle">
-                    <header class="an-card-head">
-                        <h2 id="anWeekTitle">Focus in the last 7 days</h2>
-                        <p class="an-card-meta" id="anWeekMeta">&nbsp;</p>
-                    </header>
-                    <div class="an-week" id="anWeek" role="img" aria-label="Focus in the last 7 days"></div>
-                </section>
-            </div>
+            <section class="an-card" aria-labelledby="anEnergyTitle">
+                <header class="an-card-head">
+                    <h2 id="anEnergyTitle">Energy &amp; peak focus</h2>
+                    <p class="an-card-meta" id="anPeak">&nbsp;</p>
+                </header>
+                <div class="an-energy" id="anEnergy"></div>
+            </section>
             <section class="an-card" aria-labelledby="anCalTitle">
                 <header class="an-card-head">
                     <h2 id="anCalTitle">Courses &amp; calibration</h2>
@@ -184,6 +175,6 @@
 <div class="an-tip" id="anTip" role="tooltip" hidden></div>
 <div class="an-toast" id="anToast" role="status" aria-live="polite" hidden></div>
 {% include 'partials/page_close.html' %}
-  <script src="{{ url_for('static', filename='analytics.js') }}?v=2.4"></script>
+  <script src="{{ url_for('static', filename='analytics.js') }}?v=2.3"></script>
 </body>
 </html>

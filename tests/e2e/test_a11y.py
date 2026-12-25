@@ -35,7 +35,7 @@ def students(app, sql):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("mode, checks", [("viewports", 78), ("themes", 216), ("touch", 66), ("keyboard", 46)])
+@pytest.mark.parametrize("mode, checks", [("viewports", 69), ("themes", 216), ("touch", 66), ("keyboard", 46)])
 def test_every_key_page(node, playwright_node, live_server, sql, students, mode, checks):
     sql("DELETE FROM auth_throttle")
     code, stdout, stderr = run_node(node, os.path.join(E2E, "a11y.e2e.js"), [mode, live_server, *students, PASSWORD], env=playwright_node, timeout=330)

@@ -5,12 +5,12 @@ Everything here is *read-only* and derived from the existing tables
 plain dicts and does no arithmetic of its own.
 
     build(conn, user_id, tz, now, settings, active_tasks, show_events) -> dict
-    start_with(conn, user_id, now, settings, active_tasks)             -> the one task to begin with
 
-Keys that build() returns
-    week            7 day dicts (today first) with tasks, events, all-day events and the hours that the events take
+Keys returned
+    week            7 day dicts (today first) with tasks, events, all-day events
+    timeline        {hours: [...], height_px, now_px}   shared by every day panel
     pressure        72-hour deadline pressure summary
-    velocity        focus in the last 7 days, today's goal and the trend, for Syllabix AI
+    velocity        7-day focus velocity (sparkline bars, trend, goal progress)
     unscheduled     active tasks with no due date (top 5)
     waiting         late tasks that wait behind one line instead of a list of red ones (overdue.py)
 """
@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 
 import overdue as late_tasks
 import trust
-from scheduling_data import STUDY_BLOCK_SOURCES, dependency_edges, is_appointment, task_deadline, top_level
+from scheduling_data import STUDY_BLOCK_SOURCES, task_deadline
 from timezones import clock, clock_at, hour_label, minutes_of_day, to_local, utc_text
 
 HOUR_PX = 60            # height of one timeline hour
@@ -32,18 +32,18 @@ PRIORITY_LABELS = {1: "high", 2: "medium", 3: "low"}
 # small helpers
 # ---------------------------------------------------------------------------
 
-def _at(due, use_24h, before):
-    """The time that something is due, or nothing if it has none of its own (then it is stored as 23:59)."""
-    return "" if (due.hour, due.minute) == (23, 59) else before + clock(due, use_24h)
-
-
 def _due_label(due, today, use_24h):
     if due is None:
         return "No date"
+    when = clock(due, use_24h)
     delta = (due.date() - today).days
     if delta < 0:
         return f"Was due {late_tasks.was_due(due.date(), today)}"
-    return (("Today", "Tomorrow")[delta] if delta < 2 else f"{due:%a}") + _at(due, use_24h, " · ")
+    if delta == 0:
+        return f"Today · {when}"
+    if delta == 1:
+        return f"Tomorrow · {when}"
+    return f"{due.strftime('%a')} · {when}"
 
 
 def _task_view(task, tz, today, use_24h):
@@ -88,111 +88,6 @@ def _assign_lanes(events):
         flush(cluster)
 
 
-def _timeline(events, use_24h, now_min=None):
-    """The hours that a day's events take, from the first to the last one, and the place of each event on them. A day without
-    events has none."""
-    if not events:
-        return None
-    _assign_lanes(events)
-    first = min(e["start_min"] for e in events) // 60
-    after = -(-max(e["end_min"] for e in events) // 60)          # up to the full hour
-
-    def px(minutes):
-        return round(minutes / 60 * HOUR_PX, 1)
-    for e in events:
-        e.update({
-            "start_label": clock_at(e["start_min"], use_24h), "end_label": clock_at(e["end_min"], use_24h),
-            "top": px(e["start_min"] - first * 60), "height": max(px(e["end_min"] - e["start_min"]) - 2, MIN_EVENT_PX),
-            "left_pct": round(e["lane"] / e["lanes"] * 100, 2), "width_pct": round(100 / e["lanes"], 2)})
-    return {
-        "hours": [{"label": hour_label(h, use_24h), "top": px((h - first) * 60)} for h in range(first, after)],
-        "height_px": max(px((after - first) * 60), *(e["top"] + e["height"] for e in events)),
-        "now_px": px(now_min - first * 60) if now_min is not None and first * 60 <= now_min <= after * 60 else None,
-    }
-
-
-# ---------------------------------------------------------------------------
-# the one task to begin with
-# ---------------------------------------------------------------------------
-
-PLANNED_NOW, DUE_TODAY, LATE, PLANNED_TODAY, AHEAD, NO_DATE, FROM_EARLIER = range(7)
-
-
-def _turn(view, block, waits, now):
-    """When a task's turn comes: the smallest is next. ``block``: the start of its next study block, if it has one. ``waits``: it
-    is left over from earlier and stays behind the one line for that (overdue.py)."""
-    due, today, priority = view["due_at"], now.date(), view["priority"]
-    if block and block <= now:
-        return PLANNED_NOW, block
-    if due and due > now and due.date() == today:
-        return DUE_TODAY, due, priority                          # it can still be on time
-    if waits:
-        return FROM_EARLIER, priority, -due.toordinal()
-    if due and due <= now and (not block or block.date() == today):
-        return LATE, priority, due                               # and no other day has been found for it
-    if block and block.date() == today:
-        return PLANNED_TODAY, block
-    ahead = [moment.date() for moment in (due, block) if moment and moment.date() > today]
-    return (AHEAD, min(ahead), priority) if ahead else (NO_DATE, priority)
-
-
-def _needed_before(conn, user_id):
-    """``{id: ids}``: the open tasks that have to be done before a task, also if it is only their steps that depend on each other."""
-    edges = dependency_edges(conn, user_id)
-    if not edges:
-        return {}
-    rows = {r["id"]: r for r in conn.execute(
-        "SELECT id, parent_id, completed FROM planner_tasks WHERE user_id = %s AND is_deleted = 0", (user_id,)).fetchall()}
-    parents, needs = {i: r["parent_id"] for i, r in rows.items()}, {}
-    for task, before in edges:
-        if task in rows and before in rows and not rows[before]["completed"]:
-            needs.setdefault(top_level(parents, task), []).append(top_level(parents, before))
-    return needs
-
-
-def _due_words(due, now, use_24h):
-    """"Due tomorrow, 9:00 PM", "Due Jan 14" or "Was due yesterday"."""
-    day, today = due.date(), now.date()
-    days = (day - today).days
-    if days < 0:
-        return f"Was due {late_tasks.was_due(day, today)}"
-    name = ("today", "tomorrow")[days] if days < 2 else f"{day:%A}" if days < 7 else late_tasks.short_date(day, today)
-    return f"{'Due' if due > now else 'Was due'} {name}{_at(due, use_24h, ', ')}"
-
-
-def start_with(conn, user_id, now, settings, active_tasks):
-    """The one task to begin with and what speaks for it, or None if there is none: ``{id, title, facts}``.
-
-    It is the only recommendation on the dashboard. What the plan says for right now comes first, then what is due today, what
-    is late, what is planned for later today, and then the next days. If it needs another task first, that one is shown.
-    """
-    today, use_24h = now.date(), settings["time_format"] == "24h"
-    views = {t["id"]: _task_view(t, now.tzinfo, today, use_24h) for t in active_tasks if not is_appointment(t)}
-    if not views:
-        return None
-    blocks = late_tasks.planned_tasks(conn, user_id, now)
-    waiting = late_tasks.split([{**v, "completed": False} for v in views.values()], today, blocks)[1]
-    needs = _needed_before(conn, user_id)
-
-    def turn(view):
-        return _turn(view, blocks.get(view["id"]), view["id"] in waiting, now)
-    first = goal = min(views.values(), key=turn)
-    seen = set()
-    while first["id"] not in seen:                               # (their steps may need each other in a circle)
-        seen.add(first["id"])
-        first = min((views[i] for i in needs.get(first["id"], ()) if i in views), key=turn, default=first)
-    rank, why = turn(first)[0], ""
-    due = min(filter(None, (first["due_at"], goal["due_at"])), default=None)
-    if first is not goal:
-        why = f"Needed for “{goal['title']}”"
-    elif rank in (PLANNED_NOW, PLANNED_TODAY):
-        why = f"Planned for {'now' if rank == PLANNED_NOW else clock(blocks[first['id']], use_24h)}"
-    when = _due_words(due, now, use_24h) if due else "" if why else "No due date"
-    facts = [why, when[:1].lower() + when[1:] if why else when, "" if first["subject"] == "General" else first["subject"],
-             f"{first['estimated_minutes']} min"]
-    return {"id": first["id"], "title": first["title"], "facts": [fact for fact in facts if fact]}
-
-
 # ---------------------------------------------------------------------------
 # shared query
 # ---------------------------------------------------------------------------
@@ -218,7 +113,7 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
     work_start, work_end = minutes_of_day(settings["work_start"]), minutes_of_day(settings["work_end"])
     workday_min = work_end - work_start
 
-    today, now_min = now.date(), now.hour * 60 + now.minute
+    today = now.date()
     days = [today + timedelta(days=i) for i in range(7)]
     window_start = datetime.combine(days[0], datetime.min.time(), tzinfo=tz)
     window_end = datetime.combine(days[-1] + timedelta(days=1), datetime.min.time(), tzinfo=tz)
@@ -264,10 +159,29 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
                 "start_min": start_min, "end_min": end_min, "why": whys.get(row["id"]),
             })
 
+    # ---- timeline range: working hours, widened so no event is clipped ---------
+    starts = [e["start_min"] for evs in timed.values() for e in evs]
+    ends = [e["end_min"] for evs in timed.values() for e in evs]
+    range_start = min([work_start] + starts) // 60
+    range_end = -(-max([work_end] + ends) // 60)          # ceil to the hour
+    range_end = min(24, max(range_end, range_start + 6))
+    range_start = max(0, min(range_start, range_end - 6))
+    height_px = (range_end - range_start) * HOUR_PX
+    now_min = now.hour * 60 + now.minute
+    now_px = ((now_min - range_start * 60) / 60 * HOUR_PX
+              if range_start * 60 <= now_min <= range_end * 60 else None)
+    timeline = {
+        "hours": [{"label": hour_label(h, use_24h), "top": (h - range_start) * HOUR_PX}
+                  for h in range(range_start, range_end)],
+        "height_px": height_px,
+        "now_px": now_px,
+        "hour_px": HOUR_PX,
+    }
+
     # ---- tasks -----------------------------------------------------------------
     views = [_task_view(t, tz, today, use_24h) for t in active_tasks]
     late = sorted((v for v in views if v["due_at"] and v["due_at"].date() < today), key=lambda v: (v["due_at"], v["priority"]))
-    planned = {i: start.date() for i, start in late_tasks.planned_tasks(conn, user_id, now).items()} if late else {}
+    planned = late_tasks.planned_tasks(conn, user_id, now) if late else {}
     waiting_ids = late_tasks.split([{**v, "completed": False} for v in late], today, planned)[1]
     waiting = [v for v in late if v["id"] in waiting_ids]
     overdue = [v for v in late if v["id"] not in waiting_ids and planned.get(v["id"], today) == today]
@@ -281,7 +195,20 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
     week = []
     for i, d in enumerate(days):
         evs = timed[d]
-        timeline = _timeline(evs, use_24h, now_min if i == 0 else None)
+        _assign_lanes(evs)
+        event_views = []
+        for e in evs:
+            top = (e["start_min"] - range_start * 60) / 60 * HOUR_PX
+            height = max((e["end_min"] - e["start_min"]) / 60 * HOUR_PX - 2, MIN_EVENT_PX)
+            event_views.append({
+                "id": e["id"], "title": e["title"], "category": e["category"],
+                "start_min": e["start_min"], "end_min": e["end_min"], "why": e["why"],
+                "start_label": clock_at(e["start_min"], use_24h),
+                "end_label": clock_at(e["end_min"], use_24h),
+                "top": round(top, 1), "height": round(height, 1),
+                "left_pct": round(e["lane"] / e["lanes"] * 100, 2),
+                "width_pct": round(100 / e["lanes"], 2),
+            })
         tasks = sorted(by_day[d], key=lambda v: (v["due_at"], v["priority"]))
         est = sum(v["estimated_minutes"] for v in tasks)
         if i == 0:
@@ -296,8 +223,7 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
             "is_today": i == 0,
             "tasks": tasks,
             "overdue": overdue if i == 0 else [],
-            "events": evs,
-            "timeline": timeline,
+            "events": event_views,
             "all_day": all_day[d],
             "task_count": len(tasks) + (len(overdue) if i == 0 else 0),
             "event_count": len(evs) + len(all_day[d]),
@@ -338,7 +264,7 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
         "top": [v for v in due_soon if v["id"] not in waiting_ids][:4],
     }
 
-    # ---- focus in the last 7 days and in the 7 before --------------------------
+    # ---- focus velocity (7 days vs the 7 before) -------------------------------
     since = datetime.combine(today - timedelta(days=13), datetime.min.time(), tzinfo=tz)
     sessions = conn.execute(
         """SELECT completed_at, duration_minutes FROM focus_sessions
@@ -349,17 +275,27 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
     for s in sessions:
         key = to_local(s["completed_at"], tz).date()
         per_day[key] = per_day.get(key, 0) + (s["duration_minutes"] or 0)
-    minutes = [per_day.get(today - timedelta(days=i), 0) for i in range(14)]             # today first
-    total, before = sum(minutes[:7]), sum(minutes[7:])
+    last7 = [today - timedelta(days=6 - i) for i in range(7)]
+    mins = [per_day.get(d, 0) for d in last7]
+    prev_total = sum(per_day.get(today - timedelta(days=7 + i), 0) for i in range(7))
+    total = sum(mins)
+    peak = max(mins) or 1
+    goal = int(settings.get("daily_goal_mins") or 120)
     velocity = {
-        "minutes": minutes[:7], "total": total, "avg": round(total / 7), "today": minutes[0],
-        "goal": int(settings.get("daily_goal_mins") or 120),
-        "delta_pct": round((total - before) / before * 100) if before else None,
+        "bars": [{"label": d.strftime("%a")[0], "minutes": m, "pct": round(m / peak * 100),
+                  "is_today": d == today} for d, m in zip(last7, mins)],
+        "total": total,
+        "avg": round(total / 7),
+        "today": mins[-1],
+        "goal": goal,
+        "goal_pct": min(round(mins[-1] / goal * 100), 100) if goal else 0,
+        "delta_pct": round((total - prev_total) / prev_total * 100) if prev_total else None,
         "has_data": total > 0,
     }
 
     return {
         "week": week,
+        "timeline": timeline,
         "pressure": pressure,
         "velocity": velocity,
         "unscheduled": unscheduled,

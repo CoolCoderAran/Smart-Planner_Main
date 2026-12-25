@@ -68,7 +68,7 @@ def start_demo(app, sql, login):
 
 @pytest.fixture
 def quota_used(app, sql):
-    """``quota_used(user_id, "week plans", 6, "2 hours")``: the student asked for six of them two hours ago."""
+    """``quota_used(user_id, "rebalances", 6, "2 hours")``: the student asked for six of them two hours ago."""
     def use(user_id, what, n, age="0 seconds"):
         with app.app_context():
             key = throttle._digest(user_id)

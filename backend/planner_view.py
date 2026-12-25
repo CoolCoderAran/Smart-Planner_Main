@@ -647,7 +647,7 @@ def _placement_reasons(rc, prefs, task_row, start, end, tz, constraining=None):
             if b.kind == "soft" and info.get("delta"):
                 reasons.append(info["message"])
             elif b.kind == "hard" and not info.get("allowed"):
-                reasons.append(info["message"] + " (placed before this rule existed: a new plan fixes that)")
+                reasons.append(info["message"] + " (placed before this rule existed: rebalance to fix)")
             elif b.kind == "hard" and b.name in constraining:
                 f = constraining[b.name]
                 reasons.append(f"Respects rule `{b.name}`, which rules out {f['blocked']} of {f['checked']} "

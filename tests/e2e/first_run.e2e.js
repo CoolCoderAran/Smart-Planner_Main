@@ -52,9 +52,6 @@ setTimeout(() => { console.log("FAIL watchdog: the first visit hung"); process.e
       study += seen.filter(e => e.title.startsWith("Study: ")).length;
       flat.push(...seen.filter(e => !e.readable).map(e => e.title));
     }
-    await page.locator(".week-day").first().click();
-    const first = await page.locator("#startWith").innerText();
-    check("one task to start with, and why", /^Start with this\n+\S.*\n+(Was due|Due|Planned for|Needed for) .* · \d+ min\n+Start$/.test(first.trim()), first);      // (which one depends on the hour)
     check("the week is full of classes and study blocks", days === 7 && blocks >= 20 && study >= 2, `${days} days, ${blocks} events, ${study} study blocks`);
     check("every block in the timeline shows its name, however short it is", flat.length === 0, flat.join(", "));
     clean("dashboard");
@@ -94,8 +91,6 @@ setTimeout(() => { console.log("FAIL watchdog: the first visit hung"); process.e
           (await texts("#kpiFocus, #kpiStreak, #anPeak")).join(" / "));
     const pace = (await texts("#anCal .an-cal-row")).map(t => t.replace(/\s+/g, " "));
     check("...the pace of five courses", pace.length === 5 && pace.every(t => /\d×.* est .* actual/.test(t)), pace.join(" / "));
-    const week = await page.locator("#anWeek").getAttribute("aria-label");
-    check("...and how long each of the last 7 days was", (await page.locator("#anWeek .an-wday").count()) === 7 && /^Focus per day: \w+day (\d+ min|\dh)/.test(week) && /a day$/.test(await page.locator("#anWeekMeta").innerText()), week);
     check("...three exams with their retention", (await texts("#anRetList .an-ret-val")).every(t => /^\d\d%$/.test(t)));
     await go("/calendar");
     check("the calendar has the week in it", (await page.locator("text=AP Chemistry (class)").count()) + (await page.locator("text=Library study block").count()) >= 2);
@@ -128,7 +123,6 @@ setTimeout(() => { console.log("FAIL watchdog: the first visit hung"); process.e
     check("no rule and no warning either", (await page.locator("#plRuleChips .pl-rulerow").count()) === 0 && !(await page.isVisible("#plRisk")));
     await go("/analytics");
     check("...with one line and one button", (await page.locator("#anStarter p").innerText()).length < 80 && (await page.locator("#anStarter a").count()) === 1 && await page.isVisible("#anStarter"));
-    check("...no bars yet", (await page.locator("#anWeek .an-wmin").allInnerTexts()).join() === "0,0,0,0,0,0,0" && (await page.locator("#anWeekMeta").innerText()) === "Nothing yet");
     check("Analytics starts at zero", !(await page.isVisible("#anRetention")) && !/[1-9]/.test(await page.locator("#kpiFocus").innerText()));
     await go("/focus");
     check("Focus Mode offers a free session or a first task", /No tasks yet\. Press Start focus/.test(await page.locator("#fxQueueList").innerText()) && (await page.locator('#fxQueueList a[href="/planner"]').count()) === 1);
