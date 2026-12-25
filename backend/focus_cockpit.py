@@ -348,6 +348,8 @@ def drift(user_id):
 @require_auth
 def drift_shift(user_id):
     import calendar_engine
+    import energy
+    import energy_api
     import intelligence
     import rebalance
     import rules_api
@@ -365,6 +367,8 @@ def drift_shift(user_id):
     rate = intelligence.rebalance_rate_error(user_id)
     if rate:
         return api_error(rate, "RATE_LIMITED", 429)
+    if energy_api.guards_today(conn, user_id, cfg.now):
+        tasks = energy.only_planned(tasks, existing)
     rules, rule_warnings = rules_api.active_rules(conn, user_id)
     session_minutes = int(round((elapsed + max(0.0, (projected - now).total_seconds())) / 60))
     try:

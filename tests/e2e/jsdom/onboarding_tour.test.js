@@ -209,7 +209,7 @@ const posted = (w, url) => until(() => w.__calls.some(c => c.url === url));
     const during = w.SPWorkspace.isInspectorOpen();
     d.querySelector(".driver-popover .driver-popover-next-btn").click(); await tourClosed(w);
     ok("C: drawer opens for step 3 then returns to how the student had it", during === true && w.SPWorkspace.isInspectorOpen() === false);
-    ok("C: the tour never changed the saved drawer preference", w.localStorage.getItem("sp_ws_inspector") === null);
+    ok("C: the tour never changed the saved drawer preference", w.localStorage.getItem("sp_dash_panel") === null);
   }
 
   /* ===== D. recalibrate ===== */

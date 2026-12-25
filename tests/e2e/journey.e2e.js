@@ -261,16 +261,16 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     /* ---- the dashboard: a task ticked and one added, without loading the page again ---- */
     await page.goto(base + "/dashboard");
     await page.evaluate(() => { window.samePage = true; });
-    const chore = page.locator(".task-row", { hasText: "Water the plants" }), numbers = page.locator(".metrics .metric-value").first(), pending = Number(await numbers.innerText());
+    const chore = page.locator(".task-row", { hasText: "Water the plants" }), numbers = page.locator(".metrics .metric-value").first(), count = async () => parseInt(await numbers.innerText(), 10), pending = await count();
     await page.fill("#dictInput", "Water the plants today");
     await page.press("#dictInput", "Enter");
     await chore.locator(".task-check").waitFor();
-    check("dashboard: a new task is there, counted, and the bar is empty", Number(await numbers.innerText()) === pending + 1 && (await page.inputValue("#dictInput")) === "", await numbers.innerText());
+    check("dashboard: a new task is there, counted, and the bar is empty", (await count()) === pending + 1 && (await page.inputValue("#dictInput")) === "", await numbers.innerText());
     await chore.locator(".task-check").click();
     await chore.first().waitFor({ state: "detached" });
     await undo();
     await chore.locator(".task-check").waitFor();
-    check("dashboard: ticked off, and back again", Number(await numbers.innerText()) === pending + 1 && await page.evaluate(() => window.samePage === true), await numbers.innerText());
+    check("dashboard: ticked off, and back again", (await count()) === pending + 1 && await page.evaluate(() => window.samePage === true), await numbers.innerText());
     clean("dashboard");
 
     /* ---- the Weekly Reset: offered once, everything in one click, and back ---- */

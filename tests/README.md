@@ -10,13 +10,14 @@ tests/
   support/             test doubles + helpers (imported, never collected)
   fixtures/            planner_nlp_cases.json (shared by the Python parser and its JavaScript twin)
   unit/                pure logic, no database (Lisp sandbox, MCTS, DAG, telemetry, FSRS, NLP, AI payloads ...)
-  property/            Hypothesis property-based + fuzz tests (scheduler/rescue invariants, parsers, Lisp, engines)
+  property/            Hypothesis property-based + fuzz tests (scheduler/rescue/energy invariants, parsers, Lisp, engines)
   integration/         real Flask + PostgreSQL: every API, migrations, security matrix, calendar sync, edge cases,
                        time zones (clock changes, "Asia/Calcutta"), parts of a page that fail (test_degraded.py) and
                        everything that can go wrong between two calendars (calendar/test_sync_trouble.py)
   e2e/                 headless Chromium (Playwright): a student's journey, the first visit with the sample semester,
-                       a password reset, the welcome steps with /docs and the ? window, theme matrix, stored XSS, the
-                       guest demo (into it from the landing and the login page, its banner in every theme, out again),
+                       a day planned by energy, a password reset, the welcome steps with /docs and the ? window, theme
+                       matrix, stored XSS, the guest demo (into it from the landing and the login page, its banner in
+                       every theme, out again),
                        accessibility (audit.js: contrast, focus rings, touch, layout at three sizes); jsdom browser-logic suites
 ```
 

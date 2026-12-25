@@ -14,6 +14,7 @@ import pytest
 
 import config
 import crisis_recovery
+import energy
 import engine_client
 import lisp_engine
 import mcts_scheduler
@@ -213,6 +214,15 @@ def test_rescue_proposes_the_same_three_plans(both, monkeypatch, seed):
         assert theirs["label"] == ours["label"] and theirs["metrics"] == ours["metrics"] and theirs["pareto_optimal"] == ours["pareto_optimal"]
         assert theirs["deferred"] == [{"task_id": d["task_id"], "minutes": d["minutes"]} for d in ours["deferred"]]
         assert sorted(theirs["overridden_rules"]) == sorted(ours["overridden_rules"])
+
+
+# --------------------------------------------------------------------------- today by energy
+@pytest.mark.parametrize("seed", [38, 59, 72, 102, 133, 157, 178, 210, 238])        # weeks in which every level changes something
+def test_a_day_follows_the_students_energy_alike(both, seed):
+    tasks, events, cfg, existing, rules = random_week(seed, iterations=30)
+    blocks = [energy.Block(task, start, end, i) for i, (task, start, end) in enumerate(existing, 1) if cfg.now <= start < end]
+    want, got = both(lambda: [energy.replan(level, tasks, events, blocks, cfg, rules) for level in ("low", "high")])
+    assert got == want and all(day.changes for day in want)
 
 
 # --------------------------------------------------------------------------- proof traces

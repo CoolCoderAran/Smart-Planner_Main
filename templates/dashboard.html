@@ -18,8 +18,8 @@
     <!-- Compiled Tailwind (build.sh) for layout utilities; colours come from theme tokens -->
     <link rel="stylesheet" href="{{ url_for('static', filename='landing-tailwind.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.5">
-    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}?v=3.5">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.7">
+    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}?v=4.1">
     <!-- Driver.js (vendored, pinned) + our theme-aware skin -->
     <link rel="stylesheet" href="{{ url_for('static', filename='vendor/driver/driver.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='tour.css') }}?v=1.0">
@@ -30,6 +30,10 @@
 {# ---------------------------------------------------------------- macros #}
 {% macro icon(name, cls='ic') -%}
 <svg class="{{ cls }}" aria-hidden="true" focusable="false"><use href="#i-{{ name }}"/></svg>
+{%- endmacro %}
+
+{% macro battery(level) -%}
+<svg class="battery" viewBox="0 0 30 48" aria-hidden="true" focusable="false"><path d="M10 6V3a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v3z"/><rect class="battery-case" x="2.5" y="6.5" width="25" height="39" rx="6"/>{% for i in range(3) %}<rect{% if i > ('low', 'okay', 'high').index(level) %} class="is-empty"{% endif %} x="7" y="{{ 33 - 11 * i }}" width="16" height="8.5" rx="2.5"/>{% endfor %}</svg>
 {%- endmacro %}
 
 {% macro task_row(task) %}
@@ -63,7 +67,7 @@
     {% include 'partials/app_rail.html' %}
 
     <!-- ========================================================== MAIN -->
-    <div class="ws-main">
+    <div class="ws-main dash">
         {% include 'partials/demo_banner.html' %}
         {% include 'partials/verify_banner.html' %}
         {% include 'partials/sample_banner.html' %}
@@ -82,7 +86,6 @@
                 <button type="button" class="icon-btn hide-phone" id="tourBtn" aria-label="Take the 3-step tour" title="Take the tour">
                     {{ icon('circle-help') }}
                 </button>
-                <a href="/planner" class="btn btn-ghost hide-compact">{{ icon('plus') }} New task</a>
                 <a href="/focus" class="btn btn-primary">{{ icon('play') }} <span class="hide-compact">Start focus</span><span class="only-compact">Focus</span></a>
                 <button type="button" class="icon-btn" id="inspectorToggle" aria-label="Toggle Syllabix Intelligence context panel" aria-expanded="false" aria-controls="inspector" title="Syllabix Intelligence context">
                     {{ icon('panel-right-open') }}
@@ -125,32 +128,37 @@
             </section>
             {% endif %}
 
-            <!-- ----------------------------------------------------- metric strip -->
+            <!-- -------------- the way to the panel: a tab at the edge of a wide screen, a row on others -->
+            <button type="button" class="nudge{% if energy %} is-{{ energy.level }}{% endif %}{% if energy or not pending_tasks_count %} is-quiet{% endif %}"
+                    id="energyNudge" aria-controls="inspector" data-day="{{ today }}">
+                {{ battery(energy.level if energy else 'okay') }}
+                {% if energy %}<span class="nudge-answer">{{ energy.level | capitalize }} energy · {% if energy.minutes_left %}{{ energy.minutes_left }} min{% else %}nothing{% endif %} left today</span> <b class="nudge-answer">Change</b>
+                {% else %}<span class="nudge-tab">Energy today?</span><span class="nudge-row">How much energy do you have today?</span>{{ icon('chevron-right') }}
+                {% endif %}
+            </button>
+
+            <!-- ------------------------------------------------ five slim cards in one row -->
             <section class="metrics" aria-label="Today at a glance">
                 <div class="metric">
-                    <span class="metric-label">{{ icon('list-checks', 'ic ic-sm') }} Pending tasks</span>
-                    <span class="metric-value">{{ pending_tasks_count or 0 }}</span>
-                    <span class="metric-sub">{{ estimated_workload_mins or 0 }} min of work</span>
+                    <span class="metric-label">{{ icon('list-checks', 'ic ic-sm') }} <span>Pending<span class="wide-only"> tasks</span></span></span>
+                    <span class="metric-value">{{ pending_tasks_count or 0 }}{% if estimated_workload_mins %}<small class="wide-only"> · {% if estimated_workload_mins < 60 %}{{ estimated_workload_mins }} min{% else %}{{ (estimated_workload_mins / 60) | round | int }} h{% endif %}</small>{% endif %}</span>
                 </div>
                 <div class="metric">
-                    <span class="metric-label">{{ icon('clock', 'ic ic-sm') }} Focus today</span>
-                    <span class="metric-value">{{ today_focus_mins or 0 }}<small>m</small></span>
-                    <span class="metric-sub">goal {{ user_prefs.daily_goal_mins }} min</span>
+                    <span class="metric-label">{{ icon('clock', 'ic ic-sm') }} <span>Focus<span class="wide-only"> today</span></span></span>
+                    <span class="metric-value">{{ today_focus_mins or 0 }}<small>m<span class="wide-only"> of {{ user_prefs.daily_goal_mins }}</span></small></span>
                 </div>
                 <div class="metric">
                     <span class="metric-label">{{ icon('flame', 'ic ic-sm') }} Streak</span>
-                    <span class="metric-value">{{ current_streak or 0 }}<small> days</small></span>
-                    <span class="metric-sub">{{ 'in a row' if current_streak else 'starts with your next session' }}</span>
+                    <span class="metric-value">{{ current_streak or 0 }}<small class="wide-only"> day{{ '' if current_streak == 1 else 's' }}</small></span>
                 </div>
                 <div class="metric">
-                    <span class="metric-label">{{ icon('calendar-days', 'ic ic-sm') }} Events today</span>
+                    <span class="metric-label">{{ icon('calendar-days', 'ic ic-sm') }} <span>Events<span class="wide-only"> today</span></span></span>
                     <span class="metric-value">{{ today_events_count or 0 }}</span>
-                    <span class="metric-sub">{% if user_prefs.dashboard_show_events %}on your calendar{% else %}hidden in Settings{% endif %}</span>
                 </div>
                 <div class="metric">
-                    <span class="metric-label">{{ icon('circle-check', 'ic ic-sm') }} Completed</span>
-                    <span class="metric-value">{{ completion_rate or 0 }}<small>%</small></span>
-                    <span class="bar" role="img" aria-label="{{ completion_rate or 0 }} percent of tasks completed"><span style="width: {{ completion_rate or 0 }}%"></span></span>
+                    <span class="metric-label">{{ icon('circle-check', 'ic ic-sm') }} <span class="wide-only">Completed</span><span class="slim-only">Done</span></span>
+                    <span class="metric-value">{{ (completion_rate or 0) | round | int }}<small>%</small></span>
+                    <span class="bar" aria-hidden="true"><span style="width: {{ completion_rate or 0 }}%"></span></span>
                 </div>
             </section>
 
@@ -286,8 +294,25 @@
             <button type="button" class="icon-btn" id="inspectorClose" aria-label="Close panel">{{ icon('x') }}</button>
         </div>
 
+        <!-- Energy today: one tap plans the day for it (backend/energy.py) -->
+        <section class="insp-section" id="energy" aria-labelledby="energyTitle">
+            <div class="insp-title"><h3 id="energyTitle">{{ icon('zap', 'ic ic-sm') }} Energy today</h3></div>
+            <p class="energy-ask" id="energyAsk">How much energy do you have today?</p>
+            <div class="energy-levels" role="group" aria-labelledby="energyAsk">
+                {% for level, name, what in (('low', 'Low', 'Lighter day'), ('okay', 'Okay', 'As planned'), ('high', 'High', 'Get ahead')) %}
+                <button type="button" class="energy-level is-{{ level }}" data-level="{{ level }}" aria-pressed="{{ 'true' if energy and energy.level == level else 'false' }}">
+                    {{ battery(level) }}<strong>{{ name }}</strong><span>{{ what }}</span>
+                </button>
+                {% endfor %}
+            </div>
+            <p class="insp-note">
+                <span id="energyNote" role="status">{% if energy %}<strong>{{ energy.note.head }}</strong> {{ energy.note.text }}{% else %}Pick one, and your study blocks for today follow. You can undo it.{% endif %}</span>
+                <button type="button" class="link link-btn" id="energyUndo"{% if not energy or not energy.undo %} hidden{% endif %}>Undo</button>
+            </p>
+        </section>
+
         <!-- 72-hour deadline pressure -->
-        <section class="insp-section" aria-labelledby="pressureTitle">
+        <section class="insp-section" id="pressure" aria-labelledby="pressureTitle">
             <div class="insp-title">
                 <h3 id="pressureTitle">{{ icon('gauge', 'ic ic-sm') }} Deadline pressure · 72h</h3>
                 {% if pressure %}<span class="chip chip-{{ pressure.level }}">{{ pressure.label }}</span>{% endif %}
@@ -363,22 +388,9 @@
             {% endif %}
         </section>
 
-        <!-- Readiness -->
-        <section class="insp-section" aria-labelledby="readinessTitle" data-slot="readiness">
-            <div class="insp-title">
-                <h3 id="readinessTitle">{{ icon('heart-pulse', 'ic ic-sm') }} Readiness</h3>
-                <span class="chip chip-soon">Coming soon</span>
-            </div>
-            <p class="insp-note">Connect a wearable and Syllabix Intelligence can pace your plan to your sleep and recovery, scheduling deep work when you’re sharpest.</p>
-            <button type="button" class="btn btn-ghost btn-block" id="terraConnect" data-terra-connect>
-                {{ icon('watch') }} Connect a wearable
-            </button>
-            <p class="insp-note" id="terraConnectStatus" role="status" aria-live="polite"></p>
-        </section>
-
         <!-- Next up -->
-        <section class="insp-section" aria-labelledby="nextTitle">
-            <div class="insp-title"><h3 id="nextTitle">{{ icon('zap', 'ic ic-sm') }} Next up</h3></div>
+        <section class="insp-section" id="nextUp" aria-labelledby="nextTitle">
+            <div class="insp-title"><h3 id="nextTitle">{{ icon('play', 'ic ic-sm') }} Next up</h3></div>
             {% if next_up_task %}
             <p class="next-title">{{ next_up_task.title }}</p>
             <p class="insp-note">{{ (next_up_task.due_time | clock) or next_up_task.due_date or 'Upcoming' }}{% if next_up_task.due_date %} · {{ next_up_task.due_date }}{% endif %}</p>
@@ -391,7 +403,7 @@
         </section>
 
         {% if user_prefs.dashboard_show_ai_tip %}
-        <section class="insp-section" aria-labelledby="aiTitle">
+        <section class="insp-section" id="suggestion" aria-labelledby="aiTitle">
             <div class="insp-title">
                 <h3 id="aiTitle">{{ icon('sparkles', 'ic ic-sm') }} Syllabix AI suggestion</h3>
                 <a href="/ai" class="link">Ask Syllabix AI</a>
@@ -410,11 +422,11 @@
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <script src="{{ url_for('static', filename='prefs.js') }}"></script>
 <script src="{{ url_for('static', filename='toast.js') }}?v=1.0"></script>
-<script src="{{ url_for('static', filename='dashboard.js') }}?v=2.6"></script>
+<script src="{{ url_for('static', filename='dashboard.js') }}?v=3.1"></script>
 <script src="{{ url_for('static', filename='vendor/driver/driver.js.iife.js') }}"></script>
 {% if show_onboarding %}<script src="{{ url_for('static', filename='planner_nlp.js') }}?v=1.0"></script>{% endif %}
 <script src="{{ url_for('static', filename='onboarding.js') }}?v=2.0"></script>
-<script src="{{ url_for('static', filename='tour.js') }}?v=1.0"></script>
+<script src="{{ url_for('static', filename='tour.js') }}?v=1.2"></script>
 </body>
 </html>
 

@@ -49,8 +49,8 @@
                 element: "#inspector",
                 popover: {
                     title: "Syllabix Intelligence context",
-                    description: "Live 72-hour deadline pressure, focus velocity and proactive pacing advice, " +
-                        "all built from your real tasks, events and focus sessions.",
+                    description: "Tell Syllabix how much energy you have today, and your day follows. Below it: your deadline " +
+                        "pressure, pacing advice and focus velocity, all built from your real tasks, events and focus sessions.",
                     side: "left", align: "start",
                     doneBtnText: "Keep exploring"
                 },

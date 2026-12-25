@@ -78,14 +78,16 @@ class TestDashboard:
         assert re.findall(r'data-theme-choice="(\w+)"', html) == ["obsidian", "modern", "glass", "midnight"]
         assert 'id="dictMic"' in html and 'data-slot="transcript"' in html
         assert 'data-action="rebalance-week"' in html and "Rebalance Week" in html
-        assert all(x in html for x in ("Deadline pressure · 72h", 'data-slot="focus-velocity"', "data-terra-connect"))
+        assert all(x in html for x in ("Deadline pressure · 72h", 'data-slot="focus-velocity"', 'data-slot="pacing"', "Next up"))
+        assert re.findall(r'data-level="(\w+)"', html) == ["low", "okay", "high"] and "wearable" not in html.lower()
+        assert html.count('<div class="metric">') == 5 and "New task" not in html          # tasks go into the bar below
         assert html.count('role="tab"') == 7 and html.count('role="tabpanel"') == 7
         assert len(re.findall(r'role="tabpanel"[^>]*data-day-panel="[^"]+" hidden', html)) == 6
 
     def test_user_content_is_escaped_and_the_canvas_shows_the_week(self, dash):
         html = dash.html
         assert "<script>alert(1)</script>" not in html and "&lt;script&gt;alert(1)&lt;/script&gt;" in html
-        assert re.search(r'Pending tasks</span>\s*<span class="metric-value">6<', html)
+        assert re.search(r'Pending<span class="wide-only"> tasks</span></span></span>\s*<span class="metric-value">6<', html)
         assert "Overdue essay" in html and "Was due yesterday" in html and "Read novel ch. 4" in html
         assert "Overdue ·" not in html and "is-danger" not in html                        # late, and no reason to shout
         assert "6 AM" in html and "Early class" in html                                   # timeline widened

@@ -424,9 +424,9 @@ def load_inputs(conn, user_id, now=None, overrides=None):
     # window, so MCTS places each one just before retention would drop below its target.
     import fsrs_scheduler
     try:
-        review_tasks, review_map = fsrs_scheduler.review_specs(conn, user_id, cfg, task_deadline)
+        with conn.transaction():                    # a savepoint: the caller may have written something already
+            review_tasks, review_map = fsrs_scheduler.review_specs(conn, user_id, cfg, task_deadline)
     except Exception:  # noqa: BLE001 - reviews are additive; never block a rebalance on them
-        conn.rollback()
         review_tasks, review_map = [], {}
     meta = {"velocity": velocity, "prefs": prefs, "timezone": str(tz), "review_map": review_map,
             "sustainable_daily_minutes": profile.sustainable_daily_minutes}

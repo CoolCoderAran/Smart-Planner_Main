@@ -1,9 +1,10 @@
 /* Every key page for a student on a phone, on a tablet, at a keyboard and in every theme (tests/e2e/test_a11y.py), in
  * headless Chromium against a live Syllabix with a sample semester. The checks inside the page are in audit.js.
- *   node tests/e2e/a11y.e2e.js viewports|themes|touch|keyboard <base-url> <student's email> <new student's email> <password> */
+ *   node tests/e2e/a11y.e2e.js viewports|themes|touch|keyboard <base-url> <student's email> <new student's email> <email of
+ *   a student who has picked a low day> <password> */
 const { open, check, drain, settled, finish } = require("./lib");
 const audit = require("./audit");
-const [mode, base, student, newcomer, password] = process.argv.slice(2);
+const [mode, base, student, newcomer, tired, password] = process.argv.slice(2);
 setTimeout(() => { console.log("FAIL watchdog: the accessibility checks hung"); process.exit(2); }, 300000).unref();         // the themes take a minute on GitHub
 
 const THEMES = ["obsidian", "modern", "glass", "midnight"];
@@ -17,7 +18,8 @@ const planner = async (p, name = "active") => { await view("active")(p); await p
 const PAGES = {
   "login": ["", "/login"], "forgot password": ["", "/forgot-password"], "sign up": ["", "/signup"],
   "welcome 1": [newcomer, "/dashboard"], "welcome 2": [newcomer, "/dashboard", steps(2)], "welcome 3": [newcomer, "/dashboard", steps(3)],
-  "dashboard": [student, "/dashboard"],
+  "dashboard": [student, "/dashboard"], "dashboard, the panel": [student, "/dashboard", p => p.click("#energyNudge")],
+  "dashboard, a low day": [tired, "/dashboard"], "dashboard, the panel on a low day": [tired, "/dashboard", p => p.click("#energyNudge")],
   "planner": [student, "/planner", p => planner(p)], "planner, next 7 days": [student, "/planner", p => planner(p, "next7")],
   "planner, a task": [student, "/planner", async p => { await planner(p); await p.locator(".pl-title").first().click(); await p.waitForSelector("#plInspMemory, #plInspRules"); }],
   "planner, two ticked": [student, "/planner", async p => { await planner(p); await p.evaluate(() => document.querySelectorAll(".pl-select").forEach((box, i) => i < 2 && box.click())); }],
@@ -57,7 +59,7 @@ async function everyKind(page, view) {
   await page.waitForFunction(() => [...document.querySelectorAll(".is-today .is-done")].some(el => /local task, sample, done/.test(el.textContent)));
   await page.unroute("**/api/calendar/feed*", answer);
 }
-const CORE = ["login", "forgot password", "welcome 1", "welcome 2", "welcome 3", "dashboard", "planner", "planner, next 7 days", "planner, a task", "planner, two ticked", "planner, rescue plans and messages", "planner, from earlier", "planner, export", "weekly reset", "feedback", "focus", "focus, check-in", "analytics", "calendar", "syllabix ai", "docs", "shortcuts"];
+const CORE = ["login", "forgot password", "welcome 1", "welcome 2", "welcome 3", "dashboard", "dashboard, the panel", "dashboard, a low day", "dashboard, the panel on a low day", "planner", "planner, next 7 days", "planner, a task", "planner, two ticked", "planner, rescue plans and messages", "planner, from earlier", "planner, export", "weekly reset", "feedback", "focus", "focus, check-in", "analytics", "calendar", "syllabix ai", "docs", "shortcuts"];
 
 /* A signed-in browser of one size for each kind of visitor, and a way to bring its page into one of the states above. */
 async function visitor(viewport, isMobile) {

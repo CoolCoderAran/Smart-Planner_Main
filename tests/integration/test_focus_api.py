@@ -7,6 +7,7 @@ rating, reflection into the task notes, velocity before/after). Then: abandon, g
 flowtime and the forgotten-stopwatch clamp."""
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -324,6 +325,21 @@ def test_nothing_is_shifted_without_a_block_or_beyond_the_quota(running, quota_u
     quota_used(running.user_id, "rebalances", 60)
     r = running.shift()
     assert (r.status_code, r.get_json()["code"]) == (429, "RATE_LIMITED") and running.start_of(block) == utc(NOW + timedelta(minutes=20))
+
+
+def test_a_shift_on_a_low_day_brings_nothing_new(running, seed, sql):
+    """The scheduler gives a place to everything that is open. On a day that the student wants light, only what is there moves."""
+    seed.task(running.user_id, "Statistics", estimated_minutes=60, priority=1, due_date=(NOW + timedelta(days=1)).date().isoformat())
+    block = running.block()
+
+    def shifted():
+        running.shift()
+        rows = sql("SELECT id, title FROM events WHERE user_id = %s AND is_deleted = 0", running.user_id)
+        running.post("/api/intelligence/revisions/%d/undo" % sql.scalar("SELECT max(id) FROM ai_revisions WHERE user_id = %s", running.user_id), json={})
+        return {(r["id"] == block, r["title"].split(" (")[0]) for r in rows}
+    assert (False, "Study: Statistics") in shifted()
+    sql("INSERT INTO daily_energy (user_id, day, level, note) VALUES (%s, %s, 'low', '{}')", running.user_id, datetime.now(ZoneInfo(HERE)).date())
+    assert shifted() == {(True, "Study: Lab report")}
 
 
 def test_a_block_dragged_away_while_the_shift_is_being_planned_stays_there(running, sql, monkeypatch):

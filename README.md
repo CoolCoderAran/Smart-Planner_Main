@@ -10,6 +10,8 @@ around your calendar. You see why every block is where it is, and every change c
 - **Planner** with natural quick add (`Essay draft p1 tomorrow 45m`), subtasks, prerequisites and recurring tasks
 - **Rebalance** and **Rescue my week**: a tree search plans study blocks around busy times, buffers and prerequisites. A student's
   own events are never moved.
+- **Energy today**: low, okay or high. One tap on the dashboard makes the day lighter or gets ahead, within deadlines, rules and the
+  student's daily limit. Only the latest level is stored.
 - **Rules** of one's own ("No math after 7 PM") in a small sandboxed Lisp
 - **Syllabus import** from a PDF or text, and **Terra**, a chat that proposes schedules (both need an OpenAI key)
 - **Calendars**: two-way sync with Google, Outlook and iCloud, and .ics links
@@ -150,7 +152,8 @@ A milestone holds the account's number and the time, nothing that was typed. Acc
 ## Where things are
 
 `backend/` Flask app, one module per topic, with `config.py` for all settings and `db.py` for the schema · `backend/migrations/` numbered SQL files · `templates/`, `static/`
-pages · `engine-go/` the engine · `tests/` unit, property, integration and browser tests
+pages · `engine-go/` the engine · `tests/` unit, property, integration and browser tests · [`DESIGN_RULES.md`](DESIGN_RULES.md) how pages look
+and behave; read it before changing one
 
 ## License
 

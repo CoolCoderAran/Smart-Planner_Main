@@ -57,43 +57,56 @@
     }
     railOpen.addEventListener("click", function () { setRailDrawer(true); });
 
-    /* ------------------------------------------------------- inspector */
-    var inspector = $("#inspector");
-    var inspToggle = $("#inspectorToggle");
-    function setInspector(open, remember) {
+    /* ------------------------------------------------------- inspector
+       Closed until the student opens it. On a wide screen, where it has a column of its own, it then stays as they leave it. */
+    var inspector = $("#inspector"), inspToggle = $("#inspectorToggle"), openedBy = "inspectorToggle", seenOn = store("sp_energy_seen");
+    function isOpen() { return ws.getAttribute("data-inspector") === "open"; }
+    function setInspector(open, byStudent) {
+        var was = isOpen();
         ws.setAttribute("data-inspector", open ? "open" : "closed");
         inspToggle.setAttribute("aria-expanded", String(open));
         if (open) inspector.removeAttribute("inert"); else inspector.setAttribute("inert", "");
-        if (remember) store("sp_ws_inspector", open ? "open" : "closed");
+        if (byStudent && WIDE.matches) store("sp_dash_panel", open ? "open" : "closed");
+        if (byStudent && was && !open) { seenOn = nudge().dataset.day; store("sp_energy_seen", seenOn); calmNudge(); }
         syncScrim();
     }
-    // Wide screens remember the last choice (open by default); narrower ones start closed.
-    setInspector(WIDE.matches ? store("sp_ws_inspector") !== "closed" : false, false);
+    /* "Energy today?" leads here. Whoever has seen the question and closed the panel again isn't asked a second time that day. */
+    function nudge() { return $("#energyNudge"); }                              // (renewed together with the schedule)
+    function calmNudge() { if (seenOn === nudge().dataset.day) nudge().classList.add("is-quiet"); }
+    calmNudge();
+    setInspector(WIDE.matches && store("sp_dash_panel") === "open", false);
     inspToggle.addEventListener("click", function () {
-        setInspector(ws.getAttribute("data-inspector") !== "open", true);
-        if (ws.getAttribute("data-inspector") === "open" && !WIDE.matches) inspector.focus();
+        openedBy = "inspectorToggle";
+        setInspector(!isOpen(), true);
+        if (isOpen() && !WIDE.matches) inspector.focus();
     });
-    $("#inspectorClose").addEventListener("click", function () { setInspector(false, true); inspToggle.focus(); });
-    WIDE.addEventListener("change", function (e) {
-        setInspector(e.matches ? store("sp_ws_inspector") !== "closed" : false, false);
+    $(".ws-main", ws).addEventListener("click", function (e) {
+        if (!e.target.closest("#energyNudge")) return;
+        openedBy = "energyNudge";
+        setInspector(true, true);
+        inspector.scrollTop = 0;
+        ($('.energy-level[aria-pressed="true"]') || $(".energy-level")).focus({ preventScroll: true });
     });
+    function closeInspector() { setInspector(false, true); $("#" + openedBy).focus({ preventScroll: true }); }
+    $("#inspectorClose").addEventListener("click", closeInspector);
+    WIDE.addEventListener("change", function (e) { setInspector(e.matches && store("sp_dash_panel") === "open", false); });
 
     /* Small public API for other modules (the guided tour opens the inspector for step 3).
        It never persists: a tour must not change the student's saved layout. */
     window.SPWorkspace = {
         openInspector: function () { setInspector(true, false); },
         closeInspector: function () { setInspector(false, false); },
-        isInspectorOpen: function () { return ws.getAttribute("data-inspector") === "open"; }
+        isInspectorOpen: isOpen
     };
 
     /* Scrim only exists for the overlay drawers. */
     function syncScrim() {
         var railDrawer = ws.getAttribute("data-rail-open") === "true";
-        var inspDrawer = ws.getAttribute("data-inspector") === "open" && !WIDE.matches;
+        var inspDrawer = isOpen() && !WIDE.matches;
         scrim.hidden = !(railDrawer || inspDrawer);
         $(".ws-main", ws).toggleAttribute("inert", railDrawer || inspDrawer);       // Tab stays in the drawer
     }
-    scrim.addEventListener("click", function () { setRailDrawer(false); setInspector(false, false); });
+    scrim.addEventListener("click", function () { setRailDrawer(false); setInspector(false, true); });
     COMPACT.addEventListener("change", function () { setRailDrawer(false); labelCollapse(); });
 
     /* ----------------------------------------------------- theme pill */
@@ -142,7 +155,7 @@
         if (e.key !== "Escape" || ws.hasAttribute("inert")) return;                // a window in front has its own Esc
         if (!themeMenu.hidden) { setMenu(false); themeBtn.focus(); return; }
         if (ws.getAttribute("data-rail-open") === "true") { setRailDrawer(false); return; }
-        if (ws.getAttribute("data-inspector") === "open" && !WIDE.matches) { setInspector(false, false); inspToggle.focus(); }
+        if (isOpen() && !WIDE.matches) closeInspector();
     });
 
     /* ------------------------------------------------- week day tabs */
@@ -326,8 +339,9 @@
         rebalanceStatus.classList.toggle("is-success", kind === "success");
     }
 
-    /* Swap the numbers, the week tabs and the day panels for freshly rendered ones, keeping the selected day. */
-    var schedules = 0;
+    /* Swap the numbers, the week tabs, the day panels and what the side panel says about them for freshly rendered ones, keeping
+       the selected day. */
+    var LIVE = ["energyNudge", "pressure", "pacingText", "nextUp", "suggestion"], schedules = 0;
     async function refreshSchedule() {
         var lookingThrough = function () { return $(".waiting details"); };
         var turn = ++schedules;
@@ -347,6 +361,11 @@
         var focused = document.activeElement && document.activeElement.closest(".task-check-form, .week-day, .tl-event");
         var numbers = doc.querySelector(".metrics");
         if (numbers) $(".metrics").replaceChildren.apply($(".metrics"), Array.from(document.importNode(numbers, true).childNodes));
+        LIVE.forEach(function (id) {
+            var old = document.getElementById(id), now = doc.getElementById(id);
+            if (old && now && old.outerHTML !== now.outerHTML) old.replaceWith(document.importNode(now, true));
+        });
+        calmNudge();
         var wasOpen = lookingThrough() && lookingThrough().open;
         while (head.nextSibling) current.removeChild(head.nextSibling);
         var freshHead = $(".section-head", fresh);
@@ -410,8 +429,44 @@
         if (!event.defaultPrevented) runRebalance();
     });
 
-    $("#terraConnect").addEventListener("click", function () {
-        $("#terraConnectStatus").textContent = "Wearable connections aren’t available yet. We’ll tell you when they are.";
+    /* -------------------------------------------------------- energy today
+       One tap plans the day for it (POST /api/energy), and the page follows. Undo puts the day back. */
+    var energy = $("#energy"), energyNote = $("#energyNote"), energyUndo = $("#energyUndo"), planning = false;
+    function showLevel(level) {
+        $$(".energy-level", energy).forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.level === level)); });
+    }
+    function sayEnergy(head, text) {
+        var strong = document.createElement("strong");
+        strong.textContent = head;
+        energyNote.replaceChildren(strong, " " + (text || ""));
+    }
+    async function pickEnergy(level) {
+        if (planning) return;
+        planning = true;
+        var chosen = $('.energy-level[aria-pressed="true"]', energy), was = chosen && chosen.dataset.level;
+        var words = Array.from(energyNote.childNodes), undo = energyUndo.hidden, saved = false;
+        [energy, $("#schedule")].forEach(function (el) { el.setAttribute("aria-busy", "true"); });
+        showLevel(level);
+        sayEnergy(level ? "Planning your day…" : "Putting your day back…");
+        energyUndo.hidden = true;
+        try {
+            var now = (await postJSON("/api/energy", { level: level })).energy;
+            saved = true;
+            if (now) sayEnergy(now.note.head, now.note.text); else sayEnergy("Your day is as it was before.");
+            energyUndo.hidden = !(now && now.undo);
+            await refreshSchedule();
+        } catch (err) {
+            if (!saved) { showLevel(was); energyNote.replaceChildren.apply(energyNote, words); energyUndo.hidden = undo; }
+            window.SPToast.error(err.message);
+        } finally {
+            planning = false;
+            [energy, $("#schedule")].forEach(function (el) { el.removeAttribute("aria-busy"); });
+        }
+    }
+    energy.addEventListener("click", function (e) {
+        var level = e.target.closest(".energy-level");
+        if (level && level.getAttribute("aria-pressed") !== "true") pickEnergy(level.dataset.level);
+        else if (e.target.closest("#energyUndo")) { $(".energy-level", energy).focus({ preventScroll: true }); pickEnergy(null); }
     });
 })();
 

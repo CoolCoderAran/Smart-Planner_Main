@@ -111,18 +111,29 @@ _PACING = {
 }
 
 
+_LOW_ENERGY = {
+    "full": "Low energy and full days ahead: do what’s due first, in short blocks, and get some rest. Tomorrow will go better for it.",
+    "free": "Low energy today, and there’s room for that. What’s due comes first, and everything else can wait.",
+}
+
+
 def pacing_advice(summary):
-    """One or two sentences of proactive pacing advice from the structured summary."""
+    """One or two sentences of proactive pacing advice from the structured summary. It never argues with the energy that the
+    student has picked for today."""
     if summary["empty"]:
         return "Add your first task, or ask Syllabix AI to plan your week, and pacing advice appears here."
+    if summary["energy"] == "low":
+        return _LOW_ENERGY["full" if summary["pressure"]["level"] in ("tight", "over") else "free"]
     parts = []
     overdue = summary["overdue"]
     if overdue["count"]:
         top = overdue["top"][0]["title"] if overdue["top"] else "your oldest task"
         parts.append(f"“{top}” is still waiting. A small start on it is a good first step." if overdue["count"] == 1 else
                      f"{overdue['count']} tasks are still waiting. “{top}” is a good one to start with.")
-    mode = summary["study_mode"]
-    parts.append(_PACING[(summary["pressure"]["level"], mode)])
+    if summary["energy"] == "high":
+        parts.append("You have energy today: start with the hardest task and get ahead.")
+    else:
+        parts.append(_PACING[(summary["pressure"]["level"], summary["study_mode"])])
     focus = summary["focus"]
     if focus["today_minutes"] == 0 and summary["local_hour"] >= 12:
         parts.append("No focus session yet today. One 25-minute block gets you moving.")
@@ -134,12 +145,13 @@ def pacing_advice(summary):
 # ---------------------------------------------------------------------------
 
 def build_terra_context(user_id, conn=None, now=None, *, workspace=None, active_tasks=None,
-                        settings=None):
+                        settings=None, energy=None):
     """Return the student's live planning context.
 
     ``conn`` defaults to the request-scoped connection. ``workspace`` / ``active_tasks`` /
     ``settings`` let a caller that already computed them (the dashboard route) avoid doing
-    the work twice; leave them out everywhere else.
+    the work twice; leave them out everywhere else. ``energy``: the level picked for today, for
+    the pacing advice alone. It is not part of the prompt.
     """
     conn = conn or db.get_db()
 
@@ -232,6 +244,7 @@ def build_terra_context(user_id, conn=None, now=None, *, workspace=None, active_
         "pressure": pressure,
         "focus": focus,
         "week": week,
+        "energy": energy,
         "empty": not active_tasks and not has_events and not v["has_data"],
     }
     summary["pacing_advice"] = pacing_advice(summary)

@@ -30,6 +30,7 @@ from flask import Blueprint, current_app, jsonify, request
 import calendar_engine
 import config
 import db
+import energy_api
 from api import api_error, json_body, sent_fields, truthy, whole_number
 from auth import is_guest, require_auth
 import mcts_scheduler
@@ -249,16 +250,17 @@ def rebalance_preview(user_id):
     timer = Timer()
     now = datetime.now(timezone.utc)
     seen = scheduling_data.blocks_seen(conn, user_id, now)
-    tasks, events, existing, cfg, meta = scheduling_data.load_inputs(conn, user_id, now=now, overrides=overrides)
+    inputs = scheduling_data.load_inputs(conn, user_id, now=now, overrides=overrides)
     rules, rule_warnings = rules_api.active_rules(conn, user_id)
-    if not tasks:
+    if not inputs[0]:
         log_request(user_id, "rebalance", "empty", latency_ms=timer.ms, mcts_iterations=0)
         return jsonify({"success": True, "empty": True,
                         "message": "No open tasks need study time right now.",
-                        "velocity": meta["velocity"], "preferences": meta["prefs"]})
+                        "velocity": inputs[4]["velocity"], "preferences": inputs[4]["prefs"]})
     rate_error = rebalance_rate_error(user_id)
     if rate_error:
         return api_error(rate_error, "RATE_LIMITED", 429)
+    (tasks, events, existing, cfg, meta), held = energy_api.hold(conn, user_id, inputs, rules)
     try:
         result = mcts_scheduler.optimize(tasks, events, cfg, existing_blocks=existing, rules=rules)
     except Exception:  # noqa: BLE001
@@ -268,6 +270,7 @@ def rebalance_preview(user_id):
 
     for option in result.options:
         trust.explain_option(option, tasks, cfg, rules, result.symbolic)
+    energy_api.add_today(result.options, held, cfg)
     payload = result.to_dict()
     import fsrs_scheduler
     fsrs_scheduler.remap_review_ids(payload, meta.get("review_map"))

@@ -22,7 +22,8 @@ The commands are for Docker Compose; for Render see the notes in [README.md](REA
 - [ ] **8. Back up, then release:** `git pull && docker compose up -d --build`. The schema is brought up to date before the first
       request. If that fails, it is rolled back and the site doesn't start: go back to the last version (step 10) and read the log.
 - [ ] **9. Look at it:** `curl -s localhost:8000/healthz` says `{"database":"up","engine":"up","status":"ok"}`. Sign up with a new address,
-      add a task, press Rebalance, start a focus session. In a private window: "Try Live Demo", then "Exit Demo".
+      add a task, press Rebalance, pick a level under "Energy today?" and undo it, start a focus session. In a private window:
+      "Try Live Demo", then "Exit Demo".
 - [ ] **10. Know the way back:** see below. Watch `docker compose logs -f web` for the first hour.
 
 ## Back up and restore

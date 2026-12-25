@@ -145,12 +145,6 @@ class RevisionRecorder:
     def deleted(self, entity_type, entity_id, before):
         self.items.append((entity_type, entity_id, "delete", before))
 
-    def discard(self):
-        """Drop the revision row when nothing changed (keeps History free of no-op entries)."""
-        self.conn.execute("DELETE FROM ai_revisions WHERE id = %s", (self.revision_id,))
-        self.items = []
-        self.revision_id = None
-
     def finish(self, summary=None):
         after = {kind: self.capture(kind, [item[1] for item in self.items if item[0] == kind]) for kind in _TABLES}
         _save_items(self.conn, self.revision_id, [
@@ -339,7 +333,7 @@ def _write_targets(conn, user_id, steps):
 def revert(conn, user_id, revision_id, direction="undo", resolutions=None):
     """Undo or restore a revision atomically.
 
-    ``resolutions`` maps ``item_id`` (int or str) to ``keep_manual`` or ``overwrite``. Raises
+    ``resolutions`` maps ``item_id`` (int or str) to ``keep_manual``, which leaves an item as it is now, or ``overwrite``. Raises
     :class:`ConflictError` (nothing written) if any conflict lacks a resolution. Caller commits
     and, if ``needs_push`` is true, calls ``calendar_engine.schedule_push``.
     """
@@ -359,8 +353,8 @@ def revert(conn, user_id, revision_id, direction="undo", resolutions=None):
         raise ConflictError([public_conflict(c) for c in unresolved])
 
     done_state = "reverted" if direction == "undo" else "applied"
-    overwritten = [c for c in conflicts if resolutions[c["item_id"]] == OVERWRITE]
-    kept = [c["item_id"] for c in conflicts if resolutions[c["item_id"]] == KEEP_MANUAL]
+    kept = [x["item_id"] for x in steps + conflicts if resolutions.get(x["item_id"]) == KEEP_MANUAL]
+    steps, overwritten = ([x for x in some if x["item_id"] not in kept] for some in (steps, conflicts))
     writes = [s for s in steps if not s.get("noop")] + overwritten
     needs_push = _write_targets(conn, user_id, writes)
     for state, item_ids in ((done_state, [s["item_id"] for s in steps + overwritten]), ("kept_manual", kept)):

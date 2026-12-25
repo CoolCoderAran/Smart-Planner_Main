@@ -11,6 +11,7 @@ import pytest
 
 import calendar_engine as eng
 import db
+from support.clock import noon_zone
 from support.node import E2E, checks_from, run_node
 
 TZ = ZoneInfo("America/New_York")
@@ -133,6 +134,23 @@ def write_rebalance_round_trip(out, app, sql, make_user):
     assert applied["created"] >= 1
 
 
+def write_energy_round_trip(out, app, sql, make_user):
+    """The dashboard of a student with two study blocks this afternoon, before and after a low day was picked, and the answers."""
+    uid, today = make_user(noon_zone()), datetime.now(ZoneInfo(noon_zone())).replace(minute=0, second=0, microsecond=0)
+    for title, hour, minutes in (("Essay draft", 16, 50), ("Vocabulary", 18, 20)):
+        start = today.replace(hour=hour).astimezone(timezone.utc)
+        task = sql.insert("planner_tasks", user_id=uid, title=title, estimated_minutes=minutes, due_date=(today + timedelta(days=5)).date().isoformat())
+        sql.insert("events", user_id=uid, title=f"Study: {title}", source="ai", planner_task_id=task, start_time=start.strftime("%Y-%m-%d %H:%M:%S"),
+                   end_time=(start + timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S"))
+    c, headers = signed_in(app, uid), {"X-CSRF-Token": "T", "X-Requested-With": "XMLHttpRequest"}
+    open(os.path.join(out, "energy_before.html"), "w").write(c.get("/dashboard").get_data(as_text=True))
+    low = c.post("/api/energy", json={"level": "low"}, headers=headers).get_json()
+    open(os.path.join(out, "energy_low.html"), "w").write(c.get("/dashboard").get_data(as_text=True))
+    back = c.post("/api/energy", json={"level": None}, headers=headers).get_json()
+    assert low["energy"]["undo"] and back["energy"] is None
+    json.dump({"low": low, "back": back}, open(os.path.join(out, "energy_api.json"), "w"))
+
+
 def write_planner_fixtures(out, app, sql, make_user):
     """The real /planner page of a student with a planned task that another one waits for, a repeating one and a project
     with two steps; what the page loads; and a rescue plan before and after it was applied."""
@@ -188,12 +206,13 @@ def fixtures(app, sql, make_user, tmp_path_factory):
         write_dashboard_pages(out, app, sql)
         mp.delenv("OPENAI_API_KEY")
         write_rebalance_round_trip(out, app, sql, make_user)
+        write_energy_round_trip(out, app, sql, make_user)
         write_planner_fixtures(out, app, sql, make_user)
         write_reset_fixtures(out, app, sql, make_user)
     return out
 
 
-@pytest.mark.parametrize("suite, minimum", [("calendar", 120), ("onboarding_tour", 65), ("dashboard_rebalance", 36), ("planner", 112), ("retention", 27)])
+@pytest.mark.parametrize("suite, minimum", [("calendar", 120), ("onboarding_tour", 65), ("dashboard_rebalance", 36), ("dashboard_panel", 34), ("planner", 112), ("retention", 27)])
 def test_jsdom_suite(node, jsdom_node, fixtures, suite, minimum):
     env = dict(jsdom_node, SYLLABIX_JSDOM_FIXTURES=fixtures)
     code, stdout, stderr = run_node(node, os.path.join(E2E, "jsdom", f"{suite}.test.js"), env=env, timeout=180)

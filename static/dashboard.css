@@ -3,6 +3,10 @@
    This file never hard-codes a colour except the four theme-preview swatches.
    ========================================================================== */
 
+/* The page keeps a width that is easy to read, in the middle of a big screen: with the side panel closed there is a lot of room. */
+.dash { --pad-x: max(clamp(20px, 3.2vw, 56px), calc((100% - 1180px) / 2)); }
+.dash .ws-canvas { gap: 28px; }
+
 /* ---------------------------------------------------------- dictation bar */
 .dictation {
     display: flex; align-items: center; gap: 16px; padding: 14px 16px 14px 14px; margin-top: 24px;
@@ -35,22 +39,46 @@
 .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--border-strong); flex: none; }
 .dict-transcript.is-error, .dictation.is-error .dict-transcript { color: var(--danger); }
 
-/* ---------------------------------------------------------------- metrics */
-/* Five stats as even tiles: they wrap cleanly at any width (no orphaned divider cells). */
-.metrics { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
-.metric { grid-column: span 2; }                                   /* 3 across ... */
-.metric:nth-child(n+4):last-child, .metric:nth-child(4):nth-last-child(2) { grid-column: span 3; }   /* ... then the last two share a row */
-@media (max-width: 560px) { .metrics .metric { grid-column: span 3; } .metrics .metric:last-child:nth-child(odd) { grid-column: span 6; } }
-.metric {
-    display: flex; flex-direction: column; gap: 4px; padding: 16px 18px; min-width: 0;
-    background: var(--bg-surface); border: 1px solid var(--border-hairline); border-radius: 14px;
+/* ------------------------------------------ "Energy today?": the way to the side panel */
+.battery { flex: none; width: 16px; height: 26px; fill: currentColor; }
+.battery-case { fill: none; stroke: currentColor; stroke-width: 2.4; }
+.battery .is-empty { opacity: 0.16; }
+.nudge {
+    display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 14px; text-align: left; font-size: 14px; font-weight: 700;
+    color: var(--accent-text); background: var(--accent-soft); border: 1px solid var(--accent-primary); border-radius: 12px;
 }
-.metric-label { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; color: var(--text-muted); }
-.metric-value { font-size: 30px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.1; color: var(--text-primary); }
-.metric-value small { font-size: 14px; font-weight: 600; color: var(--text-muted); letter-spacing: 0; }
-.metric-sub { font-size: 12.5px; color: var(--text-muted); }
-.bar { display: block; height: 4px; margin-top: 8px; border-radius: 99px; background: var(--bg-elevated); box-shadow: inset 0 0 0 1px var(--border-hairline); overflow: hidden; }
-.bar > span { display: block; height: 100%; background: var(--accent-primary); border-radius: 99px; }
+.nudge :is(.nudge-row, .nudge-answer) { flex: 1; color: var(--text-primary); }
+.nudge b.nudge-answer { flex: none; color: var(--accent-text); }
+.nudge-tab { display: none; }
+.nudge.is-quiet { font-weight: 600; background: transparent; border-color: var(--border-hairline); }
+.nudge:hover { border-color: var(--accent-primary); }
+:is(.nudge, .energy-level).is-low .battery { color: var(--warning); }
+:is(.nudge, .energy-level).is-okay .battery { color: var(--accent-text); }
+:is(.nudge, .energy-level).is-high .battery { color: var(--success); }
+
+/* ---------------------------------------------------------------- metrics */
+/* Five slim cards, always in one row. */
+.metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; container-type: inline-size; }
+.metric {
+    position: relative; display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 11px 13px 12px; overflow: hidden; white-space: nowrap;
+    background: var(--bg-surface); border: 1px solid var(--border-hairline); border-radius: 12px;
+}
+.metric-label { display: flex; align-items: center; gap: 6px; max-width: 100%; font-size: 12px; font-weight: 600; color: var(--text-muted); }
+.metric-label > span { overflow: hidden; text-overflow: ellipsis; }         /* only without our font: it fits in this one */
+.metric-value { font-size: 23px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.15; color: var(--text-primary); }
+.metric-value small { font-size: 12.5px; font-weight: 600; color: var(--text-muted); letter-spacing: 0; }
+.bar { position: absolute; inset: auto 0 0; height: 3px; background: var(--bg-elevated); }
+.bar > span { display: block; height: 100%; background: var(--accent-primary); border-radius: 0 99px 99px 0; }
+.slim-only { display: none; }
+@container (max-width: 670px) { .metric-label .ic { display: none; } }
+@media (max-width: 640px) {
+    .metrics { gap: 6px; }
+    .metric { align-items: center; padding: 8px 2px 9px; }
+    .metric-label { font-size: 11px; }
+    .metric-value { font-size: 18px; }
+    .metric .wide-only { display: none; }
+    .slim-only { display: inline; }
+}
 
 /* ------------------------------------------------- adaptive schedule canvas */
 .section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; flex-wrap: wrap; margin-bottom: 28px; }
@@ -100,10 +128,10 @@
 .tl-events { position: absolute; left: 56px; right: 0; top: 0; bottom: 0; container-type: inline-size; }
 .tl-event {
     position: absolute; display: flex; flex-direction: column; gap: 1px; padding: 6px 10px; overflow: hidden;
-    background: var(--accent-soft); border-left: 3px solid var(--accent-primary); border-radius: 8px;
-    color: var(--text-primary); transition: background-color 0.15s;
+    background: linear-gradient(var(--accent-soft), var(--accent-soft)) var(--bg-canvas);           /* no hour line through the text */
+    border-left: 3px solid var(--accent-primary); border-radius: 8px; color: var(--text-primary);
 }
-.tl-event:hover { background: var(--bg-elevated); }
+.tl-event:hover { background: linear-gradient(var(--bg-elevated), var(--bg-elevated)) var(--bg-canvas); }
 .tl-event strong { flex: none; font-size: 13px; font-weight: 600; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl-event span { font-size: 11.5px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl-event .tl-sub { display: flex; flex: none; align-items: center; gap: 10px; }
@@ -162,6 +190,23 @@
 .insp-note { font-size: 13px; color: var(--text-secondary); }
 .muted { color: var(--text-muted); font-size: 13px; }
 
+/* energy today: one tap plans the day for it */
+.energy-ask { font-size: 15px; font-weight: 600; color: var(--text-primary); }
+.energy-levels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.energy-level {
+    display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 14px 6px 12px; font-size: 12px; color: var(--text-secondary);
+    background: var(--bg-surface); border: 1.5px solid var(--border-hairline); border-radius: 14px; transition: border-color 0.15s, background-color 0.15s;
+}
+.energy-level strong { margin-top: 7px; font-size: 14px; color: var(--text-primary); }
+.energy-level .battery { width: 30px; height: 48px; }
+@media (hover: hover) { .energy-level:hover { border-color: var(--border-strong); } }           /* it must not look like a choice */
+.energy-level[aria-pressed="true"] { background: var(--bg-elevated); border-color: var(--accent-primary); }
+.energy-level.is-low[aria-pressed="true"] { border-color: var(--warning); }
+.energy-level.is-high[aria-pressed="true"] { border-color: var(--success); }
+#energy[aria-busy="true"] .energy-level { cursor: progress; }
+#energyNote strong { color: var(--text-primary); }
+#energyUndo { font-weight: 700; }
+
 /* what waits from earlier: one line, and the list only on request */
 .waiting { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; margin-top: 22px; padding: 12px 14px; border: 1px solid var(--border-hairline); border-radius: 12px; background: var(--bg-surface); }
 .waiting details { flex: 1 1 200px; min-width: 0; }
@@ -211,6 +256,23 @@
 
 /* Keep inspector content at full width while its column animates open/closed. */
 @media (min-width: 1280px) { .ws-inspector > * { min-width: 392px; } }
+
+/* On a wide screen the question about the energy is a tab at the edge, where the panel comes out. Once it is answered, only the
+   battery is left of it (screen readers still get the words). */
+@media (min-width: 1280px) {
+    .nudge {
+        position: fixed; top: 46%; right: 0; z-index: 20; flex-direction: column; gap: 9px; width: 35px; padding: 13px 0 15px; border-right: 0;
+        border-radius: 14px 0 0 14px; background: linear-gradient(var(--accent-soft), var(--accent-soft)) var(--bg-canvas); animation: nudge-in 0.45s 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+    }
+    .nudge-tab { display: block; writing-mode: vertical-rl; font-size: 13.5px; color: var(--text-primary); }
+    .nudge :is(.nudge-row, .ic) { display: none; }
+    .nudge.is-quiet { padding: 11px 0; background: linear-gradient(var(--bg-elevated), var(--bg-elevated)) var(--bg-canvas); border-color: var(--border-strong); animation: none; }
+    .nudge.is-quiet :is(.nudge-tab, .nudge-answer) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .ws[data-inspector="open"] .nudge { display: none; }
+}
+@keyframes nudge-in { from { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .nudge { animation: none; } }
+[data-reduce-motion="true"] .nudge { animation: none; }
 
 /* ------------------------------------------- responsive (dashboard content only) */
 @media (max-width: 899px) {

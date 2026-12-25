@@ -60,6 +60,7 @@ import password_reset
 import planner
 import planner_view
 import cognitive_api
+import energy_api
 import safe_json
 import sample_seeder
 import task_export
@@ -184,6 +185,7 @@ app.register_blueprint(rules_api.rules_bp)
 app.register_blueprint(planner_view.planner_view_bp)
 app.register_blueprint(task_export.task_export_bp)
 app.register_blueprint(cognitive_api.cognitive_bp)
+app.register_blueprint(energy_api.energy_bp)
 app.register_blueprint(guide.guide_bp)
 app.register_blueprint(feedback.feedback_bp)
 app.register_blueprint(weekly_reset.weekly_reset_bp)
@@ -1207,6 +1209,13 @@ def dashboard(user_id):
     who = prefs.get("display_name") or session.get("username") or "there"
     first_name = str(who).strip().split(" ")[0][:24] or "there"
 
+    energy = None
+    try:
+        energy = energy_api.card(conn, user_id, now)
+    except Exception:
+        conn.rollback()
+        app.logger.exception("Could not read today's energy for the dashboard")
+
     # Cycle 4: welcome steps, sample-data banner, live Terra pacing advice.
     # Each piece degrades on its own: a failure here must never take the dashboard down.
     show_onboarding, has_sample, study_mode, terra = False, False, None, None
@@ -1220,7 +1229,7 @@ def dashboard(user_id):
         if workspace.get("pressure"):
             terra = terra_context.build_terra_context(
                 user_id, conn=conn, now=now, workspace=workspace,
-                active_tasks=active_tasks, settings=prefs,
+                active_tasks=active_tasks, settings=prefs, energy=energy and energy["level"],
             )
     except Exception:
         conn.rollback()
@@ -1236,6 +1245,8 @@ def dashboard(user_id):
     return render_template(
         "dashboard.html",
         reset=reset_card,
+        energy=energy,
+        today=today_str,
         first_name=first_name,
         show_onboarding=show_onboarding,
         first_rule=guide.RULES[0],
