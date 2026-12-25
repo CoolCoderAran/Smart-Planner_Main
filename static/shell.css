@@ -179,6 +179,14 @@ button.rail-link { width: 100%; border: 0; background: transparent; text-align: 
 .swatch-glass    { background: linear-gradient(135deg, #1E1B4B 50%, #38BDF8 50%) border-box; }
 .swatch-midnight { background: linear-gradient(135deg, #000000 50%, #06B6D4 50%) border-box; }
 
+/* a running focus session (partials/focus_pill.html) */
+.focus-pill { display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 13px; border-radius: 999px; border: 1px solid var(--accent-primary);
+              background: var(--accent-soft); color: var(--accent-text); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.focus-pill .ic { width: 16px; height: 16px; flex: none; }
+.focus-pill:hover, .focus-pill.is-over { background: var(--accent-primary); color: var(--on-accent); }
+.focus-pill[hidden], [data-no-session][hidden] { display: none; }
+@media (max-width: 480px) { .focus-pill { padding: 0 11px; gap: 6px; } .focus-pill:not([hidden]) + .theme-pill { display: none; } }        /* room for the page's name */
+
 .theme-menu {
     position: absolute; right: 0; top: calc(100% + 8px); z-index: 60; width: 248px; padding: 6px;
     background: var(--bg-canvas); border: 1px solid var(--border-strong); border-radius: 14px; box-shadow: var(--shadow-pop);

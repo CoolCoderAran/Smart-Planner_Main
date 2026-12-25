@@ -84,7 +84,7 @@ def test_a_new_student_finds_every_page_alive(newcomer, sql):
         "no-late-calculus": ("hard", True), "friday-evenings-off": ("hard", True), "p1-in-my-best-hours": ("soft", True)}
     risk = newcomer.get("/api/risk/summary").get_json()["summary"]
     assert risk["rescue_recommended"] and risk["at_risk"] >= 2 and risk["bottlenecks"] >= 2
-    assert re.search(r"\d+ deadlines at risk; (\d+ overloaded days?; )?\d bottlenecks$", risk["headline"])
+    assert re.search(r"^\d+ deadlines at risk; \d bottlenecks$", risk["headline"])
 
     # Focus Mode: the next study blocks
     queue = newcomer.get("/focus/cockpit").get_json()["queue"]
@@ -113,7 +113,7 @@ def test_every_day_of_the_week_starts_with_a_full_week_and_a_valid_plan(make_use
     risk = crisis_recovery.forecast(tasks, events, cfg, sustainable_minutes=meta["sustainable_daily_minutes"],
                                     planned_by_day=cognitive_api._planned_by_day(existing, TZ))["summary"]
     assert risk["rescue_recommended"] and risk["at_risk"] >= 2 and risk["bottlenecks"] >= 2, risk
-    assert mode == "finals_crunch" or risk["spike_days"] >= 1, risk                       # an overloaded day this week
+    assert risk["spike_days"] == 0, risk                                                  # Syllabix never plans more than the student's limit
 
     # the study blocks of the next two days: in free time, steps in order, the hard rules kept
     planned = sql("""SELECT e.start_time AS s, e.end_time AS e, e.is_sample, t.id, t.title, t.subject FROM events e
@@ -122,6 +122,8 @@ def test_every_day_of_the_week_starts_with_a_full_week_and_a_valid_plan(make_use
                **{key: datetime.fromisoformat(b[key[0]]).replace(tzinfo=timezone.utc).astimezone(TZ).isoformat()
                   for key in ("start", "end")}} for b in planned]
     assert len(blocks) >= 2 and all(b["is_sample"] for b in planned)
+    due = {t.id: t.deadline for t in tasks}                                               # none of it comes too late
+    assert [b["title"] for b in blocks if due[b["task_id"]] and datetime.fromisoformat(b["end"]) > due[b["task_id"]]] == []
     assert validate_plan({"blocks": blocks}, tasks, events, cfg) == []
     for b in blocks:
         begin, end = datetime.fromisoformat(b["start"]), datetime.fromisoformat(b["end"])
@@ -237,13 +239,13 @@ def test_the_banner_stays_while_only_a_sample_rule_is_left(newcomer, sql):
     assert banner not in newcomer.raw.get("/dashboard").get_data(as_text=True)
 
 
-def test_only_what_the_student_does_earns_badges(newcomer):
+def test_only_what_the_student_does_earns_badges_that_stay(newcomer):
     choose(newcomer)
-    badges = newcomer.get("/api/achievements").get_json()["badges"]
-    assert badges and [b["name"] for b in badges if b["unlocked"] or b["current"]] == []
+    assert newcomer.get("/api/achievements").get_json()["unlocked"] >= 6                  # like the streak and the charts, from the sample
     assert newcomer.post("/api/rules", {"lisp_code": "(defrule mine :soft (task slot) 1)"}).status_code == 201
     calc = next(t["id"] for t in newcomer.get("/planner/view").get_json()["tasks"] if t["title"] == "AP Calculus mock exam")
     assert newcomer.post("/api/fsrs/review", {"task_id": calc, "rating": "good"}).status_code == 200      # practice on a sample
+    assert newcomer.post("/api/onboarding/clear-sample", {}).status_code == 200
     badges = newcomer.get("/api/achievements").get_json()["badges"]
     assert [b["name"] for b in badges if b["unlocked"]] == ["Rule Architect"]
     assert next(b for b in badges if b["name"] == "Memory Keeper")["current"] == 0

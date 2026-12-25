@@ -28,6 +28,7 @@ import rebalance
 import revisions
 import rules_api
 import scheduling_data
+import settings_store
 import telemetry_engine
 import throttle
 from ai_metrics import Timer, log_request
@@ -226,7 +227,8 @@ def rescue_propose(user_id):
     risk = risk_summary_for(conn, user_id)
     try:
         plans = crisis_recovery.propose(tasks, events, cfg, existing=existing, rules=bindings,
-                                        sustainable_minutes=meta.get("sustainable_daily_minutes"))
+                                        sustainable_minutes=meta.get("sustainable_daily_minutes"),
+                                        use_24h=settings_store.uses_24h(conn, user_id))
     except Exception:  # noqa: BLE001
         current_app.logger.exception("Rescue planning failed")
         return api_error("The scheduler hit an unexpected problem.", "SCHEDULER_ERROR", 500)

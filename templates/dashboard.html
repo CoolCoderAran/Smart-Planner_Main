@@ -81,12 +81,13 @@
             </div>
 
             <div class="topbar-actions">
+                {% include 'partials/focus_pill.html' %}
                 {% include 'partials/theme_pill.html' %}
 
                 <button type="button" class="icon-btn hide-phone" id="tourBtn" aria-label="Take the 3-step tour" title="Take the tour">
                     {{ icon('circle-help') }}
                 </button>
-                <a href="/focus" class="btn btn-primary">{{ icon('play') }} <span class="hide-compact">Start focus</span><span class="only-compact">Focus</span></a>
+                <a href="/focus" class="btn btn-primary" data-no-session>{{ icon('play') }} <span class="hide-compact">Start focus</span><span class="only-compact">Focus</span></a>
                 <button type="button" class="icon-btn" id="inspectorToggle" aria-label="Toggle Syllabix Intelligence context panel" aria-expanded="false" aria-controls="inspector" title="Syllabix Intelligence context">
                     {{ icon('panel-right-open') }}
                 </button>
@@ -381,11 +382,11 @@
                 {% endfor %}
             </div>
             <p class="insp-note">
-                {% if velocity.has_data %}{{ velocity.avg }} min/day average · {{ velocity.total }} min this week
-                {% else %}No focus sessions yet this week. Your first one sets the baseline.{% endif %}
+                {% if velocity.has_data %}{{ velocity.total | duration }} in the last 7 days, about {{ velocity.avg | duration }} a day
+                {% else %}No focus sessions in the last 7 days. Your next one starts this chart.{% endif %}
             </p>
             <div class="goal">
-                <div class="goal-row"><span>Today</span><span>{{ velocity.today }} / {{ velocity.goal }} min</span></div>
+                <div class="goal-row"><span>Today</span><span>{{ velocity.today | duration }} of {{ velocity.goal | duration }}</span></div>
                 <div class="meter"><span style="width: {{ velocity.goal_pct }}%"></span></div>
             </div>
             {% endif %}
@@ -396,12 +397,12 @@
             <div class="insp-title"><h3 id="nextTitle">{{ icon('play', 'ic ic-sm') }} Next up</h3></div>
             {% if next_up_task %}
             <p class="next-title">{{ next_up_task.title }}</p>
-            <p class="insp-note">{{ (next_up_task.due_time | clock) or next_up_task.due_date or 'Upcoming' }}{% if next_up_task.due_date %} · {{ next_up_task.due_date }}{% endif %}</p>
-            <a href="/focus?task_id={{ next_up_task.id }}" class="btn btn-primary btn-block">
-                Start session ({{ next_up_task.estimated_minutes or 25 }}m) {{ icon('arrow-right') }}
+            <p class="insp-note">{{ next_up_task.label }}{% if next_up_task.minutes %} · {{ next_up_task.minutes | duration }}{% endif %}</p>
+            <a href="/focus?task_id={{ next_up_task.task_id }}" class="btn btn-primary btn-block">
+                Start focus {{ icon('arrow-right') }}
             </a>
             {% else %}
-            <p class="insp-note">No urgent tasks scheduled next.</p>
+            <p class="insp-note">Nothing is waiting for you. What you add shows up here.</p>
             {% endif %}
         </section>
 

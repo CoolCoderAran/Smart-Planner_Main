@@ -65,7 +65,7 @@ def test_when_a_block_is_planned():
         return planner_view._slot_label(start, start + timedelta(minutes=50), today)
     assert label(0) == ("Today 9:05 AM", "Today 9:05 AM–9:55 AM")
     assert [label(d)[0] for d in (1, 2, 6, 7, 40, -1)] == [
-        "Tomorrow 9:05 AM", "Wed 9:05 AM", "Sun 9:05 AM", "Jan 11 9:05 AM", "Feb 13 9:05 AM", "Jan 3 9:05 AM"]
+        "Tomorrow 9:05 AM", "Wed 9:05 AM", "Sun 9:05 AM", "Jan 11, 9:05 AM", "Feb 13, 9:05 AM", "Jan 3, 9:05 AM"]
 
 
 def test_how_much_time_is_left():

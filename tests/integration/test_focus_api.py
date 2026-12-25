@@ -22,10 +22,10 @@ def utc(dt):
     return dt.strftime("%Y-%m-%d %H:%M:%S")
 
 
-def test_the_page_renders_the_cockpit_and_keeps_the_legacy_hooks(client):
+def test_the_page_renders_the_cockpit(client):
     page = client.raw.get("/focus").get_data(as_text=True)
     for i in ("focusCockpit", "timerDisplay", "btnPrimary", "btnPause", "btnEnd", "modeSelect", "taskSelect", "fxComplete",
-              "fxPlus5", "fxDrift", "fxCtx", "fxCheckin", "todayMinutes", "sessionHistoryBody", "brainDumpNotes", "audioRain"):
+              "fxPlus5", "fxDrift", "fxCtx", "fxCheckin", "goalProgressText", "sessionHistory", "brainDumpNotes", "audioRain"):
         assert f'id="{i}"' in page, i
     assert client.raw.get("/study").status_code == 200
 
@@ -178,7 +178,7 @@ def test_a_session_finished_during_a_break_counts_the_work_and_remembers_the_bre
     sql("UPDATE focus_sessions SET started_at = %s, paused_at = %s, total_paused_seconds = 300, pause_count = 2 WHERE id = %s",
         utc(now - timedelta(minutes=60)), utc(now - timedelta(minutes=20)), sid)
     beat = client.post("/focus/heartbeat", json={"session_id": sid}).get_json()
-    assert beat["paused"] and 35 * 60 <= beat["server_elapsed_seconds"] < 36 * 60
+    assert beat["session"]["paused_at"] and 35 * 60 <= beat["server_elapsed_seconds"] < 36 * 60
     assert client.post("/focus/complete", json={"session_id": sid}).get_json()["minutes"] == 35
     row = sql.one("SELECT status, paused_at, total_paused_seconds FROM focus_sessions WHERE id = %s", sid)
     assert (row["status"], row["paused_at"]) == ("completed", None) and 1500 <= row["total_paused_seconds"] < 1560
@@ -225,7 +225,7 @@ def test_recent_sessions_show_the_students_own_time(make_client, seed):
     seed.focus_session(make_client().user_id, duration_minutes=99, completed_at="2027-01-05 18:00:00")               # somebody else's
     first, second = c.get("/get_recent_sessions").get_json()
     assert (first["task"], first["minutes"], first["note"], first["completed_at"]) == ("Essay", 25, "Good start", "2027-01-05T01:30:00+05:30")
-    assert (second["task"], second["minutes"], second["note"]) == ("General Focus", 50, "")
+    assert (second["task"], second["minutes"], second["note"]) == ("General focus", 50, "")
 
 
 def test_general_focus_check_in(client):

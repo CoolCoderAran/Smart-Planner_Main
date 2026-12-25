@@ -12,8 +12,7 @@ prerequisites), so the risk view and the schedule never disagree.
   partially correlated (``rho = 0.5``) because one student's estimates err together. So
   ``P(breach) = 1 - Phi((ln(K/S) + s^2/2) / s)``, floored at 0.5 when an earliest-deadline-first
   simulation already finishes late.
-* **Cognitive load / burnout spikes.** Days whose planned study minutes exceed
-  ``SPIKE_FACTOR`` (1.3) x the student's sustainable daily focus (telemetry_engine), plus the
+* **Days that are too full.** Days with more planned study than the student's own daily limit, plus the
   minimum daily pace the deadlines require even with perfect spreading.
 * **DAG bottlenecks.** Slip a prerequisite by one day: every downstream task with a deadline and
   less than a day of slack (or no room at all) breaks. Two or more = an alert.
@@ -42,10 +41,9 @@ import config
 import engine_client
 import mcts_scheduler as mcts
 import trust
-from timezones import duration, utc_text
+from timezones import count, duration, utc_text
 
 RHO = 0.5
-SPIKE_FACTOR = 1.3
 SLIP_MINUTES = 1440
 HIGH, MEDIUM = 0.6, 0.3
 RESCUE_ITERATIONS = 400
@@ -156,9 +154,8 @@ def forecast(tasks, events, cfg, sustainable_minutes=None, planned_by_day=None):
     for d in range(H):
         iso = (day0 + timedelta(days=d)).isoformat()
         planned = (planned_by_day or {}).get(iso, 0) if planned_by_day is not None else sim_by_day.get(d, 0)
-        ratio = planned / sustainable if sustainable else 0.0
-        load.append({"date": iso, "planned_minutes": int(planned), "sustainable_minutes": sustainable,
-                     "ratio": round(ratio, 2), "spike": ratio > SPIKE_FACTOR, "capacity_minutes": cap_day[d]})
+        load.append({"date": iso, "planned_minutes": int(planned), "limit_minutes": cfg.max_daily_minutes,
+                     "spike": planned > cfg.max_daily_minutes, "capacity_minutes": cap_day[d]})
 
     pace, pace_task = 0.0, None
     for x in deadlines:
@@ -202,7 +199,7 @@ def forecast(tasks, events, cfg, sustainable_minutes=None, planned_by_day=None):
     headline = ("On track: no deadline is at risk in the next %d days." % H) if not at_risk and not spikes else \
         "; ".join(filter(None, [
             f"{len(at_risk)} deadline{'s' if len(at_risk) != 1 else ''} at risk" if at_risk else None,
-            f"{len(spikes)} overloaded day{'s' if len(spikes) != 1 else ''}" if spikes else None,
+            f"{count(len(spikes), 'day')} over your limit" if spikes else None,
             f"{alerts} bottleneck{'s' if alerts != 1 else ''}" if alerts else None]))
     return {
         "horizon_days": H,
@@ -210,7 +207,7 @@ def forecast(tasks, events, cfg, sustainable_minutes=None, planned_by_day=None):
         "deadlines": deadlines,
         "load": load,
         "required_daily_pace": {"minutes": int(round(pace)), "driver": pace_task,
-                                "alert": pace > SPIKE_FACTOR * sustainable},
+                                "alert": pace > cfg.max_daily_minutes},
         "bottlenecks": bottlenecks,
         "summary": {"at_risk": len(at_risk), "high": sum(1 for x in at_risk if x["level"] == "high"),
                     "max_probability": max((x["probability"] for x in deadlines), default=0.0),
@@ -246,17 +243,25 @@ def fingerprint(tasks, events, existing, cfg, sustainable):
 # Rescue My Week
 # ---------------------------------------------------------------------------
 
+def due_in(tasks, cfg):
+    """The ids of the tasks with a deadline in the days planned. Nothing is missed when other work gets no slot."""
+    today, end = cfg.now.astimezone(cfg.tz).date(), cfg.horizon_days * mcts.DAY
+    return {t.id for t in tasks if t.deadline is not None and mcts._to_abs(t.deadline, cfg, today) <= end}
+
+
+def missed_minutes(option, due):
+    """Work of a plan that comes too late, or gets no slot although it is ``due``."""
+    return sum(b["minutes"] for b in option["blocks"] if b["late"]) + sum(u["minutes"] for u in option["unscheduled"] if u["task_id"] in due)
+
+
 def _plan_metrics(option, existing, tasks_by_id, due):
-    """``due``: the ids of the tasks with a deadline in the days planned. Nothing is missed when other work gets no slot."""
     keep = {(b["task_id"], b["start_utc"]) for b in option["blocks"]}
     moved = sum(1 for tid, s, _e in existing
                 if (tid, utc_text(s)) not in keep)
-    late_minutes = sum(b["minutes"] for b in option["blocks"] if b["late"])
     left = [u for u in option["unscheduled"] if u["task_id"] in due]
-    missing = sum(u["minutes"] for u in left)
     broken = {b["task_id"] for b in option["blocks"] if b["late"]} | {u["task_id"] for u in left}
     p1_broken = [tid for tid in broken if tasks_by_id.get(tid) and tasks_by_id[tid].priority == 1]
-    return {"missed_minutes": late_minutes + missing, "deadlines_missed": len(broken), "p1_missed": len(p1_broken),
+    return {"missed_minutes": missed_minutes(option, due), "deadlines_missed": len(broken), "p1_missed": len(p1_broken),
             "moved_blocks": moved, "peak_daily_minutes": max((d["scheduled_minutes"] for d in option["day_metrics"]), default=0),
             "blocks": len(option["blocks"])}
 
@@ -271,13 +276,12 @@ def _pareto(plans):
     return plans
 
 
-def propose(tasks, events, cfg, existing=(), rules=(), sustainable_minutes=None):
+def propose(tasks, events, cfg, existing=(), rules=(), sustainable_minutes=None, use_24h=False):
     """Three Rescue plans (dicts with ``option`` = an optimizer option ready for apply). ``label`` is what the engines call
     them, ``name`` and ``note`` are for students."""
     base = replace(cfg, iterations=RESCUE_ITERATIONS, time_budget_ms=RESCUE_BUDGET_MS, priority_first=False)
     by_id = {t.id: t for t in tasks}
-    today, end = cfg.now.astimezone(cfg.tz).date(), cfg.horizon_days * mcts.DAY
-    due = {t.id for t in tasks if t.deadline is not None and mcts._to_abs(t.deadline, cfg, today) <= end}
+    due = due_in(tasks, cfg)
     soft = [b for b in rules if b.kind == "soft"]
     hard = [b for b in rules if b.kind == "hard"]
     sustainable = sustainable_minutes or int(round(0.75 * cfg.max_daily_minutes))
@@ -303,7 +307,7 @@ def propose(tasks, events, cfg, existing=(), rules=(), sustainable_minutes=None)
         plan = {"key": key, "label": mcts.profile_meta(run_cfg.profiles[0])["label"], "name": name, "note": note, "option": option,
                 "metrics": _plan_metrics(option, existing, by_id, due), "overridden_rules": overridden,
                 "wishes_left_out": [trust.rule_words(b.rule) for b in soft if b.name in overridden], "warnings": result.warnings, "deferred": [],
-                "highlights": trust.highlights(option, existing, cfg)}
+                "highlights": trust.highlights(option, existing, cfg, use_24h)}
         if key == "protected":
             plan["deferred"] = [
                 {"task_id": u["task_id"], "title": u["title"], "minutes": u["minutes"]}

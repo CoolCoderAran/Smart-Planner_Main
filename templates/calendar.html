@@ -70,6 +70,7 @@
             </div>
 
             <div class="topbar-actions">
+                {% include 'partials/focus_pill.html' %}
                 {% include 'partials/theme_pill.html' %}
                 <a class="icon-btn hide-phone" href="/calendar/export.ics" download aria-label="Download your calendar (.ics)" title="Download as .ics: your events, study blocks and deadlines">{{ icon('download') }}</a>
                 <button type="button" class="btn btn-primary" id="newEventBtn" aria-label="New event" title="New event (N)">{{ icon('plus') }} <span class="hide-compact">New</span></button>

@@ -33,7 +33,7 @@ from datetime import datetime, timedelta, timezone
 
 import db
 import fsrs_scheduler
-import mcts_scheduler
+import pace
 import planner
 import rebalance
 import rules_api
@@ -354,13 +354,14 @@ def _add_projects(c, user_id, mode, today, now):
 
 
 def _add_plan(c, user_id, now):
-    """Study blocks for the next days, from the real scheduler: they fit the calendar, the prerequisites and the rules."""
-    tasks, events, _blocks, cfg, _meta = scheduling_data.load_inputs(c, user_id, now=now)
+    """Study blocks for the next days, from the real scheduler: they fit the calendar, the prerequisites and the rules. Nothing on it
+    comes too late: what has no time left before its deadline is what Rescue My Week is there for."""
+    tasks, events, _blocks, cfg, meta = scheduling_data.load_inputs(c, user_id, now=now)
     rules, _warnings = rules_api.active_rules(c, user_id)
     cfg = replace(cfg, profiles=("recommended",), iterations=20, time_budget_ms=2000)
     until = utc_text(now + timedelta(days=PLANNED_DAYS))
-    blocks = mcts_scheduler.optimize(tasks, events, cfg, rules=rules).options[0]["blocks"]
-    rebalance.add_blocks(c, user_id, [b for b in blocks if b["start_utc"] < until and b["task_id"] > 0])
+    result, _cfg = pace.plan(tasks, events, cfg, rules=rules, usual=meta["sustainable_daily_minutes"])
+    rebalance.add_blocks(c, user_id, [b for b in result.options[0]["blocks"] if b["start_utc"] < until and b["task_id"] > 0 and not b["late"]])
 
 
 # ---------------------------------------------------------------------------
@@ -420,14 +421,16 @@ def seed_sample_week(user_id, study_mode, conn=None, now=None, semester=False):
             else:
                 sessions = [(task_ids[index % len(task_ids)], *session)
                             for index, session in enumerate(_build_sessions(mode, today, now_local, tz))]
+            latest = max((s for s in sessions if s[3]), key=lambda s: s[1])
             c.cursor().executemany(
                 """INSERT INTO focus_sessions
                        (user_id, task_id, started_at, completed_at, duration_minutes, planned_minutes,
                         total_paused_seconds, pause_count, status, outcome, mode, note, is_sample)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'pomodoro', 'Sample session', TRUE)""",
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'pomodoro', %s, TRUE)""",
                 [(user_id, task_id, utc_text(start), utc_text(end), minutes or 0, minutes or 25,
                   *(((end - start) // timedelta(seconds=1) - 60 * minutes, int(end - start > timedelta(minutes=minutes)),
-                     "completed", None) if minutes else (0, 0, "abandoned", "abandoned")))
+                     "completed", None) if minutes else (0, 0, "abandoned", "abandoned")),
+                  "Number 4 is the hard one: ask about it in class." if (task_id, start, end, minutes) == latest else None)
                  for task_id, start, end, minutes in sessions])
 
             if semester:

@@ -39,7 +39,7 @@ class Upcoming:
 
 
 def detect(now, projected_end, upcoming: Sequence[Upcoming], *, slot=None, planned_end=None,
-           extended=False, focus_task_id=None, tz=timezone.utc):
+           extended=False, focus_task_id=None, tz=timezone.utc, use_24h=False):
     """Has the session drifted, and into what?
 
     ``slot``: ``(start, end)`` of the MCTS study block this session belongs to, or None.
@@ -69,7 +69,7 @@ def detect(now, projected_end, upcoming: Sequence[Upcoming], *, slot=None, plann
     }
     if not triggered or conflict is None:
         return out
-    when = clock(conflict.start.astimezone(tz))
+    when = clock(conflict.start.astimezone(tz), use_24h)
     out["conflict"] = {"title": conflict.title, "start": conflict.start.isoformat(), "kind": conflict.kind,
                        "task_id": conflict.task_id, "label": f"{when} {conflict.title}"}
     out["drift"] = True

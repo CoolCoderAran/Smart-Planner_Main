@@ -216,6 +216,9 @@ def write_assistant_fixtures(out, app, sql, make_user, mp):
         sql.insert("planner_tasks", user_id=uid, title=title, subject="Math", estimated_minutes=minutes, due_date=(today + timedelta(days=days)).isoformat())
     call = lambda url, body: c.post(url, json=body, headers=headers).get_json()                                             # noqa: E731
     call("/api/rules", {"lisp_code": RULES["no_morning_math"]})
+    for days in range(1, 7):                    # they usually study an hour and a half a day
+        when = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+        sql.insert("focus_sessions", user_id=uid, status="completed", duration_minutes=90, started_at=when, completed_at=when)
 
     task = dict(subject=None, due_date=None, due_time=None, estimated_minutes=30, priority=2)
     says = [ai.TerraReply(message="It is on Friday.", suggested_actions=[], proposed_schedule=[], proposed_tasks=None),
@@ -267,6 +270,35 @@ def write_settings_fixtures(out, app, sql, make_user):
     open(os.path.join(out, "settings_google.html"), "w").write(google.get("/settings").get_data(as_text=True))
 
 
+def write_focus_fixtures(out, app, sql, make_user):
+    """The real /focus page of a student with a study block that is longer than its task, a pace in English Literature and three
+    finished sessions; the answers around a session; and the Planner's page for the sign of a running session."""
+    here = noon_zone()
+    uid, now = make_user(here, onboarding_completed=True), datetime.now(timezone.utc)
+    call, essay, read = (sql.insert("planner_tasks", user_id=uid, title=title, subject=subject, estimated_minutes=minutes, completed=done)
+                         for title, subject, minutes, done in (("Call family", "Personal", 15, 0), ("Essay", "English Literature", 60, 0), ("Read chapter 1", "English Literature", 60, 1)))
+    text = lambda moment: moment.strftime("%Y-%m-%d %H:%M:%S")      # noqa: E731
+    sql.insert("events", user_id=uid, title="Study: Call family", start_time=text(now + timedelta(hours=2)), end_time=text(now + timedelta(hours=2, minutes=20)), source="ai", planner_task_id=call)
+    for task, day, minutes, mode, note in ((essay, "2027-01-04", 75, "flowtime", "Good start"), (read, "2027-01-03", 150, "deepwork", "First line\nand a second one"), (None, "2027-01-02", 25, "pomodoro", "")):
+        sql.insert("focus_sessions", user_id=uid, task_id=task, status="completed", duration_minutes=minutes, mode=mode, note=note,
+                   started_at=f"{day} 12:00:00" if here == "Etc/GMT" else text(datetime.fromisoformat(day).replace(hour=12, tzinfo=ZoneInfo(here)).astimezone(timezone.utc)),
+                   completed_at=f"{day} 12:00:00" if here == "Etc/GMT" else text(datetime.fromisoformat(day).replace(hour=12, tzinfo=ZoneInfo(here)).astimezone(timezone.utc)))
+    c, headers = signed_in(app, uid), {"X-CSRF-Token": "T", "X-Requested-With": "XMLHttpRequest"}
+    get = lambda path: c.get(path, headers=headers).get_json()      # noqa: E731
+    open(os.path.join(out, "focus_page.html"), "w").write(c.get("/focus").get_data(as_text=True))
+    api = {path: get(path) for path in ("/focus/cockpit", "/get_study_stats", "/get_recent_sessions")}
+    api.update(task=essay, with_task=get(f"/focus/cockpit?task_id={essay}"))
+    api["/get_study_stats"].update(current_streak=1, best_streak=1, today_minutes=0, total_minutes=2598)
+    api["started"] = c.post("/focus/start", json={"task_id": essay, "planned_minutes": 25}, headers=headers).get_json()
+    beat = c.post("/focus/heartbeat", json={"session_id": api["started"]["session_id"], "active_seconds": 1}, headers=headers).get_json()
+    api["active"] = get("/focus/active")["active"]
+    assert api["started"]["now"] and beat["session"].keys() == api["active"].keys() and api["active"]["title"] == "Essay"
+    planner = c.get("/planner").get_data(as_text=True)
+    assert 'id="focusPill"' in planner and "&#34;title&#34;: &#34;Essay&#34;" in planner
+    open(os.path.join(out, "focus_pill.html"), "w").write(planner)
+    json.dump(api, open(os.path.join(out, "focus_api.json"), "w"), default=str)
+
+
 @pytest.fixture(scope="module")
 def fixtures(app, sql, make_user, tmp_path_factory):
     out = str(tmp_path_factory.mktemp("jsdom"))
@@ -280,12 +312,13 @@ def fixtures(app, sql, make_user, tmp_path_factory):
         write_planner_fixtures(out, app, sql, make_user)
         write_reset_fixtures(out, app, sql, make_user)
         write_settings_fixtures(out, app, sql, make_user)
+        write_focus_fixtures(out, app, sql, make_user)
         write_assistant_fixtures(out, app, sql, make_user, mp)
     return out
 
 
 @pytest.mark.parametrize("suite, minimum", [("calendar", 150), ("onboarding_tour", 65), ("dashboard_rebalance", 85), ("dashboard_panel", 34), ("planner", 185), ("retention", 27),
-                                            ("assistant", 74), ("settings", 37)])
+                                            ("assistant", 74), ("settings", 37), ("focus", 75)])
 def test_jsdom_suite(node, jsdom_node, fixtures, suite, minimum):
     env = dict(jsdom_node, SYLLABIX_JSDOM_FIXTURES=fixtures)
     code, stdout, stderr = run_node(node, os.path.join(E2E, "jsdom", f"{suite}.test.js"), env=env, timeout=180)

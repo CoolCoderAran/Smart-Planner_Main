@@ -13,10 +13,11 @@ from psycopg.errors import UniqueViolation
 import achievements
 import db
 import milestones
+import settings_store
 import streaks
 from api import api_error, sent_fields, whole_number
 from auth import require_auth, require_auth_json, require_auth_page
-from timezones import day_bounds, parse_utc, to_local, user_zone, utc_iso, utc_text
+from timezones import day_bounds, parse_utc, to_local, user_zone, utc_iso, utc_text, week_start
 
 focus_bp = Blueprint("focus", __name__)
 
@@ -66,39 +67,45 @@ def study(user_id):
     )
 
 
-@focus_bp.route("/focus/active", methods=["GET"])
-@require_auth_json
-def get_active_focus_session(user_id):
-    conn = db.get_db()
+def clock_now():
+    """The server's time, sent along with a session: two devices with different clocks then show the same time left."""
+    return utc_iso(datetime.now(timezone.utc))
+
+
+def running(conn, user_id):
+    """The session that is going on, or None. Every page shows it (partials/focus_pill.html)."""
     row = conn.execute(
-        """SELECT id, started_at, paused_at, total_paused_seconds,
-                  mode, task_id, planned_minutes, pause_count, extended_minutes,
-                  est_minutes, calibrated_minutes
-             FROM focus_sessions
-            WHERE user_id = %s AND status = 'active'
-            ORDER BY id DESC
+        """SELECT s.id, s.started_at, s.paused_at, s.total_paused_seconds, s.mode, s.task_id, s.planned_minutes,
+                  s.pause_count, s.extended_minutes, s.est_minutes, s.calibrated_minutes, t.title
+             FROM focus_sessions s LEFT JOIN planner_tasks t ON t.id = s.task_id AND t.user_id = s.user_id
+            WHERE s.user_id = %s AND s.status = 'active'
+            ORDER BY s.id DESC
             LIMIT 1""",
         (user_id,),
     ).fetchone()
-
     if not row:
-        return jsonify({"active": None})
+        return None
+    return {
+        "id": row["id"],
+        "started_at": utc_iso(row["started_at"]),
+        "paused_at": utc_iso(row["paused_at"]),
+        "total_paused_seconds": row["total_paused_seconds"] or 0,
+        "mode": row["mode"] or "pomodoro",
+        "task_id": row["task_id"],
+        "title": row["title"],
+        "planned_minutes": row["planned_minutes"],
+        "pause_count": row["pause_count"] or 0,
+        "extended_minutes": row["extended_minutes"] or 0,
+        "est_minutes": row["est_minutes"],
+        "calibrated_minutes": row["calibrated_minutes"],
+        "now": clock_now(),
+    }
 
-    return jsonify({
-        "active": {
-            "id": row["id"],
-            "started_at": utc_iso(row["started_at"]),
-            "paused_at": utc_iso(row["paused_at"]),
-            "total_paused_seconds": row["total_paused_seconds"] or 0,
-            "mode": row["mode"] or "pomodoro",
-            "task_id": row["task_id"],
-            "planned_minutes": row["planned_minutes"],
-            "pause_count": row["pause_count"] or 0,
-            "extended_minutes": row["extended_minutes"] or 0,
-            "est_minutes": row["est_minutes"],
-            "calibrated_minutes": row["calibrated_minutes"],
-        }
-    })
+
+@focus_bp.route("/focus/active", methods=["GET"])
+@require_auth_json
+def get_active_focus_session(user_id):
+    return jsonify({"active": running(db.get_db(), user_id)})
 
 
 @focus_bp.route("/focus/start", methods=["POST"])
@@ -205,6 +212,7 @@ def start_focus(user_id):
         "success": True,
         "session_id": cursor.fetchone()["id"],
         "started_at": now_iso,
+        "now": clock_now(),
         "planned_minutes": planned_minutes,
         "mode": mode,
         **snapshot,
@@ -625,9 +633,10 @@ def focus_session_note(user_id, session_id):
 def get_study_stats(user_id):
     conn = db.get_db()
     user_tz = user_zone(conn, user_id)
-    today_user = datetime.now(user_tz).date()
-    today_start_utc, today_end_utc = day_bounds(today_user, user_tz)
-    week_start_utc, _ = day_bounds(today_user - timedelta(days=6), user_tz)
+    now = datetime.now(user_tz)
+    today_start_utc, today_end_utc = day_bounds(now.date(), user_tz)
+    first_day = week_start(now.date(), settings_store.get_settings(conn, user_id)["week_start"])
+    week_start_utc, _ = day_bounds(first_day, user_tz)
 
     stats = conn.execute(
         """SELECT
@@ -654,15 +663,15 @@ def get_study_stats(user_id):
         (today_start_utc, today_end_utc, week_start_utc, user_id),
     ).fetchone()
 
-    streak = streaks.calculate_streaks(user_id)
+    streak = streaks.of_student(conn, user_id, now)
 
     return jsonify({
         "today_minutes": stats["today_minutes"],
         "weekly_minutes": stats["weekly_minutes"],
         "total_sessions": stats["total_sessions"],
         "total_minutes": stats["total_minutes"],
-        "current_streak": streak["current_streak"],
-        "best_streak": streak["best_streak"],
+        "current_streak": streak["current"],
+        "best_streak": streak["best"],
     })
 
 
@@ -678,7 +687,7 @@ def get_recent_sessions(user_id):
                   fs.task_id,
                   fs.mode,
                   fs.note,
-                  COALESCE(pt.title, 'General Focus') AS task
+                  COALESCE(pt.title, 'General focus') AS task
              FROM focus_sessions fs
              LEFT JOIN planner_tasks pt
                ON pt.id = fs.task_id AND pt.user_id = fs.user_id

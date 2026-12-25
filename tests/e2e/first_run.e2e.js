@@ -90,7 +90,7 @@ setTimeout(() => { console.log("FAIL watchdog: the first visit hung"); process.e
           /2[78] days/.test(await page.locator("#kpiStreak").innerText()) && /4–6 PM/.test(await page.locator("#anPeak").innerText()),
           (await texts("#kpiFocus, #kpiStreak, #anPeak")).join(" / "));
     const pace = (await texts("#anCal .an-cal-row")).map(t => t.replace(/\s+/g, " "));
-    check("...the pace of five courses", pace.length === 5 && pace.every(t => /\d×.* est .* actual/.test(t)), pace.join(" / "));
+    check("...the pace of five courses", pace.length === 5 && pace.every(t => /\d×.* planned .* needed/.test(t)), pace.join(" / "));
     check("...three exams with their retention", (await texts("#anRetList .an-ret-val")).every(t => /^\d\d%$/.test(t)));
     await go("/calendar");
     check("the calendar has the week in it", (await page.locator("text=AP Chemistry (class)").count()) + (await page.locator("text=Library study block").count()) >= 2);

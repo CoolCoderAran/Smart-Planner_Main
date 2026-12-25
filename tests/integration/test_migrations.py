@@ -41,7 +41,6 @@ def test_every_versioned_migration_applies_to_an_empty_database_in_order(empty_d
     with connect(empty_db) as conn:
         assert conn.execute("SELECT count(*) AS n FROM pg_tables WHERE schemaname = 'public'").fetchone()["n"] == 0
         db._create_schema(conn)
-        db.insert_achievements(conn)
         assert db.apply_sql_migrations(conn) == VERSIONS
         rows = conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()
         assert [r["version"] for r in rows] == VERSIONS
@@ -98,13 +97,11 @@ def test_init_db_is_idempotent_through_the_public_entry_point(scratch_database):
     code = (f"import sys, atexit; sys.path.insert(0, {BACKEND!r}); import db, app as a; atexit.register(db.close_pool)\n"
             "with a.app.app_context():\n    db.init_db(); db.init_db()\n"
             "with db.get_pool().connection() as c:\n"
-            "    print(c.execute('SELECT count(*) AS n FROM schema_migrations').fetchone()['n'],"
-            " c.execute('SELECT count(*) AS n FROM achievements').fetchone()['n'])")
+            "    print(c.execute('SELECT count(*) AS n FROM schema_migrations').fetchone()['n'])")
     out = subprocess.run([sys.executable, "-c", code], env=dict(os.environ, DATABASE_URL=url), capture_output=True,
                          text=True, timeout=90)
     assert out.returncode == 0, out.stderr[-800:]
-    migrations, achievements = map(int, out.stdout.split())
-    assert migrations == len(VERSIONS) and achievements >= 50
+    assert int(out.stdout) == len(VERSIONS)
 
 
 def test_init_db_does_not_report_success_when_a_migration_failed(app, sql, monkeypatch, tmp_path):

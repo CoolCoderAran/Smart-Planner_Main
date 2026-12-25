@@ -5,7 +5,8 @@
 
 It looks back at the last week that is over, as the student's calendar counts weeks. The dashboard offers it until it is done
 or skipped, once a week, and only if there is something to see. It praises or keeps quiet: nothing in it counts what was
-missed, and a quiet week is just a quiet week. Sample data is nobody's week, so it is left out.
+missed, and a quiet week is just a quiet week. The page counts a sample semester like every other page, but nobody is asked to
+look back at a week of nothing else.
 
 Moving and archiving are revisions like a Rebalance, so they can be undone right away or later.
 """
@@ -17,14 +18,14 @@ import calendar_engine
 import db
 import overdue
 import planner
-from analytics_engine import grace_streak
 from api import json_body, truthy, wants_json, whole_number
 from auth import require_auth, require_auth_page
 from planner_nlp import next_occurrence
 from revisions import RevisionRecorder
 from scheduling_data import STUDY_BLOCK_SOURCES, task_deadline
 from settings_store import get_settings
-from timezones import clock, count, day_bounds, plausible, to_local, user_zone, utc_text
+from streaks import grace_streak
+from timezones import clock, count, day_bounds, duration, plausible, to_local, user_zone, utc_text, week_start
 
 weekly_reset_bp = Blueprint("weekly_reset", __name__)
 
@@ -35,11 +36,6 @@ SHOWN_OPEN = 30         # unfinished ones with buttons of their own; "all" means
 # ---------------------------------------------------------------------------
 # The arithmetic of weeks
 # ---------------------------------------------------------------------------
-
-def week_start(day, starts_on="sunday"):
-    """The first day of the week that ``day`` is in."""
-    return day - timedelta(days=(day.weekday() + (starts_on != "monday")) % 7)
-
 
 def last_week(today, starts_on="sunday"):
     """``(first day, first day after it)`` of the last week that is over."""
@@ -65,16 +61,11 @@ def next_time(due_date, due_time, recurrence, now):
 # Looking back
 # ---------------------------------------------------------------------------
 
-def _duration(minutes):
-    hours, rest = divmod(minutes, 60)
-    return " ".join(filter(None, [f"{hours} h" if hours else "", f"{rest} min" if rest else ""]))
-
-
 def _headline(back):
     """Last week in a few words, for the dashboard."""
     facts = [count(back["tasks_done"], "task") + " done" if back["tasks_done"]
              else count(back["steps_done"], "step") + " done" if back["steps_done"] else "",
-             _duration(back["focus_minutes"]) + " of focus" if back["focus_minutes"] else ""]
+             duration(back["focus_minutes"]) + " of focus" if back["focus_minutes"] else ""]
     return "Last week: " + (" and ".join(filter(None, facts)) or "a quiet one")
 
 
@@ -93,17 +84,18 @@ def look_back(conn, user_id, now, starts_on):
     tz, (first, after) = now.tzinfo, last_week(now.date(), starts_on)
     span = day_bounds(first, tz)[0], day_bounds(after, tz)[0]
     done = conn.execute(
-        """SELECT title, parent_id, completed_at FROM planner_tasks
-            WHERE user_id = %s AND is_deleted = 0 AND completed = 1 AND NOT is_sample AND completed_at >= %s AND completed_at < %s
+        """SELECT title, parent_id, completed_at, is_sample FROM planner_tasks
+            WHERE user_id = %s AND is_deleted = 0 AND completed = 1 AND completed_at >= %s AND completed_at < %s
             ORDER BY priority, completed_at DESC""", (user_id, *span)).fetchall()
-    sessions = [(to_local(s["completed_at"], tz).date(), s["duration_minutes"]) for s in conn.execute(
-        """SELECT completed_at, duration_minutes FROM focus_sessions
-            WHERE user_id = %s AND status = 'completed' AND NOT is_sample AND completed_at IS NOT NULL""", (user_id,)).fetchall()]
-    minutes = {}
-    for day, spent in sessions:
-        minutes[day] = minutes.get(day, 0) + spent
-    active = {to_local(t["completed_at"], tz).date() for t in done} | {day for day in minutes if minutes[day]}
     days = [first + timedelta(days=i) for i in range(7)]
+    minutes, own = {}, any(not t["is_sample"] for t in done)
+    for s in conn.execute(
+            """SELECT completed_at, duration_minutes, is_sample FROM focus_sessions
+                WHERE user_id = %s AND status = 'completed' AND duration_minutes > 0 AND completed_at IS NOT NULL""", (user_id,)).fetchall():
+        day = to_local(s["completed_at"], tz).date()
+        minutes[day] = minutes.get(day, 0) + s["duration_minutes"]
+        own = own or (not s["is_sample"] and day in days)
+    active = {to_local(t["completed_at"], tz).date() for t in done} | set(minutes)
     focus, before = (sum(minutes.get(day - timedelta(days=back), 0) for day in days) for back in (0, 7))
     tasks = [t["title"] for t in done if t["parent_id"] is None]
     return {
@@ -112,7 +104,7 @@ def look_back(conn, user_id, now, starts_on):
         "more_focus": focus - before if focus > before > 0 else 0,           # less than the week before is not worth a word
         "days": [{"date": day, "active": day in active, "minutes": minutes.get(day, 0)} for day in days],
         "days_active": sum(day in active for day in days),
-        "streak": grace_streak(minutes, now.date())["current"],
+        "streak": grace_streak(minutes, now.date())["current"], "own": own,
     }
 
 
@@ -121,8 +113,8 @@ def unfinished(conn, user_id, now, starts_on):
     today, this_week = now.date(), week_start(now.date(), starts_on)
     out = []
     for t in conn.execute(
-            """SELECT id, title, subject, priority, due_date, due_time, recurrence FROM planner_tasks
-                WHERE user_id = %s AND parent_id IS NULL AND is_deleted = 0 AND completed = 0 AND NOT is_sample AND due_date < %s
+            """SELECT id, title, subject, priority, due_date, due_time, recurrence, is_sample FROM planner_tasks
+                WHERE user_id = %s AND parent_id IS NULL AND is_deleted = 0 AND completed = 0 AND due_date < %s
                 ORDER BY due_date DESC, priority, id""", (user_id, this_week.isoformat())).fetchall():
         due = task_deadline(t["due_date"], t["due_time"], now.tzinfo)
         if due is None or not plausible(due):
@@ -187,13 +179,13 @@ def archive(conn, user_id, tasks, now):
 # ---------------------------------------------------------------------------
 
 def card(conn, user_id, now, settings):
-    """What the dashboard offers: None if the reset is done or skipped already, or if there is nothing to look at."""
+    """What the dashboard offers: None if the reset is done or skipped already, or if there is nothing of the student's own to look at."""
     starts_on = settings["week_start"]
     seen = conn.execute("SELECT weekly_reset_week FROM users WHERE id = %s", (user_id,)).fetchone()["weekly_reset_week"]
     if seen is not None and seen >= last_week(now.date(), starts_on)[0]:
         return None
-    back, left = look_back(conn, user_id, now, starts_on), len(unfinished(conn, user_id, now, starts_on))
-    return {"headline": _headline(back), "left": left} if left or back["days_active"] else None
+    back, left = look_back(conn, user_id, now, starts_on), unfinished(conn, user_id, now, starts_on)
+    return {"headline": _headline(back), "left": len(left)} if back["own"] or any(not t["is_sample"] for t in left) else None
 
 
 def _now(conn, user_id):

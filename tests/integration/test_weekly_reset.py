@@ -51,16 +51,15 @@ def test_it_counts_the_week_that_is_over_on_the_students_own_days(student, seed)
     seed.task(uid, "Outline", parent_id=essay, completed=1, completed_at=utc(3, 9, 14))
     seed.task(uid, "Week before", completed=1, completed_at=utc(3, 6, 23, 59))
     seed.task(uid, "This week", completed=1, completed_at=utc(3, 14, 0, 0))
-    seed.task(uid, "Sample", completed=1, completed_at=utc(3, 9, 12), is_sample=True)
     seed.task(uid, "Thrown away", completed=1, completed_at=utc(3, 9, 12), is_deleted=1)
     for when, minutes, more in ((utc(3, 9, 12), 50, {}), (utc(3, 9, 23, 30), 25, {}), (utc(3, 10, 12), 30, {}), (utc(3, 6, 12), 45, {}), (utc(3, 14, 1), 60, {}),
-                                (utc(3, 11, 12), 500, {"is_sample": True}), (utc(3, 11, 12), 0, {"status": "abandoned"})):
+                                (utc(3, 11, 12), 0, {}), (utc(3, 11, 12), 0, {"status": "abandoned"})):
         seed.focus_session(uid, **{"status": "completed", "completed_at": when, "started_at": when, "duration_minutes": minutes, **more})
     text = text_of(student)
     assert "Done 3 tasks and 1 step of bigger ones" in text and "Focus 1 h 45 min 60 min more than the week before" in text
     assert "Days you studied 4 of 7" in text and "A good rhythm." in text
     assert "Tue Tuesday: 75 minutes of focus" in text and "Sat Saturday: something done" in text and "Mon Monday Tue" in text
-    assert re.search(r"Last minute .*Essay .*First minute", text) and "Week before" not in text and "Sample" not in text and "Outline" not in text
+    assert re.search(r"Last minute .*Essay .*First minute", text) and "Week before" not in text and "Outline" not in text
     assert "Nothing left over" in text and not BLAME.search(text)
 
 
@@ -97,7 +96,6 @@ def open_tasks(student, seed):
         "daily": seed.task(uid, "Vocabulary", due_date="2027-02-01", due_time="20:00", recurrence="daily"),
         "monday": seed.task(uid, "This Monday", due_date="2027-03-15"), "none": seed.task(uid, "Someday"),
         "ahead": seed.task(uid, "Talk", due_date="2027-03-20")}
-    seed.task(uid, "Sample", due_date="2027-03-09", is_sample=True)
     seed.task(uid, "Unreadable", due_date="0207-03-09")
     return ids
 
@@ -107,7 +105,7 @@ def test_it_lists_what_was_due_before_this_week_with_its_new_day(student, open_t
     assert "Still open: 3 tasks" in text and not BLAME.search(text.replace("Vocabulary", ""))
     assert "Lab report Chem · was due Thursday Move to tomorrow, 5:00 PM : Lab report Archive Lab report" in text
     assert "Problem set was due Mar 9 Move to Tuesday : Problem set" in text and "Vocabulary was due Feb 1 Move to today, 8:00 PM" in text
-    assert not any(title in text for title in ("This Monday", "Someday", "Talk", "Sample", "Unreadable"))
+    assert not any(title in text for title in ("This Monday", "Someday", "Talk", "Unreadable"))
 
 
 def test_one_click_moves_everything_and_one_click_takes_it_back(student, open_tasks, sql):
@@ -230,7 +228,9 @@ def test_the_dashboard_offers_it_once_a_week_and_only_if_there_is_something_to_s
     assert 'id="resetCard"' not in today.html()
     seed.task(today.user_id, "Essay", due_date=(today.today - timedelta(days=9)).isoformat())
     page = today.html()
-    assert 'id="resetCard"' in page and "Last week: a quiet one" in page and "1 task from before this week is still open. Move or archive it in one go." in page
+    assert 'id="resetCard"' in page and "Last week: a quiet one" in page and "2 tasks from before this week are still open. Move or archive them in one go." in page
+    sql("DELETE FROM planner_tasks WHERE user_id = %s AND is_sample", today.user_id)
+    assert "1 task from before this week is still open. Move or archive it in one go." in today.html()
     assert today.post("/weekly-reset", json={"done": True}).get_json() == {"success": True}      # "Skip this week"
     assert 'id="resetCard"' not in today.html()
     week = sql.scalar("SELECT weekly_reset_week FROM users WHERE id = %s", today.user_id)

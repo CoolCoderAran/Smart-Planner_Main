@@ -55,6 +55,7 @@
                 <p>{{ icon('calendar-days', 'ic ic-sm') }} <span id="current-date"></span></p>
             </div>
             <div class="topbar-actions">
+                {% include 'partials/focus_pill.html' %}
                 {% include 'partials/theme_pill.html' %}
                 <button type="button" class="icon-btn" id="inspectorToggle" aria-label="Toggle task details" aria-expanded="false" aria-controls="inspector" title="Task details">{{ icon('panel-right-open') }}</button>
             </div>

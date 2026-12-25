@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 
 import scheduling_data
 from lisp_engine import LispError
-from timezones import minutes_of_day, utc_text
+from timezones import minutes_of_day, moment_label, utc_text
 
 BEST_ENERGY = 0.7           # of the way from the student's weakest to their strongest hour, as in mcts_scheduler._peak_window
 RULE_WORDS = 60             # what a rule says may be long; the inspector has all of it
@@ -212,12 +212,10 @@ def explain_option(option, tasks, cfg, rules=(), symbolic=None):
     return option
 
 
-def highlights(option, existing, cfg):
+def highlights(option, existing, cfg, use_24h=False):
     """The first blocks that a plan adds or moves, or simply its first ones if everything stays where it is."""
-    from planner_view import _slot_label
     today = cfg.now.astimezone(cfg.tz).date()
     kept = {(task_id, start.astimezone(timezone.utc)) for task_id, start, _end in existing}
     blocks = sorted(option["blocks"], key=lambda b: b["start_utc"])
     changed = [b for b in blocks if (b["task_id"], datetime.fromisoformat(b["start"]).astimezone(timezone.utc)) not in kept]
-    return [{"title": b["title"], "when": _slot_label(datetime.fromisoformat(b["start"]), datetime.fromisoformat(b["end"]), today)[0],
-             "why": b["why"]} for b in (changed or blocks)[:HIGHLIGHTS]]
+    return [{"title": b["title"], "when": moment_label(datetime.fromisoformat(b["start"]), today, use_24h), "why": b["why"]} for b in (changed or blocks)[:HIGHLIGHTS]]

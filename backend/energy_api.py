@@ -176,7 +176,7 @@ def _plan_today(conn, user_id, level, now):
     tasks, events, _existing, cfg, meta = scheduling_data.load_inputs(conn, user_id, now=now, overrides={"horizon_days": energy.DAYS})
     rules, _skipped = rules_api.active_rules(conn, user_id)
     blocks, rows = _on_calendar(conn, user_id, cfg, meta["review_map"])
-    day = energy.replan(level, tasks, events, blocks, cfg, rules)
+    day = energy.replan(level, tasks, events, blocks, cfg, rules, meta["sustainable_daily_minutes"])
     titles = {t.id: t.title for t in tasks}
     changes = [(rows[was.id] if was else None, _as_written(block, was and rows[was.id], titles, meta["review_map"]) if block else None)
                for was, block in day.changes]

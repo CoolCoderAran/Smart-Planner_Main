@@ -24,6 +24,7 @@ from datetime import datetime, timedelta
 from typing import NamedTuple, Optional
 
 import mcts_scheduler as mcts
+import pace
 
 LEVELS = ("low", "okay", "high")
 DAYS = 7                    # today and the next days that a low day may move things to: the week on the dashboard
@@ -71,9 +72,9 @@ def total(blocks):
 class _Plan:
     """The study blocks from now on, while they are being changed."""
 
-    def __init__(self, tasks, events, blocks, cfg, rules):
+    def __init__(self, tasks, events, blocks, cfg, rules, usual=None):
         self.tasks, self.cfg, self.rules = {t.id: t for t in tasks}, cfg, rules
-        self.night = midnight(cfg.now)
+        self.usual_minutes, self.night = usual, midnight(cfg.now)
         self.events = [e for e in events if not e.is_study_block or e.start < cfg.now]
         self.was, self.blocks = list(blocks), list(blocks)
 
@@ -130,9 +131,9 @@ class _Plan:
     # ------------------------------------------------------------------ levels
     def usual(self):
         """There is no plan yet: what Rebalance Week would put on today."""
-        option = mcts.optimize(list(self.tasks.values()), self.events, replace(self.cfg, profiles=("recommended",)),
-                               rules=self.rules).options[0]
-        self.blocks = [b for b in _blocks(option) if b.start < self.night]
+        result, _cfg = pace.plan(list(self.tasks.values()), self.events, replace(self.cfg, profiles=("recommended",)), rules=self.rules,
+                                 usual=self.usual_minutes)
+        self.blocks = [b for b in _blocks(result.options[0]) if b.start < self.night]
 
     def okay(self):
         return ""
@@ -224,9 +225,9 @@ def _closed(day):
     return mcts.CalendarEvent(id=None, start=day, end=day + timedelta(days=1), is_all_day=True, is_study_block=True, title="Closed")
 
 
-def replan(level, tasks, events, blocks, cfg, rules=()):
-    """Today for a level of energy. ``blocks``: all study blocks from now on."""
-    plan = _Plan(tasks, events, blocks, cfg, rules)
+def replan(level, tasks, events, blocks, cfg, rules=(), usual=None):
+    """Today for a level of energy. ``blocks``: all study blocks from now on. ``usual``: the student's pace, minutes a day."""
+    plan = _Plan(tasks, events, blocks, cfg, rules, usual)
     if not blocks:
         plan.usual()
     before = total(plan.today())

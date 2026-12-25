@@ -206,7 +206,7 @@ def test_a_start_before_the_database_an_engine_that_crashes_and_a_stop(start, sc
     until(lambda: site.ask("/planner")[0] == 302)                       # to the sign-in page: the tables have been made
     with psycopg.connect(line.url) as conn:
         assert conn.execute("SELECT count(*) FROM schema_migrations").fetchone()[0] == len(db._migration_files())
-        assert conn.execute("SELECT count(*) FROM achievements").fetchone()[0] > 40
+        assert conn.execute("SELECT count(*) FROM users").fetchone()[0] == 0
 
     until(lambda: site.health()["engine"] == "up")
     (pid,) = site.engine()

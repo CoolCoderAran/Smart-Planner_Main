@@ -37,7 +37,7 @@ from api import api_error, json_body, whole_number
 from auth import require_auth
 from lisp_engine import LispError, Now, Prefs, Slot, State, UserProfile
 from lisp_engine import Task as RuleTask
-from timezones import clock, day_label, minutes_of_day, parse_day, user_zone, utc_text
+from timezones import clock, minutes_of_day, moment_label, parse_day, user_zone, utc_text
 
 planner_view_bp = Blueprint("planner_view", __name__, url_prefix="/planner")
 
@@ -55,7 +55,7 @@ MAX_RULE_EVALS = 60_000
 
 def _slot_label(start, end, today, use_24h=False):
     """``("Fri 5:00 PM", "Fri 5:00 PM–6:00 PM")``"""
-    head = f"{day_label(start.date(), today)} {clock(start, use_24h)}"
+    head = moment_label(start, today, use_24h)
     return head, f"{head}–{clock(end, use_24h)}"
 
 

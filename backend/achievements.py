@@ -1,10 +1,13 @@
-import logging
-from collections import Counter, defaultdict
+"""The badges on Analytics: twelve, each for something that helps, counted from what a student really did (migration 0005).
+
+As long as a sample semester is there, it counts here like on every other page. But only what a student did themselves is written
+down, so the rest goes when the sample does.
+"""
 from datetime import datetime, timezone
 
 import db
 import streaks
-from timezones import count, minutes_of_day, to_local, user_zone
+from timezones import clock_at, count, minutes_of_day, to_local, user_zone
 
 
 def unlock(conn, user_id, achievement_ids):
@@ -18,153 +21,48 @@ def unlock(conn, user_id, achievement_ids):
 
 
 REVIEWS = """SELECT COALESCE(SUM(s.reps), 0) AS n FROM fsrs_states s JOIN planner_tasks t ON t.id = s.task_id
-              WHERE s.user_id = %s AND NOT t.is_sample"""
+              WHERE s.user_id = %s AND t.is_sample = %s"""
+
+
+THE_BEGINNING = datetime(1970, 1, 1)
 
 
 def reset(conn, user_id):
-    """Takes all badges away. From now on only what happens after this moment counts. Returns how many of those on the page went."""
-    gone = [row["achievement_id"] for row in conn.execute(
-        "DELETE FROM user_achievements WHERE user_id = %s RETURNING achievement_id", (user_id,)).fetchall()]
+    """Takes all badges away. From now on only what happens after this moment counts. Returns how many there were."""
+    there_were = mastery_payload(conn, user_id)["unlocked"]
+    conn.execute("DELETE FROM user_achievements WHERE user_id = %s", (user_id,))
     conn.execute(f"UPDATE users SET badges_since = %s, badges_reviews_before = ({REVIEWS}) WHERE id = %s",
-                 (datetime.now(timezone.utc).replace(tzinfo=None), user_id, user_id))
-    return len(set(gone) & set(MASTERY_IDS))
+                 (datetime.now(timezone.utc).replace(tzinfo=None), user_id, False, user_id))
+    return there_were
 
 
 def _starts(conn, user_id):
     """``(the moment badges are counted from, reviews done before it)``: when the student has reset them, else the beginning."""
     row = conn.execute("SELECT badges_since, badges_reviews_before FROM users WHERE id = %s", (user_id,)).fetchone()
-    return (row["badges_since"] or datetime(1970, 1, 1), row["badges_reviews_before"]) if row else (datetime(1970, 1, 1), 0)
-
-
-def _collect_stats(conn, user_id, tz):
-    """Gather every metric the achievement rules need with a handful of queries."""
-    since, _reviews = _starts(conn, user_id)
-    # Sample-week rows (Cycle 4 onboarding) must never earn permanent badges.
-    sessions = conn.execute(
-        """SELECT completed_at, duration_minutes, mode
-             FROM focus_sessions
-            WHERE user_id = %s AND status = 'completed' AND NOT is_sample AND completed_at >= %s""",
-        (user_id, since),
-    ).fetchall()
-
-    modes = Counter()
-    minutes_by_day = defaultdict(int)
-    sessions_by_day = Counter()
-    early = night = total_minutes = 0
-    study_dates = []
-
-    for row in sessions:
-        minutes = row["duration_minutes"] or 0
-        total_minutes += minutes
-        modes[row["mode"] or "pomodoro"] += 1
-
-        local = to_local(row["completed_at"], tz)
-        day = local.date()
-        study_dates.append(day)
-        minutes_by_day[day] += minutes
-        sessions_by_day[day] += 1
-        if local.hour < 8:
-            early += 1
-        if local.hour >= 22:
-            night += 1
-
-    today = datetime.now(tz).date()
-    streak = streaks.streaks_from_dates(study_dates, today)
-
-    task_count = conn.execute(
-        """SELECT COUNT(*) AS value FROM planner_tasks
-            WHERE user_id = %s AND is_deleted = 0 AND parent_id IS NULL AND NOT is_sample AND created_at >= %s""",
-        (user_id, since),
-    ).fetchone()["value"]
-
-    created = conn.execute(
-        "SELECT created_at FROM users WHERE id = %s", (user_id,)
-    ).fetchone()
-    account_age_days = 0
-    created_local = to_local(max(created["created_at"], since), tz) if created else None
-    if created_local is not None:
-        account_age_days = (today - created_local.date()).days
-
-    return {
-        "sessions": len(sessions),
-        "minutes": total_minutes,
-        "streak": streak["current_streak"],
-        "tasks": task_count,
-        "early": early,
-        "night": night,
-        "dailyminutes": max(minutes_by_day.values(), default=0),
-        "dailysessions": max(sessions_by_day.values(), default=0),
-        "account_age": account_age_days,
-        "pomodoro": modes["pomodoro"],
-        "deepwork": modes["deepwork"],
-        "quickburst": modes["quickburst"],
-        "examcrunch": modes["examcrunch"],
-    }
+    return (row["badges_since"] or THE_BEGINNING, row["badges_reviews_before"]) if row else (THE_BEGINNING, 0)
 
 
 def check_achievements(user_id):
-    """Evaluate every achievement rule for user_id and unlock earned badges."""
+    """Write down what the student has earned by now."""
     conn = db.get_db()
     try:
-        definitions = conn.execute(
-            "SELECT id, requirement_type, requirement_value FROM achievements"
-        ).fetchall()
-        tz = user_zone(conn, user_id)
-        stats = _collect_stats(conn, user_id, tz)
-
-        unlock(conn, user_id, [row["id"] for row in definitions
-                               if stats.get(row["requirement_type"], -1) >= row["requirement_value"]])
+        check_mastery(conn, user_id, collect_mastery_stats(conn, user_id, user_zone(conn, user_id)))
         conn.commit()
     except Exception:
         conn.rollback()
         raise
-    try:
-        check_mastery(conn, user_id, collect_mastery_stats(conn, user_id, tz))
-        conn.commit()
-    except Exception:  # noqa: BLE001 - Mastery badges are additive; never fail the caller's action
-        conn.rollback()
-        logging.getLogger("syllabix.achievements").warning("Mastery evaluation failed", exc_info=True)
 
-
-def get_user_achievements(user_id):
-    """Return all achievement definitions with unlocked status and timestamp."""
-    rows = db.get_db().execute(
-        """SELECT a.id, a.title, a.description, a.icon, ua.earned_at
-             FROM achievements a
-             LEFT JOIN user_achievements ua
-                    ON a.id = ua.achievement_id AND ua.user_id = %s
-            WHERE left(a.id, 8) <> 'mastery_'
-            ORDER BY (ua.earned_at IS NULL) ASC, ua.earned_at DESC, a.id ASC""",
-        (user_id,),
-    ).fetchall()
-
-    return [
-        {
-            "id": row["id"],
-            "name": row["title"],
-            "desc": row["description"],
-            "icon": row["icon"],
-            "earned_at": row["earned_at"].isoformat() if row["earned_at"] else None,
-            "unlocked": row["earned_at"] is not None,
-        }
-        for row in rows
-    ]
-
-
-# ---------------------------------------------------------------------------
-# Mastery badges: tiered, meaningful, backed by real telemetry (migration 0005)
-# ---------------------------------------------------------------------------
 
 CATEGORIES = (
     ("consistency", "Consistency"),
-    ("focus", "Focus & Flow"),
-    ("neuro", "Neuro-Symbolic Mastery"),
+    ("focus", "Focus & flow"),
+    ("neuro", "Smart planning"),
 )
 
 # (id, title, category, track, tier, icon, metric, target, unit, description)
 MASTERY = (
     ("mastery_first_flame", "First Flame", "consistency", "streak", 1, "flame", "best_streak", 3, "days",
-     "Study 3 days in a row (grace days keep a streak alive)."),
+     "Study 3 days in a row. One missed day a week is forgiven."),
     ("mastery_steady_rhythm", "Steady Rhythm", "consistency", "streak", 2, "activity", "best_streak", 7, "days",
      "A 7-day study streak."),
     ("mastery_unstoppable", "Unstoppable", "consistency", "streak", 3, "zap", "best_streak", 30, "days",
@@ -172,21 +70,21 @@ MASTERY = (
     ("mastery_deep_diver", "Deep Diver", "focus", "deep", 1, "timer", "longest_session", 60, "min",
      "One focus session of 60 minutes or more."),
     ("mastery_early_bird", "Early Bird", "focus", "early", 1, "sunrise", "early_sessions", 3, "sessions",
-     "3 focus sessions started before 8 AM."),
+     "3 focus sessions started before 8 in the morning."),
     ("mastery_night_owl", "Night Owl", "focus", "night", 1, "moon", "night_sessions", 3, "sessions",
-     "3 focus sessions started after 10 PM."),
+     "3 focus sessions started after 10 at night."),
     ("mastery_peak_performer", "Peak Performer", "focus", "peak", 1, "target", "peak_sessions", 5, "sessions",
-     "5 focus sessions inside your peak focus window."),
+     "5 focus sessions in the peak hours of your scheduling preferences."),
     ("mastery_flow_master", "Flow Master", "focus", "flow", 1, "heart-pulse", "flow_sessions", 1, "session",
      "A 25+ minute session with zero pauses."),
     ("mastery_rule_architect", "Rule Architect", "neuro", "rules", 1, "wand-sparkles", "rules_created", 1, "rule",
-     "Write your own Lisp scheduling rule."),
+     "Give Syllabix a scheduling rule of your own."),
     ("mastery_rescue_pilot", "Rescue Pilot", "neuro", "rescue", 1, "refresh-cw", "rescues_applied", 1, "rescue",
-     "Recover a crowded week with Rescue My Week."),
+     "Sort out a crowded week with “Rescue my week”."),
     ("mastery_calibrated_mind", "Calibrated Mind", "neuro", "calibrated", 1, "gauge", "calibrated_sessions", 5, "sessions",
-     "5 sessions within 10% of Syllabix's calibrated estimate."),
+     "5 sessions that took as long as Syllabix expected, give or take 10%."),
     ("mastery_memory_keeper", "Memory Keeper", "neuro", "memory", 1, "brain", "reviews_done", 10, "reviews",
-     "Complete 10 FSRS memory reviews."),
+     "Rate how well you remembered it 10 times, after studying for an exam."),
 )
 MASTERY_IDS = tuple(m[0] for m in MASTERY)
 FLOW_MIN_MINUTES = 25
@@ -202,20 +100,20 @@ def hint_for(metric, current, target, peak_label=None):
     if metric == "longest_session":
         return f"Stay with one session for {target} minutes" + (f" (your longest is {current})" if current else "")
     if metric == "early_sessions":
-        return f"{count(left, 'more session')} started before 8 AM"
+        return f"{count(left, 'more session')} started before 8 in the morning"
     if metric == "night_sessions":
-        return f"{count(left, 'more session')} started after 10 PM"
+        return f"{count(left, 'more session')} started after 10 at night"
     if metric == "peak_sessions":
-        return f"{count(left, 'more session')} in your peak window" + (f" ({peak_label})" if peak_label else "")
+        return f"{count(left, 'more session')} in your peak hours" + (f" ({peak_label})" if peak_label else "")
     if metric == "flow_sessions":
         return f"One {FLOW_MIN_MINUTES}+ minute session without pausing"
     if metric == "rules_created":
         return "Type /rule in the Planner to write one"
     if metric == "rescues_applied":
-        return "Run Rescue My Week when a week gets crowded"
+        return "Use “Rescue my week” when a week gets crowded"
     if metric == "calibrated_sessions":
-        return f"{count(left, 'more session')} within 10% of the calibrated time"
-    return count(left, "more memory review")          # reviews_done
+        return f"{count(left, 'more session')} that take{'s' if left == 1 else ''} as long as Syllabix expects"
+    return count(left, "more review") + " after studying for an exam"          # reviews_done
 
 
 def evaluate(stats, earned=None, unseen=(), peak_label=None):
@@ -276,9 +174,8 @@ def sync_catalog(conn):
         )
 
 
-def collect_mastery_stats(conn, user_id, tz):
-    """Metric values from PostgreSQL (sample-week rows never count)."""
-    import analytics_engine
+def collect_mastery_stats(conn, user_id, tz, sample=False):
+    """What there is to count. ``sample``: with the sample semester."""
     import scheduling_data
     now = datetime.now(tz)
     prefs = scheduling_data.get_prefs(conn, user_id)
@@ -287,8 +184,8 @@ def collect_mastery_stats(conn, user_id, tz):
     rows = conn.execute(
         """SELECT started_at, completed_at, duration_minutes, pause_count, total_paused_seconds, calibrated_minutes
              FROM focus_sessions
-            WHERE user_id = %s AND status = 'completed' AND NOT is_sample AND completed_at >= %s""",
-        (user_id, since),
+            WHERE user_id = %s AND status = 'completed' AND (%s OR NOT is_sample) AND completed_at >= %s""",
+        (user_id, sample, since),
     ).fetchall()
     stats = {"best_streak": 0, "longest_session": 0, "early_sessions": 0, "night_sessions": 0, "peak_sessions": 0,
              "flow_sessions": 0, "calibrated_sessions": 0}
@@ -308,13 +205,15 @@ def collect_mastery_stats(conn, user_id, tz):
         stats["flow_sessions"] += minutes >= FLOW_MIN_MINUTES and not (r["pause_count"] or 0) and not (r["total_paused_seconds"] or 0)
         cal = r["calibrated_minutes"]
         stats["calibrated_sessions"] += bool(cal) and abs(minutes - cal) <= CALIBRATED_TOLERANCE * cal
-    stats["best_streak"] = analytics_engine.grace_streak(days, now.date())["best"]
+    stats["best_streak"] = streaks.grace_streak(days, now.date())["best"]
     one = lambda sql, *more: conn.execute(sql, (user_id, *more)).fetchone()["n"] or 0  # noqa: E731
     from_then = since.replace(tzinfo=timezone.utc)
-    stats["rules_created"] = one("SELECT COUNT(*) AS n FROM symbolic_rules WHERE user_id = %s AND NOT is_sample AND created_at >= %s", from_then)
+    stats["rules_created"] = one("SELECT COUNT(*) AS n FROM symbolic_rules WHERE user_id = %s AND (%s OR NOT is_sample) AND created_at >= %s",
+                                 sample, from_then)
     stats["rescues_applied"] = one("SELECT COUNT(*) AS n FROM rescue_proposals WHERE user_id = %s AND consumed_at >= %s", from_then)
-    stats["reviews_done"] = max(0, one(REVIEWS) - reviews_before)
-    stats["peak_label"] = f"{prefs['peak_start']}–{prefs['peak_end']}"
+    stats["reviews_done"] = max(0, one(REVIEWS, False) - reviews_before)
+    if sample and since == THE_BEGINNING:                       # (a reset takes those of the sample away, too)
+        stats["reviews_done"] += one(REVIEWS, True)
     return stats
 
 
@@ -336,10 +235,21 @@ def check_mastery(conn, user_id, stats):
     return new
 
 
+def _peak_hours(conn, user_id):
+    """"9 AM–12 PM", from the scheduling preferences"""
+    import scheduling_data
+    import settings_store
+    prefs, use_24h = scheduling_data.get_prefs(conn, user_id), settings_store.uses_24h(conn, user_id)
+    return "–".join(clock_at(minutes_of_day(prefs[key]), use_24h).replace(":00 ", " ") for key in ("peak_start", "peak_end"))
+
+
 def mastery_payload(conn, user_id):
     """Evaluate (unlocking anything newly earned) and return the badge list for the UI."""
-    stats = collect_mastery_stats(conn, user_id, user_zone(conn, user_id))
+    tz = user_zone(conn, user_id)
+    stats = collect_mastery_stats(conn, user_id, tz)
     check_mastery(conn, user_id, stats)
+    if conn.execute("SELECT has_sample_data FROM users WHERE id = %s", (user_id,)).fetchone()["has_sample_data"]:
+        stats = collect_mastery_stats(conn, user_id, tz, sample=True)
     rows = conn.execute(
         """SELECT achievement_id, earned_at, seen_at FROM user_achievements
             WHERE user_id = %s AND achievement_id = ANY(%s)""",
@@ -347,14 +257,7 @@ def mastery_payload(conn, user_id):
     ).fetchall()
     earned = {r["achievement_id"]: r["earned_at"] for r in rows}
     unseen = {r["achievement_id"] for r in rows if r["seen_at"] is None}
-    classic = conn.execute(
-        "SELECT COUNT(*) AS n FROM user_achievements WHERE user_id = %s AND NOT (achievement_id = ANY(%s))",
-        (user_id, list(MASTERY_IDS)),
-    ).fetchone()["n"]
-    out = evaluate(stats, earned, unseen, stats.get("peak_label"))
-    out["classic_unlocked"] = classic
-    out["stats"] = {k: v for k, v in stats.items() if k != "peak_label"}
-    return out
+    return {**evaluate(stats, earned, unseen, _peak_hours(conn, user_id)), "stats": stats}
 
 
 def mark_seen(conn, user_id, ids):

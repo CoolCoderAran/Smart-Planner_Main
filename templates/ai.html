@@ -149,16 +149,17 @@
                     <form id="prefsForm" class="prefs-grid" onsubmit="savePreferences(event)">
                         <label>Work from <input class="glass-input" type="time" name="work_start" required></label>
                         <label>until <input class="glass-input" type="time" name="work_end" required></label>
-                        <label>Peak focus from <input class="glass-input" type="time" name="peak_start" required></label>
+                        <label>Peak hours from <input class="glass-input" type="time" name="peak_start" required></label>
                         <label>until <input class="glass-input" type="time" name="peak_end" required></label>
-                        <label>Buffer (min) <input class="glass-input" type="number" name="buffer_minutes" min="10" max="120" required></label>
-                        <label>Block length (min) <input class="glass-input" type="number" name="block_minutes" min="15" max="180" required></label>
-                        <label>Max per day (min) <input class="glass-input" type="number" name="max_daily_minutes" min="30" max="960" required></label>
+                        <label>Break between blocks (min) <input class="glass-input" type="number" name="buffer_minutes" min="10" max="120" required></label>
+                        <label>Length of a block (min) <input class="glass-input" type="number" name="block_minutes" min="15" max="180" required></label>
+                        <label>At most per day (min) <input class="glass-input" type="number" name="max_daily_minutes" min="30" max="960" required></label>
                         <label>Plan ahead (days) <input class="glass-input" type="number" name="horizon_days" min="1" max="60" required></label>
                         <label class="span-2">Semester start <input class="glass-input" type="date" name="semester_start_date"></label>
                         <fieldset class="span-2 weekday-picker" id="workDays">
                             <legend>Working days</legend>
                         </fieldset>
+                        <p class="intel-note span-2">Plans make your days as full as they usually are. Only if a deadline needs it do they go up to your maximum.</p>
                         <p class="intel-note span-2">Working hours are shared with Settings &rarr; Syllabix AI.</p>
                         <button type="submit" class="glass-btn span-2">Save preferences</button>
                     </form>

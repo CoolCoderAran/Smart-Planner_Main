@@ -17,8 +17,7 @@ PREFERENCES = "SELECT username, email, display_name, default_focus_mins"        
 RULE_QUERY = "WHERE user_id = %s AND is_active ORDER BY priority DESC"              # rules_api.active_rules
 VELOCITY = "FROM user_velocity_profiles"                                            # telemetry_engine.get_profile
 VISIBLE_EVENTS = "e.is_all_day, e.source, e.transparency"                           # scheduling_data.VISIBLE_EVENT_SQL
-BADGES = "SELECT id, requirement_type, requirement_value FROM achievements"
-MASTERY = "duration_minutes, pause_count, total_paused_seconds, calibrated_minutes"  # achievements.collect_mastery_stats
+BADGES = "duration_minutes, pause_count, total_paused_seconds, calibrated_minutes"   # achievements.collect_mastery_stats
 
 
 def utc(moment):
@@ -100,18 +99,11 @@ def test_the_details_of_a_task_without_pace_and_memory(student, times_out, caplo
     assert body["memory"] is None and body["blocks"][0]["title"] == "Essay" and "Cognitive details failed" in caplog.text
 
 
-@pytest.mark.parametrize("query, message", [(BADGES, "Achievement evaluation failed after planner action"), (MASTERY, "Mastery evaluation failed")])
-def test_ticking_a_task_off_without_the_badges(student, sql, times_out, caplog, query, message):
-    times_out(query)
+def test_ticking_a_task_off_without_the_badges(student, sql, times_out, caplog):
+    times_out(BADGES)
     r = student.post(f"/planner/toggle/{student.essay}")
-    assert r.status_code == 200 and message in caplog.text
+    assert r.status_code == 200 and "Achievement evaluation failed after planner action" in caplog.text
     assert sql.scalar("SELECT completed FROM planner_tasks WHERE id = %s", student.essay) == 1
-
-
-def test_the_ordinary_badges_do_not_depend_on_the_mastery_badges(student, sql, session, times_out):
-    times_out(MASTERY)
-    student.post("/focus/complete", json={"session_id": session})
-    assert sql.scalar("SELECT COUNT(*) FROM user_achievements WHERE user_id = %s", student.user_id) > 0
 
 
 # --------------------------------------------------------------------------- focus
@@ -147,7 +139,8 @@ def test_a_heartbeat_and_an_extension_count_even_if_the_calendar_cannot_be_read(
     assert caplog.text.count("Drift check failed") == 2
 
 
-def test_a_finished_session_earns_its_badge_even_if_the_pace_cannot_be_updated(student, sql, session, times_out):
+def test_a_finished_session_earns_its_badge_even_if_the_pace_cannot_be_updated(student, seed, sql, session, times_out):
+    seed.focus_session(student.user_id, duration_minutes=60, started_at=utc(NOW - timedelta(hours=3)), completed_at=utc(NOW - timedelta(hours=2)))
     student.post("/focus/complete", json={"session_id": session})
     sql("DELETE FROM user_achievements WHERE user_id = %s", student.user_id)                # as if they had failed then
     times_out(VELOCITY, after=1)                                                            # the first one reads the pace before the check-in
@@ -203,7 +196,7 @@ def test_calendar_statistics_without_the_deadline_pressure(student, times_out):
 
 # --------------------------------------------------------------------------- nothing left to show: a clean error
 @pytest.mark.parametrize("url, query, code", [
-    ("/api/analytics/summary", VELOCITY, "ANALYTICS_ERROR"), ("/api/achievements", MASTERY, "ACHIEVEMENTS_ERROR"),
+    ("/api/analytics/summary", VELOCITY, "ANALYTICS_ERROR"), ("/api/achievements", BADGES, "ACHIEVEMENTS_ERROR"),
 ])
 def test_a_page_that_is_all_numbers_says_that_it_cannot_load_them(student, monkeypatch, times_out, url, query, code):
     with monkeypatch.context():

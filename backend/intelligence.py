@@ -35,6 +35,7 @@ from api import api_error, json_body, sent_fields, truthy, whole_number
 from auth import is_guest, require_auth
 import mcts_scheduler
 import openai_client
+import pace
 import planner
 import rebalance
 import revisions
@@ -262,15 +263,15 @@ def rebalance_preview(user_id):
         return api_error(rate_error, "RATE_LIMITED", 429)
     (tasks, events, existing, cfg, meta), held = energy_api.hold(conn, user_id, inputs, rules)
     try:
-        result = mcts_scheduler.optimize(tasks, events, cfg, existing_blocks=existing, rules=rules)
+        result, used = pace.plan(tasks, events, cfg, existing, rules, meta["sustainable_daily_minutes"])
     except Exception:  # noqa: BLE001
         current_app.logger.exception("MCTS rebalance failed")
         log_request(user_id, "rebalance", "error", error_code="SCHEDULER_ERROR", latency_ms=timer.ms)
         return api_error("The scheduler hit an unexpected problem.", "SCHEDULER_ERROR", 500)
 
     for option in result.options:
-        trust.explain_option(option, tasks, cfg, rules, result.symbolic)
-    energy_api.add_today(result.options, held, cfg)
+        trust.explain_option(option, tasks, used, rules, result.symbolic)
+    energy_api.add_today(result.options, held, used)
     payload = result.to_dict()
     import fsrs_scheduler
     fsrs_scheduler.remap_review_ids(payload, meta.get("review_map"))
@@ -283,6 +284,7 @@ def rebalance_preview(user_id):
         "task_count": len(tasks),
         "rules_at_work": trust.rules_at_work(result.symbolic, rules),
         "existing_block_count": len(existing),
+        "pace": pace.words(cfg, used, meta["sustainable_daily_minutes"]),
     })
     proposal_id = _store_proposal(conn, user_id, "rebalance", {**payload, **seen})
     conn.commit()

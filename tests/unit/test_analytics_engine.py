@@ -2,10 +2,12 @@
 previous windows, grace-day streaks, KPIs and deltas, the 12-week heatmap, energy / peak window,
 course calibration and insights, retention, goal pacing, weekly wins and CSV export, including
 brand-new-account edge cases. Mastery badges live in test_achievements.py."""
+import re
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import analytics_engine as ae
+import streaks
 
 TZ = ZoneInfo("America/New_York")
 TODAY = date(2027, 3, 10)                       # a Wednesday
@@ -58,32 +60,32 @@ def days_ago(*ns):
 
 
 def test_streak_basics_and_empty():
-    assert ae.grace_streak([], TODAY)["current"] == 0
-    assert ae.grace_streak([], TODAY)["status"] == "none"
-    s = ae.grace_streak(days_ago(0, 1, 2, 3), TODAY)
+    assert streaks.grace_streak([], TODAY)["current"] == 0
+    assert streaks.grace_streak([], TODAY)["status"] == "none"
+    s = streaks.grace_streak(days_ago(0, 1, 2, 3), TODAY)
     assert (s["current"], s["best"], s["status"]) == (4, 4, "active")
-    assert ae.grace_streak(days_ago(1, 2, 3), TODAY)["status"] == "pending"     # study today to extend
+    assert streaks.grace_streak(days_ago(1, 2, 3), TODAY)["status"] == "pending"     # study today to extend
 
 
 def test_one_missed_day_is_bridged_by_a_grace_day():
-    s = ae.grace_streak(days_ago(0, 1, 3, 4, 5), TODAY)       # day 2 missed
+    s = streaks.grace_streak(days_ago(0, 1, 3, 4, 5), TODAY)       # day 2 missed
     assert s["current"] == 5 and s["grace_used"] == [(TODAY - timedelta(days=2)).isoformat()]
     assert s["grace_available"] is False and s["next_grace"] == (TODAY + timedelta(days=5)).isoformat()
 
 
 def test_grace_covers_yesterday_but_not_two_missed_days():
-    s = ae.grace_streak(days_ago(2, 3, 4), TODAY)              # yesterday missed: still alive
+    s = streaks.grace_streak(days_ago(2, 3, 4), TODAY)              # yesterday missed: still alive
     assert s["status"] == "grace" and s["current"] == 3
-    broken = ae.grace_streak(days_ago(3, 4, 5), TODAY)         # two missed days in a row
+    broken = streaks.grace_streak(days_ago(3, 4, 5), TODAY)         # two missed days in a row
     assert broken["current"] == 0 and broken["status"] == "broken" and broken["best"] == 3
-    gap2 = ae.grace_streak(days_ago(0, 3, 4), TODAY)           # a 2-day gap is never bridged
+    gap2 = streaks.grace_streak(days_ago(0, 3, 4), TODAY)           # a 2-day gap is never bridged
     assert gap2["current"] == 1 and gap2["best"] == 2
 
 
 def test_only_one_grace_day_per_week():
-    s = ae.grace_streak(days_ago(0, 2, 4, 5), TODAY)           # gaps at 1 and 3, only 2 days apart
+    s = streaks.grace_streak(days_ago(0, 2, 4, 5), TODAY)           # gaps at 1 and 3, only 2 days apart
     assert s["current"] == 1 and s["best"] == 3                # the first gap is bridged, the second isn't
-    spaced = ae.grace_streak(days_ago(*[d for d in range(0, 16) if d not in (2, 10)]), TODAY)
+    spaced = streaks.grace_streak(days_ago(*[d for d in range(0, 16) if d not in (2, 10)]), TODAY)
     assert spaced["current"] == 14                             # gaps 8 days apart: both bridged
 
 
@@ -118,7 +120,7 @@ def test_estimate_accuracy_is_symmetric_and_calibrated():
 
 
 def test_kpis_for_a_brand_new_account():
-    k = ae.kpis([], [], ae.resolve_range("7d", TODAY), ae.grace_streak([], TODAY))
+    k = ae.kpis([], [], ae.resolve_range("7d", TODAY), streaks.grace_streak([], TODAY))
     assert k["focus"]["minutes"] == 0 and k["focus"]["delta_pct"] is None
     assert k["on_time"]["rate"] is None and k["accuracy"]["raw"] is None
 
@@ -152,6 +154,8 @@ def test_energy_peak_window_prefers_clean_sessions():
 def test_a_peak_window_across_noon_names_both_halves_of_the_day():
     e = ae.energy([sess(d, 50, hour=h) for d in range(4) for h in (11, 12)])
     assert (e["peak"]["start"], e["peak"]["end"], e["peak"]["label"]) == (11, 13, "11 AM–1 PM")
+    e = ae.energy([sess(d, 50, hour=h) for d in range(4) for h in (11, 12)], use_24h=True)
+    assert e["peak"]["label"] == "11:00–13:00" and e["hours"][9]["label"] == "09:00"
 
 
 def test_energy_needs_a_few_sessions():
@@ -167,9 +171,10 @@ def test_course_breakdown_and_non_judgmental_insights():
                               {"bio": (1.25, 4), "history": (0.82, 3)})
     rows = {r["course"]: r for r in out["courses"]}
     assert rows["bio"]["ratio"] == 1.5 and rows["bio"]["focus_minutes"] == 90
-    assert out["insights"][0] == "#Bio takes ~1.25× your estimate. MCTS already sizes its blocks to match."
-    assert "quicker than you think" in rows["history"]["insight"]
-    assert ae.course_insight("Chem", 1.04, 5) == "#Chem lands right on your estimates."
+    assert out["insights"][0] == "#Bio usually takes you longer than you think. New plans leave more time for it."
+    assert rows["history"]["insight"] == "#History usually takes you less time than you think. New plans count on that."
+    assert ae.course_insight("Chem", 1.04, 5) == "#Chem takes about as long as you think."
+    assert not any(re.search(r"\d", text) for text in out["insights"])       # a second figure, for all time, used to stand below the one shown
     assert ae.course_insight("Chem", 1.5, 1) is None                    # too little evidence to claim anything
     assert ae.course_breakdown([], [], lambda d: True, {}, {})["empty"]
 
@@ -191,16 +196,38 @@ def test_how_long_until_the_next_review():
 
 
 # ---------------------------------------------------------------------------- goal + wins
+MONDAY = TODAY - timedelta(days=2)
+
+
 def test_goal_pacing_is_encouraging():
-    monday = TODAY - timedelta(days=2)
-    g = ae.goal_pacing(300, 840, TODAY, monday)
-    assert g["percent"] == 36 and g["status"] == "on_pace"
-    assert g["text"] == "On pace: 9h left to hit your weekly goal, about 1h 48m a day."
-    behind = ae.goal_pacing(60, 840, TODAY, monday)
-    assert behind["status"] == "behind" and behind["text"].startswith("13h left")
-    done = ae.goal_pacing(900, 840, TODAY, monday)
-    assert done["percent"] == 100 and done["status"] == "reached" and "1h to spare" in done["text"]
-    assert ae.goal_pacing(0, 840, TODAY, monday)["percent"] == 0
+    g = ae.goal_pacing(300, 120, TODAY, MONDAY)
+    assert g["percent"] == 36 and g["status"] == "on_pace" and g["target_minutes"] == 840
+    assert g["text"] == "On pace: 9 h to go, about 1 h 48 min a day."
+    behind = ae.goal_pacing(60, 120, TODAY, MONDAY)
+    assert behind["status"] == "behind" and behind["text"] == "13 h to go, about 2 h 36 min a day."
+    done = ae.goal_pacing(900, 120, TODAY, MONDAY)
+    assert done["percent"] == 100 and done["status"] == "reached" and "1 h to spare" in done["text"]
+    assert ae.goal_pacing(840, 120, TODAY, MONDAY)["text"] == "Weekly goal reached. Anything more is a bonus."
+    assert ae.goal_pacing(0, 120, TODAY, MONDAY)["percent"] == 0
+
+
+def test_the_goal_counts_the_days_somebody_studies_on():
+    weekdays, sunday = range(5), MONDAY + timedelta(days=6)
+    assert ae.goal_pacing(0, 120, TODAY, MONDAY, weekdays)["target_minutes"] == 600
+    assert ae.goal_pacing(300, 120, TODAY, MONDAY, weekdays)["text"] == "On pace: 5 h to go, about 1 h 40 min a day."       # Wednesday to Friday
+    assert ae.goal_pacing(400, 120, sunday, MONDAY, weekdays)["text"] == "3 h 20 min to go, about 3 h 20 min a day."
+
+
+def test_the_goal_of_a_newcomer_starts_with_their_first_day():
+    friday = MONDAY + timedelta(days=4)
+    assert ae.goal_pacing(0, 120, friday, MONDAY, since=friday)["text"] == "6 h to go, about 2 h a day."
+    assert ae.goal_pacing(0, 120, friday, MONDAY, since=friday - timedelta(days=30))["target_minutes"] == 840
+    assert ae.goal_pacing(0, 120, MONDAY + timedelta(days=5), MONDAY, range(5), since=MONDAY + timedelta(days=5))["target_minutes"] == 120
+
+
+def test_nobody_is_asked_for_an_impossible_day():
+    saturday = MONDAY + timedelta(days=5)
+    assert ae.goal_pacing(60, 120, saturday, MONDAY)["text"] == "13 h to go, and every session counts."
 
 
 def test_weekly_wins_from_real_data():
@@ -209,8 +236,8 @@ def test_weekly_wins_from_real_data():
              task(3, 30, 30, done_days_ago=1, due_days_ago=0), task(4, 30, 30, done_days_ago=2, due_days_ago=0)]
     w = ae.weekly_wins(sessions, tasks, TODAY, {"current": 4})
     assert not w["starter"] and len(w["items"]) == 3
-    assert w["items"][0] == "Your best focus day was Tuesday (3h 12m)."
-    assert w["items"][1] == "You cleared 2 overdue tasks this week."
+    assert w["items"][0] == "Your best focus day was Tuesday (3 h 12 min)."
+    assert w["items"][1] == "You finished 2 tasks that had been waiting."
 
 
 def test_a_quiet_week_still_has_something_to_say():
@@ -218,8 +245,12 @@ def test_a_quiet_week_still_has_something_to_say():
     assert w == {"items": ["Your best focus day was Tuesday (20 min).", "You do your clearest work around 9–11 AM."], "starter": False}
 
 
+def test_reviews_are_a_win_as_well():
+    assert ae.weekly_wins([], [], TODAY, {"current": 0}, reviews=1)["items"] == ["You kept 1 exam fresh in your memory with reviews."]
+
+
 def test_weekly_wins_for_a_new_account_are_starter_prompts():
-    w = ae.weekly_wins([], [], TODAY, ae.grace_streak([], TODAY))
+    w = ae.weekly_wins([], [], TODAY, streaks.grace_streak([], TODAY))
     assert w["starter"] and len(w["items"]) == 3 and all(isinstance(x, str) for x in w["items"])
 
 

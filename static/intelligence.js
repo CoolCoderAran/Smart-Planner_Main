@@ -170,6 +170,7 @@
             return;
         }
         out.appendChild(el("p", { class: "intel-note", text: `${TEXT.count(plan.task_count, "open task")}, planned for the next ${TEXT.count(plan.preferences.horizon_days, "day")}.` }));
+        if (plan.pace) out.appendChild(el("p", { class: "intel-note", text: plan.pace }));
         plan.warnings.forEach(w => out.appendChild(el("div", { class: "intel-notice warn", text: w })));
         renderRules(out, plan.rules_at_work);
 
@@ -216,16 +217,17 @@
             rules.map(r => el("p", { class: "intel-note", text: `“${r.words}” kept ${r.tasks.length > 1 ? `${r.tasks.length} tasks` : `“${r.tasks[0]}”`} out of those times.` }))));
     }
 
+    /** The height of a bar is how full the day is, its color how little time there is between the work of that day and its deadlines. */
     function renderDayMetrics(days) {
         const name = d => TEXT.date(new Date(`${d.date}T12:00:00Z`), { weekday: "short", day: "numeric", timeZone: "UTC" }).replace(/^(\d+) (.*)$/, "$2 $1");       // "Sat 26"
-        const full = { high: "very full", medium: "quite full", low: "fine" };
+        const spare = { high: ", little time to spare before a deadline", medium: ", some time to spare before a deadline" };
         const wrap = el("div", { class: "day-metrics", role: "img",
-            "aria-label": "How full each day gets. " + days.map(d => `${name(d)}: ${TEXT.duration(d.scheduled_minutes)} of ${TEXT.duration(d.capacity_minutes)}, ${full[d.risk_level] || "fine"}`).join(". ") });
+            "aria-label": "How full each day gets. " + days.map(d => `${name(d)}: ${TEXT.duration(d.scheduled_minutes)} of study${spare[d.risk_level] || ""}`).join(". ") });
         days.forEach(d => {
             const height = Math.min(100, Math.round((d.load_ratio || 0) * 100));
             wrap.appendChild(el("div", {
                 class: `day risk-${d.risk_level}`,
-                title: `${name(d)}: ${TEXT.duration(d.scheduled_minutes)} of study, ${TEXT.duration(d.capacity_minutes)} free`,
+                title: `${name(d)}: ${TEXT.duration(d.scheduled_minutes)} of study${spare[d.risk_level] || ""}`,
             },
                 el("div", { class: "bar" }, el("span", { style: `height:${height}%` })),
                 el("small", { text: name(d)[0] })));
@@ -234,7 +236,7 @@
         const at = level => days.filter(d => d.risk_level === level), worst = at("high").length ? at("high") : at("medium");
         const more = worst.length > 4 ? ` and ${worst.length - 4} more` : "";
         return el("div", {}, wrap, el("p", { class: "intel-note", text: worst.length
-            ? `${worst[0].risk_level === "high" ? "Very full" : "Quite full"}: ${worst.slice(0, 4).map(name).join(", ")}${more}` : "No day gets too full." }));
+            ? `${worst[0].risk_level === "high" ? "Little" : "Some"} time to spare before a deadline: ${worst.slice(0, 4).map(name).join(", ")}${more}` : "Every deadline is far enough away." }));
     }
 
     async function applyPlan(optionKey) {

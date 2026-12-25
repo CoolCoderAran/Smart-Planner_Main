@@ -37,7 +37,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 load_dotenv()
 
 # These modules define Blueprints and do not import app.py.
-import achievements
 import ai
 import ai_metrics
 import calendar_hub
@@ -70,10 +69,10 @@ import streaks
 import throttle
 import voice
 import weekly_reset
-from timezones import clock, day_bounds, user_zone, zone
+from timezones import clock, day_bounds, duration, user_zone, zone
 
 from api import api_error, json_body, sent_fields, site_url, truthy, wants_json
-from auth import (get_authenticated_user_id, has_account, is_guest, outdated, pkce_pair, require_auth, require_auth_page, same_secret,
+from auth import (get_authenticated_user_id, has_account, is_guest, outdated, pkce_pair, require_auth_page, same_secret,
                   sign_out)
 from validator import email_is_plausible
 
@@ -106,7 +105,7 @@ ai_metrics.init_app(app)
 
 @app.cli.command("init-db")
 def init_db_command():
-    """Create the PostgreSQL schema and seed canonical achievements. Exit code 75: the database can't be reached now.
+    """Create the PostgreSQL schema. Exit code 75: the database can't be reached now.
 
     start.sh runs this before the server, so it is also the moment to delete old demo accounts (all, if the demo is off)."""
     try:
@@ -233,6 +232,25 @@ def clock_filter(value):
         except ValueError:
             return value
     return clock(value, use_24h)
+
+
+app.add_template_filter(duration, "duration")          # 45 min, 1 h 15 min
+
+
+@app.context_processor
+def inject_running_session():
+    """``running_session()``: the focus session that is going on, for the top bar of every signed-in page."""
+    def running_session():
+        user_id = get_authenticated_user_id()
+        if user_id is None:
+            return None
+        try:
+            return focus.running(db.get_db(), user_id)
+        except Exception:
+            db.get_db().rollback()
+            app.logger.exception("Could not look for a running focus session")
+            return None
+    return {"running_session": running_session}
 
 
 @app.context_processor
@@ -1183,7 +1201,7 @@ def dashboard(user_id):
     user_tz = zone(prefs.get("timezone"), timezone.utc)
     now = datetime.now(user_tz)
     greeting_time = "morning" if now.hour < 12 else "afternoon" if now.hour < 18 else "evening"
-    current_date_str = now.strftime("%A, %b %d")
+    current_date_str = f"{now:%A, %B} {now.day}"
     today_str = now.strftime("%Y-%m-%d")
 
     start_utc, end_utc = day_bounds(now.date(), user_tz)
@@ -1210,10 +1228,7 @@ def dashboard(user_id):
     total = len(tasks)
     completed = total - len(active_tasks)
     completion_rate = round(completed / total * 100, 1) if total else 0.0
-    next_up_task = min(
-        active_tasks, default=None,
-        key=lambda task: (task.get("priority", 2), task.get("due_date") or "9999-12-31", task["id"]),
-    )
+    next_up_task = next(iter(focus_cockpit.queue_of(conn, user_id, user_tz, now, prefs.get("time_format") == "24h")), None)
 
     # Workspace data (adaptive schedule canvas, 72h pressure, focus velocity).
     # Additive and failure-tolerant: the classic dashboard values below must still
@@ -1281,7 +1296,7 @@ def dashboard(user_id):
         today_events_count=today_events_count,
         pending_tasks_count=len(active_tasks),
         today_focus_mins=focus_today,
-        current_streak=streaks.calculate_streaks(user_id)["current_streak"],
+        current_streak=streaks.of_student(conn, user_id, now)["current"],
         completion_rate=completion_rate,
         ai_suggestion_text=_dashboard_suggestion(next_up_task, today_events_count, focus_today),
     )
@@ -1374,90 +1389,6 @@ def calendar_page(user_id):
 @require_auth_page
 def analytics_page(user_id):
     return render_template("analytics.html")
-
-
-@app.route("/api/analytics", methods=["GET"])
-@require_auth
-def get_analytics_data(user_id):
-    conn = db.get_db()
-    user_tz = user_zone(conn, user_id)
-
-    tasks = conn.execute(
-        """SELECT id, subject, priority, due_date, estimated_minutes, completed, completed_at
-           FROM planner_tasks
-          WHERE user_id = %s AND is_deleted = 0""",
-        (user_id,),
-    ).fetchall()
-    sessions = conn.execute(
-        """SELECT task_id, completed_at, duration_minutes
-           FROM focus_sessions
-          WHERE user_id = %s AND status = 'completed'""",
-        (user_id,),
-    ).fetchall()
-
-    today_user = datetime.now(user_tz).date()
-    today_iso = today_user.isoformat()
-    total = len(tasks)
-    completed = sum(1 for task in tasks if task["completed"])
-    overdue = sum(
-        1 for task in tasks
-        if not task["completed"] and task["due_date"] and task["due_date"] < today_iso
-    )
-    estimated = sum(task["estimated_minutes"] or 0 for task in tasks)
-    actual = sum(item["duration_minutes"] or 0 for item in sessions)
-
-    priority_distribution = {"high": 0, "medium": 0, "low": 0}
-    subject_breakdown = {}
-    actual_by_task = {}
-    for item in sessions:
-        if item["task_id"] is not None:
-            actual_by_task[item["task_id"]] = actual_by_task.get(item["task_id"], 0) + (item["duration_minutes"] or 0)
-    for task in tasks:
-        priority_distribution[{1: "high", 2: "medium", 3: "low"}.get(task["priority"], "medium")] += 1
-        subject = task["subject"] or "General"
-        bucket = subject_breakdown.setdefault(subject, {"est_min": 0, "actual_min": 0})
-        bucket["est_min"] += task["estimated_minutes"] or 0
-        bucket["actual_min"] += actual_by_task.get(task["id"], 0)
-
-    # 7-day trends bucketed according to user's localized date boundary
-    trend_dates = []
-    trend_completed = []
-    trend_focus = []
-    
-    for offset in range(6, -1, -1):
-        day = today_user - timedelta(days=offset)
-        start_utc, end_utc = day_bounds(day, user_tz)
-        
-        trend_dates.append(day.strftime("%a"))
-        
-        trend_completed.append(sum(
-            1 for task in tasks
-            if task["completed"] and task["completed_at"] and start_utc <= str(task["completed_at"]) < end_utc
-        ))
-        
-        trend_focus.append(sum(
-            item["duration_minutes"] or 0
-            for item in sessions
-            if item["completed_at"] and start_utc <= str(item["completed_at"]) < end_utc
-        ))
-
-    payload = {
-        "summary": {
-            "total_tasks": total,
-            "completed_tasks": completed,
-            "incomplete_tasks": total - completed,
-            "completion_rate": round(completed / total * 100, 1) if total else 0.0,
-            "overdue_tasks": overdue,
-            "total_estimated_minutes": estimated,
-            "total_actual_focus_minutes": actual,
-            "streak": streaks.calculate_streaks(user_id)["current_streak"],
-        },
-        "priority_distribution": priority_distribution,
-        "subject_breakdown": subject_breakdown,
-        "trends": {"dates": trend_dates, "completed": trend_completed, "focus_minutes": trend_focus},
-        "achievements": achievements.get_user_achievements(user_id),
-    }
-    return jsonify({"success": True, "data": payload})
 
 
 if __name__ == "__main__":

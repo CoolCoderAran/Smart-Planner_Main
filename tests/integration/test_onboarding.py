@@ -330,7 +330,7 @@ def test_sample_focus_time_earns_no_badges_but_the_streak_looks_alive(signup, sq
     J(c, "/api/onboarding/complete", {"study_mode": "finals_crunch"})
     with app.app_context():
         achievements.check_achievements(uid)
-        streak = streaks.calculate_streaks(uid)["current_streak"]
+        streak = streaks.of_student(db.get_db(), uid, datetime.now(TZ))["current"]
     assert sql("SELECT achievement_id FROM user_achievements WHERE user_id = %s", uid) == []
     assert streak >= 7
 

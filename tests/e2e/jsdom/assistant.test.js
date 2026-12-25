@@ -252,6 +252,9 @@ const ENGINE = /MCTS|iteration|Monte Carlo|slot-|task-|\bref\b|Lisp|OPENAI|API|\
     ok("...what the student’s rules did", /Your rules at work“No math before noon” kept (“.+”|\d+ tasks) out of those times\./.test(panel), panel.slice(0, 300));
     ok("...when, what and why", $$(w, ".plan-blocks li")[0] && /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), [A-Z][a-z]{2} \d+, \d+:\d\d (AM|PM) /.test($(w, ".plan-blocks li").textContent) && $(w, ".plan-blocks li .why > span").textContent.length > 5, $(w, ".plan-blocks li").textContent);
     ok("...how good it is only for those who ask", $$(w, ".plan-rating").every(d => !d.open));
+    const said = $(w, "#rebalanceResult").textContent;
+    ok("...how full they get", said.includes("Your days stay about as full as usual: up to 1 h 40 min of study."), said.slice(0, 300));
+    ok("...what the color of a day means", /(time to spare before a deadline: |Every deadline is far enough away\.)/.test(said), said.slice(0, 600));
     ok("...how full the days are, also for screen readers", /^How full each day gets\. (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d+: /.test($(w, ".day-metrics").getAttribute("aria-label")));
     $(w, ".plan-option .glass-btn").click();
     const use = await post(w);

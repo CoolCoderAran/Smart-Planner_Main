@@ -43,7 +43,7 @@ def test_badges_unlock_at_their_thresholds():
     assert by["mastery_first_flame"]["unlocked"] and by["mastery_steady_rhythm"]["unlocked"]
     assert not by["mastery_unstoppable"]["unlocked"] and by["mastery_unstoppable"]["progress_label"] == "7 / 30 days"
     assert by["mastery_deep_diver"]["unlocked"] and by["mastery_flow_master"]["unlocked"] and by["mastery_rule_architect"]["unlocked"]
-    assert by["mastery_memory_keeper"]["current"] == 9 and by["mastery_memory_keeper"]["hint"] == "1 more memory review"
+    assert by["mastery_memory_keeper"]["current"] == 9 and by["mastery_memory_keeper"]["hint"] == "1 more review after studying for an exam"
     assert out["unlocked"] == 5 and out["total"] == 12
     assert {c["key"]: c["unlocked"] for c in out["categories"]} == {"consistency": 2, "focus": 2, "neuro": 1}
 

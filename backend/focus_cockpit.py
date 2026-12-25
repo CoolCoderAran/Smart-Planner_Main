@@ -20,21 +20,24 @@ from datetime import datetime, timedelta, timezone
 from flask import Blueprint, current_app, jsonify, request
 
 import db
+import focus
 import focus_drift
 import fsrs_scheduler
 import overdue
 import planner
 import planner_view
 import scheduling_data
+import settings_store
 import telemetry_engine
 import trust
 from api import api_error, json_body, whole_number
 from auth import require_auth
-from timezones import clock, minutes_of_day, parse_utc, user_zone, utc_text
+from timezones import clock, day_label, minutes_of_day, moment_label, parse_utc, user_zone, utc_text
 
 focus_cockpit_bp = Blueprint("focus_cockpit", __name__, url_prefix="/focus")
 
 QUEUE_SIZE = 5
+QUEUE_DAYS = 2              # study blocks of today and tomorrow
 MAX_EXTEND = 60
 REFLECTION_MAX = 280
 REVIEW_WORDS = ("review", "revise", "revision")
@@ -79,45 +82,76 @@ def _open_tasks(conn, user_id):
     ).fetchall()}
 
 
-def _due_label(task, tz, today):
+def _within(label):
+    """ "Tomorrow 5:00 PM" in the middle of a sentence"""
+    return label[0].lower() + label[1:] if label.startswith(("Today", "Tomorrow")) else label
+
+
+def _due_label(task, tz, today, use_24h=False):
     deadline = scheduling_data.task_deadline(task.get("due_date"), task.get("due_time"), tz)
     if deadline is None:
         return None
     local = deadline.astimezone(tz)
     if local.date() < today:
         return f"Was due {overdue.was_due(local.date(), today)}"
-    head = "today" if local.date() == today else "tomorrow" if local.date() == today + timedelta(days=1) \
-        else local.strftime("%a")
-    return f"Due {head} {clock(local)}" if task.get("due_time") else f"Due {head}"
+    return "Due " + _within(moment_label(local, today, use_24h) if task.get("due_time") else day_label(local.date(), today))
 
 
-def next_up(open_tasks, blocks, tz, now):
-    """The MCTS "Next Up" queue: tasks with a study block now or later today/tomorrow, in block
-    order, then the Planner's order (due date, priority) for the rest."""
+def _with_parents(open_tasks, tid):
+    """A step, the task it belongs to, and so on."""
+    chain = []
+    while tid in open_tasks and tid not in chain:
+        chain.append(tid)
+        tid = open_tasks[tid]["parent_id"]
+    return chain
+
+
+def next_up(open_tasks, blocks, tz, now, needs=(), use_24h=False):
+    """What to do next, the same on the dashboard and in Focus Mode: the tasks with a study block now or later today or tomorrow, in
+    that order, then the Planner's order (due date, priority) for the rest. ``needs``: pairs of a task and the one that has to be done
+    before it. That one comes first, so whatever is at the top can be started."""
     today = now.astimezone(tz).date()
-    queue, seen = [], set()
+    spans, before = {}, {}
     for tid, s, e in blocks:
-        task = open_tasks.get(tid)
-        if task is None or tid in seen:
-            continue
+        spans.setdefault(tid, (s, e))
+    for tid, needed in needs:
+        if needed in open_tasks:
+            before.setdefault(tid, []).append(needed)
+    queue, seen = [], set()
+
+    def add(tid, needed_for=None):
+        if tid in seen or len(queue) >= QUEUE_SIZE:
+            return
         seen.add(tid)
-        live = s <= now < e
-        label = f"Now · until {clock(e)}" if live else planner_view._slot_label(s, e, today)[0]
-        queue.append({"task_id": tid, "title": task["title"], "subject": task["subject"] or "",
-                      "estimated_minutes": task["estimated_minutes"], "label": label, "source": "mcts",
-                      "start": s.isoformat(), "end": e.isoformat(), "live": live})
+        task = open_tasks[tid]
+        for needed in [n for one in _with_parents(open_tasks, tid) for n in before.get(one, ())]:    # a step waits for what its task waits for
+            add(needed, task["title"])
         if len(queue) >= QUEUE_SIZE:
-            return queue
-    far = "9999-12-31"
-    rest = sorted((t for t in open_tasks.values()
-                   if t["parent_id"] is None and t["id"] not in seen
-                   and t["subject"] not in scheduling_data.EXCLUDED_TASK_SUBJECTS and t.get("origin") != "google"),
-                  key=lambda t: (str(t["due_date"] or far), t["priority"] or 2, str(t["due_time"] or "23:59"), t["id"]))
-    for t in rest[:QUEUE_SIZE - len(queue)]:
-        queue.append({"task_id": t["id"], "title": t["title"], "subject": t["subject"] or "",
-                      "estimated_minutes": t["estimated_minutes"], "label": _due_label(t, tz, today) or "No due date",
-                      "source": "planner", "start": None, "end": None, "live": False})
+            return
+        start, end = spans.get(tid, (None, None))
+        live = bool(start) and start <= now < end
+        label = f"Now · until {clock(end, use_24h)}" if live else moment_label(start, today, use_24h) if start \
+            else f"Needed for “{needed_for}”" if needed_for else _due_label(task, tz, today, use_24h) or "No due date"
+        queue.append({"task_id": tid, "title": task["title"], "subject": task["subject"] or "",
+                      "minutes": int((end - start).total_seconds() // 60) if start else task["estimated_minutes"], "label": label,
+                      "source": "mcts" if start else "planner", "start": start and start.isoformat(), "end": end and end.isoformat(),
+                      "live": live})
+
+    for tid in spans:
+        if tid in open_tasks:
+            add(tid)
+    shown = {one for tid in seen for one in _with_parents(open_tasks, tid)}         # with a step, its task is there as well
+    rest = [t for t in open_tasks.values() if t["parent_id"] is None and t["id"] not in shown
+            and t["subject"] not in scheduling_data.EXCLUDED_TASK_SUBJECTS and t.get("origin") != "google"]
+    for t in sorted(rest, key=lambda t: (str(t["due_date"] or "9999-12-31"), t["priority"] or 2, str(t["due_time"] or "23:59"), t["id"])):
+        add(t["id"])
     return queue
+
+
+def queue_of(conn, user_id, tz, now, use_24h=False):
+    """:func:`next_up` for a student."""
+    return next_up(_open_tasks(conn, user_id), planner_view._study_blocks(conn, user_id, tz, now, QUEUE_DAYS), tz, now,
+                   scheduling_data.dependency_edges(conn, user_id), use_24h)
 
 
 def _rule_chips(conn, user_id, task_row, start, end):
@@ -134,7 +168,7 @@ def _rule_chips(conn, user_id, task_row, start, end):
     return ([] if about == "breaks" else [f"Your {'wish' if about == 'wish' else 'rule'}: {trust.rule_words(rule)}"]), rc
 
 
-def why_now(conn, user_id, task, tz, now, blocks):
+def why_now(conn, user_id, task, tz, now, blocks, use_24h=False):
     """Short reasons this task is the thing to do now, e.g. ['Peak focus window', 'Unlocks Lab Report']."""
     prefs = scheduling_data.get_prefs(conn, user_id)
     family = {task["id"]} | {s["id"] for s in task.get("subtasks", [])}
@@ -142,8 +176,8 @@ def why_now(conn, user_id, task, tz, now, blocks):
     chips, detail = [], []
     if block:
         s, e = block
-        chips.append(f"Scheduled block until {clock(e)}" if s <= now else
-                     f"Scheduled {planner_view._slot_label(s, e, now.astimezone(tz).date())[0]}")
+        chips.append(f"Scheduled block until {clock(e, use_24h)}" if s <= now else
+                     f"Scheduled for {_within(moment_label(s, now.astimezone(tz).date(), use_24h))}")
     at = (block[0] if block and block[0] > now else now).astimezone(tz)
     m = at.hour * 60 + at.minute
     if minutes_of_day(prefs["peak_start"]) <= m < minutes_of_day(prefs["peak_end"]):
@@ -156,7 +190,7 @@ def why_now(conn, user_id, task, tz, now, blocks):
     ).fetchall()]
     if dependents:
         chips.append(f"Unlocks {dependents[0]}" + (f" +{len(dependents) - 1}" if len(dependents) > 1 else ""))
-    due = _due_label(task, tz, now.astimezone(tz).date())
+    due = _due_label(task, tz, now.astimezone(tz).date(), use_24h)
     if due:
         chips.append(due)
     start, end = block if block else (now, now + timedelta(minutes=max(15, int(task.get("estimated_minutes") or 30))))
@@ -190,9 +224,8 @@ def cockpit(user_id):
     conn = db.get_db()
     tz = user_zone(conn, user_id)
     now = datetime.now(timezone.utc)
-    open_tasks = _open_tasks(conn, user_id)
-    blocks = planner_view._study_blocks(conn, user_id, tz, now, 2)
-    out = {"queue": next_up(open_tasks, blocks, tz, now), "task": None, "timezone": str(tz)}
+    use_24h = settings_store.uses_24h(conn, user_id)
+    out = {"queue": queue_of(conn, user_id, tz, now, use_24h), "task": None, "timezone": str(tz)}
     task_id = whole_number(request.args.get("task_id"))
     if task_id is None:
         return jsonify(out)
@@ -209,7 +242,7 @@ def cockpit(user_id):
         "subtasks": [{"id": s["id"], "title": s["title"], "completed": bool(s["completed"])}
                      for s in task["subtasks"]],
         "calibration": cognitive_api.calibration_for(profile, task),
-        "why": why_now(conn, user_id, task, tz, now, blocks),
+        "why": why_now(conn, user_id, task, tz, now, planner_view._study_blocks(conn, user_id, tz, now, QUEUE_DAYS), use_24h),
         "memory": memory_info(conn, user_id, task, now),
         "focus_minutes": conn.execute(
             "SELECT COALESCE(SUM(duration_minutes), 0) AS m FROM focus_sessions "
@@ -258,7 +291,7 @@ def drift_for(conn, user_id, row, extended=False, now=None):
     _elapsed, planned_end, projected = timing(row, now)
     return focus_drift.detect(now, projected, _upcoming_today(conn, user_id, tz, now),
                               slot=_slot(conn, user_id, row, tz, now), planned_end=planned_end,
-                              extended=extended, focus_task_id=row["task_id"], tz=tz)
+                              extended=extended, focus_task_id=row["task_id"], tz=tz, use_24h=settings_store.uses_24h(conn, user_id))
 
 
 def _active_row(conn, user_id, data):
@@ -294,7 +327,7 @@ def heartbeat(user_id):
         current_app.logger.exception("Drift check failed")
         drift = None
     return jsonify({"success": True, "session_id": row["id"], "server_elapsed_seconds": int(elapsed),
-                    "paused": row["paused_at"] is not None, "drift": drift})
+                    "session": focus.running(conn, user_id), "drift": drift})
 
 
 @focus_cockpit_bp.route("/extend", methods=["POST"])
@@ -460,8 +493,8 @@ def checkin(user_id):
         out["task_completed"] = _complete_task(conn, user_id, task["id"])
 
     if reflection and task is not None:
-        stamp = datetime.now(tz).strftime("%b %d %I:%M %p").replace(" 0", " ")
-        line = f"[Focus {stamp}] {reflection}"
+        now = datetime.now(tz)
+        line = f"[Focus {now:%b} {now.day}, {clock(now, settings_store.uses_24h(conn, user_id))}] {reflection}"
         conn.execute("""UPDATE planner_tasks SET notes = CASE WHEN COALESCE(notes, '') = '' THEN %s
                                                          ELSE notes || E'\\n' || %s END,
                                  updated_at = CURRENT_TIMESTAMP

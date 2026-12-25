@@ -531,7 +531,8 @@ def usage_summary(user_id):
     events = scalar(
         "SELECT COUNT(*) FROM events WHERE user_id = %s AND is_deleted = 0"
     )
-    badges = scalar("SELECT COUNT(*) FROM user_achievements WHERE user_id = %s AND left(achievement_id, 8) = 'mastery_'")    # those on Analytics
+    badges = achievements.mastery_payload(conn, user_id)["unlocked"]
+    conn.commit()
 
     import ai  # imported lazily: ai.py depends on planner, which uses this module
     ai_today = scalar(

@@ -50,21 +50,14 @@
         for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
         return COURSE_COLORS[h % COURSE_COLORS.length];
     }
-    function hours(min) {
-        min = Math.round(min || 0);
-        if (min < 60) return min + "m";
-        var h = min / 60;
-        return (h >= 10 ? h.toFixed(0) : h.toFixed(1).replace(/\.0$/, "")) + "h";
-    }
-    function hm(min) {
-        min = Math.round(min || 0);
-        if (min < 60) return min + " min";
-        var h = Math.floor(min / 60), m = min % 60;
-        return h + "h" + (m ? " " + String(m).padStart(2, "0") + "m" : "");
-    }
+    var TEXT = window.SPText, duration = TEXT.duration, count = TEXT.count;
+    var DAY = { month: "short", day: "numeric" };
     function parseDay(iso) { var p = iso.split("-"); return new Date(+p[0], +p[1] - 1, +p[2]); }
-    function dayLabel(iso, opts) { return parseDay(iso).toLocaleDateString(undefined, opts || { weekday: "short", month: "short", day: "numeric" }); }
-    function plural(n, w) { return n + " " + w + (n === 1 ? "" : "s"); }
+    function dayLabel(iso, opts) { return TEXT.date(parseDay(iso), opts || { weekday: "short", month: "short", day: "numeric" }); }
+    /* "9 h 24 min" with small units */
+    function big(node, minutes) {
+        node.replaceChildren.apply(node, duration(minutes).split(" ").map(function (part, i) { return i % 2 ? el("small", { text: " " + part + " " }) : part; }));
+    }
 
     async function getJSON(url, signal) {
         var res = await fetch(url, { headers: { "X-Requested-With": "XMLHttpRequest" }, signal: signal });
@@ -139,7 +132,7 @@
             render(data);
         } catch (e) {
             if (e.name === "AbortError") return;
-            $("anContext").textContent = e.message || "Couldn't load your analytics.";
+            $("anContext").textContent = e.message || "Your progress can’t be loaded right now.";
             $("anContext").classList.add("is-error");
         } finally {
             if (state.inflight === ctl) { state.inflight = null; $("anHub").classList.remove("is-loading"); }
@@ -151,13 +144,13 @@
         $("anContext").classList.remove("is-error");
         var courseName = d.course ? "#" + ((d.courses.find(function (c) { return c.key === d.course; }) || {}).name || d.course) : "All courses";
         $("anContext").textContent = d.range.label + " · " + courseName + " · " +
-            dayLabel(d.range.start, { month: "short", day: "numeric" }) + " – " + dayLabel(d.range.end, { month: "short", day: "numeric" });
+            (d.range.days > 1 ? dayLabel(d.range.start, DAY) + " – " : "") + dayLabel(d.range.end, DAY);
         $("anStarter").hidden = !d.new_account;
         renderCourses(d.courses);
         renderKpis(d.kpis);
         renderHeat(d.heatmap);
-        renderEnergy(d.energy);
         renderCalibration(d.calibration);
+        renderEnergy(d.energy);             // after the card beside it: the chart is as high as that one leaves room for
         renderRetention(d.retention);
         renderGoal(d.goal);
         renderWins(d.wins);
@@ -170,10 +163,10 @@
         var opts = [el("option", { value: "", text: "All courses" })];
         courses.forEach(function (c) {
             items.push(el("li", {}, el("button", { type: "button", class: "an-course", "data-course": c.key, "aria-pressed": "false",
-                                                  title: hm(c.focus_minutes) + " focused · " + plural(c.tasks, "task") },
+                                                  title: duration(c.focus_minutes) + " of focus · " + count(c.tasks, "task") },
                 el("span", { class: "an-course-dot", style: "--course:" + courseColor(c.name), "aria-hidden": "true" }),
                 el("span", { class: "an-course-name", text: "#" + c.name }),
-                el("span", { class: "an-course-meta", text: c.focus_minutes ? hours(c.focus_minutes) : "" }))));
+                el("span", { class: "an-course-meta", text: c.focus_minutes ? duration(c.focus_minutes) : "" }))));
             opts.push(el("option", { value: c.key, text: "#" + c.name }));
         });
         list.replaceChildren.apply(list, items);
@@ -193,44 +186,44 @@
     }
     function renderKpis(k) {
         var f = k.focus;
-        $("kpiFocus").textContent = f.minutes >= 60 ? f.hours + "h" : f.minutes + "m";
+        big($("kpiFocus"), f.minutes);
         var sub = $("kpiFocusSub");
         if (!delta(sub, f.delta_pct, "%", k.compare_label)) {
-            sub.textContent = f.minutes && f.previous_minutes === 0 ? "A fresh start this period: nice." :
-                f.sessions ? plural(f.sessions, "session") : "Your first session lights this up.";
+            sub.textContent = f.minutes && f.previous_minutes === 0 ? "Off to a fresh start." :
+                f.sessions ? count(f.sessions, "session") : "Your first session lights this up.";
         }
 
         var s = k.streak, grace = $("kpiGrace");
-        $("kpiStreak").textContent = plural(s.current, "day");
+        $("kpiStreak").textContent = count(s.current, "day");
         var ss = $("kpiStreakSub");
-        if (s.status === "broken" && s.best) ss.textContent = "Fresh start. Your best is " + plural(s.best, "day") + ".";
-        else if (s.status === "pending") ss.textContent = "Best " + s.best + " · study today to make it " + (s.current + 1);
+        if (s.status === "broken" && s.best) ss.textContent = "Fresh start. Your best is " + count(s.best, "day") + ".";
+        else if (s.status === "pending") ss.textContent = "Study today to make it " + (s.current + 1) + ". Best: " + s.best;
         else if (s.status === "none") ss.textContent = "One session starts your streak.";
-        else ss.textContent = "Best " + plural(s.best, "day");
+        else ss.textContent = "Best: " + count(s.best, "day");
         grace.hidden = s.status === "none" || s.status === "broken";
         var gtext = grace.querySelector("span");
         grace.classList.toggle("is-used", !s.grace_available && s.status !== "grace");
         grace.classList.toggle("is-covering", s.status === "grace");
-        if (s.status === "grace") gtext.textContent = "Grace day covering yesterday";
-        else if (s.grace_available) gtext.textContent = "Grace day ready";
-        else gtext.textContent = "Grace day back " + dayLabel(s.next_grace, { weekday: "short" });
-        grace.title = "One missed day per week won't break your streak.";
+        if (s.status === "grace") gtext.textContent = "Yesterday is forgiven";
+        else if (s.grace_available) gtext.textContent = "A day off is fine";
+        else gtext.textContent = "Next day off from " + dayLabel(s.next_grace, { weekday: "short" });
+        grace.title = "One missed day a week doesn’t end your streak.";
 
         var o = k.on_time;
         $("kpiOnTime").textContent = o.rate === null ? "—" : o.rate + "%";
         var os = $("kpiOnTimeSub");
         if (o.total) {
-            os.replaceChildren(o.on_time + " of " + plural(o.total, "task") + " on time");
-            if (o.delta_pts !== null && o.delta_pts !== undefined) { os.append(" · "); os.append(el("span", { class: "an-delta " + (o.delta_pts >= 0 ? "is-up" : "is-down"), text: (o.delta_pts >= 0 ? "+" : "−") + Math.abs(o.delta_pts) + " pts" })); }
-        } else os.textContent = "No dated tasks finished in this range yet.";
+            os.replaceChildren(o.on_time + " of " + count(o.total, "task"));
+            if (o.delta_pts) os.append(" · ", el("span", { class: "an-delta " + (o.delta_pts > 0 ? "is-up" : "is-down"), text: (o.delta_pts > 0 ? "+" : "−") + Math.abs(o.delta_pts) + " points" }));
+        } else os.textContent = "No task with a date finished in this time yet.";
 
         var a = k.accuracy;
         $("kpiAccuracy").textContent = a.raw === null ? "—" : a.raw + "%";
         var as = $("kpiAccuracySub");
         if (a.tasks) {
             as.textContent = a.calibrated !== null && a.calibrated !== a.raw
-                ? a.calibrated + "% with Syllabix's calibration · " + plural(a.tasks, "task")
-                : "Across " + plural(a.tasks, "finished task");
+                ? a.calibrated + "% with what Syllabix learned · " + count(a.tasks, "task")
+                : "From " + count(a.tasks, "finished task");
         } else as.textContent = "Finish a task you focused on to see this.";
     }
 
@@ -243,7 +236,7 @@
         var W = left + h.weeks * step, H = top + 7 * step;
         var root = svg("svg", { viewBox: "0 0 " + W + " " + H, width: W, height: H, class: "an-heat-svg", role: "img",
                                 "aria-label": h.empty ? "No focus days yet in the last 12 weeks" :
-                                    h.active_days + " focus days in the last 12 weeks, " + hm(h.total_minutes) + " in total" });
+                                    h.active_days + " focus days in the last 12 weeks, " + duration(h.total_minutes) + " in total" });
         var dayNames = h.week_starts_monday ? ["Mon", "", "Wed", "", "Fri", "", ""] : ["", "Mon", "", "Wed", "", "Fri", ""];
         dayNames.forEach(function (n, i) {
             if (!n) return;
@@ -258,7 +251,7 @@
                 var m = parseDay(c.date).getMonth();
                 if (m !== lastMonth) {
                     var t = svg("text", { x: left + col * step, y: 11, class: "an-heat-lbl" });
-                    t.textContent = parseDay(c.date).toLocaleDateString(undefined, { month: "short" });
+                    t.textContent = dayLabel(c.date, { month: "short" });
                     if (lastMonth !== null || col === 0) root.appendChild(t);
                     lastMonth = m;
                 }
@@ -266,8 +259,8 @@
             var r = svg("rect", { x: left + col * step, y: top + row * step, width: cell, height: cell, rx: Math.round(cell / 5),
                                   class: "an-hcell lv" + c.level + (c.future ? " is-future" : "") });
             if (!c.future) {
-                var label = dayLabel(c.date) + " · " + (c.minutes ? hm(c.minutes) + " focus" : "No focus") +
-                    (c.tasks ? " · " + plural(c.tasks, "task") + " completed" : "");
+                var label = dayLabel(c.date) + " · " + (c.minutes ? duration(c.minutes) + " of focus" : "No focus") +
+                    (c.tasks ? " · " + count(c.tasks, "task") + " done" : "");
                 var title = svg("title", {});
                 title.textContent = label;
                 r.appendChild(title);
@@ -277,17 +270,15 @@
             root.appendChild(r);
         });
         box.replaceChildren(root);
-        var best = 0, run = 0, bestDay = null, past = 0;
+        var bestDay = null, past = 0;
         h.cells.forEach(function (c) {
             if (c.future) return;
             past++;
-            run = c.minutes > 0 ? run + 1 : 0;
-            best = Math.max(best, run);
             if (c.minutes > 0 && (!bestDay || c.minutes > bestDay.minutes)) bestDay = c;
         });
         $("anHeatMeta").textContent = h.empty ? "Your first focus day shows up here." : "Last 12 weeks";
-        var stats = [["Active days", h.active_days + " of " + past], ["Focus time", hm(h.total_minutes)],
-                     ["Longest run", plural(best, "day")], ["Best day", bestDay ? dayLabel(bestDay.date, { month: "short", day: "numeric" }) + " · " + hm(bestDay.minutes) : "Still to come"]];
+        var stats = [["Active days", h.active_days + " of " + past], ["Focus time", duration(h.total_minutes)],
+                     ["Longest streak", count(h.longest_streak, "day")], ["Best day" + (bestDay ? ", " + dayLabel(bestDay.date, DAY) : ""), bestDay ? duration(bestDay.minutes) : "Still to come"]];
         $("anHeatStats").replaceChildren.apply($("anHeatStats"), stats.map(function (p) {
             return el("div", { class: "an-hstat" }, el("dt", { text: p[0] }), el("dd", { text: p[1] }));
         }));
@@ -296,9 +287,13 @@
     // ------------------------------------------------------------------ energy
     function renderEnergy(e) {
         var box = $("anEnergy");
-        var W = Math.max(260, box.clientWidth || 480), H = 180, base = 150, bw = W / 24;
+        box.replaceChildren();
+        var caption = el("p", e.ready ? { class: "an-caption", text: "The higher the bar, the better your sessions went that began then: finished, without long pauses." }
+            : { class: "an-empty", text: "Finish " + count(Math.max(1, 3 - e.sessions), "more focus session") + " and your best hours start to show here." });
+        box.append(caption);
+        var W = Math.max(260, box.clientWidth || 480), H = Math.max(180, box.clientHeight - caption.offsetHeight - 10), base = H - 30, bw = W / 24;
         var root = svg("svg", { viewBox: "0 0 " + W + " " + H, width: W, height: H, class: "an-energy-svg", role: "img",
-                                "aria-label": e.peak ? "Peak focus window " + e.peak.label : "Not enough sessions yet for an energy curve" });
+                                "aria-label": e.peak ? "Your sessions go best from " + e.peak.label : "Not enough sessions yet to say when you focus best" });
         if (e.peak) {
             root.appendChild(svg("rect", { x: e.peak.start * bw, y: 6, width: (e.peak.end - e.peak.start) * bw, height: base - 6,
                                            rx: 6, class: "an-peak-band" }));
@@ -311,32 +306,24 @@
             root.appendChild(svg("rect", { x: h.hour * bw + 2, y: base - bh, width: bw - 4, height: bh, rx: 3,
                                            class: "an-ebar" + (has ? "" : " is-empty") + (inPeak ? " is-peak" : "") }));
             var hit = svg("rect", { x: h.hour * bw, y: 0, width: bw, height: base, class: "an-ehit" });
-            var label = h.label + " · " + (has ? Math.round(h.efficiency * 100) + "% focus quality · " + plural(h.sessions, "session") +
-                (h.minutes ? " · " + hm(h.minutes) : "") : "no sessions yet");
+            var label = h.label + " · " + (has ? count(h.sessions, "session") + (h.minutes ? ", " + duration(h.minutes) : "") + ", went " + Math.round(h.efficiency * 100) + "% well"
+                : "no sessions yet");
             hit.addEventListener("mousemove", function (ev) { showTip(label, ev.clientX, ev.clientY); });
             hit.addEventListener("mouseleave", hideTip);
             root.appendChild(hit);
         });
         root.appendChild(svg("line", { x1: 0, x2: W, y1: base + 0.5, y2: base + 0.5, class: "an-axis" }));
-        [[0, "12a"], [6, "6a"], [12, "12p"], [18, "6p"], [23, "11p"]].forEach(function (p) {
-            var edge = p[0] === 0 ? "start" : p[0] === 23 ? "end" : "middle";        // on a phone the outer ones are wider than their bar
-            var t = svg("text", { x: { start: 0, middle: p[0] * bw + bw / 2, end: W }[edge], y: base + 20, class: "an-axis-lbl", "text-anchor": edge });
-            t.textContent = p[1];
+        [0, 6, 12, 18, 23].forEach(function (hour) {
+            var edge = hour === 0 ? "start" : hour === 23 ? "end" : "middle";        // on a phone the outer ones are wider than their bar
+            var t = svg("text", { x: { start: 0, middle: hour * bw + bw / 2, end: W }[edge], y: base + 20, class: "an-axis-lbl", "text-anchor": edge });
+            t.textContent = e.hours[hour].label;
             root.appendChild(t);
         });
-        var children = [root];
-        if (!e.ready) {
-            box.classList.add("is-empty");
-            children.push(el("p", { class: "an-empty", text: "Finish " + plural(Math.max(1, 3 - e.sessions), "more focus session") +
-                " and your best hours start to show here." }));
-        } else {
-            box.classList.remove("is-empty");
-            children.push(el("p", { class: "an-caption", text: "Taller bars: more of your sessions started then were finished without pausing or abandoning." }));
-        }
-        box.replaceChildren.apply(box, children);
+        box.classList.toggle("is-empty", !e.ready);
+        box.prepend(root);
         var peak = $("anPeak");
         peak.replaceChildren();
-        if (e.peak) peak.append("Peak window ", el("strong", { text: e.peak.label }));
+        if (e.peak) peak.append("Best so far: ", el("strong", { text: e.peak.label }));
         else peak.textContent = e.ready ? "" : "Learning your rhythm";
     }
 
@@ -344,7 +331,7 @@
     function renderCalibration(c) {
         var box = $("anCal"), ins = $("anInsights");
         if (c.empty) {
-            box.replaceChildren(el("p", { class: "an-empty", text: "Focus on a task with an estimate to see how long things really take you." }));
+            box.replaceChildren(el("p", { class: "an-empty", text: "Focus on a task to see how long things really take you." }));
             ins.replaceChildren();
             return;
         }
@@ -357,16 +344,16 @@
                     el("span", { class: "an-course-dot", style: "--course:" + courseColor(r.name), "aria-hidden": "true" }),
                     el("span", { class: "an-cal-title", text: "#" + r.name }),
                     ratio ? el("span", { class: "an-cal-ratio" + (r.ratio > 1.1 ? " is-long" : r.ratio < 0.9 ? " is-short" : ""), text: ratio,
-                                         title: "Actual focus ÷ your estimate" }) : null),
+                                         title: "What it took, divided by your estimate" }) : null),
                 el("div", { class: "an-cal-bars" },
                     r.estimate_minutes ? el("div", { class: "an-cal-line" },
                         el("div", { class: "an-cal-track" }, el("div", { class: "an-cal-bar is-est", style: "width:" + Math.max(2, r.estimate_minutes / max * 100) + "%" })),
-                        el("span", { class: "an-cal-val", text: hours(r.estimate_minutes) + " est" })) : null,
+                        el("span", { class: "an-cal-val", text: duration(r.estimate_minutes) + " planned" })) : null,
                     el("div", { class: "an-cal-line" },
                         el("div", { class: "an-cal-track" }, el("div", { class: "an-cal-bar is-act", style: "width:" + Math.max(2, actual / max * 100) + "%;--course:" + courseColor(r.name) })),
-                        el("span", { class: "an-cal-val", text: hours(actual) + " actual" }))));
+                        el("span", { class: "an-cal-val", text: duration(actual) + " needed" }))));
         }));
-        var items = c.insights.length ? c.insights : ["Syllabix learns each course's pace once you've finished two tasks in it with focus time."];
+        var items = c.insights.length ? c.insights : ["Finish two tasks of a course with focus sessions, and new plans follow your pace in it."];
         ins.replaceChildren.apply(ins, items.map(function (t) { return el("li", {}, icon("sparkles"), el("span", { text: t })); }));
     }
 
@@ -385,7 +372,7 @@
                     el("span", { class: "an-ret-val", text: pct === null ? "Not reviewed yet" : pct + "%" })),
                 el("div", { class: "an-ret-track" }, el("div", { class: "an-ret-fill is-" + (u.level || "new"), style: "width:" + (pct === null ? 0 : pct) + "%" })),
                 el("p", { class: "an-ret-next", text: (u.next_label === "due now" ? "Review due now" : "Next review " + u.next_label) +
-                    (u.reps ? " · " + plural(u.reps, "review") + " so far" : "") }));
+                    (u.reps ? " · " + count(u.reps, "review") + " so far" : "") }));
         }));
     }
 
@@ -395,7 +382,7 @@
         $("anGoalBar").style.opacity = g.percent > 0 ? "1" : "0";      // a round cap would draw a dot at 0%
         $("anGoalBar").classList.toggle("is-done", g.status === "reached");
         $("anGoalPct").textContent = g.percent + "%";
-        $("anGoalOf").textContent = hours(g.done_minutes) + " of " + hours(g.target_minutes);
+        $("anGoalOf").replaceChildren(duration(g.done_minutes), el("br"), "of " + duration(g.target_minutes));
         $("anGoalText").textContent = g.text;
     }
 
@@ -444,7 +431,7 @@
         } else {
             next.hidden = false;
             next.replaceChildren(el("p", { class: "an-next-k", text: "Every badge unlocked" }),
-                                 el("p", { class: "an-next-hint", text: "That's all twelve. Keep the grid lit for yourself." }));
+                                 el("p", { class: "an-next-hint", text: "That’s all twelve." }));
         }
         var groups = a.categories.map(function (cat) {
             var badges = a.badges.filter(function (b) { return b.category === cat.key; })
@@ -454,9 +441,6 @@
                 el("ul", { class: "an-blist" }, badges.map(badgeRow)));
         });
         $("anBadgeGroups").replaceChildren.apply($("anBadgeGroups"), groups);
-        var classic = $("anClassic");
-        classic.hidden = !a.classic_unlocked;
-        classic.textContent = "You also hold " + plural(a.classic_unlocked, "classic badge") + " from earlier milestones.";
         if (a.new && a.new.length) celebrate(a.new);
     }
 
@@ -464,7 +448,7 @@
     function celebrate(badges) {
         var toast = $("anToast"), first = badges[0];
         toast.replaceChildren(el("span", { class: "an-badge-ic" }, icon(first.icon)),
-            el("div", {}, el("p", { class: "an-toast-k", text: badges.length > 1 ? plural(badges.length, "badge") + " unlocked" : "Badge unlocked" }),
+            el("div", {}, el("p", { class: "an-toast-k", text: badges.length > 1 ? count(badges.length, "badge") + " unlocked" : "Badge unlocked" }),
                 el("p", { class: "an-toast-name", text: badges.map(function (b) { return b.name; }).slice(0, 3).join(" · ") +
                     (badges.length > 3 ? " +" + (badges.length - 3) : "") })));
         toast.hidden = false;
@@ -481,7 +465,7 @@
         try {
             renderBadges(await getJSON("/api/achievements"));
         } catch (e) {
-            $("anBadgeGroups").replaceChildren(el("p", { class: "an-empty", text: e.message || "Couldn't load your badges." }));
+            $("anBadgeGroups").replaceChildren(el("p", { class: "an-empty", text: e.message || "Your badges can’t be loaded right now." }));
         }
     }
 
@@ -494,15 +478,15 @@
         var d = state.summary;
         try {
             if (!d || d.range.key !== "7d" || d.course) d = await getJSON("/api/analytics/summary?range=7d");
-        } catch (e) { toast("Couldn't build the weekly summary."); return; }
+        } catch (e) { toast("That didn’t work. Please try again."); return; }
         var k = d.kpis, lines = [
-            "Syllabix study week · " + dayLabel(d.range.start, { month: "short", day: "numeric" }) + " – " + dayLabel(d.range.end, { month: "short", day: "numeric" }),
-            "Focus: " + hm(k.focus.minutes) + " across " + plural(k.focus.sessions, "session") +
+            "My study week · " + dayLabel(d.range.start, DAY) + " – " + dayLabel(d.range.end, DAY),
+            "Focus: " + duration(k.focus.minutes) + " in " + count(k.focus.sessions, "session") +
                 (k.focus.delta_pct !== null && k.focus.delta_pct !== undefined ? " (" + (k.focus.delta_pct >= 0 ? "+" : "") + k.focus.delta_pct + "% vs the week before)" : ""),
-            "Streak: " + plural(k.streak.current, "day") + " (best " + k.streak.best + ")",
-            "On time: " + (k.on_time.total ? k.on_time.on_time + " of " + plural(k.on_time.total, "task") : "no dated tasks finished"),
-            "Estimate accuracy: " + (k.accuracy.raw === null ? "not enough data yet" : k.accuracy.raw + "%" + (k.accuracy.calibrated !== null ? " (" + k.accuracy.calibrated + "% calibrated)" : "")),
-            "Weekly goal: " + d.goal.percent + "% of " + hours(d.goal.target_minutes)
+            "Streak: " + count(k.streak.current, "day") + " (best " + k.streak.best + ")",
+            "On time: " + (k.on_time.total ? k.on_time.on_time + " of " + count(k.on_time.total, "task") : "no task with a date finished"),
+            "Estimate accuracy: " + (k.accuracy.raw === null ? "not enough data yet" : k.accuracy.raw + "%"),
+            "Goal for this week: " + d.goal.percent + "% of " + duration(d.goal.target_minutes)
         ];
         if (!d.wins.starter) d.wins.items.forEach(function (w) { lines.push("• " + w); });
         var text = lines.join("\n");
@@ -516,7 +500,7 @@
             try { document.execCommand("copy"); } catch (err) { /* ignore */ }
             ta.remove();
         }
-        toast("Weekly stats copied to your clipboard.");
+        toast("Copied. Paste it wherever you like.");
     }
     function toast(text) {
         var t = $("anToast");

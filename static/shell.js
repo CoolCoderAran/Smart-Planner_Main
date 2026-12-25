@@ -119,6 +119,50 @@
         });
     }
 
+    /* A focus session that is going on, here or on another device (partials/focus_pill.html). It shows whole minutes: nothing ticks
+     * beside the work. The server is asked again when the student comes back to the page or the session changes in another tab. */
+    var pill = $("#focusPill");
+    if (pill) {
+        var FORGOTTEN = 12 * 60;                    // minutes: then the server gives a session up
+        var session = null, skew = 0, told = false;
+        var showSession = function () {
+            var at = !session ? 0 : session.paused_at ? Date.parse(session.paused_at) : Date.now() + skew;
+            var spent = session ? (at - Date.parse(session.started_at)) / 60000 - session.total_paused_seconds / 60 : 0;
+            var there = !!session && (Date.now() + skew - Date.parse(session.started_at)) / 60000 < FORGOTTEN;
+            pill.hidden = !there;
+            $$("[data-no-session]").forEach(function (n) { n.hidden = there; });
+            if (!there) return;
+            var left = session.planned_minutes ? Math.ceil(session.planned_minutes - spent) : null, over = left !== null && left <= 0;
+            var time = window.SPText.duration(left === null ? Math.floor(Math.max(0, spent)) : left);
+            var text = over ? "Time’s up" : session.paused_at ? "Paused" : time + (left === null ? "" : " left"), words = $("#focusPillText");
+            pill.classList.toggle("is-over", over);
+            words.textContent = text.replace(" left", "");
+            if (text !== words.textContent) words.insertAdjacentHTML("beforeend", '<span class="hide-phone"> left</span>');       // no room for it there
+            pill.title = session.title || "Your focus session";
+            pill.setAttribute("aria-label", "Focus session" + (session.title ? " on “" + session.title + "”" : "") + ": " + text + ". Back to Focus Mode");
+            if (over && !told && !document.hidden && window.SPToast) {
+                told = true;
+                window.SPToast.show("Your focus time is over. Well done.", { label: "Finish", run: function () { window.location.href = "/focus"; } });
+            }
+        };
+        var takeSession = function (found) {
+            var off = found ? Date.parse(found.now) - Date.now() : 0;
+            session = found;
+            skew = Math.abs(off) < 2000 ? 0 : off;                          // the clock of this device may be wrong
+            showSession();
+        };
+        var askAgain = function () {
+            fetch("/focus/active", { headers: { "X-Requested-With": "XMLHttpRequest" } })
+                .then(function (r) { return r.ok ? r.json() : null; })
+                .then(function (d) { if (d) takeSession(d.active); })
+                .catch(function () { /* no connection: it goes on as it was */ });
+        };
+        takeSession(JSON.parse(pill.getAttribute("data-session")));
+        setInterval(showSession, 5000);
+        document.addEventListener("visibilitychange", function () { if (!document.hidden) askAgain(); });
+        window.addEventListener("storage", function (e) { if (/_focus_live$/.test(e.key || "")) askAgain(); });
+    }
+
     /* Arrow keys inside a group of tabs, choices or menu items, the way screen readers announce them. Groups with a
      * handler of their own (theme menu, Settings) have prevented the default before this runs. */
     document.addEventListener("keydown", function (e) {

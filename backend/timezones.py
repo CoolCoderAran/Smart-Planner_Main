@@ -81,6 +81,17 @@ def day_label(day, today):
     return f"{day:%b} {day.day}" + (f", {day.year}" if abs(ahead) > 300 else "")
 
 
+def moment_label(moment, today, use_24h=False):
+    """``Today 5:00 PM``, ``Fri 5:00 PM`` or ``Jan 15, 5:00 PM``"""
+    day = day_label(moment.date(), today)
+    return f"{day}{',' if day[-1].isdigit() else ''} {clock(moment, use_24h)}"
+
+
+def week_start(day, starts_on="sunday"):
+    """The first day of the week that ``day`` is in."""
+    return day - timedelta(days=(day.weekday() + (starts_on != "monday")) % 7)
+
+
 def minutes_of_day(hhmm):
     """``HH:MM`` as minutes since midnight."""
     hours, minutes = str(hhmm).split(":")[:2]
