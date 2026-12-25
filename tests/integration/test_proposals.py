@@ -118,7 +118,7 @@ def test_a_crash_in_the_optimizer_is_a_clean_error_that_saves_nothing(student, s
 
 # --------------------------------------------------------------------------- quotas for the CPU-heavy endpoints
 HEAVY = pytest.mark.parametrize("url, body, what, per_minute, per_day", [
-    ("/api/intelligence/rebalance", {}, "rebalances", intelligence.REBALANCE_PER_MINUTE, intelligence.REBALANCE_PER_DAY),
+    ("/api/intelligence/rebalance", {}, "week plans", intelligence.REBALANCE_PER_MINUTE, intelligence.REBALANCE_PER_DAY),
     ("/api/rescue/propose", {}, "rescue plans", cognitive_api.RESCUE_PER_MINUTE, cognitive_api.RESCUE_PER_DAY),
     ("/api/rules/dry-run", {"lisp_code": "(defrule ok :hard (task) t)"}, "rule previews",
      rules_api.DRY_RUN_PER_MINUTE, rules_api.DRY_RUN_PER_DAY),

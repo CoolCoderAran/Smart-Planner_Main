@@ -30,9 +30,9 @@ def split(tasks, today, planned=()):
 
 
 def planned_tasks(conn, user_id, now):
-    """``{id: day}`` of the top-level tasks that have a study block coming up, for themselves or for one of their steps, with
-    the day of the next one."""
-    return {r["id"]: to_local(r["next"], now.tzinfo).date() for r in conn.execute(
+    """``{id: start}`` of the top-level tasks that have a study block coming up or running, for themselves or for one of their
+    steps, with the next one."""
+    found = {r["id"]: to_local(r["next"], now.tzinfo) for r in conn.execute(
         """WITH RECURSIVE up AS (
                SELECT t.id, t.parent_id, e.start_time FROM planner_tasks t JOIN events e ON e.planner_task_id = t.id
                 WHERE e.user_id = %s AND e.is_deleted = 0 AND e.source = ANY(%s) AND e.end_time > %s AND t.user_id = e.user_id
@@ -40,6 +40,12 @@ def planned_tasks(conn, user_id, now):
                SELECT p.id, p.parent_id, up.start_time FROM planner_tasks p JOIN up ON p.id = up.parent_id)
            SELECT id, min(start_time) AS next FROM up WHERE parent_id IS NULL GROUP BY id""",
         (user_id, list(STUDY_BLOCK_SOURCES), utc_text(now))).fetchall()}
+    return {task: start for task, start in found.items() if start}              # (a stored time may be unreadable)
+
+
+def short_date(day, today):
+    """"Dec 3", or "Dec 3, 2025" if that is another year."""
+    return day.strftime("%b %d").replace(" 0", " ") + ("" if day.year == today.year else f", {day.year}")
 
 
 def was_due(due, today):
@@ -49,4 +55,4 @@ def was_due(due, today):
         return "yesterday"
     if 1 < days < 7:
         return due.strftime("%A")
-    return due.strftime("%b %d").replace(" 0", " ") + ("" if due.year == today.year else f", {due.year}")
+    return short_date(due, today)

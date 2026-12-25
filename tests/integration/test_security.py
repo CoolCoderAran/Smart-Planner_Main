@@ -245,7 +245,7 @@ def test_no_write_crashes_whatever_its_fields_contain(owned, app, quota_used, mo
     that isn't configured here, such as e-mail.)"""
     a, ids, _snapshot = owned
     monkeypatch.delenv("OPENAI_API_KEY")
-    for what in ("rebalances", "rescue plans", "rule previews"):                       # stops before the search, after the parsing
+    for what in ("week plans", "rescue plans", "rule previews"):                       # stops before the search, after the parsing
         quota_used(a.user_id, what, 50)
     body = json.dumps({field: value for field in FIELDS} if value is not None else [1])
     crashed = []

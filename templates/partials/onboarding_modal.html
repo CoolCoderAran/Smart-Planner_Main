@@ -1,6 +1,6 @@
 {# Welcome steps of a new account: focus + time zone, sample semester, first task + rule. Every step can be skipped,
    and nothing is saved before the student finishes or skips (static/onboarding.js sends one request at the end).
-   Later "Change focus" reopens the first step alone, so it is always rendered; `hidden` once the account is set up.
+   Later "Change" in the dashboard's side panel reopens the first step alone, so it is always rendered; `hidden` once the account is set up.
    Needs: show_onboarding, study_mode, first_rule. Expects the sprite from partials/icons.html on the page. #}
 {% set ob_modes = [
     ('finals_crunch', 'Finals Crunch', 'Prioritize high-weight exams and urgent deadlines.', 'graduation-cap'),
@@ -13,13 +13,13 @@
         <button type="button" class="icon-btn ob-close" id="obClose" aria-label="Close" {% if show_onboarding %}hidden{% endif %}>
             <svg class="ic" aria-hidden="true" focusable="false"><use href="#i-x"/></svg>
         </button>
-        <p class="eyebrow">{% if show_onboarding %}Welcome to Syllabix · <span id="obProgress">1 of 3</span>{% else %}Recalibrate Syllabix Intelligence{% endif %}</p>
+        <p class="eyebrow">{% if show_onboarding %}Welcome to Syllabix · <span id="obProgress">1 of 3</span>{% else %}Study mode{% endif %}</p>
 
         <section class="ob-step" data-step="1">
             <h2 id="obTitle">What’s your focus right now?</h2>
             <p id="obDesc" class="ob-sub">
                 {% if show_onboarding %}Pick one and Syllabix Intelligence tunes your plan and pacing to it. You can change it any time.
-                {% else %}Pick a new focus and Syllabix Intelligence adjusts your pacing advice and Syllabix AI planning right away.{% endif %}
+                {% else %}Pick what fits now. Your tips and Syllabix AI follow it right away.{% endif %}
             </p>
             {% if show_onboarding %}
             <div class="ob-zone">

@@ -156,6 +156,7 @@
         renderCourses(d.courses);
         renderKpis(d.kpis);
         renderHeat(d.heatmap);
+        renderWeek(d.heatmap);
         renderEnergy(d.energy);
         renderCalibration(d.calibration);
         renderRetention(d.retention);
@@ -290,6 +291,21 @@
                      ["Longest run", plural(best, "day")], ["Best day", bestDay ? dayLabel(bestDay.date, { month: "short", day: "numeric" }) + " · " + hm(bestDay.minutes) : "Still to come"]];
         $("anHeatStats").replaceChildren.apply($("anHeatStats"), stats.map(function (p) {
             return el("div", { class: "an-hstat" }, el("dt", { text: p[0] }), el("dd", { text: p[1] }));
+        }));
+    }
+
+    // ------------------------------------------------------------------ the last 7 days
+    /* The heatmap knows all days, but not at a glance how long each one was. */
+    function renderWeek(h) {
+        var days = h.cells.filter(function (c) { return !c.future; }).slice(-7), box = $("anWeek");
+        var total = days.reduce(function (sum, c) { return sum + c.minutes; }, 0), most = Math.max.apply(null, days.map(function (c) { return c.minutes; }));
+        $("anWeekMeta").textContent = total ? hm(total / 7) + " a day" : "Nothing yet";
+        box.setAttribute("aria-label", "Focus per day: " + days.map(function (c) { return dayLabel(c.date, { weekday: "long" }) + " " + hm(c.minutes); }).join(", "));
+        box.replaceChildren.apply(box, days.map(function (c, i) {
+            return el("div", { class: "an-wday" + (i === 6 ? " is-today" : "") },
+                el("span", { class: "an-wmin", text: String(c.minutes) }),
+                el("span", { class: "an-wbar", style: "height:" + (most ? c.minutes / most * 100 : 0) + "%" }),
+                el("span", { class: "an-wname", text: i === 6 ? "Today" : dayLabel(c.date, { weekday: "short" }) }));
         }));
     }
 

@@ -215,28 +215,39 @@ def test_a_revision_from_before_there_was_an_archive_can_still_be_undone(client,
     assert r.status_code == 200 and sql.scalar("SELECT is_deleted FROM planner_tasks WHERE id = %s", task) == 1
 
 
-# --------------------------------------------------------------------------- the card on the dashboard
+# --------------------------------------------------------------------------- on the dashboard
 @pytest.fixture
 def today(make_client):
     c = make_client(noon_zone(), onboarding_completed=True)
     c.today = datetime.now(ZoneInfo(noon_zone())).date()
     c.html = lambda: c.raw.get("/dashboard").get_data(as_text=True)
+
+    def beside_your_week():
+        part = c.html().split('id="weekFix">')[1].split('id="weekStatus"')[0]
+        return " ".join(re.sub(r"<[^>]*>?", " ", part).split()), part.count('class="btn')
+    c.beside_your_week = beside_your_week
     return c
 
 
-def test_the_dashboard_offers_it_once_a_week_and_only_if_there_is_something_to_see(today, seed, sql):
-    assert 'id="resetCard"' not in today.html()                                                  # a new account
-    seed.task(today.user_id, "Sample", due_date=(today.today - timedelta(days=9)).isoformat(), is_sample=True)
-    assert 'id="resetCard"' not in today.html()
-    seed.task(today.user_id, "Essay", due_date=(today.today - timedelta(days=9)).isoformat())
-    page = today.html()
-    assert 'id="resetCard"' in page and "Last week: a quiet one" in page and "1 task from before this week is still open. Move or archive it in one go." in page
-    assert today.post("/weekly-reset", json={"done": True}).get_json() == {"success": True}      # "Skip this week"
-    assert 'id="resetCard"' not in today.html()
+def test_the_dashboard_has_one_button_for_the_week_and_it_is_the_right_one(today, seed, sql):
+    """Never two at once: a student who has fallen behind shouldn't have to find out which one is meant for that."""
+    ago = lambda days: (today.today - timedelta(days=days)).isoformat()                           # noqa: E731
+    assert today.beside_your_week() == ("", 0)                                                   # a new account
+    seed.task(today.user_id, "Someday")
+    assert today.beside_your_week() == ("Plan my week", 1)
+    seed.task(today.user_id, "Sample", due_date=ago(9), is_sample=True)                          # sample data is nobody's week
+    assert today.beside_your_week() == ("Rescue my week", 1) and 'href="/planner?rescue=1"' in today.html()
+    essay = seed.task(today.user_id, "Essay", due_date=ago(9))
+    assert today.beside_your_week() == ("Last week: a quiet one · 1 still open Skip Sort out last week", 1)
+    assert today.post("/weekly-reset", json={"done": True}).get_json() == {"success": True}      # "Skip"
+    assert today.beside_your_week() == ("Rescue my week", 1)
     week = sql.scalar("SELECT weekly_reset_week FROM users WHERE id = %s", today.user_id)
     assert week == weekly_reset.last_week(today.today, "sunday")[0]
     sql("UPDATE users SET weekly_reset_week = weekly_reset_week - 7 WHERE id = %s", today.user_id)            # a week later
-    assert 'id="resetCard"' in today.html()
+    assert today.beside_your_week()[0].endswith("Sort out last week")
+    first = weekly_reset.last_week(today.today, "sunday")[0]
+    sql("UPDATE planner_tasks SET completed = 1, completed_at = %s WHERE id = %s", f"{first} 12:00:00", essay)
+    assert today.beside_your_week() == ("Last week: 1 task done Look back Skip Rescue my week", 1)            # nothing is left, but something was done
 
 
 def test_the_page_follows_the_students_settings(today, seed):
@@ -248,11 +259,11 @@ def test_the_page_follows_the_students_settings(today, seed):
         assert f"{first:%b} {first.day} – " in page and ", 17:05" in page and (after - first).days == 7
 
 
-def test_the_card_waits_for_the_welcome_steps_and_never_takes_the_dashboard_down(make_client, today, seed, monkeypatch, caplog):
+def test_it_waits_for_the_welcome_steps_and_never_takes_the_dashboard_down(make_client, today, seed, monkeypatch, caplog):
     newcomer = make_client(noon_zone(), onboarding_completed=False)
     for c in (newcomer, today):
         seed.task(c.user_id, "Essay", due_date=(today.today - timedelta(days=9)).isoformat())
-    assert 'id="resetCard"' not in newcomer.raw.get("/dashboard").get_data(as_text=True)
+    assert 'id="resetNote"' not in newcomer.raw.get("/dashboard").get_data(as_text=True)
     monkeypatch.setattr(weekly_reset, "look_back", lambda *_args: 1 / 0)
     assert today.raw.get("/dashboard").status_code == 200 and "Could not prepare the weekly reset" in caplog.text
 
@@ -271,10 +282,10 @@ def test_what_waits_is_one_line_on_the_dashboard_and_in_the_planner(today, seed)
     view = today.get("/planner/view").get_json()
     assert sorted(view["waiting"]) == sorted([ids["Older"], ids["Oldest"]])
     page = today.html()
-    waiting = page.split('<div class="waiting">')[1].split("</div>\n")[0]
-    assert "2 tasks from earlier are waiting" in waiting and 'href="/planner?rescue=1"' in page
-    before = page.split('<div class="waiting">')[0].split("From earlier</p>")[1]
-    assert all(title in before for title in ("Fresh", "Planned", "Planned by a step")) and "Oldest" not in before
+    before, waiting = page.split('<details class="waiting">')
+    assert "2 tasks from earlier are waiting" in waiting.split("</details>")[0]
+    assert "Oldest" not in before and before.count('aria-label="Mark “Fresh” complete"') == 1      # on the card, so not in the list
+    assert all(title in before.split("From earlier</p>")[1] for title in ("Planned", "Planned by a step"))
     schedule = page.split('id="schedule"')[1].split("</main>")[0]
     assert "Planned later" not in schedule                              # it belongs to tomorrow, where its block is
     assert "Was due yesterday" in schedule and not re.search("overdue|danger", schedule, re.I)

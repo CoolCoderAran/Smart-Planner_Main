@@ -7,8 +7,9 @@
 Syllabix is a planner for students: type tasks the way you say them, import a syllabus, and let the scheduler find study times
 around your calendar. You see why every block is where it is, and every change can be undone.
 
+- **Dashboard** that answers one question: what do I do now? One task to start with, then today's tasks and timeline
 - **Planner** with natural quick add (`Essay draft p1 tomorrow 45m`), subtasks, prerequisites and recurring tasks
-- **Rebalance** and **Rescue my week**: a tree search plans study blocks around busy times, buffers and prerequisites. A student's
+- **Plan my week** and **Rescue my week**: a tree search plans study blocks around busy times, buffers and prerequisites. A student's
   own events are never moved.
 - **Rules** of one's own ("No math after 7 PM") in a small sandboxed Lisp
 - **Syllabus import** from a PDF or text, and **Terra**, a chat that proposes schedules (both need an OpenAI key)
@@ -150,7 +151,8 @@ A milestone holds the account's number and the time, nothing that was typed. Acc
 ## Where things are
 
 `backend/` Flask app, one module per topic, with `config.py` for all settings and `db.py` for the schema · `backend/migrations/` numbered SQL files · `templates/`, `static/`
-pages · `engine-go/` the engine · `tests/` unit, property, integration and browser tests
+pages · `engine-go/` the engine · `tests/` unit, property, integration and browser tests · [`DESIGN_RULES.md`](DESIGN_RULES.md) what pages
+look like and why; read it before changing one
 
 ## License
 
