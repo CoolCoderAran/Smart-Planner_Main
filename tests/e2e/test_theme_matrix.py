@@ -51,4 +51,4 @@ def test_every_page_in_this_theme_and_viewport(matrix, theme, viewport):
     mine_failed = [f for f in matrix["failed"] if f[5:].startswith(prefix) or ": matrix ran" in f]
     mine_passed = [p for p in matrix["passed"] if p.startswith(prefix)]
     assert not mine_failed, "\n".join(mine_failed)
-    assert len(mine_passed) == 1 + 4 * len(PAGES), (len(mine_passed), matrix["stdout"][-1200:])
+    assert len(mine_passed) == 2 + 4 * len(PAGES), (len(mine_passed), matrix["stdout"][-1200:])

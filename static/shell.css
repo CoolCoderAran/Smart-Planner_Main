@@ -157,11 +157,12 @@ button.rail-link { width: 100%; border: 0; background: transparent; text-align: 
 }
 .pill-btn:hover, .pill-btn[aria-expanded="true"] { border-color: var(--border-strong); background: var(--bg-elevated); }
 .swatch { width: 14px; height: 14px; border-radius: 50%; flex: none; border: 1px solid var(--border-strong); background: var(--accent-primary); }
-/* Theme previews: these intentionally show *other* themes' colours. */
-.swatch-obsidian { background: linear-gradient(135deg, #09090B 50%, #5C5FEE 50%); }
-.swatch-modern   { background: linear-gradient(135deg, #F8FAFC 50%, #4F46E5 50%); }
-.swatch-glass    { background: linear-gradient(135deg, #1E1B4B 50%, #38BDF8 50%); }
-.swatch-midnight { background: linear-gradient(135deg, #000000 50%, #06B6D4 50%); }
+/* Theme previews: these intentionally show *other* themes' colours. (border-box: without it the pattern starts again under the ring,
+   with the colours swapped. Where the ring is see-through, that makes the dot look square.) */
+.swatch-obsidian { background: linear-gradient(135deg, #09090B 50%, #5C5FEE 50%) border-box; }
+.swatch-modern   { background: linear-gradient(135deg, #F8FAFC 50%, #4F46E5 50%) border-box; }
+.swatch-glass    { background: linear-gradient(135deg, #1E1B4B 50%, #38BDF8 50%) border-box; }
+.swatch-midnight { background: linear-gradient(135deg, #000000 50%, #06B6D4 50%) border-box; }
 
 .theme-menu {
     position: absolute; right: 0; top: calc(100% + 8px); z-index: 60; width: 248px; padding: 6px;
