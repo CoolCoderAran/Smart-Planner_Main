@@ -24,7 +24,9 @@ from pydantic import BaseModel, ConfigDict, Field
 import config
 import db
 import engine_client
+import milestones
 import openai_client
+import overdue
 import planner
 import planner_nlp
 import revisions
@@ -43,6 +45,7 @@ RECURRENCE_RE = re.compile(r"^(daily|weekly:(mon|tue|wed|thu|fri|sat|sun)(,(mon|
 MAX_DEPS = 10
 BLOCK_WINDOW_DAYS = 14
 MAX_DETAIL_BLOCKS = 12
+MAX_ARCHIVED = 100
 MAX_RULE_EVALS = 60_000
 
 
@@ -186,8 +189,11 @@ def build_view(conn, user_id, tasks):
         days.append({"date": d.isoformat(), "label": "Today" if i == 0 else ("Tomorrow" if i == 1 else d.strftime("%a %b %d").replace(" 0", " ")),
                      "weekday": d.strftime("%a"), "scheduled_minutes": day_minutes.get(d, 0), "capacity_minutes": cap})
     courses = sorted({r["subject"] for r in rows if r["subject"] and not r["completed"]}, key=str.lower)
+    _shown, waiting = overdue.split(rows, today, {r["id"] for r in rows if r["next_block"]})
     return {
         "tasks": rows,
+        "waiting": waiting,
+        "archived": [{"id": t["id"], "title": t["title"], "subject": t["subject"]} for t in planner.archived_tasks(conn, user_id)[:MAX_ARCHIVED]],
         "all_tasks": [{"id": r["id"], "title": r["title"], "completed": bool(r["completed"])} for r in meta.values()],
         "days": days,
         "courses": courses,
@@ -257,6 +263,7 @@ def quick_add(user_id):
     task_id = planner.insert_task(conn, user_id, **{**validated, "title": title, "notes": validated["notes"] or "",
                                                     "recurrence": recurrence})
     planner.add_prerequisites(conn, user_id, [(task_id, dep) for dep in dep_ids])     # (a new task can't close a cycle)
+    milestones.reach(conn, user_id, "first_task")
     conn.commit()
     planner._check_achievements_safely(user_id)
     return jsonify({"success": True, "task": planner._task_response(conn, task_id, user_id),

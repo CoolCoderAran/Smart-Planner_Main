@@ -28,7 +28,7 @@
         query: "", parsed: null, aiParsed: null, aiText: "",
         selectedId: null, details: null, draft: null, saved: null,
         rules: [], rulesByTask: {}, rulesLoaded: false,
-        dragId: null
+        dragId: null, showWaiting: false
     };
 
     function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { /* private mode */ } return null; }
@@ -213,18 +213,25 @@
         return (a.id < 0 ? 1e12 - a.id : a.id) - (b.id < 0 ? 1e12 - b.id : b.id);         // (not saved yet: the newest)
     }
 
+    /* Tasks that are late for days wait behind one line above the list; backend/overdue.py says which ones. One that has
+       been planned, moved or finished meanwhile doesn't wait any more. */
+    function waitingTasks() {
+        return openTasks().filter(function (t) { return data.waiting.indexOf(t.id) >= 0 && t.due_date && t.due_date < data.today && !t.next_block; });
+    }
+
     function groupsFor(view) {
         var open = openTasks(), today = data.today;
         if (view === "today") {
-            var mine = open.filter(function (t) {
-                return (t.due_date && t.due_date <= today) || (t.next_block && t.next_block.date === today);
+            var waiting = waitingTasks(), mine = open.filter(function (t) {
+                if (t.next_block && (t.next_block.date === today || t.due_date < today)) return t.next_block.date === today;       // late and planned: on that day
+                return t.due_date && t.due_date <= today && waiting.indexOf(t) < 0;
             });
             return [
                 { key: "scheduled", label: "Scheduled", hint: "Study blocks placed for today",
                   tasks: mine.filter(function (t) { return t.next_block && t.next_block.date === today; }) },
-                { key: "unscheduled", label: "Unscheduled", hint: "Due today or overdue, no study block today",
+                { key: "unscheduled", label: "Unscheduled", hint: "Due today or a little late, no study block today",
                   tasks: mine.filter(function (t) { return !(t.next_block && t.next_block.date === today); }) }
-            ];
+            ].concat(state.showWaiting || state.query || anyFilter() ? [{ key: "waiting", label: "From earlier", hint: "Take one, or let Rescue my week find time for them", tasks: waiting }] : []);
         }
         if (view === "next7") {
             return data.days.map(function (d) {
@@ -280,7 +287,8 @@
     function dueChip(t) {
         if (t.completed || !t.due_date) return null;
         var diff = dayDiff(t.due_date), overdue = diff < 0;
-        var text = (overdue ? "Overdue · " : "") + fmtDay(t.due_date) + (t.due_time && t.due_time !== "23:59" ? " " + fmtTime(t.due_time) : "");
+        var text = overdue ? "Was due " + (diff === -1 ? "yesterday" : diff > -7 ? isoToDate(t.due_date).toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" }) : fmtDay(t.due_date))
+            : fmtDay(t.due_date) + (t.due_time && t.due_time !== "23:59" ? " " + fmtTime(t.due_time) : "");
         return el("span", { class: "pl-due" + (overdue ? " is-overdue" : diff === 0 ? " is-today" : ""),
                             title: "Due " + t.due_date + (t.due_time ? " " + t.due_time : "") }, text);
     }
@@ -380,6 +388,10 @@
             if (!rows.length) ul.appendChild(el("li", { class: "pl-empty-row", text: state.view === "next7" ? "Nothing due" + (CAN_DRAG ? " — drop a task here to move its due date." : ".") : CAN_DRAG ? "Drop a task here." : "No tasks." }));
             frag.appendChild(el("section", { class: "pl-group", "data-group": g.key }, head, ul));
         });
+        if (state.view === "completed" && data.archived.length && !state.query && !anyFilter()) {
+            shown += data.archived.length;
+            frag.appendChild(archivedGroup());
+        }
         var focused = keyboardFocus();
         var keep = ticked();        // ticks survive a redraw; a task that is no longer shown is no longer selected
         list.replaceChildren(frag);
@@ -391,6 +403,23 @@
             list.insertBefore(emptyState(), list.firstChild);
         }
         updateChrome();
+    }
+    function archivedGroup() {              // what the Weekly Reset put away
+        return el("section", { class: "pl-group", "data-group": "archived" },
+            el("div", { class: "pl-group-head" }, el("h3", { text: "Archived" }), el("span", { class: "pl-group-count", text: String(data.archived.length) }),
+               el("span", { class: "pl-group-hint", text: "Out of the way, and back whenever you like" })),
+            el("ul", { class: "pl-rows" }, data.archived.map(function (t) {
+                return el("li", { class: "pl-archived" }, el("span", { class: "pl-title", text: t.title }),
+                    t.subject && t.subject !== "General" ? el("span", { class: "pl-course", style: "--course:" + courseColor(t.subject) }, "#" + t.subject) : null,
+                    el("button", { type: "button", class: "pl-linkbtn", "aria-label": "Restore " + t.title, onclick: function () { restoreArchived(t); } }, "Restore"));
+            })));
+    }
+    async function restoreArchived(t) {
+        list.focus({ preventScroll: true });
+        var res = await change(function () { data.archived = data.archived.filter(function (x) { return x.id !== t.id; }); }, "/planner/restore/" + t.id, {});
+        if (res.ok) status(quoted(t.title) + " is back. You’ll find it under “All active”.", "success");
+        else refused("Couldn’t restore " + quoted(t.title), res);
+        settled();
     }
     /* A redraw replaces every row. Whoever works with the keyboard stays where they were: on the same control of the
        same task or, if that is gone, on the task that took its place. */
@@ -429,13 +458,13 @@
         var counts = {};
         Object.keys(VIEWS).forEach(function (v) {
             var seen = {};
-            groupsFor(v).forEach(function (g) { g.tasks.forEach(function (t) { seen[t.id] = 1; }); });
+            groupsFor(v).forEach(function (g) { if (g.key !== "waiting") g.tasks.forEach(function (t) { seen[t.id] = 1; }); });
             counts[v] = Object.keys(seen).length;
         });
         $$("[data-count]").forEach(function (c) { var n = counts[c.dataset.count]; c.textContent = n ? String(n) : ""; });
         var meta = "";
         if (state.view === "today") {
-            var mins = openTasks().filter(function (t) { return t.due_date && t.due_date <= data.today; })
+            var waiting = waitingTasks(), mins = openTasks().filter(function (t) { return t.due_date && t.due_date <= data.today && waiting.indexOf(t) < 0; })
                 .reduce(function (s, t) { return s + (t.estimated_minutes || 0); }, 0);
             var load = data.days[0] ? data.days[0].scheduled_minutes : 0;
             meta = fmtMinutes(mins) + " of work due · " + fmtHours(load) + " / " + fmtHours(data.max_daily_minutes) + "h scheduled";
@@ -451,6 +480,7 @@
         $("#plFilterBtn").classList.toggle("is-active", nf > 0);
         renderCourseChips();
         renderPulse();
+        renderBanner();
     }
 
     /* ------------------------------------------------------------------ rail: views + filters */
@@ -1347,21 +1377,44 @@
     function renderRisk(r) {
         state.risk = r;
         renderPulse();
-        var s = r.summary;
-        riskEl.replaceChildren();
-        if (!s.rescue_recommended && !s.bottlenecks) { riskEl.hidden = true; return; }
-        var lines = [];
+        renderBanner();
+    }
+    /* One calm line for everything that asks for a new plan: what waits from earlier, and a week that is too full. The
+       numbers are there for whoever wants them. It is only drawn again when it changes, so it stays open or focused. */
+    var bannerShows = "";
+    function renderBanner() {
+        var r = state.risk || {}, s = r.summary || {}, waiting = waitingTasks(), n = waiting.length, lines = [];
+        if (s.rescue_recommended || s.bottlenecks) lines.push(s.headline);
         (r.top_risks || []).filter(function (x) { return x.level !== "low"; }).slice(0, 2).forEach(function (x) {
-            lines.push(x.title + ": " + (new Date(x.due) < new Date() ? "overdue since " : Math.round(x.probability * 100) + "% risk of missing ") +
+            lines.push(x.title + ": " + (new Date(x.due) < new Date() ? "was due " : Math.round(x.probability * 100) + "% risk of missing ") +
                        fmtDay(x.due.slice(0, 10)));
         });
         if (r.next_spike) lines.push(fmtDay(r.next_spike.date) + " is " + Math.round(r.next_spike.ratio * 100) + "% of your sustainable load (" + fmtMinutes(r.next_spike.sustainable_minutes) + ")");
         if (r.top_bottleneck && r.top_bottleneck.severity === "alert") lines.push(r.top_bottleneck.message);
-        riskEl.appendChild(el("div", { class: "pl-risk-main" }, icon(s.high ? "triangle-alert" : "activity"),
-            el("div", {}, el("strong", { text: s.headline }), lines.length ? el("ul", {}, lines.map(function (l) { return el("li", { text: l }); })) : null)));
-        if (s.rescue_recommended) riskEl.appendChild(el("button", { type: "button", class: "btn btn-primary btn-sm", onclick: proposeRescue }, icon("wand-sparkles"), "Rescue my week"));
-        riskEl.className = "pl-risk" + (s.high ? " is-high" : "");
-        riskEl.hidden = false;
+        var title = n > 1 ? n + " tasks from earlier are waiting" : n ? quoted(waiting[0].title) + " is waiting from earlier"
+            : s.rescue_recommended ? "This week is fuller than it fits" : s.bottlenecks ? "One task holds up others" : "";
+        var shows = JSON.stringify([title, lines, state.showWaiting]);
+        if (shows === bannerShows) return;
+        bannerShows = shows;
+        var focused = riskEl.contains(document.activeElement) && document.activeElement.className, open = !!$("details[open]", riskEl);
+        riskEl.hidden = !title;
+        riskEl.replaceChildren();
+        if (!title) return;
+        riskEl.appendChild(el("div", { class: "pl-risk-main" }, icon("sunrise", "ic"), el("div", {},
+            el("strong", { text: title }),
+            n || s.rescue_recommended ? el("p", { text: "No need to sort it all out: Rescue my week finds time for what matters, and you can undo it." }) : null,
+            lines.length ? el("details", { open: open }, el("summary", { text: "What’s tight" }), el("ul", {}, lines.map(function (l) { return el("li", { text: l }); }))) : null)));
+        riskEl.appendChild(el("div", { class: "pl-risk-acts" },
+            n ? el("button", { type: "button", class: "btn btn-ghost btn-sm pl-look", "aria-expanded": String(state.showWaiting), "aria-controls": "plList", onclick: lookThrough },
+                   state.showWaiting ? "Put them away" : n > 1 ? "Look through them" : "Look at it") : null,
+            n || s.rescue_recommended ? el("button", { type: "button", class: "btn btn-primary btn-sm pl-rescue-btn", onclick: proposeRescue }, icon("wand-sparkles"), "Rescue my week") : null));
+        if (focused) { var again = $$("button, summary", riskEl).filter(function (b) { return b.className === focused; })[0]; if (again) again.focus({ preventScroll: true }); }
+    }
+    function lookThrough() {
+        state.showWaiting = !state.showWaiting;
+        if (state.showWaiting && state.view !== "today") setView("today"); else render();
+        var first = state.showWaiting && $('.pl-group[data-group="waiting"]', list);
+        if (first) first.scrollIntoView({ block: "nearest" });
     }
     async function proposeRescue() {
         rescueEl.hidden = false;
@@ -1453,5 +1506,9 @@
     else if (window.SPShell) window.SPShell.closeInspector();
     loadRuleInsights();
     loadRisk(true);
+    if (new URLSearchParams(location.search).has("rescue")) {      // "Rescue my week" on the dashboard
+        history.replaceState(null, "", "/planner");
+        proposeRescue();
+    }
     window.SyllabixPlanner = { refresh: refresh, setView: setView, parse: parseLocal, state: state };
 })();

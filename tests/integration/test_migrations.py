@@ -66,7 +66,7 @@ def test_each_migration_file_is_itself_rerunnable(empty_db, version):
 @pytest.mark.parametrize("table, columns", [
     ("symbolic_rules", {"id", "user_id", "name", "kind", "source_nl", "lisp_code", "is_active", "priority", "version", "updated_at",
                         "is_sample"}),
-    ("planner_tasks", {"recurrence", "sort_order", "calibration_opt_out", "origin", "is_sample"}),
+    ("planner_tasks", {"recurrence", "sort_order", "calibration_opt_out", "origin", "is_sample", "archived_at"}),
     ("user_velocity_profiles", {"scope_type", "scope_key", "multiplier", "sample_count"}),
     ("user_energy_curves", {"hour_bucket", "efficiency_score", "sample_count"}),
     ("fsrs_states", {"stability", "difficulty", "retrievability", "next_review_at", "last_rating", "reps", "lapses"}),
@@ -75,7 +75,8 @@ def test_each_migration_file_is_itself_rerunnable(empty_db, version):
                         "last_heartbeat_at", "client_active_seconds", "outcome", "is_sample"}),
     ("achievements", {"category", "track", "tier", "sort_order"}), ("user_achievements", {"seen_at"}),
     ("users", {"onboarding_completed", "study_mode", "has_sample_data", "email_verified", "newsletter_subscribed",
-               "google_sub", "password_set", "session_version"}),
+               "google_sub", "password_set", "session_version", "weekly_reset_week"}),
+    ("user_feedback", {"id", "user_id", "kind", "message", "route", "created_at"}),
     ("password_reset_tokens", {"id", "user_id", "token_hash", "expires_at", "used_at", "created_at"}),
 ])
 def test_the_migrated_schema_has_every_column(empty_db, table, columns):

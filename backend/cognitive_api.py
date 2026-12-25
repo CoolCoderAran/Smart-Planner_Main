@@ -21,6 +21,7 @@ import crisis_recovery
 import db
 import fsrs_scheduler
 import intelligence
+import milestones
 import planner
 import rebalance
 import revisions
@@ -259,6 +260,7 @@ def rescue_apply(user_id):
     except rebalance.StalePlanError as exc:
         conn.rollback()
         return api_error(str(exc) + " Generate a fresh rescue plan.", "PLAN_STALE", 409, details=exc.details)
+    milestones.reach(conn, user_id, "first_rescue")
     conn.commit()
     if summary.pop("needs_push"):
         calendar_engine.schedule_push(user_id)

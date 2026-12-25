@@ -24,7 +24,7 @@ import db
 
 logger = logging.getLogger("syllabix.ai_metrics")
 
-METRICS_KEEP = 500          # per user, newest first (pruned on write, like sync_history)
+METRICS_KEEP = 500          # per user, newest first (pruned on write, like sync_history). Milestones stay (milestones.py).
 
 _INSERT = """INSERT INTO ai_request_metrics
                  (user_id, endpoint, model, status, error_code, latency_ms,
@@ -60,8 +60,9 @@ def log_request(user_id, endpoint, status, *, model=None, error_code=None, laten
 
 def _prune(conn, user_id):
     conn.execute(
-        """DELETE FROM ai_request_metrics WHERE user_id = %s AND id NOT IN
-               (SELECT id FROM ai_request_metrics WHERE user_id = %s ORDER BY id DESC LIMIT %s)""",
+        """DELETE FROM ai_request_metrics WHERE user_id = %s AND endpoint NOT LIKE 'milestone:%%' AND id NOT IN
+               (SELECT id FROM ai_request_metrics WHERE user_id = %s AND endpoint NOT LIKE 'milestone:%%'
+                 ORDER BY id DESC LIMIT %s)""",
         (user_id, user_id, METRICS_KEEP),
     )
 

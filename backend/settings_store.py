@@ -590,7 +590,7 @@ def revoke_other_sessions(user_id):
 
 def _clear_completed_tasks(conn, user_id):
     return conn.execute(
-        "DELETE FROM planner_tasks WHERE user_id = %s AND (completed = 1 OR is_deleted = 1)",
+        "DELETE FROM planner_tasks WHERE user_id = %s AND archived_at IS NULL AND (completed = 1 OR is_deleted = 1)",
         (user_id,),
     ).rowcount
 
@@ -701,8 +701,8 @@ def _collect_export(conn, user_id):
         "tasks": _rows(
             conn,
             """SELECT id, parent_id, title, subject, priority, due_date, due_time,
-                      estimated_minutes, completed, completed_at, notes, created_at
-                 FROM planner_tasks WHERE user_id = %s AND is_deleted = 0 ORDER BY id""",
+                      estimated_minutes, completed, completed_at, archived_at, notes, created_at
+                 FROM planner_tasks WHERE user_id = %s AND (is_deleted = 0 OR archived_at IS NOT NULL) ORDER BY id""",
             (user_id,),
         ),
         "focus_sessions": _rows(
@@ -728,6 +728,8 @@ def _collect_export(conn, user_id):
                 WHERE ua.user_id = %s ORDER BY ua.earned_at""",
             (user_id,),
         ),
+        "feedback": _rows(
+            conn, "SELECT created_at, kind, message, route FROM user_feedback WHERE user_id = %s ORDER BY id", (user_id,)),
     }
 
 
@@ -756,7 +758,7 @@ def export_data(user_id):
     writer = csv.writer(buffer)
     _csv_section(writer, "TASKS",
                  ["id", "parent_id", "title", "subject", "priority", "due_date", "due_time",
-                  "estimated_minutes", "completed", "completed_at", "notes", "created_at"],
+                  "estimated_minutes", "completed", "completed_at", "archived_at", "notes", "created_at"],
                  export["tasks"])
     _csv_section(writer, "FOCUS SESSIONS (UTC)",
                  ["id", "mode", "status", "started_at", "completed_at",
@@ -768,6 +770,7 @@ def export_data(user_id):
                  export["events"])
     _csv_section(writer, "ACHIEVEMENTS", ["title", "description", "earned_at"],
                  export["achievements"])
+    _csv_section(writer, "FEEDBACK (UTC)", ["created_at", "kind", "message", "route"], export["feedback"])
 
     return Response(
         buffer.getvalue(),

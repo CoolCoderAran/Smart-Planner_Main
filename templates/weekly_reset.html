@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="{{ user_prefs.theme if user_prefs.authenticated else '' }}">
+<head>
+    <meta charset="UTF-8">
+    {% include 'partials/head_icons.html' %}
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Weekly Reset | Syllabix</title>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <script src="{{ url_for('static', filename='theme-boot.js') }}"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.4">
+    <link rel="stylesheet" href="{{ url_for('static', filename='weekly_reset.css') }}?v=1.0">
+</head>
+<body class="ws-body">
+{% macro icon(name, cls='ic') -%}<svg class="{{ cls }}" aria-hidden="true" focusable="false"><use href="#i-{{ name }}"/></svg>{%- endmacro %}
+{% macro finish(label, cls) %}
+<form method="POST" action="/weekly-reset">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" name="done" value="1" class="btn {{ cls }}">{{ label }}</button>
+</form>
+{% endmacro %}
+{% set shell_title = 'Weekly Reset' %}
+{% set shell_sub = back.first.strftime('%b ') ~ back.first.day ~ ' – ' ~ (back.last.strftime('%b ') if back.last.month != back.first.month else '') ~ back.last.day ~ ' · about a minute' %}
+{% set shell_actions %}{{ finish('Skip', 'btn-ghost') }}{% endset %}
+{% include 'partials/page_open.html' %}
+
+<main class="rs" id="main">
+    <section class="rs-card" aria-labelledby="rsBack">
+        <h2 id="rsBack">{{ word }}</h2>
+        <dl class="rs-figures">
+            <div><dt>{{ icon('circle-check', 'ic ic-sm') }} Done</dt>
+                <dd>{{ back.tasks_done }} <small>task{{ '' if back.tasks_done == 1 else 's' }}</small></dd>
+                {% if back.steps_done %}<dd class="rs-note">and {{ back.steps_done }} step{{ '' if back.steps_done == 1 else 's' }} of bigger ones</dd>{% endif %}</div>
+            <div><dt>{{ icon('timer', 'ic ic-sm') }} Focus</dt>
+                <dd>{% if back.focus_minutes >= 60 %}{{ back.focus_minutes // 60 }} <small>h</small> {% endif %}{% if back.focus_minutes % 60 or not back.focus_minutes %}{{ back.focus_minutes % 60 }} <small>min</small>{% endif %}</dd>
+                {% if back.more_focus %}<dd class="rs-note">{{ back.more_focus }} min more than the week before</dd>{% endif %}</div>
+            <div><dt>{{ icon('calendar-check', 'ic ic-sm') }} Days you studied</dt>
+                <dd>{{ back.days_active }} <small>of 7</small></dd>
+                {% if back.streak > 1 %}<dd class="rs-note">{{ back.streak }} days in your current rhythm</dd>{% endif %}</div>
+        </dl>
+        <ol class="rs-days" aria-label="Your week, day by day">
+            {% for day in back.days %}
+            <li class="{{ 'is-active' if day.active }}"><span class="rs-dot">{% if day.active %}{{ icon('check', 'ic ic-sm') }}{% endif %}</span>
+                <span aria-hidden="true">{{ day.date.strftime('%a') }}</span>
+                <span class="sr-only">{{ day.date.strftime('%A') }}{% if day.minutes %}: {{ day.minutes }} minutes of focus{% elif day.active %}: something done{% endif %}</span></li>
+            {% endfor %}
+        </ol>
+        {% if back.titles %}
+        <ul class="rs-done" aria-label="Finished last week">
+            {% for title in back.titles %}<li>{{ icon('check', 'ic ic-sm') }} <span>{{ title }}</span></li>{% endfor %}
+            {% if back.more %}<li class="rs-more">and {{ back.more }} more</li>{% endif %}
+        </ul>
+        {% endif %}
+    </section>
+
+    <section class="rs-card" id="resetOpen" aria-labelledby="rsOpen" tabindex="-1">
+        {% if left %}
+        <h2 id="rsOpen">Still open: <span id="resetCount">{{ waiting_word }}</span></h2>
+        <p class="rs-lead">Keep what still matters and let go of the rest. Each task moves to the next time its weekday comes round, so nothing piles up.</p>
+        <form method="POST" action="/weekly-reset" id="resetForm">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="rs-all">
+                <button type="submit" name="move" value="all" class="btn btn-primary">{{ icon('calendar-clock') }} Move all to the days ahead</button>
+                <button type="submit" name="archive" value="all" class="btn btn-ghost">Archive all</button>
+            </div>
+            <ul class="rs-open">
+                {% for t in left %}
+                <li data-task="{{ t.id }}">
+                    <div class="rs-task"><span class="rs-title">{{ t.title }}</span>
+                        <span class="rs-meta">{% if t.subject and t.subject != 'General' %}{{ t.subject }} · {% endif %}was due {{ t.was_due }}</span></div>
+                    <div class="rs-acts">
+                        <button type="submit" name="move" value="{{ t.id }}" class="btn btn-ghost btn-sm">Move to {{ t.moves_label }}{% if t.at %}, {{ t.at }}{% endif %}<span class="sr-only">: {{ t.title }}</span></button>
+                        <button type="submit" name="archive" value="{{ t.id }}" class="btn btn-ghost btn-sm">Archive<span class="sr-only"> {{ t.title }}</span></button>
+                    </div>
+                </li>
+                {% endfor %}
+            </ul>
+            {% if left_count > left|length %}<p class="rs-lead">…and {{ left_count - left|length }} more. “All” includes them.</p>{% endif %}
+        </form>
+        <p class="rs-hint">Archived tasks are out of sight, not gone: Planner → Completed has them.</p>
+        {% else %}
+        <h2 id="rsOpen">Nothing left over</h2>
+        <p class="rs-lead">Everything from before this week is done or has its new day.</p>
+        {% endif %}
+    </section>
+
+    <div class="rs-end">{{ finish('Done, on to this week', 'btn-primary') }}</div>
+</main>
+
+{% include 'partials/page_close.html' %}
+<script src="{{ url_for('static', filename='weekly_reset.js') }}?v=1.0"></script>
+</body>
+</html>

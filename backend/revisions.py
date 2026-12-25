@@ -40,7 +40,7 @@ from timezones import utc_text
 
 TASK_FIELDS = (
     "title", "subject", "notes", "due_date", "due_time", "estimated_minutes",
-    "priority", "difficulty", "completed", "is_deleted", "parent_id",
+    "priority", "difficulty", "completed", "is_deleted", "parent_id", "archived_at",
 )
 EVENT_FIELDS = (
     "title", "description", "location", "start_time", "end_time", "is_all_day", "is_deleted",
@@ -220,7 +220,8 @@ def list_revisions(conn, user_id, limit=20):
 
 def _items(conn, user_id, revision_id):
     """The items with their snapshots loaded. A link to a task that no longer exists at all (it was
-    cleared with the sample data, say) is dropped: it can't be written back, and isn't a conflict."""
+    cleared with the sample data, say) is dropped: it can't be written back, and isn't a conflict.
+    A field that is tracked only since the snapshot was taken was empty then."""
     items = [dict(r) for r in conn.execute(
         "SELECT * FROM ai_revision_items WHERE revision_id = %s ORDER BY id", (revision_id,)
     ).fetchall()]
@@ -228,6 +229,8 @@ def _items(conn, user_id, revision_id):
     for item in items:
         for side in ("before", "after"):
             item[side] = item[f"{side}_snapshot"]
+            if item[side]:
+                item[side] = {**dict.fromkeys(_TABLES[item["entity_type"]][1]), **item[side]}
             if item[side] and item[side].get(_TASK_LINK[item["entity_type"]]) is not None:
                 links.append((item[side], _TASK_LINK[item["entity_type"]]))
     exist = {r["id"] for r in conn.execute(

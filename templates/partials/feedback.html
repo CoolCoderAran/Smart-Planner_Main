@@ -1,0 +1,25 @@
+{# "Feedback / Report a bug": opened by any [data-feedback-open], which the sidebar has on every signed-in page. A native modal
+   <dialog>, like the ? window: the browser keeps the focus in it, closes it with Esc and gives the focus back. #}
+<dialog class="kbd-dialog fb-dialog" id="feedback" aria-labelledby="feedbackTitle">
+    <form class="kbd-body" id="feedbackForm" method="dialog" novalidate>
+        <header class="kbd-head">
+            <h2 id="feedbackTitle">Feedback / Report a bug</h2>
+            <button type="button" class="icon-btn" id="feedbackClose" aria-label="Close"><svg class="ic" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
+        </header>
+        <fieldset class="fb-kinds">
+            <legend class="sr-only">What is it?</legend>
+            <label><input type="radio" name="kind" value="idea" checked> Idea or feedback</label>
+            <label><input type="radio" name="kind" value="bug"> Something is broken</label>
+        </fieldset>
+        <label class="fb-label" for="feedbackMessage">Your message</label>
+        <textarea id="feedbackMessage" name="message" rows="5" maxlength="2000" required autofocus aria-describedby="feedbackNote feedbackError"
+                  placeholder="What would help? Or: what did you do, and what happened?"></textarea>
+        <p class="fb-error" id="feedbackError" role="alert"></p>
+        <p class="fb-note" id="feedbackNote">Sent with it: which page you’re on (<code id="feedbackPage"></code>). Nothing else. Please leave out passwords.</p>
+        <div class="fb-actions">
+            <button type="button" class="btn btn-ghost" id="feedbackCancel">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="feedbackSend">Send</button>
+        </div>
+    </form>
+</dialog>
+<script src="{{ url_for('static', filename='feedback.js') }}?v=1.0"></script>

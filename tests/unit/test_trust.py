@@ -28,7 +28,7 @@ def rule(doc="No math after 7 PM.", name="no-late-math"):
     ({"deadline": END}, "deadline", "0 min before it’s due"),
     ({"deadline": END + timedelta(days=3), "best_hours": True}, "peak", "In your best focus hours · 3 days before it’s due"),
     ({"deadline": END - timedelta(minutes=30), "best_hours": True}, "late", "Ends 30 min after the deadline · in your best focus hours"),
-    ({"deadline": NOW, "best_hours": True}, "late", "Overdue: time to catch up · in your best focus hours"),
+    ({"deadline": NOW, "best_hours": True}, "catchup", "Time to catch up on this · in your best focus hours"),
     ({"best_hours": True, "unlocks": ["Essay"]}, "peak", "In your best focus hours · unlocks “Essay”"),
     ({"unlocks": ["Essay", "Talk", "Poster"]}, "unlocks", "Unlocks “Essay” +2"),
     ({"rule": ("breaks", rule()), "deadline": END + timedelta(hours=3)}, "late", "Breaks your rule: No math after 7 PM · 3 h before it’s due"),

@@ -20,7 +20,7 @@ from timezones import minutes_of_day, utc_text
 BEST_ENERGY = 0.7           # of the way from the student's weakest to their strongest hour, as in mcts_scheduler._peak_window
 RULE_WORDS = 60             # what a rule says may be long; the inspector has all of it
 HIGHLIGHTS = 3
-ICONS = {"late": "triangle-alert", "rule": "shield-check", "memory": "brain", "peak": "flame", "unlocks": "arrow-right",
+ICONS = {"catchup": "sunrise", "late": "triangle-alert", "rule": "shield-check", "memory": "brain", "peak": "flame", "unlocks": "arrow-right",
          "deadline": "calendar-check", "free": "clock"}
 
 
@@ -52,7 +52,7 @@ def reason(start, end, now, *, deadline=None, best_hours=False, review=False, ru
     about, words = (rule[0], _rule_words(rule[1])) if rule else (None, "")
     facts = []
     if deadline is not None and deadline <= now:
-        facts.append(("late", "Overdue: time to catch up"))
+        facts.append(("catchup", "Time to catch up on this"))
     elif deadline is not None and end > deadline:
         facts.append(("late", f"Ends {_span(end - deadline)} after the deadline"))
     if about == "breaks":

@@ -32,6 +32,7 @@
 
     <div class="rail-bottom">
         <a href="/docs" class="rail-link{% if active_page == 'docs' %} is-active{% endif %}"{% if active_page == 'docs' %} aria-current="page"{% endif %} title="Quick start (? for shortcuts)">{{ _i('book-open') }}<span class="rail-label">Quick start</span><kbd class="rail-label" aria-hidden="true">?</kbd></a>
+        <button type="button" class="rail-link" data-feedback-open aria-haspopup="dialog" title="Feedback / Report a bug">{{ _i('send') }}<span class="rail-label">Feedback</span></button>
         <a href="/settings" class="rail-link{% if active_page == 'settings' %} is-active{% endif %}"{% if active_page == 'settings' %} aria-current="page"{% endif %} title="Settings">{{ _i('settings') }}<span class="rail-label">Settings</span></a>
         <div class="rail-account">
             <span class="avatar" aria-hidden="true">{{ (_name or 'U')[0]|upper }}</span>

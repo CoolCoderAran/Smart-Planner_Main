@@ -119,8 +119,8 @@ def pacing_advice(summary):
     overdue = summary["overdue"]
     if overdue["count"]:
         top = overdue["top"][0]["title"] if overdue["top"] else "your oldest task"
-        word = "item" if overdue["count"] == 1 else "items"
-        parts.append(f"Clear {overdue['count']} overdue {word} first, starting with “{top}”.")
+        parts.append(f"“{top}” is still waiting. A small start on it is a good first step." if overdue["count"] == 1 else
+                     f"{overdue['count']} tasks are still waiting. “{top}” is a good one to start with.")
     mode = summary["study_mode"]
     parts.append(_PACING[(summary["pressure"]["level"], mode)])
     focus = summary["focus"]

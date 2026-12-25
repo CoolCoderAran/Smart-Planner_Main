@@ -14,10 +14,10 @@ const API = JSON.parse(fs.readFileSync(OUT + "planner_api.json", "utf8"));
 const PAGE = fs.readFileSync(OUT + "planner_page.html", "utf8").replace(/<script src="[^"]*"><\/script>/g, "");
 const IDS = API.ids, copy = (x) => JSON.parse(JSON.stringify(x));
 
-function load({ view = "active" } = {}) {
+function load({ view = "active", search = "" } = {}) {
   const errors = [], vc = new VirtualConsole();
   vc.on("jsdomError", e => errors.push(e.message));
-  const dom = new JSDOM(PAGE, { runScripts: "outside-only", url: "http://localhost/planner", pretendToBeVisual: true, virtualConsole: vc });
+  const dom = new JSDOM(PAGE, { runScripts: "outside-only", url: "http://localhost/planner" + search, pretendToBeVisual: true, virtualConsole: vc });
   const w = dom.window;
   w.__errors = errors;
   w.matchMedia = (q) => ({ matches: q.includes("min-width: 1280px") || q.includes("hover: hover"), addEventListener() {}, removeEventListener() {} });
@@ -343,6 +343,70 @@ const undoOf = (action, ids, created = []) => ({ action, task_ids: ids, created_
     w.SPToast.applied("Nothing had to change.", null, () => {});
     ok("a plan that changed nothing has nothing to undo", toasts(w).pop() === "Nothing had to change." && !button(w, "Undo"));
     ok("rescue: no script errors", !w.__errors.length, w.__errors);
+  }
+
+  /* ===== one calm line for what is late ===== */
+  {
+    const w = load({ view: "today" }); await settle(w);
+    const banner = () => $(w, "#plRisk"), title = () => banner().querySelector("strong").textContent;
+    const act = (label) => [...banner().querySelectorAll("button")].find(b => b.textContent.trim() === label);
+    const ago = (n) => { const d = new Date(w.server.today + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); };
+    await until(() => !banner().hidden);
+    ok("a full week: one calm line, no alarm", title() === "This week is fuller than it fits" && !!act("Rescue my week") && !act("Look through them") && !banner().querySelector("[class*=danger], .is-high"), title());
+    ok("...the numbers are there on request", !banner().querySelector("details").open && banner().querySelector("li").textContent === API.risk.summary.headline);
+    const count0 = count(w, "today"), late = (id, t, n, more) => ({ ...copy(task(w, IDS.plain)), id, title: t, due_date: ago(n), is_overdue: true, ...more });
+    w.server.tasks.push(late(8001, "Old poem", 9), late(8002, "Older poem", 40), late(8003, "Planned poem", 9, { next_block: copy(task(w, IDS.essay).next_block) }), late(8004, "Fresh poem", 1));
+    w.server.waiting = [8001, 8002, 8003];
+    await w.SyllabixPlanner.refresh();
+    ok("late for days: they wait behind the line, not in the list", title() === "2 tasks from earlier are waiting" && !row(w, "Old poem") && !row(w, "Older poem"), title());
+    ok("...a fresh one is among today's tasks, without a red word", /Was due yesterday/.test(rowText(w, "Fresh poem")) && !/overdue/i.test($(w, "#plList").textContent + banner().textContent));
+    ok("...and only that one is counted", Number(count(w, "today")) === Number(count0) + 1, count(w, "today"));
+    banner().querySelector("details").open = true;
+    act("Look through them").focus(); press(w, act("Look through them"));
+    ok("look through them: they are listed, with a way back", !!row(w, "Old poem") && row(w, "Old poem").closest(".pl-group").dataset.group === "waiting" && act("Put them away").getAttribute("aria-expanded") === "true");
+    ok("...the keyboard stays on the button, and what was open stays open", w.document.activeElement === act("Put them away") && banner().querySelector("details").open);
+    ok("...the number of today's tasks stays the same", Number(count(w, "today")) === Number(count0) + 1);
+    press(w, row(w, "Old poem").querySelector(".pl-check"));
+    ok("one is done: the line knows at once", title() === "“Older poem” is waiting from earlier", title());
+    press(w, button(w, "Undo"));
+    ok("...and its undo as well", title() === "2 tasks from earlier are waiting");
+    press(w, act("Put them away"));
+    ok("put away again", !row(w, "Old poem") && !!act("Look through them"));
+    type(w, $(w, "#plInput"), "poem");
+    ok("a search finds them all the same", !!row(w, "Old poem") && !!row(w, "Older poem"));
+    type(w, $(w, "#plInput"), "");
+    w.SyllabixPlanner.setView("active");
+    ok("“All active” leaves nothing out", !!row(w, "Old poem") && !!row(w, "Planned poem"));
+    press(w, act("Look through them"));
+    ok("from another view, the button leads to them", w.SyllabixPlanner.state.view === "today" && !!row(w, "Old poem"));
+    ok("late tasks: no script errors", !w.__errors.length, w.__errors);
+  }
+  {
+    const w = load({ view: "today", search: "?rescue=1" });
+    const sent = await post(w);
+    ok("“Rescue my week” on the dashboard: the plans are asked for at once", sent.url === "/api/rescue/propose" && !$(w, "#plRescue").hidden && w.location.search === "", sent.url);
+    sent.answer(API.rescue); await until(() => $$(w, ".pl-plan").length === 3);
+    ok("...and shown", $$(w, ".pl-plan").length === 3);
+  }
+
+  /* ===== the archive ===== */
+  {
+    const w = load({ view: "completed" }); await settle(w);
+    ok("nothing archived, nothing shown", !$(w, '[data-group="archived"]'));
+    w.server.archived = [{ id: 7001, title: "Old project", subject: "Art" }, { id: 7002, title: "Older project", subject: "General" }];
+    await w.SyllabixPlanner.refresh();
+    const names = () => $$(w, ".pl-archived .pl-title").map(t => t.textContent).join();
+    ok("archived tasks are under “Completed”", names() === "Old project,Older project" && $(w, ".pl-archived button").getAttribute("aria-label") === "Restore Old project", names());
+    press(w, $(w, ".pl-archived button"));
+    ok("restore: out of the archive at once", names() === "Older project");
+    let sent = await post(w); sent.answer(REFUSED, 500); await until(() => $(w, ".toast.error"));
+    ok("restore refused: still there, with the reason", names() === "Old project,Older project" && toasts(w)[0] === "Couldn’t restore “Old project”: Not now.", toasts(w));
+    press(w, $(w, ".pl-archived button")); sent = await post(w);
+    w.server.archived.shift();
+    sent.answer({ success: true, restored: 1 }); await until(() => /is back/.test(status(w))); await settle(w);
+    ok("restored: says where it is", sent.url === "/planner/restore/7001" && names() === "Older project" && /All active/.test(status(w)), status(w));
+    w.server.archived = []; await w.SyllabixPlanner.refresh();
+    ok("archive: no script errors", !names() && !w.__errors.length, w.__errors);
   }
 
   /* ===== export menu ===== */
