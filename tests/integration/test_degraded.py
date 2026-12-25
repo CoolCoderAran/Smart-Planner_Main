@@ -53,8 +53,17 @@ def test_the_dashboard_without_its_schedule(student, sql, times_out, caplog):
     r = student.raw.get("/dashboard")
     page = r.get_data(as_text=True)
     assert r.status_code == 200 and "Could not build dashboard workspace data" in caplog.text
-    assert "Essay" in page and "Start with Essay" in page                                  # next task and suggestion are still there
+    assert 'aria-label="Start with “Essay”"' in page and "Planned for now" in page          # the task to start with is still there
+    assert "We couldn’t load your schedule just now." in page and "Plan my week" in page
     assert 'data-required="true"' in page and "/resend-verification" in page               # and so is what comes later: the welcome steps, the banner
+
+
+def test_the_dashboard_without_a_task_to_start_with(student, times_out, caplog):
+    times_out("SELECT task_id, depends_on_task_id FROM task_dependencies")
+    r = student.raw.get("/dashboard")
+    page = r.get_data(as_text=True)
+    assert r.status_code == 200 and "Could not pick the task to start with" in caplog.text
+    assert 'id="startWith"' not in page and "Study: Essay" in page                         # nothing, rather than "Nothing to do"
 
 
 def test_the_dashboard_without_knowing_whether_the_address_is_verified(student, times_out):

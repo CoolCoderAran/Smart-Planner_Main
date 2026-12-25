@@ -1,7 +1,7 @@
 """MCTS rebalance end to end (HTTP + PostgreSQL): preferences, hidden calendars, prerequisite
 ordering, buffers around real events, minimal churn, stale plans (calendar change, hand-moved
 block, plan in the past), two tabs applying at once, focus velocity, rate limiting + retention,
-the search-budget clamp, and the Dashboard "Rebalance Week" button's backend path."""
+the search-budget clamp, and the dashboard's "Plan my week" button's backend path."""
 import os
 import threading
 from datetime import datetime, timedelta, timezone
@@ -184,7 +184,7 @@ def test_no_open_tasks_is_a_friendly_empty_plan(client):
 
 def test_rebalance_is_rate_limited_and_old_previews_are_pruned(client, sql, quota_used):
     client.post("/planner/add", json={"title": "Essay", "estimated_minutes": 60, "due_date": soon(3)})
-    quota_used(client.user_id, "rebalances", intelligence.REBALANCE_PER_MINUTE)
+    quota_used(client.user_id, "week plans", intelligence.REBALANCE_PER_MINUTE)
     r = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250})
     assert r.status_code == 429 and r.get_json()["code"] == "RATE_LIMITED"
     sql("DELETE FROM auth_throttle")
@@ -239,12 +239,12 @@ def test_load_inputs_clamps_the_search_budget(make_user, app):
 
 
 # --------------------------------------------------------------------------- the Dashboard button's backend path
-def test_rebalance_week_button_preview_apply_and_refreshed_dashboard(client, seed, sql):
-    html = client.get("/dashboard").get_data(as_text=True)
-    assert 'id="rebalanceBtn"' in html and 'id="schedule"' in html and 'class="section-head"' in html
+def test_plan_my_week_preview_apply_and_refreshed_dashboard(client, seed, sql):
+    assert 'id="planBtn"' not in client.get("/dashboard").get_data(as_text=True)              # there is nothing to plan yet
     js = open(os.path.join(os.path.dirname(__file__), "..", "..", "static", "dashboard.js"), encoding="utf-8").read()
-    assert '"/api/intelligence/rebalance"' in js and '"/api/intelligence/rebalance/apply"' in js and "coming soon" not in js
+    assert '"/api/intelligence/rebalance"' in js and '"/api/intelligence/rebalance/apply"' in js
     seed.task(client.user_id, "Essay draft", due_date=soon(4), estimated_minutes=120, priority=1)
+    assert 'id="planBtn"' in client.get("/dashboard").get_data(as_text=True)
     body = client.post("/api/intelligence/rebalance", json={"horizon_days": 7}).get_json()
     assert body.get("proposal_id") and body.get("best")
     res = client.post("/api/intelligence/rebalance/apply", json={"proposal_id": body["proposal_id"], "option": body["best"]}).get_json()

@@ -85,7 +85,7 @@ def _store_proposal(conn, user_id, kind, payload):
 def rebalance_rate_error(user_id):
     """The optimizer is CPU-bound (up to ~0.5 s a run), so previews get their own quota. AI
     quotas (ai_request_log) are untouched: a rebalance makes no model call."""
-    return throttle.quota_error("rebalances", user_id, REBALANCE_PER_MINUTE, REBALANCE_PER_DAY)
+    return throttle.quota_error("week plans", user_id, REBALANCE_PER_MINUTE, REBALANCE_PER_DAY)
 
 
 def _load_proposal(conn, user_id, proposal_id, kind):
@@ -310,7 +310,7 @@ def rebalance_apply(user_id):
     except rebalance.StalePlanError as exc:
         conn.rollback()
         log_request(user_id, "rebalance_apply", "stale", error_code="PLAN_STALE", latency_ms=timer.ms)
-        return api_error(str(exc) + " Re-run Rebalance to get a fresh plan.", "PLAN_STALE", 409,
+        return api_error(str(exc) + " Make a new plan to go on.", "PLAN_STALE", 409,
                          details=exc.details)
     conn.commit()
     _push_if(user_id, summary.pop("needs_push"))

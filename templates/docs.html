@@ -12,7 +12,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.5">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.6">
     <link rel="stylesheet" href="{{ url_for('static', filename='docs.css') }}?v=1.1">
 </head>
 <body class="ws-body">
@@ -69,7 +69,7 @@
         <div class="doc-prose">
             <article data-doc data-keywords="mcts monte carlo tree search schedule plan">
                 <h3>It plays your week out before you live it</h3>
-                <p><strong>Rebalance Week</strong> cuts your open tasks into study blocks and tries out hundreds of ways to place them around your calendar. Good starts are explored further, bad ones are dropped. That is Monte Carlo Tree Search (MCTS), the idea behind strong Go programs. Every try gets a score: deadlines met, first things first, hard work in your best hours, no overloaded day, few changes. The dashboard button applies the best plan at once; <a href="/ai">Syllabix AI</a> → Rebalance lets you compare plans first. Your own events never move, and History undoes any plan.</p>
+                <p><strong>Plan my week</strong> cuts your open tasks into study blocks and tries out hundreds of ways to place them around your calendar. Good starts are explored further, bad ones are dropped. That is Monte Carlo Tree Search (MCTS), the idea behind strong Go programs. Every try gets a score: deadlines met, first things first, hard work in your best hours, no overloaded day, few changes. The dashboard button applies the best plan at once; <a href="/ai">Syllabix AI</a> → Week plan lets you compare plans first. Your own events never move, and History undoes any plan.</p>
             </article>
             <article data-doc data-keywords="lisp defrule hard soft sandbox">
                 <h3>Your rules come first</h3>
@@ -81,7 +81,7 @@
             </article>
             <article data-doc data-keywords="weekly reset review week archive overdue late rescue">
                 <h3>Falling behind is normal</h3>
-                <p>Late tasks don’t turn red. After a few days they wait behind one line in the Planner, and <strong>Rescue my week</strong> finds time for them. Once a week the dashboard offers the <a href="/weekly-reset">Weekly Reset</a>: a minute to see what you got done and to move or archive what is still open. Skip it whenever you like.</p>
+                <p>Late tasks don’t turn red. After a few days they wait behind one line in the Planner, and <strong>Rescue my week</strong> finds time for them. Once a week the dashboard offers to <a href="/weekly-reset">sort out last week</a>: a minute to see what you got done and to move or archive what is still open. Skip it whenever you like.</p>
             </article>
             <article data-doc data-keywords="calibration velocity estimate energy focus">
                 <h3>It learns your pace</h3>
@@ -89,7 +89,7 @@
             </article>
             <article data-doc data-keywords="fsrs spaced repetition memory retention exam review flashcards">
                 <h3>It reviews just before you forget</h3>
-                <p>Open an exam or a set of flashcards in the Planner and switch on <strong>Memory</strong>. After each review you say how well you remembered. A forgetting model called FSRS turns that into the day your recall would drop below 90%, and Rebalance Week books a short review right before it.</p>
+                <p>Open an exam or a set of flashcards in the Planner and switch on <strong>Memory</strong>. After each review you say how well you remembered. A forgetting model called FSRS turns that into the day your recall would drop below 90%, and <strong>Plan my week</strong> books a short review right before it.</p>
             </article>
         </div>
     </section>

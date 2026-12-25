@@ -88,6 +88,27 @@ async function visitor(viewport, isMobile) {
 }
 const none = (name, list) => check(name, list.length === 0, list.slice(0, 5).join(" | ") + (list.length > 5 ? ` … ${list.length} in all` : ""));
 
+/* ---- the dashboard: what DESIGN_RULES.md says and only a browser can measure ---- */
+async function dashboard(page, size, height) {
+  const measured = () => page.evaluate(() => {
+    const top = s => [...document.querySelectorAll(s)].find(e => e.checkVisibility()).getBoundingClientRect().top + scrollY, bar = document.querySelector("#figures");
+    return { rows: new Set([...bar.children].map(e => Math.round(e.getBoundingClientRect().top))).size, figures: bar.children.length, barHeight: Math.round(bar.getBoundingClientRect().height),
+             sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth, cut: [...bar.children, ...document.querySelectorAll(".week-day")].filter(e => e.scrollWidth > e.clientWidth + 1).length,
+             tasks: Math.round(top(".tasks-col h3")), timeline: Math.round(top(".timeline-col h3")), main: [...document.querySelectorAll("main .btn-primary")].filter(e => e.checkVisibility()).length,
+             panel: document.querySelector("#workspace").dataset.inspector };
+  });
+  const at = await measured();
+  check(`${size}: dashboard: today's tasks begin on the first screen, the timeline not above them`, at.tasks < height && at.timeline >= at.tasks - 4, JSON.stringify(at));
+  check(`${size}: dashboard: one main button, and the side panel is closed`, at.main === 1 && at.panel === "closed", JSON.stringify(at));
+  const widths = size === "phone" ? [320, 375, 430] : size === "tablet" ? [600, 768, 899] : [900, 1024, 1180, 1280, 1440, 1920], bad = [];
+  for (const width of widths) {
+    await page.setViewportSize({ width, height });
+    const m = await measured();
+    if (m.rows !== 1 || m.figures !== 5 || m.barHeight > 60 || m.cut || m.sideways > 0) bad.push(width + "px: " + JSON.stringify(m));
+  }
+  check(`${size}: dashboard: five figures in one slim row (${widths.join(", ")} px)`, bad.length === 0, bad.join(" | "));
+}
+
 /* ---- nothing sticks out, is cut off or lies under something, at any size ---- */
 async function viewports() {
   await Promise.all([["phone", PHONE, true], ["tablet", TABLET, true], ["desktop", DESKTOP, false]].map(async ([size, viewport, isMobile]) => {
@@ -97,6 +118,7 @@ async function viewports() {
       let found = await page.evaluate(() => AUDIT.layout());
       if (/^planner, (a task|export|rescue)/.test(name)) found = found.filter(f => !/lies under/.test(f));         // the drawer, the menu and the messages are meant to lie on top
       none(`${size}: ${name} fits`, found);
+      if (name === "dashboard") { await dashboard(page, size, viewport.height); await page.setViewportSize(viewport); }
     }
     await close(size);
   }));

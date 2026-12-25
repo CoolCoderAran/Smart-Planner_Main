@@ -109,6 +109,15 @@ def test_feature_stylesheets_are_fully_theme_driven(sheet):
     assert re.findall(LITERAL_COLOUR, css) == []
 
 
+def test_no_page_uses_the_words_that_the_design_rules_replace():
+    """The table under "Words" in DESIGN_RULES.md is the list: “Not” on the left, “But” on the right."""
+    words = re.findall(r"^\| “([^”]+)” \|", read("DESIGN_RULES.md"), re.M)
+    pages = [os.path.join(folder, name) for top in ("templates", "static") for folder, _dirs, names in os.walk(os.path.join(ROOT, top))
+             for name in names if name.endswith((".html", ".js")) and "vendor" not in folder]
+    found = [f"{os.path.relpath(page, ROOT)}: {word}" for page in pages for word in words if word.lower() in read(page).lower()]
+    assert len(words) >= 8 and len(pages) > 50 and found == []
+
+
 def test_tour_css_uses_the_semantic_tokens():
     tour = read("static/tour.css")
     assert all(t in tour for t in ("var(--bg-elevated)", "var(--border-hairline)", "var(--text-primary)",

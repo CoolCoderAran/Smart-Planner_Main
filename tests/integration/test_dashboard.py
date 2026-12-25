@@ -4,6 +4,7 @@ CRUD that still goes through the classic planner routes, theme persistence + leg
 migration, and the unverified-email banner. One student's seeded week (TestDashboard, in order)."""
 import re
 from datetime import datetime, timedelta, timezone
+from html import unescape
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -68,6 +69,15 @@ def dash(app, sql):
         yield SimpleNamespace(c=c, tok=tok, uid=uid, ids=ids, now=now, html=c.get("/dashboard").get_data(as_text=True))
 
 
+def text(html):
+    """What a reader sees of a piece of HTML."""
+    return " ".join(unescape(re.sub(r"<[^>]+>", " ", html)).split())
+
+
+def figures(page):
+    return [text(li) for li in re.findall(r'<li class="metric">(.*?)</li>', page, re.S)]
+
+
 class TestDashboard:
     def test_the_workspace_renders_every_region_and_widget(self, dash):
         html = dash.html
@@ -76,16 +86,15 @@ class TestDashboard:
         assert re.search(r'<html lang="en" data-theme="obsidian"', html)
         assert "nordic" not in html.lower()
         assert re.findall(r'data-theme-choice="(\w+)"', html) == ["obsidian", "modern", "glass", "midnight"]
-        assert 'id="dictMic"' in html and 'data-slot="transcript"' in html
-        assert 'data-action="rebalance-week"' in html and "Rebalance Week" in html
-        assert all(x in html for x in ("Deadline pressure · 72h", 'data-slot="focus-velocity"', "data-terra-connect"))
+        assert html.index('id="addBar"') < html.index('id="startWith"') < html.index('id="figures"') < html.index('id="schedule"')
+        assert "The next 3 days" in html and 'data-inspector="closed"' in html
         assert html.count('role="tab"') == 7 and html.count('role="tabpanel"') == 7
         assert len(re.findall(r'role="tabpanel"[^>]*data-day-panel="[^"]+" hidden', html)) == 6
 
     def test_user_content_is_escaped_and_the_canvas_shows_the_week(self, dash):
         html = dash.html
         assert "<script>alert(1)</script>" not in html and "&lt;script&gt;alert(1)&lt;/script&gt;" in html
-        assert re.search(r'Pending tasks</span>\s*<span class="metric-value">6<', html)
+        assert figures(html) == ["6 open tasks · 7 h", "25 /120 min focus today", "7 day streak", "3 events today", "0 % done"]
         assert "Overdue essay" in html and "Was due yesterday" in html and "Read novel ch. 4" in html
         assert "Overdue ·" not in html and "is-danger" not in html                        # late, and no reason to shout
         assert "6 AM" in html and "Early class" in html                                   # timeline widened
@@ -103,7 +112,7 @@ class TestDashboard:
         pr = out["pressure"]
         assert pr["task_count"] == 4 and pr["overdue_count"] == 1
         assert pr["pct"] > 0 and pr["level"] in ("light", "steady", "tight", "over")
-        assert len(out["velocity"]["bars"]) == 7 and out["velocity"]["has_data"] and out["velocity"]["bars"][-1]["is_today"]
+        assert out["velocity"]["minutes"] == [25, 50, 75, 25, 50, 75, 25] and out["velocity"]["today"] == 25 and out["velocity"]["has_data"]
         assert out["week"][0]["is_today"] and len(out["week"][0]["overdue"]) == 1
         assert [e["title"] for e in out["week"][1]["events"]] == ["Tomorrow lab"]
 
@@ -190,11 +199,168 @@ def test_events_with_odd_times_do_not_break_the_week(workspace):
     assert [[e["title"] for e in day["all_day"]] for day in (monday, tuesday, wednesday)] == [["Holiday"], ["No end"], []]
 
 
-def test_the_suggestion_for_a_day_with_events_but_no_tasks(make_client, seed):
+# --------------------------------------------------------------------------- the one task to start with
+WEDNESDAY = datetime(2027, 1, 6, 15, 0, tzinfo=TZ)
+
+
+@pytest.fixture
+def first(app, make_client, sql):
+    """``first({title: (due date, due time, priority)}, blocks={title: start}, needs={title: title})`` -> what the dashboard
+    says to start with on Wednesday, January 6, at 3 PM."""
+    def pick(tasks, blocks=None, needs=None, use_24h=False):
+        c = make_client("America/New_York")
+        ids = {}
+        for title, (date, time, priority, *more) in tasks.items():
+            ids[title] = sql.insert("planner_tasks", user_id=c.user_id, title=title, due_date=date, due_time=time, priority=priority,
+                                    **(more[0] if more else {}))
+        for step, (of, done) in (needs or {}).pop("steps", {}).items():
+            ids[step] = sql.insert("planner_tasks", user_id=c.user_id, title=step, parent_id=ids[of], completed=done)
+        for title, start in (blocks or {}).items():
+            start = datetime.fromisoformat(f"2027-01-{start}").replace(tzinfo=TZ).astimezone(timezone.utc)
+            sql.insert("events", user_id=c.user_id, title="Study", start_time=f"{start:%Y-%m-%d %H:%M:%S}", is_all_day=0, source="ai",
+                       end_time=f"{start + timedelta(hours=1):%Y-%m-%d %H:%M:%S}", planner_task_id=ids[title])
+        for title, before in (needs or {}).items():
+            sql.insert("task_dependencies", returning="task_id", user_id=c.user_id, task_id=ids[title], depends_on_task_id=ids[before])
+        with app.test_request_context("/"):
+            conn = db.get_db()
+            settings = {**settings_store.get_settings(conn, c.user_id), "time_format": "24h" if use_24h else "12h"}
+            found = dashboard_data.start_with(conn, c.user_id, WEDNESDAY, settings, dashboard_data.fetch_active_tasks(conn, c.user_id))
+        return found and (found["title"], *(fact for fact in found["facts"] if fact != "30 min"))           # (every task has that)
+    return pick
+
+
+NO_DATE = None, None
+TODAY, TOMORROW, YESTERDAY, LAST_WEEK = "2027-01-06", "2027-01-07", "2027-01-05", "2026-12-30"
+
+
+@pytest.mark.parametrize("tasks, blocks, answer", [
+    ({}, {}, None),
+    ({"Lab": (TODAY, "16:00", 1), "Essay": ("2027-01-10", "09:00", 3)}, {"Essay": "06 14:30"},            # the plan says: now
+     ("Essay", "Planned for now", "due Sunday, 9:00 AM")),
+    ({"Poem": (TODAY, "23:00", 1), "Lab": (TODAY, "17:00", 3)}, {}, ("Lab", "Due today, 5:00 PM")),        # the next deadline
+    ({"Poem": (TODAY, None, 3), "Lab": (TODAY, "23:59", 1)}, {}, ("Lab", "Due today")),                    # ...or what matters more
+    ({"Late": (YESTERDAY, None, 1), "Lab": (TODAY, "21:00", 3)}, {}, ("Lab", "Due today, 9:00 PM")),       # this one can still be on time
+    ({"Late": (YESTERDAY, None, 3), "Essay": (TOMORROW, None, 1)}, {"Essay": "06 18:00"}, ("Late", "Was due yesterday")),
+    ({"Late": (YESTERDAY, None, 2), "Missed": (TODAY, "09:00", 1)}, {}, ("Missed", "Was due today, 9:00 AM")),
+    ({"Late": (YESTERDAY, None, 1), "Essay": (TOMORROW, "08:00", 3)}, {"Late": "08 10:00"}, ("Essay", "Due tomorrow, 8:00 AM")),   # it has its day
+    ({"Late": (YESTERDAY, None, 1), "Essay": (TOMORROW, None, 3)}, {"Late": "06 19:00"}, ("Late", "Was due yesterday")),
+    ({"Essay": (TOMORROW, None, 1), "Talk": NO_DATE + (3,)}, {"Talk": "06 18:30"}, ("Talk", "Planned for 6:30 PM")),
+    ({"Exam": ("2027-03-04", "10:00", 1), "Essay": ("2027-01-14", "10:00", 3)}, {}, ("Essay", "Due Jan 14, 10:00 AM")),            # soon beats important
+    ({"Exam": ("2028-03-04", None, 1), "Talk": NO_DATE + (1,)}, {}, ("Exam", "Due Mar 4, 2028")),
+    ({"Essay": ("2027-01-09", "08:00", 2), "Exam": ("2027-01-09", "17:00", 1)}, {}, ("Exam", "Due Saturday, 5:00 PM")),
+    ({"Essay": ("2027-01-09", None, 1), "Talk": NO_DATE + (3,)}, {"Talk": "08 09:00"}, ("Talk", "No due date")),
+    ({"Talk": NO_DATE + (2,), "Read": NO_DATE + (1, {"subject": "English", "estimated_minutes": 45})}, {}, ("Read", "No due date", "English", "45 min")),
+    ({"Old": (LAST_WEEK, None, 1), "Talk": NO_DATE + (3,)}, {}, ("Talk", "No due date")),                  # what waits, waits
+    ({"Dentist": (TODAY, "16:00", 1, {"origin": "google"}), "Class": (TODAY, "17:00", 1, {"subject": "Google Calendar"})}, {}, None),       # not work
+    ({"Older": ("2026-12-03", None, 1), "Old": (LAST_WEEK, None, 1), "Newer": ("2027-01-01", None, 2)}, {}, ("Old", "Was due Dec 30, 2026")),
+])
+def test_one_task_to_start_with(first, tasks, blocks, answer):
+    assert first(tasks, blocks) == answer
+
+
+def test_what_has_to_be_done_before_comes_first(first):
+    tasks = {"Final draft": (TODAY, "20:00", 1), "Outline": NO_DATE + (3,), "Sources": ("2027-02-01", None, 3), "Lab": (TODAY, "21:00", 1)}
+    assert first(tasks, needs={"Final draft": "Outline"}) == ("Outline", "Needed for “Final draft”", "due today, 8:00 PM")
+    assert first(tasks, needs={"Final draft": "Outline", "Outline": "Sources"}) == ("Sources", "Needed for “Final draft”", "due today, 8:00 PM")
+    done = {**tasks, "Outline": NO_DATE + (3, {"completed": 1})}
+    assert first(done, needs={"Final draft": "Outline"}) == ("Final draft", "Due today, 8:00 PM")
+    steps = {"Write": ("Final draft", 0), "Find": ("Sources", 0)}
+    assert first(tasks, needs={"steps": steps, "Write": "Find"})[0] == "Sources"
+    assert first(tasks, needs={"steps": {**steps, "Find": ("Sources", 1)}, "Write": "Find"})[0] == "Final draft"        # what it needs of “Sources” is there
+    circle = {"steps": {**steps, "Print": ("Final draft", 0), "Buy paper": ("Sources", 0)}, "Write": "Find", "Buy paper": "Print"}
+    assert first(tasks, needs=circle) == ("Final draft", "Due today, 8:00 PM")                             # each has a step that needs the other
+
+
+def test_a_block_at_a_time_that_nobody_can_read_is_no_block(today, seed):
+    late = today.due("Essay", -1)
+    seed.event(today.user_id, "Study: Essay", days_ahead(0)[:11] + "soon", days_ahead(1), source="ai", planner_task_id=late)
+    assert today.part("startWith") == "Start with this Essay Was due yesterday · 30 min Start" and 'id="weekBody"' in today.page()
+
+
+def test_the_clock_of_the_one_task_is_the_students(first):
+    assert first({"Lab": (TODAY, "17:00", 3)}, use_24h=True) == ("Lab", "Due today, 17:00")
+    assert first({"Talk": NO_DATE + (3,)}, {"Talk": "06 18:30"}, use_24h=True) == ("Talk", "Planned for 18:30")
+
+
+# --------------------------------------------------------------------------- the page around it
+@pytest.fixture
+def today(make_client, seed):
+    """A student for whom it is noon. ``today.due(title, days)`` adds a task, ``today.page()`` is the dashboard, and
+    ``today.part("weekFix")`` what a reader sees of one part of it."""
     c = make_client(noon_zone())
-    assert "Your plan is clear right now" in c.raw.get("/dashboard").get_data(as_text=True)
-    seed.event(c.user_id, "Practice", days_ahead(0, datetime.now(timezone.utc).strftime("%H:%M")), days_ahead(0, "23:59"), source="calendar")
-    assert "Your task list is light today" in c.raw.get("/dashboard").get_data(as_text=True)
+
+    def due(title, days=None, **cols):
+        date = None if days is None else (datetime.now(ZoneInfo(noon_zone())) + timedelta(days=days)).date().isoformat()
+        return seed.task(c.user_id, title, due_date=date, **cols)
+    c.due, c.page = due, lambda: c.raw.get("/dashboard").get_data(as_text=True)
+
+    def part(name, page=None):
+        inside = re.split(r'<[a-z]+ class="[^"]*" id="%s"[^>]*>|<[a-z]+ id="%s"[^>]*>' % (name, name), page or c.page())[1]
+        return text(re.split(r'<(?:section|ul|p|div|aside)[^>]* id="(?:figures|weekStatus|weekBody|day-[\d-]+|inspector)"', inside)[0])
+    c.part = part
+    c.days = lambda: [text(day) for day in re.findall(r'<span class="wd-counts">(.*?)</span>\s*</button>', c.page(), re.S)]
+    c.tasks = lambda: text(c.page().split('role="tabpanel"')[1].split('<div class="col tasks-col">')[1].split('<div class="col timeline-col">')[0])
+    return c
+
+
+def test_a_new_account_is_told_one_thing_to_do(today):
+    assert today.part("startWith") == "Nothing here yet Add your first task above, or just start a focus session. Focus"
+    assert today.part("weekFix") == ""                                                             # nothing to plan, so no button for it
+    assert today.tasks() == "Tasks Open planner Nothing due today." and "Nothing on your calendar." in today.page()
+    assert 'class="timeline"' not in today.page()                                                  # an empty day isn't a page of empty hours
+    assert today.days() == ["Free"] * 7
+    today.post(f"/planner/toggle/{today.due('Lab', 0)}", json={"completed": True})
+    assert today.part("startWith").startswith("All done Add your next task above")
+
+
+def test_a_day_says_what_is_in_it(today, seed):
+    noon = datetime.now(timezone.utc)
+    for days in 0, 1:
+        seed.event(today.user_id, "Practice", *(f"{noon + timedelta(days=days, hours=h):%Y-%m-%d %H:%M:%S}" for h in (0, 1)), source="calendar")
+    for days in 1, 2, 2:
+        today.due("Lab", days)
+    assert today.days() == ["1 event", "1 task · 1 event", "2 tasks"] + ["Free"] * 4
+    today.post("/api/settings", json={"changes": {"dashboard_show_events": False}})
+    assert today.days() == ["No tasks", "1 task", "2 tasks"] + ["No tasks"] * 4                      # (it isn't said that some are hidden, nor that it is free)
+
+
+def test_the_task_of_the_card_is_not_listed_a_second_time(today, sql):
+    lab, call = today.due("Lab", 0, estimated_minutes=20, subject="Chem"), today.due("Call", 0, due_time="23:58", estimated_minutes=5, priority=1)
+    assert today.part("startWith") == "Start with this Call Due today, 11:58 PM · 5 min Start"
+    assert today.tasks() == "Also today Open planner Due today · 20 min Lab Today · Chem · 20m medium"
+    assert f'href="/focus?task_id={call}"' in today.page()
+    today.post(f"/planner/toggle/{call}", json={"completed": True})                                # done: the next one moves up
+    assert today.part("startWith") == "Start with this Lab Due today · Chem · 20 min Start" and today.tasks() == "Also today Open planner Nothing else for today."
+    today.post("/api/settings", json={"changes": {"dashboard_show_ai_tip": False}})                # without the card, the list is complete
+    assert 'id="startWith"' not in today.page() and today.tasks().startswith("Tasks Open planner Due today · 20 min Lab")
+    today.post("/api/settings", json={"changes": {"dashboard_show_ai_tip": True}})
+    sql("UPDATE planner_tasks SET due_date = NULL WHERE id = %s", lab)
+    assert today.part("startWith") == "Start with this Lab No due date · Chem · 20 min Start" and "Nothing else for today." in today.tasks()
+
+
+def test_hidden_events_stay_hidden(today, seed):
+    noon = datetime.now(timezone.utc)
+    seed.event(today.user_id, "Practice", f"{noon:%Y-%m-%d %H:%M:%S}", f"{noon + timedelta(hours=1):%Y-%m-%d %H:%M:%S}", source="calendar")
+    assert "Practice" in today.page()
+    today.post("/api/settings", json={"changes": {"dashboard_show_events": False}})
+    assert "Practice" not in today.page() and "Calendar events are hidden." in today.page()
+
+
+@pytest.mark.parametrize("events, hours, place", [
+    ([("09:00", "09:50"), ("16:30", "17:10")], ["9 AM", "10 AM", "11 AM", "12 PM", "1 PM", "2 PM", "3 PM", "4 PM", "5 PM"], [(0, 48), (450, 38)]),
+    ([("21:55", "22:00")], ["9 PM"], [(55, 26)]),                                                  # too short to click on otherwise
+])
+def test_a_day_is_as_long_as_its_events(workspace, events, hours, place):
+    day = workspace(events=[("Class", *(datetime.fromisoformat(f"2027-01-04T{t}").replace(tzinfo=TZ).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                                        for t in span), 0) for span in events])["week"][0]
+    assert [h["label"] for h in day["timeline"]["hours"]] == hours and [(e["top"], e["height"]) for e in day["events"]] == place
+    assert day["timeline"]["height_px"] == max(60 * len(hours), *(top + height for top, height in place))
+    assert day["timeline"]["now_px"] is None                                                       # 8 AM is before the first one
+
+
+def test_the_line_for_now_is_drawn_only_within_the_day(workspace):
+    monday, tuesday = workspace(events=[("Early", "2027-01-04 12:15:00", "2027-01-04 14:00:00", 0), ("Class", "2027-01-05 12:15:00", "2027-01-05 14:00:00", 0)])["week"][:2]
+    assert monday["timeline"]["now_px"] == 60 and tuesday["timeline"]["now_px"] is None            # it is 8 AM, and it begins at 7
 
 
 def test_times_follow_the_students_clock_everywhere(client, app):

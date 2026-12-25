@@ -321,7 +321,7 @@ def running(make_client, seed, sql):
 def test_nothing_is_shifted_without_a_block_or_beyond_the_quota(running, quota_used):
     assert (running.shift().status_code, running.shift().get_json()["code"]) == (409, "NOTHING_TO_SHIFT")
     block = running.block()
-    quota_used(running.user_id, "rebalances", 60)
+    quota_used(running.user_id, "week plans", 60)
     r = running.shift()
     assert (r.status_code, r.get_json()["code"]) == (429, "RATE_LIMITED") and running.start_of(block) == utc(NOW + timedelta(minutes=20))
 

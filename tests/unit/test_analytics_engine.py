@@ -167,7 +167,7 @@ def test_course_breakdown_and_non_judgmental_insights():
                               {"bio": (1.25, 4), "history": (0.82, 3)})
     rows = {r["course"]: r for r in out["courses"]}
     assert rows["bio"]["ratio"] == 1.5 and rows["bio"]["focus_minutes"] == 90
-    assert out["insights"][0] == "#Bio takes ~1.25× your estimate. MCTS already sizes its blocks to match."
+    assert out["insights"][0] == "#Bio takes ~1.25× your estimate. Your plan already allows for that."
     assert "quicker than you think" in rows["history"]["insight"]
     assert ae.course_insight("Chem", 1.04, 5) == "#Chem lands right on your estimates."
     assert ae.course_insight("Chem", 1.5, 1) is None                    # too little evidence to claim anything

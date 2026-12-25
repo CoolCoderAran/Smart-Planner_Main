@@ -79,7 +79,8 @@ def test_tokens_round_trip_and_are_purpose_separated(app):
         u = email_service.make_unsubscribe_token("A@B.com")
         assert email_service.read_verification_token(v) == ("ok", "a@b.com")
         assert email_service.read_unsubscribe_token(u) == ("ok", "a@b.com")
-        assert email_service.read_verification_token(v[:-2] + "xx")[0] == "invalid"
+        forged = v[:-5] + ("B" if v[-5] == "A" else "A") + v[-4:]           # another signature every time ("xx" at the end isn't always)
+        assert email_service.read_verification_token(forged)[0] == "invalid"
         assert email_service.read_unsubscribe_token("junk")[0] == "invalid"
         assert email_service.read_unsubscribe_token(v)[0] == "invalid" and email_service.read_verification_token(u)[0] == "invalid"
 

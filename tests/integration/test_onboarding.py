@@ -113,7 +113,7 @@ def test_finals_crunch_seeds_a_tagged_sample_week_once(signup, sql):
     assert re.search(r'id="onboarding"\s+hidden', html) and 'data-onboarding="done"' in html
     assert 'id="sampleBar"' in html and "Clear sample data &amp; start fresh" in html and 'id="sampleDismiss"' in html
     assert all(x in html for x in ("Chemistry final: study guide", "AP Chemistry final review", "Focus block: Calculus practice"))
-    assert 'data-slot="pacing"' in html and "Finals Crunch" in html and "Pacing advice" in html
+    assert 'data-slot="pacing"' in html and "Study mode: <strong>Finals Crunch</strong>" in html
     assert 'data-study-mode="finals_crunch"' in html and 'data-has-sample="true"' in html
 
 
@@ -206,7 +206,7 @@ def test_each_study_modes_sample_week_looks_alive(signup, sql, app, mode):
     assert sum(d["task_count"] for d in ws["week"]) >= 5 and len(ws["week"][0]["overdue"]) >= 1
     assert len([e for d in ws["week"] for e in d["events"] if e["width_pct"] < 100]) >= 2          # an overlapping pair
     v = ws["velocity"]
-    assert v["has_data"] and len(v["bars"]) == 7 and v["delta_pct"] is not None and v["avg"] > 0
+    assert v["has_data"] and len(v["minutes"]) == 7 and v["delta_pct"] is not None and v["avg"] > 0
     assert ws["pressure"]["task_count"] >= 2 and ws["pressure"]["pct"] > 0
     assert sql.scalar("SELECT COUNT(*) FROM focus_sessions WHERE user_id = %s AND completed_at > (now() at time zone 'utc') "
                       "+ interval '1 minute'", uid) == 0                                        # nothing in the future

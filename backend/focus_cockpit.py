@@ -109,8 +109,7 @@ def next_up(open_tasks, blocks, tz, now):
             return queue
     far = "9999-12-31"
     rest = sorted((t for t in open_tasks.values()
-                   if t["parent_id"] is None and t["id"] not in seen
-                   and t["subject"] not in scheduling_data.EXCLUDED_TASK_SUBJECTS and t.get("origin") != "google"),
+                   if t["parent_id"] is None and t["id"] not in seen and not scheduling_data.is_appointment(t)),
                   key=lambda t: (str(t["due_date"] or far), t["priority"] or 2, str(t["due_time"] or "23:59"), t["id"]))
     for t in rest[:QUEUE_SIZE - len(queue)]:
         queue.append({"task_id": t["id"], "title": t["title"], "subject": t["subject"] or "",

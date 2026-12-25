@@ -138,7 +138,7 @@ def fsrs_review(user_id):
     days = unit["interval_days"]
     when = f"{round(days * 24)} h" if days < 1 else f"{days:.0f} day{'s' if round(days) != 1 else ''}"
     return jsonify({"success": True, "unit": unit,
-                    "message": f"Next review in {when}: Rebalance Week will place it before retention drops "
+                    "message": f"Next review in {when}: “Plan my week” finds time for it before you’d drop "
                                f"below {round(unit['desired_retention'] * 100)}%."})
 
 

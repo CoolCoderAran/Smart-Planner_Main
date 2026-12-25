@@ -41,7 +41,7 @@
     /* inspector */
     var inspector = $("#inspector"), toggle = $("#inspectorToggle"), closeBtn = $("#inspectorClose");
     // Pages whose inspector is a per-item slide-over (Planner) start closed and don't share the
-    // dashboard's remembered open/closed state.
+    // calendar's remembered open/closed state.
     var startsClosed = ws.getAttribute("data-inspector-default") === "closed";
     function setInspector(open, remember) {
         ws.setAttribute("data-inspector", open ? "open" : "closed");
