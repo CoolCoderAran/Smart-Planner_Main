@@ -37,8 +37,8 @@ def _busy_now(conn, user_id, lo, hi, tz):
     for r in conn.execute(VISIBLE_EVENT_SQL, (user_id, lo, hi)).fetchall():
         if r["source"] in STUDY_BLOCK_SOURCES or r["hidden"]:
             continue
-        span = event_span(r, tz)
-        if span and r["transparency"] != "transparent":
+        span = event_span(r, tz)            # (a deadline from a calendar feed takes no time: it ends when it starts)
+        if span and span[0] < span[1] and r["transparency"] != "transparent":
             out.append((*span, r["title"]))
     return out
 

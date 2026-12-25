@@ -68,6 +68,19 @@ def test_rebalance_end_to_end_honours_hidden_calendars_prerequisites_buffers_and
     assert len(chk["conflicts"]) == applied2.get("moved", 0) + applied2.get("removed", 0)
 
 
+def test_a_deadline_without_a_length_is_no_collision(client, sql):
+    """Canvas and others put a due time into their feeds as an event that ends when it starts. The scheduler rightly plans
+    over it, and then the plan could never be saved: "Your calendar changed", however often it was made again."""
+    client.post("/planner/add", json={"title": "Essay", "estimated_minutes": 60, "due_date": soon(3)})
+    first = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()["options"][0]["blocks"][0]
+    middle = utc(datetime.fromisoformat(first["start"]) + timedelta(minutes=20))
+    sql.insert("events", user_id=client.user_id, title="Homework due", start_time=middle, end_time=middle, source="ics")
+    plan = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
+    assert plan["options"][0]["blocks"][0]["start"] == first["start"]
+    r = client.post("/api/intelligence/rebalance/apply", json={"proposal_id": plan["proposal_id"]})
+    assert r.status_code == 200 and r.get_json()["created"] == len(plan["options"][0]["blocks"])
+
+
 def test_a_new_busy_event_makes_the_plan_stale(client, sql):
     client.post("/planner/add", json={"title": "Essay", "estimated_minutes": 60, "due_date": soon(3)})
     plan = client.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
