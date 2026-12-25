@@ -232,7 +232,7 @@ def test_the_verification_email_link_verifies_the_account(app, sql, mail_configu
     assert c.get(path).status_code == 200                                                # idempotent
     anon = app.test_client()
     assert 'href="/login"' in anon.get(path).get_data(as_text=True)                     # works logged out too
-    assert anon.get(path[:-3] + "abc").status_code == 400
+    assert anon.get(path[:-5] + ("B" if path[-5] == "A" else "A") + path[-4:]).status_code == 400
 
 
 def test_expired_and_orphaned_verification_tokens(app, monkeypatch):
