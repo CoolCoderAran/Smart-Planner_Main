@@ -148,8 +148,8 @@ async function touch() {
     check(`${size}: ...and another tap takes it back`, !(await page.isVisible("#batchBar")));
     const risk = await page.locator("#plRisk").evaluate(e => ({ text: e.querySelector(".pl-risk-main").getBoundingClientRect().width / e.clientWidth, button: e.querySelector("button").getBoundingClientRect().height }));
     check(`${size}: the risk notice uses the width it has`, risk.text > 0.6 && risk.button >= 28, JSON.stringify(risk));
-    const full = await page.locator(".pl-row").evaluateAll(rows => rows.filter(r => { const t = r.querySelector(".pl-title"); return t.scrollWidth <= t.clientWidth + 1 && t.scrollHeight <= t.clientHeight + 3; }).length / rows.length);
-    if (size === "phone") check("phone: task titles are not cut off", full > 0.95, full);
+    const full = font => page.locator(".pl-row").evaluateAll((rows, font) => rows.filter(r => { const t = r.querySelector(".pl-title"); t.style.fontFamily = font; const fits = t.scrollWidth <= t.clientWidth + 1 && t.scrollHeight <= t.clientHeight + 3; t.style.fontFamily = ""; return fits; }).length / rows.length, font);
+    if (size === "phone") for (const [font, name] of [["", ""], ["DejaVu Sans", ", nor in a wide font (ours didn't load)"]]) { const share = await full(font); check(`phone: task titles are not cut off${name}`, share > 0.95, share); }
     await row.locator(".pl-title").tap();
     await page.waitForSelector("#inspector .pl-delete");
     check(`${size}: a tap on the title opens the task, which can be deleted there`, (await page.locator("#inspector .pl-insp-title").inputValue()) === title && await page.isVisible("#inspector .pl-delete"));

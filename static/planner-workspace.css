@@ -331,7 +331,7 @@ html:has(> .pl-body) { scroll-padding-top: 168px; }        /* the bar is sticky 
     .pl-row .pl-tick { grid-column: 1; grid-row: 1 / span 2; width: auto; overflow: visible; opacity: 1; }
     .pl-select { width: 18px; height: 18px; }
     .pl-row > .pl-check { grid-column: 2; grid-row: 1 / span 2; }
-    .pl-title { grid-column: 3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.35; }
+    .pl-title { grid-column: 3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; white-space: normal; line-height: 1.35; }
     .pl-badges { grid-column: 3; grid-row: 2; flex-wrap: wrap; justify-content: flex-start; }
     .pl-badges > .pl-lock { order: 1; max-width: 100%; }
     .pl-badges:empty { display: none; }
