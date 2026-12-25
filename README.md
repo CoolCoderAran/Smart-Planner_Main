@@ -7,7 +7,8 @@
 Syllabix is a planner for students: type tasks the way you say them, import a syllabus, and let the scheduler find study times
 around your calendar. You see why every block is where it is, and every change can be undone.
 
-- **Planner** with natural quick add (`Essay draft p1 tomorrow 45m`), subtasks, prerequisites and recurring tasks
+- **Planner** with natural quick add (`Essay draft p1 tomorrow 45m`), typed or spoken, there and on the dashboard; subtasks,
+  prerequisites and recurring tasks
 - **Rebalance** and **Rescue my week**: a tree search plans study blocks around busy times, buffers and prerequisites. A student's
   own events are never moved.
 - **Energy today**: low, okay or high. One tap on the dashboard makes the day lighter or gets ahead, within deadlines, rules and the

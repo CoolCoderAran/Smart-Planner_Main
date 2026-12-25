@@ -3,6 +3,7 @@
  *   node tests/e2e/energy.e2e.js <base-url> <email> <password>
  * The student lives where it is noon and has three study blocks this afternoon: 15, 20 and 45 minutes. */
 const { open, check, drain, settled, finish } = require("./lib");
+const { fakeSpeech } = require("./jsdom/wait");
 const [base, email, password] = process.argv.slice(2);
 setTimeout(() => { console.log("FAIL watchdog: the day hung"); process.exit(2); }, 100000).unref();
 
@@ -13,6 +14,7 @@ setTimeout(() => { console.log("FAIL watchdog: the day hung"); process.exit(2); 
   const pick = async button => { await button; await page.waitForFunction(() => !document.querySelector("#energy").hasAttribute("aria-busy")); };
   const named = name => page.getByRole("button", { name }).first();
   const ALL = "Study: Essay,Study: Reading,Study: Vocabulary", LIGHT = "Study: Reading,Study: Vocabulary";
+  await page.addInitScript({ content: `(${fakeSpeech})(window); window.SpeechRecognition = window.webkitSpeechRecognition;` });
   try {
     await page.goto(base + "/login");
     await page.fill("#email", email);
@@ -32,11 +34,20 @@ setTimeout(() => { console.log("FAIL watchdog: the day hung"); process.exit(2); 
         const cut = [...document.querySelectorAll(".metric, .metric-label, .metric-value, .nudge")].filter(e => e.checkVisibility() && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== "inline").map(e => `${e.className} "${e.textContent.trim().replace(/\s+/g, " ")}" ${e.scrollWidth} > ${e.clientWidth}`);
         const covered = [".dictation", ".metrics", ".week", ".day-panels", ".section-head"].filter(s => { const b = box(s); return b.right > nudge.left && b.left < nudge.right && b.bottom > nudge.top && b.top < nudge.bottom; });
         const main = box(".ws-main"), row = box(".metrics"), aside = Math.abs((row.left - main.left) - (main.right - row.right));
-        return { cards: cards.length, rows: new Set(cards.map(c => Math.round(c.top))).size, height: cards[0].height, cut, covered, sideways: document.documentElement.scrollWidth - innerWidth, wide: row.width, aside };
+        const input = document.querySelector("#dictInput"), line = document.querySelector("#dictLine"), before = box(".dictation").height;
+        const type = text => { input.value = text; input.dispatchEvent(new Event("input")); return Math.abs(box(".dictation").height - before) + Math.max(0, line.scrollWidth - line.clientWidth); };
+        const jump = type("Compare the two poems by Emily Dickinson next friday 11:59pm #english 1h30m p2 every fri") + type("");
+        return { jump, cards: cards.length, rows: new Set(cards.map(c => Math.round(c.top))).size, height: cards[0].height, cut, covered, sideways: document.documentElement.scrollWidth - innerWidth, wide: row.width, aside };
       });
-      if (seen.wide > 1200 || seen.aside > 2 || seen.cards !== 5 || seen.rows !== 1 || seen.height > 80 || seen.cut.length || seen.covered.length || seen.sideways > 0) wrong.push(width + ": " + JSON.stringify(seen));
+      if (seen.jump || seen.wide > 1200 || seen.aside > 2 || seen.cards !== 5 || seen.rows !== 1 || seen.height > 80 || seen.cut.length || seen.covered.length || seen.sideways > 0) wrong.push(width + ": " + JSON.stringify(seen));
     }
-    check("five slim cards in one row, from a small phone to a big screen, in the middle of it, and nothing lies on anything", !wrong.length, wrong.join(" | "));
+    check("five slim cards in one row, from a small phone to a big screen, in the middle of it, nothing lies on anything, and nothing jumps while somebody types", !wrong.length, wrong.join(" | "));
+    await page.click("#dictMic");
+    await page.evaluate(() => window.__ears.hear("Compare the two poems by Emily Dickinson and write down what they have in common by Friday…"));
+    const heard = await page.locator("#dictInput").evaluate(e => ({ end: Math.round(e.scrollLeft + e.clientWidth), all: e.scrollWidth, shown: e.clientWidth, dots: getComputedStyle(e).textOverflow, day: document.querySelector("#dictFacts").textContent }));
+    check("on a small phone, what is spoken stays in sight, and what is understood", heard.all > heard.shown && heard.end >= heard.all - 1 && heard.dots === "clip" && !!heard.day, JSON.stringify(heard));
+    await page.click("#dictMic");
+    await page.fill("#dictInput", "");
     await page.setViewportSize({ width: 1440, height: 900 });
 
     /* ---- a low day, and back ---- */

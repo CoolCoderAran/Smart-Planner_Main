@@ -1420,9 +1420,15 @@
     else if (window.SPShell) window.SPShell.closeInspector();
     loadRuleInsights();
     loadRisk(true);
-    if (new URLSearchParams(location.search).has("rescue")) {      // "Rescue my week" on the dashboard
+    var came = new URLSearchParams(location.search);
+    if (came.has("rescue")) {                                       // "Rescue my week" on the dashboard
         history.replaceState(null, "", "/planner");
         proposeRescue();
+    } else if (came.get("text")) {                                  // a rule that was typed into the bar there
+        history.replaceState(null, "", "/planner");
+        input.value = came.get("text");
+        onBarInput();
+        input.focus();
     }
     window.SyllabixPlanner = { refresh: refresh, setView: setView, parse: parseLocal, state: state };
 })();

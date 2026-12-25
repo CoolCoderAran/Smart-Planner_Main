@@ -188,53 +188,85 @@
     }
     bindWeekTabs();
 
-    /* ------------------------------------- Syllabix dictation bar */
+    /* ------------------------------------- Syllabix dictation bar
+       It reads a text just as the Planner's bar does (quick_add.js). The line below it says what is understood while the student
+       types or speaks, and afterwards what was added. */
+    var Q = window.SPQuickAdd;
     var bar = $("#dictation"), input = $("#dictInput"), mic = $("#dictMic"), send = $("#dictSend");
-    var transcript = $("#dictTranscript");
-    var IDLE_TEXT = transcript.textContent;
-    var resetTimer = null;
+    var hint = $("#dictHint"), name = $("#dictName"), facts = $("#dictFacts"), transcript = $("#dictTranscript"), know;
+    function learn(page) {
+        know = JSON.parse($("#barKnows", page).textContent);
+        know.at = Date.now();
+    }
+    learn(document);
 
-    function say(text, kind) {
-        transcript.textContent = text;
-        bar.classList.toggle("is-error", kind === "error");
-        bar.classList.toggle("is-final", kind === "final");
+    function tell(title, text, message, kind) {
+        name.textContent = title;
+        facts.textContent = text;
+        transcript.textContent = message;
+        hint.hidden = !!(text || message);
+        ["error", "warn", "final"].forEach(function (k) { bar.classList.toggle("is-" + k, kind === k); });
+    }
+    function say(message, kind) { tell("", "", message, kind); }
+    /* ["Tomorrow, 5 PM", "Biology", "45 min", "High priority"]. None of the short ones is split between two lines. */
+    function understood(p) {
+        var whole = function (text) { return text && text.replace(/ /g, "\u00a0"); };
+        return [whole([p.due_date && Q.day(p.due_date, p.today, true), Q.time(p.due_time)].filter(Boolean).join(", ")), p.subject,
+                whole(p.estimated_minutes && Q.minutes(p.estimated_minutes)), whole(p.priority && ["High", "Medium", "Low"][p.priority - 1] + " priority"),
+                Q.repeats(p.recurrence)]
+            .concat(p.depends_on.map(function (d) { return d.id && "After “" + d.title + "”"; }), p.tags.slice(1)).filter(Boolean);
+    }
+    function doubts(p) {
+        return p.depends_on.map(function (d) { return !d.id && "“" + d.title + "” isn’t one of your open tasks"; }).concat(p.warnings).filter(Boolean);
+    }
+    function read() {
+        var text = input.value.trim(), p = text ? Q.parse(text, know) : null, all = p ? understood(p).concat(doubts(p)).join(" · ") : "";
+        if (p && p.mode === "rule") tell("", "This rule goes on in the Planner.", "");
+        else if (all) tell(p.title ? "“" + p.title + "”" : "", all, "");
+        else tell("", voice.on() ? "Listening… say “add task” to save" : "", "");
     }
 
-    mic.addEventListener("click", function () {
-        clearTimeout(resetTimer);
-        mic.setAttribute("aria-pressed", "true");
-        say("Voice capture isn’t switched on yet. Type your task and press Enter.", "");
-        input.focus();
-        resetTimer = setTimeout(function () { mic.setAttribute("aria-pressed", "false"); say(IDLE_TEXT); }, 3500);
+    var voice = Q.dictation({
+        input: input, mic: mic, say: say, changed: read, submit: addFromBar, ended: function () { /* the words are there */ },
+        listening: function (on) {
+            bar.classList.toggle("is-listening", on);
+            if (on || !transcript.textContent) read();              // (or it says what went wrong)
+        }
     });
+    mic.addEventListener("click", function () { voice.toggle("dictate"); });
+    input.addEventListener("input", read);
 
     function csrf() {
         var m = $('meta[name="csrf-token"]');
         return m ? m.content : "";
     }
 
-    /* The text goes through the existing planner API, which already understands shortcuts
-       like "p1" and "tomorrow". */
     async function addFromBar() {
-        var text = input.value.trim();
-        if (!text) return;
+        voice.drop();
+        var text = input.value.trim(), p = Q.parse(text, know);
+        if (p.mode === "rule") { window.location.href = "/planner?text=" + encodeURIComponent(text); return; }
+        if (!p.title) {
+            input.focus();
+            if (text) say("It still needs a name.", "error");
+            return;
+        }
         var row = document.createElement("ul");
         row.className = "tasks task-pending";
         row.innerHTML = '<li class="task-row"><span class="task-title"></span></li>';
-        $(".task-title", row).textContent = text;
+        $(".task-title", row).textContent = p.title;
         input.value = "";
-        say("Adding…", "");
+        say("Adding…");
         try {
-            var data = await change(function () {
-                var head = $(".day-panel:not([hidden]) .tasks-col .col-head");
-                if (head) head.insertAdjacentElement("afterend", row);
-            }, "/planner/add", { title: text });
-            say("Added “" + data.task.title + "”" + (data.task.due_date ? " · due " + data.task.due_date : "") + ".", "final");
+            await change(function () {                              // in the list of its day, if that is one of the seven
+                var day = document.getElementById("day-" + (p.due_date || p.today));
+                if (day) $(".tasks-col .col-head", day).insertAdjacentElement("afterend", row);
+            }, "/planner/quick-add", Q.body(p));
+            say([["Added “" + p.title + "”"].concat(understood(p)).join(" · ") + ".", Q.missing(p)].concat(p.warnings).join(" ").trim(), "final");
         } catch (err) {
             row.remove();
-            window.SPToast.error("Couldn’t add “" + text + "”: " + err.message);
-            say(IDLE_TEXT);
+            window.SPToast.error("Couldn’t add “" + p.title + "”: " + err.message);
             if (!input.value.trim()) input.value = text;            // otherwise the next one is being typed already
+            read();
         }
     }
 
@@ -299,8 +331,7 @@
         }
     });
     send.addEventListener("click", addFromBar);
-    input.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); addFromBar(); } });
-    input.addEventListener("input", function () { if (bar.classList.contains("is-error")) say(IDLE_TEXT); });
+    input.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); addFromBar(); } });
 
     /* ------------------------------------------------ Rebalance Week
        Runs the existing MCTS engine: POST /api/intelligence/rebalance builds a 7-day plan
@@ -358,6 +389,7 @@
         var head = current && $(".section-head", current);
         if (!fresh || !head) throw new Error("Saved, but the schedule couldn’t be refreshed. Reload the page to see it.");
         if (turn !== schedules) return;                             // a newer one is on its way
+        learn(doc);
         var focused = document.activeElement && document.activeElement.closest(".task-check-form, .week-day, .tl-event");
         var numbers = doc.querySelector(".metrics");
         if (numbers) $(".metrics").replaceChildren.apply($(".metrics"), Array.from(document.importNode(numbers, true).childNodes));

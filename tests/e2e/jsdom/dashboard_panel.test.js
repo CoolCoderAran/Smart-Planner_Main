@@ -21,7 +21,7 @@ function load(html, { wide = true, storage = {}, blocked = false } = {}) {
   Object.entries(storage).forEach(([k, v]) => w.localStorage.setItem(k, v));
   if (blocked) Object.defineProperty(w, "localStorage", { get() { throw new w.DOMException("blocked", "SecurityError"); } });
   heldPosts(w, () => w.page); w.page = html;
-  for (const f of ["theme-boot.js", "theme.js", "prefs.js", "toast.js", "dashboard.js"]) w.eval(fs.readFileSync(S + f, "utf8"));
+  for (const f of ["theme-boot.js", "theme.js", "prefs.js", "toast.js", "planner_nlp.js", "quick_add.js", "dashboard.js"]) w.eval(fs.readFileSync(S + f, "utf8"));
   return w;
 }
 const parts = (w) => {

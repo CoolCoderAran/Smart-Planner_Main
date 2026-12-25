@@ -10,7 +10,7 @@ setTimeout(() => { console.log("WATCHDOG: test hung"); process.exit(2); }, 10000
 let pass = 0, fail = 0;
 const ok = (n, c, x) => { c ? pass++ : fail++; console.log((c ? "PASS " : "FAIL ") + n + (!c && x !== undefined ? "  [" + x + "]" : "")); };
 const { until } = require("./wait");
-const SCRIPTS = ["theme.js", "prefs.js", "toast.js", "dashboard.js", "vendor/driver/driver.js.iife.js", "planner_nlp.js", "onboarding.js", "tour.js"];
+const SCRIPTS = ["theme.js", "prefs.js", "toast.js", "planner_nlp.js", "quick_add.js", "dashboard.js", "vendor/driver/driver.js.iife.js", "onboarding.js", "tour.js"];
 
 function load(file, { fetchImpl, flagTour, zone } = {}) {
   const page = fs.readFileSync(OUT + file, "utf8");
@@ -155,7 +155,7 @@ const posted = (w, url) => until(() => w.__calls.some(c => c.url === url));
     ok("B: SPTour.start() begins the tour", w.SPTour.start() === true);
     let pop = $(".driver-popover");
     ok("B: popover themed with sp-tour; labelled dialog", pop && pop.classList.contains("sp-tour") && pop.getAttribute("role") === "dialog" && pop.getAttribute("aria-label") === "Syllabix tour");
-    ok("B: step 1 = Dictation Bar", /Capture anything, hands-free/.test(pop.querySelector(".driver-popover-title").textContent) && /Typing works today/.test(pop.querySelector(".driver-popover-description").textContent));
+    ok("B: step 1 = Dictation Bar", /Capture anything, hands-free/.test(pop.querySelector(".driver-popover-title").textContent) && /with its day, time, course and length\. Or press the microphone/.test(pop.querySelector(".driver-popover-description").textContent));
     ok("B: progress '1 of 3'", /1 of 3/.test(pop.querySelector(".driver-popover-progress-text").textContent), pop.querySelector(".driver-popover-progress-text").textContent);
     ok("B: step 1 highlights #dictation", $("#dictation").classList.contains("driver-active-element"));
     await until(() => d.querySelector(".driver-overlay")); ok("B: overlay rendered", !!d.querySelector(".driver-overlay"));

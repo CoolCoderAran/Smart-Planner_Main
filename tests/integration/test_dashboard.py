@@ -2,6 +2,7 @@
 of user content, overlapping events split into lanes, the 72h pressure / focus velocity model,
 CRUD that still goes through the classic planner routes, theme persistence + legacy 'nordic'
 migration, and the unverified-email banner. One student's seeded week (TestDashboard, in order)."""
+import json
 import re
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -94,6 +95,20 @@ class TestDashboard:
         assert html.count("width: calc(50.0% - 4px)") >= 2                                # overlapping lanes
         assert "School holiday" in html
         assert f'action="/planner/toggle/{dash.ids["today"]}"' in html
+
+    def test_the_bar_knows_what_the_planners_bar_knows(self, dash):
+        """The same text means the same in both, so the page has to say the same about the student."""
+        def knows():
+            return json.loads(re.search(r'id="barKnows">(.*?)</script>', dash.c.get("/dashboard").get_data(as_text=True))[1])
+        assert knows()["semester_start"] is None
+        dash.c.post("/api/intelligence/preferences", json={"semester_start_date": "2027-01-11"}, headers={"X-CSRF-Token": dash.tok()})
+        bar, planner = knows(), dash.c.get("/planner/view").get_json()
+        assert sorted(bar) == ["courses", "now_minutes", "semester_start", "tasks", "today"]
+        assert bar["semester_start"] == planner["semester_start"] == "2027-01-11" and bar["courses"] == planner["courses"] != []
+        assert {(t["id"], t["title"]) for t in bar["tasks"]} == {(t["id"], t["title"]) for t in planner["all_tasks"] if not t["completed"]}
+        assert "<script>alert(1)</script> task" in {t["title"] for t in bar["tasks"]}      # ...which didn't end the script it is in
+        then, now = (datetime.fromisoformat(x["today"]) + timedelta(minutes=x["now_minutes"]) for x in (bar, planner))
+        assert timedelta() <= now - then <= timedelta(minutes=1)
 
     def test_the_workspace_data_model(self, dash, app):
         with app.test_request_context("/"):

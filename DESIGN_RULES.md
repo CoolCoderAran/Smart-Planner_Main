@@ -20,6 +20,7 @@ was taken back. So the first rule is about looking.
 5. **Five slim cards, one row.** The figures on the dashboard stand side by side at every width, at most 80 pixels high. On a phone
    the labels get shorter, not the row longer.
 6. **One place for a new task.** The bar “Say or type a task” is where it goes in. There is no second button for it beside the bar.
+   It understands what the Planner's bar understands, typed or spoken, and the line below it says what that was, before and after.
 7. **Room, not emptiness.** On a big screen the page keeps a width that is easy to read (1180 pixels) and stays in the middle.
 
 ## The side panel
@@ -51,6 +52,7 @@ was taken back. So the first rule is about looking.
 | Rules | Where |
 | --- | --- |
 | 5, 6, 8, 9 | `tests/e2e/energy.e2e.js` measures the page in a browser, from 320 to 1920 pixels |
+| 6 | `tests/e2e/jsdom/dashboard_rebalance.test.js`, and `tests/e2e/journey.e2e.js` compares both bars |
 | 8, 9, 10 | `tests/e2e/jsdom/dashboard_panel.test.js` |
 | 11, 12 | `tests/unit/test_energy.py`, and `tests/property/test_energy_invariants.py` for hundreds of awkward weeks |
 | 12, 13, 15 | `tests/integration/test_energy_api.py` |

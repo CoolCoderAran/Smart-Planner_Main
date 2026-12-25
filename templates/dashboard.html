@@ -19,7 +19,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='landing-tailwind.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.7">
-    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}?v=4.1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}?v=4.2">
     <!-- Driver.js (vendored, pinned) + our theme-aware skin -->
     <link rel="stylesheet" href="{{ url_for('static', filename='vendor/driver/driver.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='tour.css') }}?v=1.0">
@@ -97,16 +97,19 @@
 
             <!-- ------------------------------------------ Syllabix dictation bar -->
             <section class="dictation" id="dictation" aria-label="Syllabix command bar">
-                <button type="button" class="mic" id="dictMic" aria-pressed="false" aria-label="Start voice capture" title="Voice capture">
+                <button type="button" class="mic" id="dictMic" aria-pressed="false" aria-label="Dictate a task" title="Dictate a task">
                     {{ icon('mic') }}<span class="mic-ring" aria-hidden="true"></span>
                 </button>
                 <div class="dict-field">
                     <label class="sr-only" for="dictInput">Tell Syllabix what to plan</label>
-                    <input id="dictInput" type="text" autocomplete="off" spellcheck="false" maxlength="255"
+                    <input id="dictInput" type="text" autocomplete="off" spellcheck="false" maxlength="500" aria-describedby="dictLine"
                            placeholder="Say or type a task: “Chem lab report p1 tomorrow”">
-                    <div class="dict-transcript" aria-live="polite">
+                    <!-- What is understood so far, or what can be written. Only what happened in the end is read out. -->
+                    <div class="dict-line" id="dictLine">
                         <span class="live-dot" aria-hidden="true"></span>
-                        <span id="dictTranscript" data-slot="transcript">Live transcript appears here when voice capture is on.</span>
+                        <span id="dictHint">“fri 5pm #bio 45m” <span class="wide-only">sets day, time, course and length</span><span class="slim-only">works too</span></span>
+                        <b id="dictName"></b><span id="dictFacts"></span>
+                        <span id="dictTranscript" data-slot="transcript" role="status"></span>
                     </div>
                 </div>
                 <button type="button" class="btn btn-primary dict-send" id="dictSend">{{ icon('send') }} Add</button>
@@ -419,14 +422,17 @@
 
 <!-- Preferences JSON (read by prefs.js) -->
 <script type="application/json" id="app-prefs">{{ user_prefs | tojson }}</script>
+<!-- What the bar has to know to read a text (quick_add.js) -->
+<script type="application/json" id="barKnows">{{ bar | tojson }}</script>
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <script src="{{ url_for('static', filename='prefs.js') }}"></script>
 <script src="{{ url_for('static', filename='toast.js') }}?v=1.0"></script>
-<script src="{{ url_for('static', filename='dashboard.js') }}?v=3.1"></script>
+<script src="{{ url_for('static', filename='planner_nlp.js') }}?v=1.0"></script>
+<script src="{{ url_for('static', filename='quick_add.js') }}?v=1.0"></script>
+<script src="{{ url_for('static', filename='dashboard.js') }}?v=3.2"></script>
 <script src="{{ url_for('static', filename='vendor/driver/driver.js.iife.js') }}"></script>
-{% if show_onboarding %}<script src="{{ url_for('static', filename='planner_nlp.js') }}?v=1.0"></script>{% endif %}
-<script src="{{ url_for('static', filename='onboarding.js') }}?v=2.0"></script>
-<script src="{{ url_for('static', filename='tour.js') }}?v=1.2"></script>
+<script src="{{ url_for('static', filename='onboarding.js') }}?v=2.1"></script>
+<script src="{{ url_for('static', filename='tour.js') }}?v=1.3"></script>
 </body>
 </html>
 

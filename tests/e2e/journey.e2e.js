@@ -271,6 +271,25 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     await undo();
     await chore.locator(".task-check").waitFor();
     check("dashboard: ticked off, and back again", (await count()) === pending + 1 && await page.evaluate(() => window.samePage === true), await numbers.innerText());
+
+    const wish = "Lab report tomorrow 5pm p1 #bio 45m", made = {};
+    for (const [path, bar, line] of [["/planner", "#plInput", "#plChips"], ["/dashboard", "#dictInput", "#dictLine"]]) {
+      await page.goto(base + path);
+      await page.fill(bar, wish);
+      const read = await page.innerText(line);
+      check(`${path}: the bar says what it understands`, ["Lab report", "Tomorrow", "5\u00a0PM", "Bio", "45\u00a0min"].every(x => read.replace(/ /g, "\u00a0").includes(x.replace(/ /g, "\u00a0"))), read);
+      const [answer] = await Promise.all([page.waitForResponse(r => r.url().endsWith("/planner/quick-add") && r.request().method() === "POST"), page.press(bar, "Enter")]);
+      const { title, subject, priority, due_date, due_time, estimated_minutes, recurrence, notes } = (await answer.json()).task;
+      made[path] = JSON.stringify({ title, subject, priority, due_date, due_time, estimated_minutes, recurrence, notes });
+    }
+    check("both bars make the same task out of the same text", made["/planner"] === made["/dashboard"] && /"Lab report","subject":"Bio".*"priority":1,.*"17:00","estimated_minutes":45/.test(made["/planner"]), JSON.stringify(made));
+    await page.getByText("Added “Lab report”").waitFor();
+    await page.fill("#dictInput", "/rule no art after 9pm");
+    await page.press("#dictInput", "Enter");
+    await page.waitForFunction(() => location.pathname === "/planner" && !location.search && document.querySelector("#plChips").textContent);
+    check("a rule goes on in the Planner, where it is only waiting for Enter", (await page.inputValue("#plInput")) === "/rule no art after 9pm" && /no art after 9pm/.test(await page.innerText("#plChips")) &&
+      await page.evaluate(() => document.activeElement.id === "plInput"));
+    await page.goto(base + "/dashboard");
     clean("dashboard");
 
     /* ---- the Weekly Reset: offered once, everything in one click, and back ---- */

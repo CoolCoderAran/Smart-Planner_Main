@@ -212,7 +212,7 @@ def fixtures(app, sql, make_user, tmp_path_factory):
     return out
 
 
-@pytest.mark.parametrize("suite, minimum", [("calendar", 120), ("onboarding_tour", 65), ("dashboard_rebalance", 36), ("dashboard_panel", 34), ("planner", 144), ("retention", 27)])
+@pytest.mark.parametrize("suite, minimum", [("calendar", 120), ("onboarding_tour", 65), ("dashboard_rebalance", 85), ("dashboard_panel", 34), ("planner", 144), ("retention", 27)])
 def test_jsdom_suite(node, jsdom_node, fixtures, suite, minimum):
     env = dict(jsdom_node, SYLLABIX_JSDOM_FIXTURES=fixtures)
     code, stdout, stderr = run_node(node, os.path.join(E2E, "jsdom", f"{suite}.test.js"), env=env, timeout=180)

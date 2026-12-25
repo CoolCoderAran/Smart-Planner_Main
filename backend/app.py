@@ -1246,6 +1246,7 @@ def dashboard(user_id):
         "dashboard.html",
         reset=reset_card,
         energy=energy,
+        bar=planner_view.bar_context(conn, user_id),
         today=today_str,
         first_name=first_name,
         show_onboarding=show_onboarding,

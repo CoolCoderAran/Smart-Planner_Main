@@ -288,6 +288,12 @@ def _parse_context(conn, user_id):
     }
 
 
+def bar_context(conn, user_id):
+    """What the bar on the dashboard has to know to read a text just as the Planner does (``know`` in static/quick_add.js)."""
+    ctx = _parse_context(conn, user_id)
+    return revisions.to_jsonable({name: ctx[name] for name in ("today", "now_minutes", "semester_start", "courses", "tasks")})
+
+
 def _local_parse(text, ctx):
     return planner_nlp.parse(text, ctx["today"], now_minutes=ctx["now_minutes"], semester_start=ctx["semester_start"],
                              courses=ctx["courses"], tasks=ctx["tasks"])

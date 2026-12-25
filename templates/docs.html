@@ -39,7 +39,8 @@
 
     <section class="doc-section" id="add" aria-labelledby="addTitle">
         <h2 id="addTitle">Quick add</h2>
-        <p class="doc-lead">Type a task in the <a href="/planner">Planner’s</a> bar the way you’d say it. The chips below the bar show what Syllabix understood before you press Enter.</p>
+        <p class="doc-lead">Type a task the way you’d say it, in the bar on your <a href="/dashboard">Dashboard</a> or in the <a href="/planner">Planner</a>. Below the bar you see what Syllabix understood before you press Enter.
+            Or press the microphone and say it: “add task” at the end saves it.</p>
         <ul class="doc-list">
             {% for text, meaning in quick_add %}
             <li data-doc><code>{{ text }}</code><span>{{ meaning }}</span>{{ copy(text, 'the example “' ~ text ~ '”') }}</li>

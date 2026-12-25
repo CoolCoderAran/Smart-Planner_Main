@@ -22,6 +22,7 @@
 }
 .mic:hover { background: var(--accent-soft); color: var(--accent-text); }
 .mic[aria-pressed="true"] { background: var(--accent-primary); color: var(--on-accent); border-color: transparent; }
+.mic.is-unsupported { opacity: 0.55; }
 .mic-ring { position: absolute; inset: -5px; border-radius: 50%; border: 2px solid var(--accent-primary); opacity: 0; pointer-events: none; }
 .mic[aria-pressed="true"] .mic-ring { animation: mic-pulse 1.4s ease-out infinite; }
 @keyframes mic-pulse { 0% { opacity: 0.7; transform: scale(0.92); } 100% { opacity: 0; transform: scale(1.25); } }
@@ -33,11 +34,18 @@
 }
 .dict-field input::placeholder { color: var(--text-muted); font-weight: 400; }
 .dict-field input:focus-visible { outline: 0; }
-.dict-transcript { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-muted); min-width: 0; }
-.dict-transcript span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dictation.is-final .dict-transcript { color: var(--text-secondary); }
-.live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--border-strong); flex: none; }
-.dict-transcript.is-error, .dictation.is-error .dict-transcript { color: var(--danger); }
+.dict-field input:not(:placeholder-shown) { text-overflow: clip; }          /* or "…" would hide the words that were spoken last */
+.dict-line { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; color: var(--text-muted); min-width: 0; }
+.dict-line > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dict-line > :empty:not(.live-dot, [role]), .dict-line > [hidden] { display: none; }
+.dict-line > b { flex-shrink: 999; font-weight: 600; color: var(--text-primary); }       /* what was understood needs the room more */
+.dict-line > b + span, .dictation.is-final .dict-line { color: var(--text-secondary); }
+.dict-line > .live-dot { flex: none; width: 7px; height: 7px; margin-top: 6px; border-radius: 50%; background: var(--border-strong); }
+.dictation.is-listening .live-dot { background: var(--accent-primary); }
+.dictation:is(.is-error, .is-warn) .dict-line > [role="status"] { white-space: normal; }
+.dictation.is-final .dict-line > [role="status"] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+.dictation.is-error .dict-line { color: var(--danger); }
+.dictation.is-warn .dict-line { color: var(--warning); }
 
 /* ------------------------------------------ "Energy today?": the way to the side panel */
 .battery { flex: none; width: 16px; height: 26px; fill: currentColor; }
@@ -76,7 +84,7 @@
     .metric { align-items: center; padding: 8px 2px 9px; }
     .metric-label { font-size: 11px; }
     .metric-value { font-size: 18px; }
-    .metric .wide-only { display: none; }
+    .wide-only, .dict-line > b { display: none; }
     .slim-only { display: inline; }
 }
 

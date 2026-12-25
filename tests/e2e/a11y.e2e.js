@@ -19,6 +19,12 @@ const PAGES = {
   "login": ["", "/login"], "forgot password": ["", "/forgot-password"], "sign up": ["", "/signup"],
   "welcome 1": [newcomer, "/dashboard"], "welcome 2": [newcomer, "/dashboard", steps(2)], "welcome 3": [newcomer, "/dashboard", steps(3)],
   "dashboard": [student, "/dashboard"], "dashboard, the panel": [student, "/dashboard", p => p.click("#energyNudge")],
+  "dashboard, a task in the bar": [student, "/dashboard", p => p.fill("#dictInput", "Lab report tomorrow 5pm p1 #bio 45m")],
+  "dashboard, a message below the bar": [student, "/dashboard", p => p.evaluate(() => {
+    document.querySelector("#dictHint").hidden = true;
+    document.querySelector("#dictTranscript").textContent = "Microphone access is blocked. Allow it in your browser’s site settings.";
+    document.querySelector("#dictation").classList.add("is-warn");
+  })],
   "dashboard, a low day": [tired, "/dashboard"], "dashboard, the panel on a low day": [tired, "/dashboard", p => p.click("#energyNudge")],
   "planner": [student, "/planner", p => planner(p)], "planner, next 7 days": [student, "/planner", p => planner(p, "next7")],
   "planner, a task": [student, "/planner", async p => { await planner(p); await p.locator(".pl-title").first().click(); await p.waitForSelector("#plInspMemory, #plInspRules"); }],
@@ -59,7 +65,7 @@ async function everyKind(page, view) {
   await page.waitForFunction(() => [...document.querySelectorAll(".is-today .is-done")].some(el => /local task, sample, done/.test(el.textContent)));
   await page.unroute("**/api/calendar/feed*", answer);
 }
-const CORE = ["login", "forgot password", "welcome 1", "welcome 2", "welcome 3", "dashboard", "dashboard, the panel", "dashboard, a low day", "dashboard, the panel on a low day", "planner", "planner, next 7 days", "planner, a task", "planner, two ticked", "planner, rescue plans and messages", "planner, from earlier", "planner, export", "weekly reset", "feedback", "focus", "focus, check-in", "analytics", "calendar", "syllabix ai", "docs", "shortcuts"];
+const CORE = ["login", "forgot password", "welcome 1", "welcome 2", "welcome 3", "dashboard", "dashboard, a task in the bar", "dashboard, a message below the bar", "dashboard, the panel", "dashboard, a low day", "dashboard, the panel on a low day", "planner", "planner, next 7 days", "planner, a task", "planner, two ticked", "planner, rescue plans and messages", "planner, from earlier", "planner, export", "weekly reset", "feedback", "focus", "focus, check-in", "analytics", "calendar", "syllabix ai", "docs", "shortcuts"];
 
 /* A signed-in browser of one size for each kind of visitor, and a way to bring its page into one of the states above. */
 async function visitor(viewport, isMobile) {

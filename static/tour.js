@@ -31,8 +31,8 @@
                 element: "#dictation",
                 popover: {
                     title: "Capture anything, hands-free",
-                    description: "Say or type a task or a brain dump and it lands in your planner. Typing works today; " +
-                        "voice capture switches on in an upcoming update.",
+                    description: "Type a task the way you’d say it, like “Lab report fri 5pm #bio 45m”, and it lands in your planner " +
+                        "with its day, time, course and length. Or press the microphone and say it.",
                     side: "bottom", align: "center"
                 }
             },

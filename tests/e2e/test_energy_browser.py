@@ -31,5 +31,5 @@ def test_one_tap_plans_the_day(node, playwright_node, live_server, sql):
     code, stdout, stderr = run_node(node, os.path.join(E2E, "energy.e2e.js"), [live_server, email, PASSWORD], env=playwright_node, timeout=130)
     passed, failed = checks_from(stdout)
     assert code == 0 and not failed, "\n".join(failed) + "\n" + stderr[-1500:]
-    assert len(passed) >= 20, f"only {len(passed)} checks ran:\n{stdout[-1500:]}"
+    assert len(passed) >= 21, f"only {len(passed)} checks ran:\n{stdout[-1500:]}"
     assert sql("SELECT level FROM daily_energy WHERE user_id = %s", uid) == [{"level": "high"}]
