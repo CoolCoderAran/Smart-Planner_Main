@@ -1,57 +1,61 @@
 # Design rules
 
-Syllabix is for high school and college students: on a phone between two classes, on a laptop late in the evening. Every page has
-to answer **“What do I do now?”** at a glance. These rules come from slimming down the dashboard. They hold for every page that is
-built or changed from now on.
+Syllabix is for high school and college students: on a phone between two classes, on a laptop late in the evening. These are the
+decisions about how its pages look and behave. Read them before changing a page.
 
-## The rules
+They replace a first version that only counted how short a page was. The dashboard that came out of it was flat and empty, and it
+was taken back. So the first rule is about looking.
 
-1. **Today comes first.** What a student opens the page for is on the first screen, also on a phone. On the dashboard: add a task,
-   the one task to start with, five figures, then today's tasks and the timeline. In that order.
-2. **One answer.** Only one place on a page recommends a task. On the dashboard it is “Start with this”. Which task that is, and
-   why, is decided in one function: `start_with()` in `backend/dashboard_data.py`.
-3. **One main button.** One filled button per page, for the thing to do next. All others are outlined or links.
-4. **One button per problem.** If there is more than one way to solve something, the page picks the right one. Beside “Your week”
-   there is “Plan my week”, “Rescue my week” or “Sort out last week”, never two of them.
-5. **Say it once.** No task, figure or button appears twice. The task on the card isn't in the list below it.
-6. **Figures stay slim.** At most five, in one row, no higher than 60 pixels, at every width. Charts belong on Analytics.
-7. **No placeholders.** Nothing is shown that doesn't work yet: no “coming soon”, no button that only explains why it does nothing.
-8. **Nothing takes one line.** A day without events is a sentence, not an empty grid.
-9. **More on request.** Side panels start closed, and old tasks wait behind one line. What opens, opens because somebody asked.
-10. **Calm.** Late tasks aren't red, and nobody is counted down or shamed. Red is for errors.
-11. **At once, and back again.** A change shows immediately. Whatever deletes, completes or plans something can be undone.
-12. **Plain words.** Write what a student would say to a friend, and use the same name for a thing everywhere. How it works inside
-    (tree search, forgetting curves) is explained on the Quick start page, for those who want to know.
-13. **For everyone.** All four themes, with colors only from the tokens in `static/hub.css`. Text has a contrast of at least 4.5:1.
-    Everything works with a finger, with a keyboard and from 320 pixels on, and nothing depends on hovering.
+## Before you change a page
 
-## Words
+1. **Look at it.** With the real font (Plus Jakarta Sans), in windows of 1440 × 780, 1920 × 950 and 390 × 760, in a dark theme and the
+   light one, with a full semester and with an empty account. Then put before and after side by side.
+2. **Change what was asked.** A bigger idea is shown as a picture first.
+3. **Know what goes.** Before something is removed: who used it, and what made it good?
 
-The words on the left don't appear on any page. A test reads this table, so a new line here is checked from then on.
+## The look
 
-| Not | But |
-| --- | --- |
-| “Rebalance Week” | “Plan my week” |
-| “Adaptive schedule” | “Your week” |
-| “Deadline pressure” | “The next 3 days” |
-| “Pacing advice” | “Tip” |
-| “Focus velocity” | “Focus in the last 7 days”, or “Your pace” for estimates |
-| “Pending tasks” | “open tasks” |
-| “MCTS order” | “Planned order” |
-| “Coming soon” | nothing: see rule 7 |
+4. **One family.** Dashboard, calendar and Analytics belong together: large figures, cards, a side panel with small headings. A page
+   may get shorter, but not flatter. Size shows what matters.
+5. **Five slim cards, one row.** The figures on the dashboard stand side by side at every width, at most 80 pixels high. On a phone
+   the labels get shorter, not the row longer.
+6. **One place for a new task.** The bar “Say or type a task” is where it goes in. There is no second button for it beside the bar.
+   It understands what the Planner's bar understands, typed or spoken, and the line below it says what that was, before and after.
+7. **Room, not emptiness.** On a big screen the page keeps a width that is easy to read (1180 pixels) and stays in the middle.
 
-## Before something new goes on a page
+## The side panel
 
-1. What does it replace? A page that only grows ends up where the dashboard was.
-2. Does the page say it already?
-3. Would a student miss it today? If not, it belongs on Analytics, in the side panel or in Settings.
+8. **Closed until somebody opens it.** On a wide screen it then stays as the student leaves it. On a smaller one it is a drawer that
+   never opens by itself.
+9. **A nudge, not a nag.** One question leads to it: “Energy today?”, as a tab at the edge or as a slim row. It asks once a day.
+   Answered, or closed without an answer, it is small and quiet until the next day. No pop-ups, no blinking, no counters.
+
+## Energy
+
+10. **One tap plans the day.** The level counts at once. One sentence says what happened, and Undo stands beside it.
+11. **Low** keeps about half of today's study time: what is due today and the lightest of the rest. **Okay** keeps the plan. **High**
+    keeps everything and adds the most important work in free gaps.
+12. **What always holds.** Nothing moves past its deadline. Classes, events, the student's rules and the daily limit win over every
+    level. No other plan fills a low day up again, and no text on the page argues with the level.
+13. **No diary.** Only the latest level is stored. It is in no log, no statistic and no history, and it isn't sent to anybody.
+
+## Everywhere
+
+14. **Calm.** Late tasks aren't red, and nobody is counted down or shamed. Red is for errors.
+15. **At once, and back again.** A change shows immediately. Whatever deletes, completes or plans something can be undone.
+16. **For everyone.** All four themes, with colors only from the tokens in `static/hub.css`. Text has a contrast of at least 4.5:1.
+    Everything works with a finger, with a keyboard and from 320 pixels on. Nothing depends on hovering, and hovering never looks
+    like a choice.
 
 ## What is tested
 
 | Rules | Where |
 | --- | --- |
-| 1, 3, 6, 9 | `tests/e2e/a11y.e2e.js` measures the page in a browser, from 320 to 1920 pixels |
-| 2, 4, 5, 8 | `tests/integration/test_dashboard.py` and `test_weekly_reset.py` |
-| 7, 12 | `tests/unit/test_static_contract.py` looks for the words above |
-| 10, 11 | `tests/integration/test_weekly_reset.py` and `tests/e2e/jsdom/dashboard.test.js` |
-| 13 | `tests/e2e/a11y.e2e.js`, and `tests/unit/test_static_contract.py` for the colors |
+| 5, 6, 8, 9 | `tests/e2e/energy.e2e.js` measures the page in a browser, from 320 to 1920 pixels |
+| 6 | `tests/e2e/jsdom/dashboard_rebalance.test.js`, and `tests/e2e/journey.e2e.js` compares both bars |
+| 8, 9, 10 | `tests/e2e/jsdom/dashboard_panel.test.js` |
+| 11, 12 | `tests/unit/test_energy.py`, and `tests/property/test_energy_invariants.py` for hundreds of awkward weeks |
+| 12, 13, 15 | `tests/integration/test_energy_api.py` |
+| 16 | `tests/e2e/a11y.e2e.js`, and `tests/unit/test_static_contract.py` for the colors |
+
+How the levels plan a day is in `backend/energy.py`, and what is stored in `backend/energy_api.py`.

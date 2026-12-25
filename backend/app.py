@@ -60,6 +60,7 @@ import password_reset
 import planner
 import planner_view
 import cognitive_api
+import energy_api
 import safe_json
 import sample_seeder
 import task_export
@@ -184,6 +185,7 @@ app.register_blueprint(rules_api.rules_bp)
 app.register_blueprint(planner_view.planner_view_bp)
 app.register_blueprint(task_export.task_export_bp)
 app.register_blueprint(cognitive_api.cognitive_bp)
+app.register_blueprint(energy_api.energy_bp)
 app.register_blueprint(guide.guide_bp)
 app.register_blueprint(feedback.feedback_bp)
 app.register_blueprint(weekly_reset.weekly_reset_bp)
@@ -371,6 +373,16 @@ def handle_unexpected_error(e):
     if wants_json():
         return api_error("An unexpected error occurred.", "UNEXPECTED_ERROR", 500)
     return _error_page(500), 500
+
+
+def _dashboard_suggestion(next_task, today_events_count, focus_today):
+    if not next_task and not today_events_count:
+        return "Your plan is clear right now. Add a task or schedule a focus block when you are ready."
+    if next_task:
+        if focus_today == 0:
+            return f"Start with {next_task['title']} and log one focused session before switching tasks."
+        return f"Keep momentum by moving next to {next_task['title']} while your focus streak is warm."
+    return "Your task list is light today. Protect your calendar commitments and use open time for review."
 
 
 # ---------------------------------------------------------------------------
@@ -1177,15 +1189,14 @@ def dashboard(user_id):
     total = len(tasks)
     completed = total - len(active_tasks)
     completion_rate = round(completed / total * 100, 1) if total else 0.0
+    next_up_task = min(
+        active_tasks, default=None,
+        key=lambda task: (task.get("priority", 2), task.get("due_date") or "9999-12-31", task["id"]),
+    )
 
-    # What is computed from here on may fail on its own: the rest of the page is still there.
-    start = None
-    try:
-        if prefs.get("dashboard_show_ai_tip", True):
-            start = dashboard_data.start_with(conn, user_id, now, prefs, active_tasks)
-    except Exception:
-        conn.rollback()
-        app.logger.exception("Could not pick the task to start with")
+    # Workspace data (adaptive schedule canvas, 72h pressure, focus velocity).
+    # Additive and failure-tolerant: the classic dashboard values below must still
+    # render if this block ever has a problem.
     try:
         workspace = dashboard_data.build(
             conn, user_id, user_tz, now, prefs, active_tasks,
@@ -1194,11 +1205,19 @@ def dashboard(user_id):
     except Exception:
         conn.rollback()
         app.logger.exception("Could not build dashboard workspace data")
-        workspace = {"week": [], "pressure": None, "velocity": None, "unscheduled": [], "waiting": []}
+        workspace = {"week": [], "timeline": None, "pressure": None, "velocity": None, "unscheduled": [], "waiting": []}
     who = prefs.get("display_name") or session.get("username") or "there"
     first_name = str(who).strip().split(" ")[0][:24] or "there"
 
-    # Welcome steps, the sample-data banner and the tip for the student's study mode.
+    energy = None
+    try:
+        energy = energy_api.card(conn, user_id, now)
+    except Exception:
+        conn.rollback()
+        app.logger.exception("Could not read today's energy for the dashboard")
+
+    # Cycle 4: welcome steps, sample-data banner, live Terra pacing advice.
+    # Each piece degrades on its own: a failure here must never take the dashboard down.
     show_onboarding, has_sample, study_mode, terra = False, False, None, None
     try:
         onb = conn.execute(
@@ -1210,7 +1229,7 @@ def dashboard(user_id):
         if workspace.get("pressure"):
             terra = terra_context.build_terra_context(
                 user_id, conn=conn, now=now, workspace=workspace,
-                active_tasks=active_tasks, settings=prefs,
+                active_tasks=active_tasks, settings=prefs, energy=energy and energy["level"],
             )
     except Exception:
         conn.rollback()
@@ -1226,6 +1245,9 @@ def dashboard(user_id):
     return render_template(
         "dashboard.html",
         reset=reset_card,
+        energy=energy,
+        bar=planner_view.bar_context(conn, user_id),
+        today=today_str,
         first_name=first_name,
         show_onboarding=show_onboarding,
         first_rule=guide.RULES[0],
@@ -1235,13 +1257,14 @@ def dashboard(user_id):
         **workspace,
         greeting_time=greeting_time,
         current_date_str=current_date_str,
-        start=start,
+        next_up_task=next_up_task,
         estimated_workload_mins=sum(task.get("estimated_minutes") or 0 for task in active_tasks),
         today_events_count=today_events_count,
         pending_tasks_count=len(active_tasks),
         today_focus_mins=focus_today,
         current_streak=streaks.calculate_streaks(user_id)["current_streak"],
         completion_rate=completion_rate,
+        ai_suggestion_text=_dashboard_suggestion(next_up_task, today_events_count, focus_today),
     )
 
 

@@ -45,7 +45,7 @@ PUBLIC = frozenset({
 OPEN = frozenset({
     "dashboard", "calendar_page", "analytics_page", "get_analytics_data", "settings",
     "planner", "planner_view", "task_export", "calendar", "calendar_feed.export_ics", "focus", "focus_cockpit", "analytics_api",
-    "rules", "cognitive", "intelligence", "weekly_reset", "onboarding", "feedback", "guide",
+    "rules", "cognitive", "intelligence", "energy", "weekly_reset", "onboarding", "feedback", "guide",
     "ai.ai_page", "ai.ai_status", "ai.threads", "ai.thread_messages", "ai.delete_thread", "ai.ai_chat", "ai.ai_chat_stream",
     "ai.accept_proposed_task",
     "settings_api.read_settings", "settings_api.write_settings", "settings_api.reset_settings", "settings_api.usage_summary",

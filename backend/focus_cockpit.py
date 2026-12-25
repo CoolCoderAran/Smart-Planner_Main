@@ -109,7 +109,8 @@ def next_up(open_tasks, blocks, tz, now):
             return queue
     far = "9999-12-31"
     rest = sorted((t for t in open_tasks.values()
-                   if t["parent_id"] is None and t["id"] not in seen and not scheduling_data.is_appointment(t)),
+                   if t["parent_id"] is None and t["id"] not in seen
+                   and t["subject"] not in scheduling_data.EXCLUDED_TASK_SUBJECTS and t.get("origin") != "google"),
                   key=lambda t: (str(t["due_date"] or far), t["priority"] or 2, str(t["due_time"] or "23:59"), t["id"]))
     for t in rest[:QUEUE_SIZE - len(queue)]:
         queue.append({"task_id": t["id"], "title": t["title"], "subject": t["subject"] or "",
@@ -347,6 +348,8 @@ def drift(user_id):
 @require_auth
 def drift_shift(user_id):
     import calendar_engine
+    import energy
+    import energy_api
     import intelligence
     import rebalance
     import rules_api
@@ -364,6 +367,8 @@ def drift_shift(user_id):
     rate = intelligence.rebalance_rate_error(user_id)
     if rate:
         return api_error(rate, "RATE_LIMITED", 429)
+    if energy_api.guards_today(conn, user_id, cfg.now):
+        tasks = energy.only_planned(tasks, existing)
     rules, rule_warnings = rules_api.active_rules(conn, user_id)
     session_minutes = int(round((elapsed + max(0.0, (projected - now).total_seconds())) / 60))
     try:

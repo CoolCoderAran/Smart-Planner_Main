@@ -19,6 +19,7 @@ from flask import Blueprint, current_app, jsonify, request
 import calendar_engine
 import crisis_recovery
 import db
+import energy_api
 import fsrs_scheduler
 import intelligence
 import milestones
@@ -138,7 +139,7 @@ def fsrs_review(user_id):
     days = unit["interval_days"]
     when = f"{round(days * 24)} h" if days < 1 else f"{days:.0f} day{'s' if round(days) != 1 else ''}"
     return jsonify({"success": True, "unit": unit,
-                    "message": f"Next review in {when}: “Plan my week” finds time for it before you’d drop "
+                    "message": f"Next review in {when}: Rebalance Week will place it before retention drops "
                                f"below {round(unit['desired_retention'] * 100)}%."})
 
 
@@ -214,13 +215,14 @@ def rescue_propose(user_id):
     conn = db.get_db()
     timer = Timer()
     seen = scheduling_data.blocks_seen(conn, user_id, datetime.now(timezone.utc))
-    tasks, events, existing, cfg, meta = _inputs(conn, user_id, horizon=7)
-    if not tasks:
+    inputs = _inputs(conn, user_id, horizon=7)
+    if not inputs[0]:
         return jsonify({"success": True, "empty": True, "message": "Nothing to rescue: no open tasks need study time."})
     rate_error = throttle.quota_error("rescue plans", user_id, RESCUE_PER_MINUTE, RESCUE_PER_DAY)
     if rate_error:
         return api_error(rate_error, "RATE_LIMITED", 429)
     bindings, rule_warnings = rules_api.active_rules(conn, user_id)
+    (tasks, events, existing, cfg, meta), held = energy_api.hold(conn, user_id, inputs, bindings)
     risk = risk_summary_for(conn, user_id)
     try:
         plans = crisis_recovery.propose(tasks, events, cfg, existing=existing, rules=bindings,
@@ -228,6 +230,7 @@ def rescue_propose(user_id):
     except Exception:  # noqa: BLE001
         current_app.logger.exception("Rescue planning failed")
         return api_error("The scheduler hit an unexpected problem.", "SCHEDULER_ERROR", 500)
+    energy_api.add_today([p["option"] for p in plans], held, cfg)
     for p in plans:
         fsrs.remap_review_ids({"options": [p["option"]]}, meta.get("review_map"))
     proposal_id = conn.execute("INSERT INTO rescue_proposals (user_id, payload) VALUES (%s, %s) RETURNING id",

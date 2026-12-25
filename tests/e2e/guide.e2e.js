@@ -87,7 +87,7 @@ setTimeout(() => { console.log("FAIL watchdog: the guide hung"); process.exit(2)
     clean("? on every page");
 
     /* ---- ? is a question mark while typing ---- */
-    for (const [path, field] of [["/planner", "#plInput"], ["/docs", "#docSearch"], ["/dashboard", "#addInput"], ["/focus", "#brainDumpNotes"]]) {
+    for (const [path, field] of [["/planner", "#plInput"], ["/docs", "#docSearch"], ["/dashboard", "#dictInput"], ["/focus", "#brainDumpNotes"]]) {
       await go(path);
       if (path === "/focus") { await page.click("#fxMore summary"); await page.click("text=Quick Notepad"); }
       await page.fill(field, "");

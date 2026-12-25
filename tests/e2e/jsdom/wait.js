@@ -75,4 +75,21 @@ function pageClock(w) {
   };
 }
 
-module.exports = { nextTurn, until, trackRequests, settle, heldPosts, pageClock };
+/** The browser's speech recognition, which jsdom doesn't have. ``w.__ears`` is the one the page has made last. ``hear(...)`` tells
+ *  the page all it has recognised so far, in the pieces browsers cut it into; one that ends in "…" may still change. As in real
+ *  browsers, words can arrive after stop(), and one more event can be on its way when abort() is called. */
+function fakeSpeech(w) {
+  w.webkitSpeechRecognition = class {
+    constructor() { w.__ears = this; this.calls = []; }
+    start() { this.calls.push("start"); if (w.__noStart) throw new Error("no microphone here"); }
+    stop() { this.calls.push("stop"); }
+    abort() { this.calls.push("abort"); w.setTimeout(() => this.end("aborted"), 0); }
+    hear(...pieces) {
+      if (this.onresult) this.onresult({ results: pieces.map(said =>
+        Object.assign([{ transcript: said.replace("…", ""), confidence: 0.9 }], { isFinal: !said.endsWith("…") })) });
+    }
+    end(error) { if (error && this.onerror) this.onerror({ error }); if (this.onend) this.onend(); }
+  };
+}
+
+module.exports = { nextTurn, until, trackRequests, settle, heldPosts, pageClock, fakeSpeech };

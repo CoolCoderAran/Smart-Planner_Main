@@ -401,7 +401,7 @@ def test_a_block_from_before_a_rule_says_how_to_fix_it_and_a_broken_rule_says_no
     inspected.post("/api/rules", json={"lisp_code": '(defrule bug :soft (task) (if (string-equal (task-title task) "Problems 1-5") (car 5) 0))', "priority": 8})
     det = inspected.get(main).get_json()
     reasons = det["blocks"][0]["reasons"]
-    assert any(x.startswith("Blocked by rule `never-math`") and x.endswith("(placed before this rule existed: a new plan fixes that)") for x in reasons)
+    assert any(x.startswith("Blocked by rule `never-math`") and x.endswith("(placed before this rule existed: rebalance to fix)") for x in reasons)
     assert not any("bug" in x for x in reasons) and any(f["rule"] == "bug" and "car: 5 is not a list" in f["error"] for f in det["rules"])
     assert sum("`always`" in x for x in reasons) == 1                                       # and doesn't repeat the one before it
 

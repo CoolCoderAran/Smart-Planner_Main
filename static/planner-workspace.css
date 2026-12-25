@@ -110,6 +110,7 @@ summary.pl-toolbtn::-webkit-details-marker { display: none; }
 #plInput { flex: 1; min-width: 0; height: 38px; border: 0; outline: none; background: transparent; color: var(--text-primary);
            font: inherit; font-size: 15px; }
 #plInput::placeholder { color: var(--text-muted); }
+#plInput:not(:placeholder-shown) { text-overflow: clip; }           /* or "…" would hide the words that were spoken last */
 .pl-body :where(#plInput):focus-visible { outline: none; }
 html:has(> .pl-body) { scroll-padding-top: 168px; }        /* the bar is sticky as well */
 .pl-icon-toggle { display: inline-grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 10px;

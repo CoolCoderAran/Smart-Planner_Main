@@ -511,7 +511,7 @@ async function handleChatSubmit(event) {
 
     if (!aiConfigured) {
         appendTerraBubbleUI({
-            message: "Syllabix Intelligence isn't configured on this server yet, so chat is unavailable. Week plan and History on the right still work.",
+            message: "Syllabix Intelligence isn't configured on this server yet, so chat is unavailable. Rebalance and History on the right still work.",
             suggested_actions: [], status: "error"
         });
         return;

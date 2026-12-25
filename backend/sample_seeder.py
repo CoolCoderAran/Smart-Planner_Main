@@ -447,7 +447,8 @@ def seed_sample_week(user_id, study_mode, conn=None, now=None, semester=False):
 
 
 def clear_sample_data(user_id, conn=None):
-    """Delete this user's sample rows and nothing else; reset ``has_sample_data``."""
+    """Delete this user's sample rows and nothing else; reset ``has_sample_data``. The energy picked for today was about the sample
+    tasks, so the student is asked again."""
     with _connection(conn) as (c, owned):
         with c.transaction():
             user = c.execute("SELECT id FROM users WHERE id = %s FOR UPDATE", (user_id,)).fetchone()
@@ -478,6 +479,7 @@ def clear_sample_data(user_id, conn=None):
             rules = c.execute(
                 "DELETE FROM symbolic_rules WHERE user_id = %s AND is_sample", (user_id,)
             ).rowcount
+            c.execute("DELETE FROM daily_energy WHERE user_id = %s", (user_id,))
             c.execute("UPDATE users SET has_sample_data = FALSE WHERE id = %s", (user_id,))
         if not owned:
             c.commit()

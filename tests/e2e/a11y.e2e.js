@@ -1,9 +1,10 @@
 /* Every key page for a student on a phone, on a tablet, at a keyboard and in every theme (tests/e2e/test_a11y.py), in
  * headless Chromium against a live Syllabix with a sample semester. The checks inside the page are in audit.js.
- *   node tests/e2e/a11y.e2e.js viewports|themes|touch|keyboard <base-url> <student's email> <new student's email> <password> */
+ *   node tests/e2e/a11y.e2e.js viewports|themes|touch|keyboard <base-url> <student's email> <new student's email> <email of
+ *   a student who has picked a low day> <password> */
 const { open, check, drain, settled, finish } = require("./lib");
 const audit = require("./audit");
-const [mode, base, student, newcomer, password] = process.argv.slice(2);
+const [mode, base, student, newcomer, tired, password] = process.argv.slice(2);
 setTimeout(() => { console.log("FAIL watchdog: the accessibility checks hung"); process.exit(2); }, 300000).unref();         // the themes take a minute on GitHub
 
 const THEMES = ["obsidian", "modern", "glass", "midnight"];
@@ -17,7 +18,14 @@ const planner = async (p, name = "active") => { await view("active")(p); await p
 const PAGES = {
   "login": ["", "/login"], "forgot password": ["", "/forgot-password"], "sign up": ["", "/signup"],
   "welcome 1": [newcomer, "/dashboard"], "welcome 2": [newcomer, "/dashboard", steps(2)], "welcome 3": [newcomer, "/dashboard", steps(3)],
-  "dashboard": [student, "/dashboard"],
+  "dashboard": [student, "/dashboard"], "dashboard, the panel": [student, "/dashboard", p => p.click("#energyNudge")],
+  "dashboard, a task in the bar": [student, "/dashboard", p => p.fill("#dictInput", "Lab report tomorrow 5pm p1 #bio 45m")],
+  "dashboard, a message below the bar": [student, "/dashboard", p => p.evaluate(() => {
+    document.querySelector("#dictHint").hidden = true;
+    document.querySelector("#dictTranscript").textContent = "Microphone access is blocked. Allow it in your browser’s site settings.";
+    document.querySelector("#dictation").classList.add("is-warn");
+  })],
+  "dashboard, a low day": [tired, "/dashboard"], "dashboard, the panel on a low day": [tired, "/dashboard", p => p.click("#energyNudge")],
   "planner": [student, "/planner", p => planner(p)], "planner, next 7 days": [student, "/planner", p => planner(p, "next7")],
   "planner, a task": [student, "/planner", async p => { await planner(p); await p.locator(".pl-title").first().click(); await p.waitForSelector("#plInspMemory, #plInspRules"); }],
   "planner, two ticked": [student, "/planner", async p => { await planner(p); await p.evaluate(() => document.querySelectorAll(".pl-select").forEach((box, i) => i < 2 && box.click())); }],
@@ -57,7 +65,7 @@ async function everyKind(page, view) {
   await page.waitForFunction(() => [...document.querySelectorAll(".is-today .is-done")].some(el => /local task, sample, done/.test(el.textContent)));
   await page.unroute("**/api/calendar/feed*", answer);
 }
-const CORE = ["login", "forgot password", "welcome 1", "welcome 2", "welcome 3", "dashboard", "planner", "planner, next 7 days", "planner, a task", "planner, two ticked", "planner, rescue plans and messages", "planner, from earlier", "planner, export", "weekly reset", "feedback", "focus", "focus, check-in", "analytics", "calendar", "syllabix ai", "docs", "shortcuts"];
+const CORE = ["login", "forgot password", "welcome 1", "welcome 2", "welcome 3", "dashboard", "dashboard, a task in the bar", "dashboard, a message below the bar", "dashboard, the panel", "dashboard, a low day", "dashboard, the panel on a low day", "planner", "planner, next 7 days", "planner, a task", "planner, two ticked", "planner, rescue plans and messages", "planner, from earlier", "planner, export", "weekly reset", "feedback", "focus", "focus, check-in", "analytics", "calendar", "syllabix ai", "docs", "shortcuts"];
 
 /* A signed-in browser of one size for each kind of visitor, and a way to bring its page into one of the states above. */
 async function visitor(viewport, isMobile) {
@@ -88,27 +96,6 @@ async function visitor(viewport, isMobile) {
 }
 const none = (name, list) => check(name, list.length === 0, list.slice(0, 5).join(" | ") + (list.length > 5 ? ` … ${list.length} in all` : ""));
 
-/* ---- the dashboard: what DESIGN_RULES.md says and only a browser can measure ---- */
-async function dashboard(page, size, height) {
-  const measured = () => page.evaluate(() => {
-    const top = s => [...document.querySelectorAll(s)].find(e => e.checkVisibility()).getBoundingClientRect().top + scrollY, bar = document.querySelector("#figures");
-    return { rows: new Set([...bar.children].map(e => Math.round(e.getBoundingClientRect().top))).size, figures: bar.children.length, barHeight: Math.round(bar.getBoundingClientRect().height),
-             sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth, cut: [...bar.children, ...document.querySelectorAll(".week-day")].filter(e => e.scrollWidth > e.clientWidth + 1).length,
-             tasks: Math.round(top(".tasks-col h3")), timeline: Math.round(top(".timeline-col h3")), main: [...document.querySelectorAll("main .btn-primary")].filter(e => e.checkVisibility()).length,
-             panel: document.querySelector("#workspace").dataset.inspector };
-  });
-  const at = await measured();
-  check(`${size}: dashboard: today's tasks begin on the first screen, the timeline not above them`, at.tasks < height && at.timeline >= at.tasks - 4, JSON.stringify(at));
-  check(`${size}: dashboard: one main button, and the side panel is closed`, at.main === 1 && at.panel === "closed", JSON.stringify(at));
-  const widths = size === "phone" ? [320, 375, 430] : size === "tablet" ? [600, 768, 899] : [900, 1024, 1180, 1280, 1440, 1920], bad = [];
-  for (const width of widths) {
-    await page.setViewportSize({ width, height });
-    const m = await measured();
-    if (m.rows !== 1 || m.figures !== 5 || m.barHeight > 60 || m.cut || m.sideways > 0) bad.push(width + "px: " + JSON.stringify(m));
-  }
-  check(`${size}: dashboard: five figures in one slim row (${widths.join(", ")} px)`, bad.length === 0, bad.join(" | "));
-}
-
 /* ---- nothing sticks out, is cut off or lies under something, at any size ---- */
 async function viewports() {
   await Promise.all([["phone", PHONE, true], ["tablet", TABLET, true], ["desktop", DESKTOP, false]].map(async ([size, viewport, isMobile]) => {
@@ -118,7 +105,6 @@ async function viewports() {
       let found = await page.evaluate(() => AUDIT.layout());
       if (/^planner, (a task|export|rescue)/.test(name)) found = found.filter(f => !/lies under/.test(f));         // the drawer, the menu and the messages are meant to lie on top
       none(`${size}: ${name} fits`, found);
-      if (name === "dashboard") { await dashboard(page, size, viewport.height); await page.setViewportSize(viewport); }
     }
     await close(size);
   }));

@@ -92,34 +92,52 @@ def _remaining_event_minutes(week, now_min):
 
 
 # ---------------------------------------------------------------------------
-# pacing advice (rule-based, no API call): the tip in the dashboard's side panel. It never names a task: the page has one
-# place for that, "Start with this".
+# pacing advice (rule-based; shown in the dashboard's Terra drawer, no API call)
 # ---------------------------------------------------------------------------
 
 _PACING = {
-    ("over", "finals_crunch"): "More is due than you have time for. Skip or move whatever isn’t for an exam, and do the hardest part tonight.",
-    ("over", "daily_flow"):    "More is due than you have time for. Split the biggest task, and move what matters least to next week.",
-    ("over", "balanced"):      "More is due than you have time for. Move something instead of giving up sleep: “Plan my week” finds room for it.",
-    ("tight", "finals_crunch"): "It’s tight, but it fits. Do what counts most first, 50 minutes at a time, and keep the last hour before sleep free.",
-    ("tight", "daily_flow"):   "It’s tight, but it fits. Finish one task before dinner, and tomorrow starts easier.",
-    ("tight", "balanced"):     "It’s tight, but it fits. Keep your break today and work in short, focused sessions around it.",
-    ("steady", "finals_crunch"): "You’re on track. Use today’s free time to get ahead for the next exam.",
-    ("steady", "daily_flow"):  "You’re on track. Finish today’s work early and start on tomorrow’s.",
-    ("steady", "balanced"):    "You’re on track. There’s room for a focus session or two, and for a break.",
-    ("light", "finals_crunch"): "There’s plenty of room. A good moment to start on your biggest exam.",
-    ("light", "daily_flow"):   "There’s plenty of room. Do something from next week now, and next week gets easier.",
-    ("light", "balanced"):     "There’s plenty of room. Enjoy it, or use one focus session to get ahead.",
+    ("over", "finals_crunch"): "You’re over capacity for the next 72 hours. Cut or defer anything that isn’t on an exam path, and front-load your hardest task tonight.",
+    ("over", "daily_flow"):    "More is due in 72 hours than you have time for. Split the biggest task and move your lowest-priority work past the deadlines.",
+    ("over", "balanced"):      "The next 72 hours are overloaded. Move something rather than trading away sleep or recovery time. Rebalance Week can propose a split.",
+    ("tight", "finals_crunch"): "It’s tight but doable. Work the highest-weight task first, in 50-minute blocks, and keep your last hour before sleep clear.",
+    ("tight", "daily_flow"):   "Tight, but you can keep your rhythm. Do one deadline task before dinner so tomorrow doesn’t start behind.",
+    ("tight", "balanced"):     "Tight but manageable. Keep your recovery block today and do the deadline work in focused sprints around it.",
+    ("steady", "finals_crunch"): "Steady pressure. Use today’s free time to get ahead on the next exam while you have room.",
+    ("steady", "daily_flow"):  "A comfortable load. Finish today’s assignments early and bank a focus session toward tomorrow’s.",
+    ("steady", "balanced"):    "Healthy pace. You have room for your recovery time and a focus block or two.",
+    ("light", "finals_crunch"): "Light 72 hours. This is the window to start your biggest exam prep early.",
+    ("light", "daily_flow"):   "Light few days. Pull a later assignment forward to smooth out next week.",
+    ("light", "balanced"):     "Plenty of breathing room. Protect it, and add one focus block if you want a head start.",
+}
+
+
+_LOW_ENERGY = {
+    "full": "Low energy and full days ahead: do what’s due first, in short blocks, and get some rest. Tomorrow will go better for it.",
+    "free": "Low energy today, and there’s room for that. What’s due comes first, and everything else can wait.",
 }
 
 
 def pacing_advice(summary):
-    """One or two sentences of proactive pacing advice from the structured summary."""
+    """One or two sentences of proactive pacing advice from the structured summary. It never argues with the energy that the
+    student has picked for today."""
     if summary["empty"]:
-        return "Add your first task, and a tip for your days appears here."
-    advice = _PACING[(summary["pressure"]["level"], summary["study_mode"])]
-    if summary["focus"]["today_minutes"] == 0 and summary["local_hour"] >= 12:
-        advice += " No focus session yet today? 25 minutes are a good start."
-    return advice
+        return "Add your first task, or ask Syllabix AI to plan your week, and pacing advice appears here."
+    if summary["energy"] == "low":
+        return _LOW_ENERGY["full" if summary["pressure"]["level"] in ("tight", "over") else "free"]
+    parts = []
+    overdue = summary["overdue"]
+    if overdue["count"]:
+        top = overdue["top"][0]["title"] if overdue["top"] else "your oldest task"
+        parts.append(f"“{top}” is still waiting. A small start on it is a good first step." if overdue["count"] == 1 else
+                     f"{overdue['count']} tasks are still waiting. “{top}” is a good one to start with.")
+    if summary["energy"] == "high":
+        parts.append("You have energy today: start with the hardest task and get ahead.")
+    else:
+        parts.append(_PACING[(summary["pressure"]["level"], summary["study_mode"])])
+    focus = summary["focus"]
+    if focus["today_minutes"] == 0 and summary["local_hour"] >= 12:
+        parts.append("No focus session yet today. One 25-minute block gets you moving.")
+    return " ".join(parts)
 
 
 # ---------------------------------------------------------------------------
@@ -127,12 +145,13 @@ def pacing_advice(summary):
 # ---------------------------------------------------------------------------
 
 def build_terra_context(user_id, conn=None, now=None, *, workspace=None, active_tasks=None,
-                        settings=None):
+                        settings=None, energy=None):
     """Return the student's live planning context.
 
     ``conn`` defaults to the request-scoped connection. ``workspace`` / ``active_tasks`` /
     ``settings`` let a caller that already computed them (the dashboard route) avoid doing
-    the work twice; leave them out everywhere else.
+    the work twice; leave them out everywhere else. ``energy``: the level picked for today, for
+    the pacing advice alone. It is not part of the prompt.
     """
     conn = conn or db.get_db()
 
@@ -192,7 +211,7 @@ def build_terra_context(user_id, conn=None, now=None, *, workspace=None, active_
     focus = {
         "today_minutes": v["today"], "daily_goal_minutes": v["goal"],
         "last_7_days_minutes": v["total"], "avg_minutes_per_day": v["avg"],
-        "active_days_last_7": sum(1 for minutes in v["minutes"] if minutes),
+        "active_days_last_7": sum(1 for b in v["bars"] if b["minutes"]),
         "trend_pct_vs_prior_7_days": v["delta_pct"],
     }
     now_min = now.hour * 60 + now.minute
@@ -225,6 +244,7 @@ def build_terra_context(user_id, conn=None, now=None, *, workspace=None, active_
         "pressure": pressure,
         "focus": focus,
         "week": week,
+        "energy": energy,
         "empty": not active_tasks and not has_events and not v["has_data"],
     }
     summary["pacing_advice"] = pacing_advice(summary)

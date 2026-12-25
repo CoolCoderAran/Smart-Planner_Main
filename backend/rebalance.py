@@ -37,14 +37,14 @@ def _busy_now(conn, user_id, lo, hi, tz):
     for r in conn.execute(VISIBLE_EVENT_SQL, (user_id, lo, hi)).fetchall():
         if r["source"] in STUDY_BLOCK_SOURCES or r["hidden"]:
             continue
-        span = event_span(r, tz)
-        if span and r["transparency"] != "transparent":
+        span = event_span(r, tz)            # (a deadline from a calendar feed takes no time: it ends when it starts)
+        if span and span[0] < span[1] and r["transparency"] != "transparent":
             out.append((*span, r["title"]))
     return out
 
 
 def apply_option(conn, user_id, option, *, fingerprint=None, fingerprint_since=None, now=None,
-                 kind="rebalance", verb="Planned"):
+                 kind="rebalance", verb="Rebalanced"):
     """Write ``option['blocks']`` as study blocks. Returns a summary dict.
 
     Raises StalePlanError if, since the preview: the study blocks changed (``fingerprint``
@@ -70,17 +70,7 @@ def apply_option(conn, user_id, option, *, fingerprint=None, fingerprint_since=N
     if past:
         raise StalePlanError("Part of this plan is already in the past.", past)
 
-    task_ids = sorted({int(b["task_id"]) for b in blocks})
-    live = {
-        r["id"] for r in conn.execute(
-            """SELECT id FROM planner_tasks
-                WHERE user_id = %s AND is_deleted = 0 AND completed = 0 AND id = ANY(%s)""",
-            (user_id, task_ids),
-        ).fetchall()
-    } if task_ids else set()
-    gone = [tid for tid in task_ids if tid not in live]
-    if gone:
-        raise StalePlanError("Some tasks changed since this plan was generated.", gone)
+    check_tasks(conn, user_id, blocks)
 
     if blocks:
         lo = min(b["start_utc"] for b in blocks)[:10]
@@ -98,15 +88,13 @@ def apply_option(conn, user_id, option, *, fingerprint=None, fingerprint_since=N
 
     existing = [b for b in snapshot if b["start_time"] >= now_utc]
 
-    label = option.get("label", "plan")
-    recorder = RevisionRecorder(conn, user_id, kind, f"{verb} schedule ({label})")
     by_task_new, by_task_old = {}, {}
     for b in blocks:
         by_task_new.setdefault(int(b["task_id"]), []).append(b)
     for ev in existing:
         by_task_old.setdefault(ev["planner_task_id"], []).append(ev)
 
-    kept, changes = 0, []            # changes: (old row or None, new block or None), task by task
+    kept, changes = 0, []            # as write_changes wants them, task by task
     for tid in sorted(set(by_task_new) | set(by_task_old)):
         new = list(by_task_new.get(tid, []))
         old = list(by_task_old.get(tid, []))
@@ -120,11 +108,41 @@ def apply_option(conn, user_id, option, *, fingerprint=None, fingerprint_since=N
                 kept += 1
         # 2) reuse the remaining old rows; 3) what is left over is surplus or missing
         changes += zip_longest(old, new)
+    created, removed = sum(o is None for o, _b in changes), sum(b is None for _o, b in changes)
+    moved = len(changes) - created - removed
+    summary = f"{verb} ({option.get('label', 'plan')}): {created} new, {moved} moved, {removed} removed, {kept} kept"
+    return {"created": created, "moved": moved, "removed": removed, "kept": kept, "summary": summary,
+            **write_changes(conn, user_id, changes, kind, summary)}
+
+
+def check_tasks(conn, user_id, blocks):
+    """Raises StalePlanError if the task of a planned block was completed or deleted in the meantime."""
+    task_ids = sorted({int(b["task_id"]) for b in blocks})
+    live = {
+        r["id"] for r in conn.execute(
+            """SELECT id FROM planner_tasks
+                WHERE user_id = %s AND is_deleted = 0 AND completed = 0 AND id = ANY(%s)""",
+            (user_id, task_ids),
+        ).fetchall()
+    } if task_ids else set()
+    gone = [tid for tid in task_ids if tid not in live]
+    if gone:
+        raise StalePlanError("Some tasks changed since this plan was generated.", gone)
+
+
+def write_changes(conn, user_id, changes, kind, summary):
+    """Write study blocks as one revision with this ``summary``. ``changes``: (row on the calendar or None, new block or None).
+
+    Returns the revision's id, None if there is nothing to change, and ``needs_push``. Raises StalePlanError if a row isn't as it
+    was read any more. The caller holds the schedule lock, commits, and then calls calendar_engine.schedule_push if needed."""
+    if not changes:
+        return {"revision_id": None, "needs_push": False}
     moves = [(o, b) for o, b in changes if o and b]          # (remote copies get PATCHed)
     surplus = [o for o, b in changes if b is None]           # (remote copies get DELETEd)
     missing = [b for o, b in changes if o is None]
 
-    before = recorder.capture("event", [ev["id"] for ev in existing])
+    recorder = RevisionRecorder(conn, user_id, kind, summary)
+    before = recorder.capture("event", [o["id"] for o, _b in changes if o])
     _guarded(conn, """UPDATE events SET start_time = %s, end_time = %s, title = %s,
                              updated_at = CURRENT_TIMESTAMP
                        WHERE id = %s AND user_id = %s""",
@@ -144,14 +162,7 @@ def apply_option(conn, user_id, option, *, fingerprint=None, fingerprint_since=N
         else:
             recorder.updated("event", o["id"], before[o["id"]])
 
-    created, moved, removed = len(missing), len(moves), len(surplus)
-    summary = f"{verb} ({label}): {created} new, {moved} moved, {removed} removed, {kept} kept"
-    if changes:
-        recorder.finish(summary)
-    else:
-        recorder.discard()      # plan identical to the calendar: nothing to undo
-    return {"revision_id": recorder.revision_id, "created": created, "moved": moved,
-            "removed": removed, "kept": kept, "summary": summary, "needs_push": any(queued)}
+    return {"revision_id": recorder.finish(), "needs_push": any(queued)}
 
 
 def add_blocks(conn, user_id, blocks):
@@ -185,6 +196,8 @@ def _guarded(conn, sql, changes):
 
 
 def _title(block):
+    if "name" in block:                             # it is on the calendar already and stays what it is
+        return block["name"]
     if block.get("kind") == "review":
         return str(block["title"])[:255]
     suffix = f" ({block['chunk_index']}/{block['chunk_count']})" if block.get("chunk_count", 1) > 1 else ""

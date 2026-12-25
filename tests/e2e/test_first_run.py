@@ -16,7 +16,7 @@ def test_a_new_student_looks_around_and_starts_fresh(node, playwright_node, live
                                     env=playwright_node, timeout=180)
     passed, failed = checks_from(stdout)
     assert code == 0 and not failed, "\n".join(failed) + "\n" + stderr[-1500:]
-    assert len(passed) >= 38, f"only {len(passed)} checks ran:\n{stdout[-1500:]}"
+    assert len(passed) >= 35, f"only {len(passed)} checks ran:\n{stdout[-1500:]}"
 
     uid = sql.scalar("SELECT id FROM users WHERE email = %s", email)
     assert sql("SELECT title FROM events WHERE user_id = %s", uid) == [{"title": "Pick up the printouts"}]

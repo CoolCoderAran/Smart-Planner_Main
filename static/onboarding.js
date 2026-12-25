@@ -245,10 +245,7 @@
             }
         }
         async function saveTask(p) {
-            var body = { title: p.title };
-            ["subject", "priority", "due_date", "due_time", "estimated_minutes", "recurrence"].forEach(function (k) { if (p[k]) body[k] = p[k]; });
-            if (p.tags.length > 1) body.notes = "Tags: " + p.tags.join(" ");
-            await send("/planner/quick-add", body);
+            await send("/planner/quick-add", window.SPQuickAdd.body(p));
             saved.task = true;
         }
         async function saveRule() {

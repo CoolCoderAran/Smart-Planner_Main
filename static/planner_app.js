@@ -19,7 +19,7 @@
 
     var CAN_DRAG = window.matchMedia("(hover: hover) and (pointer: fine)").matches;   // HTML5 drag-and-drop needs a mouse
     var VIEWS = { today: "Today", next7: "Next 7 days", blocked: "Blocked / waiting", active: "All active", completed: "Completed" };
-    var SORTS = { mcts: "Planned order", due: "Due date", priority: "Priority" };
+    var SORTS = { mcts: "MCTS order", due: "Due date", priority: "Priority" };
     var state = {
         view: store("sp_planner_view") in VIEWS ? store("sp_planner_view") : prefs.demo ? "next7" : "today",      // a guest comes to see a week, also at 11 PM
         sort: store("sp_planner_sort") in SORTS ? store("sp_planner_sort") : "mcts",
@@ -84,41 +84,12 @@
     }
 
     /* ------------------------------------------------------------------ formatting */
-    function isoToDate(iso) { var p = iso.split("-").map(Number); return new Date(Date.UTC(p[0], p[1] - 1, p[2], 12)); }
-    function dayDiff(iso) { return Math.round((isoToDate(iso) - isoToDate(data.today)) / 86400000); }
-    function fmtDay(iso, long) {
-        var diff = dayDiff(iso), d = isoToDate(iso);
-        if (diff === 0) return "Today";
-        if (diff === 1) return "Tomorrow";
-        if (diff === -1) return "Yesterday";
-        if (diff > 1 && diff < 7) return d.toLocaleDateString(undefined, { weekday: long ? "long" : "short", timeZone: "UTC" });
-        return d.toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC",
-            year: d.getUTCFullYear() !== isoToDate(data.today).getUTCFullYear() ? "numeric" : undefined });
-    }
-    function fmtTime(hhmm) {
-        if (!hhmm) return "";
-        var p = hhmm.split(":").map(Number);
-        if (prefs.time_format === "24h") return hhmm.slice(0, 5);
-        var h = p[0] % 12 || 12;
-        return h + (p[1] ? ":" + String(p[1]).padStart(2, "0") : "") + (p[0] < 12 ? " AM" : " PM");
-    }
-    function fmtMinutes(m) {
-        m = Math.round(m || 0);
-        if (m < 60) return m + " min";
-        var h = Math.floor(m / 60), r = m % 60;
-        return h + " h" + (r ? " " + r + " m" : "");
-    }
+    var Q = window.SPQuickAdd, isoToDate = Q.toDate, fmtTime = Q.time, fmtMinutes = Q.minutes, fmtRecurrence = Q.repeats;
+    function dayDiff(iso) { return Q.daysBetween(data.today, iso); }
+    function fmtDay(iso, long) { return Q.day(iso, data.today, long); }
     function fmtHours(m) { var h = m / 60; return (Math.round(h * 10) / 10).toString(); }
-    function fmtRecurrence(rec) {
-        if (!rec) return "";
-        if (rec === "daily") return "Every day";
-        var days = rec.replace("weekly:", "").split(",");
-        if (days.join(",") === "mon,tue,wed,thu,fri") return "Every weekday";
-        return "Every " + days.map(function (d) { return d.charAt(0).toUpperCase() + d.slice(1); }).join(", ");
-    }
     function quoted(text) { return "“" + text + "”"; }
     function plural(n, what) { return n + " " + what + (n === 1 ? "" : "s"); }
-    function nowMinutes() { return data.now_minutes + Math.floor((Date.now() - loadedAt) / 60000); }
 
     /* ------------------------------------------------------------------ changes show at once
      * `server` is what the server last said. Each change made since is an entry of `pending` that repeats itself on a copy
@@ -306,7 +277,7 @@
         var why = t.next_block && !t.completed && t.next_block.why, age = fresh.id === t.id ? Date.now() - fresh.at : Infinity;
         var badges = el("span", { class: "pl-badges" },
             t.subtask_total ? ring(t.subtask_done, t.subtask_total) : null,
-            t.next_block && !t.completed ? el("span", { class: "pl-chip pl-slot", title: "Next study block: " + t.next_block.title +
+            t.next_block && !t.completed ? el("span", { class: "pl-chip pl-slot", title: "Next study block (Rebalance / MCTS): " + t.next_block.title +
                 (t.next_block.count > 1 ? " · " + t.next_block.count + " blocks planned" : "") }, icon("clock"), el("span", { text: t.next_block.label })) : null,
             t.blocked_by.length && !t.completed ? el("span", { class: "pl-chip pl-lock", title: "Blocked by: " + t.blocked_by.map(function (d) { return d.title; }).join(", ") },
                 icon("lock"), el("span", { text: "Blocked by: " + t.blocked_by[0].title + (t.blocked_by.length > 1 ? " +" + (t.blocked_by.length - 1) : "") })) :
@@ -601,7 +572,7 @@
     async function toggleRule(r) {
         var res = await request("/api/rules/" + r.id, "POST", { is_active: !r.is_active });
         if (!res.ok) { status(res.data.error || "Couldn’t update the rule.", "error"); return; }
-        status("Rule “" + r.name + "” is " + (r.is_active ? "off" : "on") + ". Your next plan will " + (r.is_active ? "ignore" : "respect") + " it.", "success");
+        status("Rule “" + r.name + "” is " + (r.is_active ? "off" : "on") + ". Rebalance Week will " + (r.is_active ? "ignore" : "respect") + " it.", "success");
         loadRuleInsights();
         loadRisk(true);
     }
@@ -723,7 +694,7 @@
         if (crossed && ul.dataset.priority) { body.priority = Number(ul.dataset.priority); what = "Moved to P" + body.priority + "."; }
         if (crossed && ul.dataset.due) { body.due_date = ul.dataset.due; what = "Now due " + fmtDay(ul.dataset.due, true) + "."; }
         if (!crossed && state.sort === "mcts" && t && t.next_block) {
-            what = "Order saved. Rows with a planned study block follow the plan in this sort; switch to Priority or Due date to arrange them freely.";
+            what = "Order saved. Rows with a planned study block follow the MCTS plan in this sort; switch to Priority or Due date to arrange them freely.";
         }
         var res = await change(function () {
             ids.forEach(function (id, i) { var x = byId(id); if (x) x.sort_order = (i + 1) * 10; });
@@ -931,10 +902,10 @@
     }
 
     function scheduleSection(blocks) {
-        var s = section("Study blocks");
+        var s = section("Schedule · MCTS placement");
         if (!blocks.length) {
-            s.appendChild(el("p", { class: "pl-muted" }, "None planned yet. ",
-                el("a", { href: "/dashboard", class: "pl-link", text: "Plan my week" }), " finds time for them."));
+            s.appendChild(el("p", { class: "pl-muted" }, "No study blocks planned yet. Use ",
+                el("a", { href: "/dashboard", class: "pl-link", text: "Rebalance Week" }), " to let the optimizer place them."));
             return s;
         }
         var ul = el("ul", { class: "pl-blocks" });
@@ -1004,7 +975,7 @@
 
     /* ------------------------------------------------------------------ unified bar */
     function parseLocal(text) {
-        return window.PlannerNLP.parse(text, { today: data.today, nowMinutes: nowMinutes(), semesterStart: data.semester_start,
+        return Q.parse(text, { today: data.today, now_minutes: data.now_minutes, at: loadedAt, semester_start: data.semester_start,
             courses: data.courses, tasks: data.all_tasks.filter(function (t) { return !t.completed; }) });
     }
     var KIND_ICON = { date: "calendar-days", time: "clock", priority: "zap", duration: "timer", tag: "graduation-cap",
@@ -1096,6 +1067,7 @@
 
     var sending = null;                                             // the text that is being compiled right now
     async function submitBar() {
+        voice.drop();
         var text = input.value.trim();
         if (text ? text === sending : pending.some(function (c) { return c.savedAt === Infinity; })) return;        // Enter pressed twice
         sending = text;
@@ -1108,18 +1080,9 @@
         if (local.mode === "rule") return compileRule(local.rule_text);
         var p = state.aiParsed && state.aiText === text ? state.aiParsed : local;
         if (!p.title) { status("Add a title — the rest of the text became dates, tags or a priority.", "error"); return; }
-        var deps = p.depends_on.filter(function (d) { return d.id; }).map(function (d) { return d.id; });
-        var missing = p.depends_on.filter(function (d) { return !d.id; }).map(function (d) { return d.title; });
-        var payload = { title: p.title };
-        ["subject", "priority", "due_date", "due_time", "estimated_minutes", "recurrence"].forEach(function (k) { if (p[k]) payload[k] = p[k]; });
-        if (deps.length) payload.depends_on = deps;
-        var notes = [];
-        if (p.notes) notes.push(p.notes);
-        if (p.tags && p.tags.length > 1) notes.push("Tags: " + p.tags.join(" "));
-        if (notes.length) payload.notes = notes.join("\n");
         input.value = "";
         state.aiParsed = null;
-        addTask(payload, text, p === local ? null : p, missing);
+        addTask(Q.body(p), text, p === local ? null : p, Q.missing(p));
         onBarInput();
         status("");
         var row = $(".pl-row.is-new", list);
@@ -1157,8 +1120,7 @@
         project();
         var hidden = !$('.pl-row[data-id="' + id + '"]', list) && !state.query && !anyFilter();
         status("Added " + quoted(p.title) + (bits.length ? " · " + bits.join(" · ") : "") +
-               (missing.length ? ". Couldn’t find “" + missing.join("”, “") + "”, so it was added without that prerequisite." : hidden ? ". You’ll find it under “All active”." : "."),
-               missing.length ? "warn" : "success");
+               (missing ? ". " + missing : hidden ? ". You’ll find it under “All active”." : "."), missing ? "warn" : "success");
         settled();
     }
 
@@ -1190,7 +1152,7 @@
         if (!res.ok) { status(res.data.error || "Couldn’t save the rule.", "error"); return; }
         if (parseLocal(input.value).rule_text === code) input.value = "";      // otherwise the next thing is being typed already
         onBarInput();
-        status("Rule “" + res.data.rule.name + "” is active. Your next plan will respect it.", "success");
+        status("Rule “" + res.data.rule.name + "” is active. Rebalance Week will respect it.", "success");
         loadRuleInsights();
     }
     async function compileRule(text) {
@@ -1214,7 +1176,7 @@
                 var s = await request("/api/rules", "POST", { lisp_code: r.lisp_code, source_nl: text });
                 if (!s.ok) { saveBtn.disabled = false; status(s.data.error || "Couldn’t save the rule.", "error"); return; }
                 saveBtn.textContent = "Saved";
-                status("Rule “" + r.name + "” is active. Your next plan will respect it.", "success");
+                status("Rule “" + r.name + "” is active. Rebalance Week will respect it.", "success");
                 loadRuleInsights();
             });
             return card;
@@ -1225,87 +1187,36 @@
     }
 
     /* ------------------------------------------------------------------ voice */
-    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     var mic = $("#plMic"), promptBtn = $("#plPrompt"), bar = $("#plBar");
-    var rec = null, holdTimer = null, held = false;
-    var SUBMIT_PHRASE = /\b(add (?:the |this )?task|add it|submit)[.!]?\s*$/i;
-    if (!SR) { mic.classList.add("is-unsupported"); promptBtn.classList.add("is-unsupported"); }
-
-    function setListening(on, kind) {
-        bar.classList.toggle("is-listening", on);
-        bar.dataset.voice = on ? kind : "";
-        mic.setAttribute("aria-pressed", String(on));
-        mic.setAttribute("aria-label", on ? "Stop listening" : "Start voice dictation");
-    }
-    function unsupported() {
-        status("Voice input isn’t supported in this browser. Try Chrome, Edge or Safari, or type instead.", "warn");
-    }
-    function startListening(kind) {
-        if (!SR) { unsupported(); return; }
-        if (rec) { rec.stop(); return; }
-        var base = input.value.trim() ? input.value.trim() + " " : "", finalText = "";
-        rec = new SR();
-        rec.lang = prefs.language || navigator.language || "en-US";
-        rec.interimResults = true;
-        rec.continuous = kind === "dictate";
-        rec.maxAlternatives = 1;
-        rec.onresult = function (e) {
-            var interim = "";
-            finalText = "";
-            for (var i = 0; i < e.results.length; i++) {
-                if (e.results[i].isFinal) finalText += e.results[i][0].transcript;
-                else interim += e.results[i][0].transcript;
-            }
-            if (kind === "dictate" && SUBMIT_PHRASE.test(finalText.trim())) {
-                input.value = (base + finalText.trim().replace(SUBMIT_PHRASE, "")).trim();
-                onBarInput();
-                rec.stop();
-                submitBar();
-                return;
-            }
-            input.value = (base + finalText + interim).replace(/\s{2,}/g, " ");
-            onBarInput();
-        };
-        rec.onerror = function (e) {
-            var msg = { "not-allowed": "Microphone access is blocked. Allow it in your browser’s site settings.",
-                        "service-not-allowed": "Microphone access is blocked. Allow it in your browser’s site settings.",
-                        "no-speech": "Didn’t catch anything. Try again a little closer to the mic.",
-                        "audio-capture": "No microphone was found.", "network": "Voice recognition needs a network connection.",
-                        "aborted": "" }[e.error];
-            if (msg !== "") status(msg || "Voice input stopped (" + e.error + ").", "warn");
-        };
-        rec.onend = function () {
-            rec = null;
-            setListening(false);
-            if (kind === "prompt" && input.value.trim()) refineWithAI(input.value.trim());
-        };
-        try {
-            rec.start();
-            setListening(true, kind);
-            status(kind === "prompt" ? "Listening… say the whole task; Syllabix AI fills in the fields when you stop."
-                                     : "Listening… speak your task. Say “add task” or press Enter to save it.", "info");
-            input.focus();
-        } catch (err) {
-            rec = null;
-            status("Couldn’t start voice input: " + err.message, "warn");
-        }
-    }
+    var holdTimer = null, held = false;
+    var voice = Q.dictation({
+        input: input, mic: mic, say: status, changed: onBarInput, submit: submitBar,
+        listening: function (on, kind) {
+            bar.classList.toggle("is-listening", on);
+            mic.setAttribute("aria-label", on ? "Stop listening" : "Start voice dictation");
+            if (on) status(kind === "prompt" ? "Listening… say the whole task; Syllabix AI fills in the fields when you stop."
+                                             : "Listening… speak your task. Say “add task” or press Enter to save it.", "info");
+            else if (/^Listening/.test(statusEl.textContent)) status("");
+        },
+        ended: function (kind) { if (kind === "prompt" && input.value.trim()) refineWithAI(input.value.trim()); }
+    });
+    if (!voice.supported) promptBtn.classList.add("is-unsupported");
     mic.addEventListener("pointerdown", function () {
         held = false;
         clearTimeout(holdTimer);
-        holdTimer = setTimeout(function () { held = true; startListening("prompt"); }, 450);
+        holdTimer = setTimeout(function () { held = true; voice.toggle("prompt"); }, 450);
     });
     ["pointerup", "pointerleave", "pointercancel"].forEach(function (ev) {
-        mic.addEventListener(ev, function () { clearTimeout(holdTimer); if (held && rec && ev === "pointerup") rec.stop(); });
+        mic.addEventListener(ev, function () { clearTimeout(holdTimer); if (held && ev === "pointerup") voice.stop(); });
     });
     mic.addEventListener("click", function () {
         if (held) { held = false; return; }       // the hold already started prompt mode
-        startListening(promptBtn.getAttribute("aria-pressed") === "true" ? "prompt" : "dictate");
+        voice.toggle(promptBtn.getAttribute("aria-pressed") === "true" ? "prompt" : "dictate");
     });
     promptBtn.addEventListener("click", function () {
         var on = promptBtn.getAttribute("aria-pressed") !== "true";
         promptBtn.setAttribute("aria-pressed", String(on));
-        if (!SR) { unsupported(); return; }
+        if (!voice.supported) { voice.toggle("prompt"); return; }         // says why
         status(on ? "Voice prompt mode on: tap the mic and speak the whole task." : "Voice prompt mode off.", "info");
     });
 
@@ -1314,7 +1225,7 @@
         if (c.basis === "none") return el("p", { class: "pl-calib is-none", text: c.text });
         var adjusted = !c.opt_out && c.minutes !== c.estimate;
         var pill = el("div", { class: "pl-calib" + (c.opt_out ? " is-off" : ""), title: "Learned from your completed focus sessions (telemetry). " +
-                               (c.opt_out ? "You chose to use your own estimate." : "Your next plan uses the adjusted time.") },
+                               (c.opt_out ? "You chose to use your own estimate." : "Rebalance plans this task with the adjusted time.") },
             el("span", { class: "pl-calib-pill" }, icon("gauge"), c.opt_out ? "Your estimate" : "Calibrated"),
             el("span", { class: "pl-calib-text", text: c.opt_out ? "Using your " + c.estimate + "m (calibration would say " + c.minutes + "m)" : c.text }),
             el("button", { type: "button", class: "pl-linkbtn", onclick: function () { setOverride(t, !c.opt_out); } },
@@ -1324,7 +1235,7 @@
     async function setOverride(t, useMine) {
         var res = await request("/api/telemetry/override", "POST", { task_id: t.id, use_my_estimate: useMine });
         if (!res.ok) { status(res.data.error || "Couldn’t update the estimate.", "error"); return; }
-        status(useMine ? "Your next plan will use your own estimate for “" + t.title + "”." : "Your next plan will use the adjusted time.", "success");
+        status(useMine ? "Rebalance will use your own estimate for “" + t.title + "”." : "Rebalance will use the calibrated time.", "success");
         openInspector(t.id, null, true);
         loadRisk(true);
     }
@@ -1347,7 +1258,7 @@
             el("div", {}, el("strong", { text: st.stability_days == null ? "–" : (st.stability_days < 1 ? "<1" : Math.round(st.stability_days)) + " d" }), el("span", { text: "stability" })),
             el("div", {}, el("strong", { text: st.next_review_at ? (st.due ? "Due now" : fmtDay(st.next_review_at.slice(0, 10))) : "–" }), el("span", { text: "next review" }))));
         s.appendChild(el("p", { class: "pl-muted", text: "Target retention " + Math.round((st.desired_retention || 0.9) * 100) +
-            "%. “Plan my week” puts each review just before you would drop below it." }));
+            "%. Rebalance Week places each review just before recall would drop below it." }));
         var row = el("div", { class: "pl-rate", role: "group", "aria-label": "How well did you remember it?" });
         [["again", "Again"], ["hard", "Hard"], ["good", "Good"], ["easy", "Easy"]].forEach(function (x) {
             row.appendChild(el("button", { type: "button", class: "pl-rate-btn is-" + x[0], onclick: function () { rateReview(t, x[0]); } }, x[1]));
@@ -1509,9 +1420,15 @@
     else if (window.SPShell) window.SPShell.closeInspector();
     loadRuleInsights();
     loadRisk(true);
-    if (new URLSearchParams(location.search).has("rescue")) {      // "Rescue my week" on the dashboard
+    var came = new URLSearchParams(location.search);
+    if (came.has("rescue")) {                                       // "Rescue my week" on the dashboard
         history.replaceState(null, "", "/planner");
         proposeRescue();
+    } else if (came.get("text")) {                                  // a rule that was typed into the bar there
+        history.replaceState(null, "", "/planner");
+        input.value = came.get("text");
+        onBarInput();
+        input.focus();
     }
     window.SyllabixPlanner = { refresh: refresh, setView: setView, parse: parseLocal, state: state };
 })();

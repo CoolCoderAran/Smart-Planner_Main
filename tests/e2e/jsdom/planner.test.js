@@ -9,12 +9,12 @@ const OUT = (process.env.SYLLABIX_JSDOM_FIXTURES || path.join(__dirname, ".out")
 setTimeout(() => { console.log("WATCHDOG: hung"); process.exit(2); }, 60000).unref();
 let pass = 0, fail = 0;
 const ok = (n, c, x) => { c ? pass++ : fail++; console.log((c ? "PASS " : "FAIL ") + n + (!c && x !== undefined ? "  [" + JSON.stringify(x) + "]" : "")); };
-const { heldPosts, pageClock, until, nextTurn } = require("./wait");
+const { heldPosts, pageClock, until, nextTurn, fakeSpeech } = require("./wait");
 const API = JSON.parse(fs.readFileSync(OUT + "planner_api.json", "utf8"));
 const PAGE = fs.readFileSync(OUT + "planner_page.html", "utf8").replace(/<script src="[^"]*"><\/script>/g, "");
 const IDS = API.ids, copy = (x) => JSON.parse(JSON.stringify(x));
 
-function load({ view = "active", search = "" } = {}) {
+function load({ view = "active", search = "", speech = false } = {}) {
   const errors = [], vc = new VirtualConsole();
   vc.on("jsdomError", e => errors.push(e.message));
   const dom = new JSDOM(PAGE, { runScripts: "outside-only", url: "http://localhost/planner" + search, pretendToBeVisual: true, virtualConsole: vc });
@@ -29,7 +29,8 @@ function load({ view = "active", search = "" } = {}) {
     : url === "/api/rules" ? { rules: [] } : url === "/api/risk/summary" ? API.risk
       : /\/details$/.test(url) ? API.details[url.split("/")[3]] : { error: "unexpected " + url });
   pageClock(w);
-  for (const f of ["theme-boot.js", "theme.js", "prefs.js", "shell.js", "planner_nlp.js", "toast.js", "planner_app.js"]) w.eval(fs.readFileSync(S + f, "utf8"));
+  if (speech) fakeSpeech(w);
+  for (const f of ["theme-boot.js", "theme.js", "prefs.js", "shell.js", "planner_nlp.js", "quick_add.js", "toast.js", "planner_app.js"]) w.eval(fs.readFileSync(S + f, "utf8"));
   return w;
 }
 const $ = (w, s) => w.document.querySelector(s), $$ = (w, s) => [...w.document.querySelectorAll(s)];
@@ -96,6 +97,14 @@ const undoOf = (action, ids, created = []) => ({ action, task_ids: ids, created_
     (await post(w)).answer({ success: true, task: { id: 9002 } }, 201);
     await until(() => /^Added/.test(status(w)));
     ok("add: a task that this view doesn't show says where it is", /All active/.test(status(w)) && !row(w, "Someday maybe"), status(w));
+  }
+
+  {
+    const w = load(); await settle(w);
+    add(w, 'Read more after "Esay"');
+    (await post(w)).answer({ success: true, task: { id: 9003 } }, 201);
+    await until(() => /^Added/.test(status(w)));
+    ok("add: a prerequisite that isn't there is said", status(w) === "Added “Read more”. Couldn’t find “Esay”, so it was added without that prerequisite.", status(w));
   }
 
   /* ===== completing, and undoing it ===== */
@@ -393,6 +402,72 @@ const undoOf = (action, ids, created = []) => ({ action, task_ids: ids, created_
     ok("“Rescue my week” on the dashboard: the plans are asked for at once", sent.url === "/api/rescue/propose" && !$(w, "#plRescue").hidden && w.location.search === "", sent.url);
     sent.answer(API.rescue); await until(() => $$(w, ".pl-plan").length === 3);
     ok("...and shown", $$(w, ".pl-plan").length === 3);
+  }
+
+  /* ===== dictation ===== */
+  {
+    const w = load({ speech: true }); await settle(w);
+    const bar = $(w, "#plInput"), mic = $(w, "#plMic"), on = () => mic.getAttribute("aria-pressed") === "true", chips = () => $(w, "#plChips").textContent;
+    press(w, mic);
+    ok("dictation: the microphone listens and says how to save", on() && w.__ears.calls.join() === "start" && /Listening…/.test(status(w)), status(w));
+    ok("dictation: ...word by word, until it is told to stop, in the language of the browser", w.__ears.interimResults && w.__ears.continuous && w.__ears.lang === "en-US", w.__ears.lang);
+    w.__ears.hear("Lab rep…"); w.__ears.hear("Lab report", " tomorrow at 5 p.m. for 45 minutes…");
+    ok("dictation: the words are in the bar while they are spoken", bar.value === "Lab report tomorrow at 5 p.m. for 45 minutes", bar.value);
+    ok("dictation: ...and are read like typed ones", /Tomorrow/.test(chips()) && /5 PM/.test(chips()) && /45 min/.test(chips()), chips());
+    key(w, bar, "Enter");
+    ok("dictation: Enter adds the task, and nobody listens any more", !!row(w, "Lab report") && bar.value === "" && !on());
+    w.__ears.hear("Lab report", " tomorrow at 5 p.m. for 45 minutes.");
+    ok("dictation: ...what the browser still has to say about it doesn't bring it back", bar.value === "", bar.value);
+    let sent = await post(w);
+    ok("dictation: ...and it is sent once, with its fields", sent.body.title === "Lab report" && sent.body.due_time === "17:00" && sent.body.estimated_minutes === 45 && !w.__posts.length, sent.body);
+    sent.answer({ success: true, task: { id: 9101 } }, 201); await until(() => /^Added/.test(status(w)));
+
+    press(w, mic); w.__ears.hear("Read chapter three…"); type(w, bar, "Read chapter three p1");
+    ok("dictation: whoever types takes over", !on(), w.__ears.calls);
+    w.__ears.hear("Read chapter three.");
+    ok("dictation: ...and nothing that was typed is lost", bar.value === "Read chapter three p1", bar.value);
+    press(w, mic); w.__ears.hear("on Friday");
+    ok("dictation: the next words go behind what is there", bar.value === "Read chapter three p1 on Friday", bar.value);
+    press(w, mic);
+    ok("dictation: pressed again, it stops, and the last words may still come", !on() && w.__ears.calls.join() === "start,stop");
+    w.__ears.hear("on Friday at noon"); w.__ears.end();
+    ok("dictation: ...they did", bar.value === "Read chapter three p1 on Friday at noon" && !on(), bar.value);
+    key(w, bar, "Escape");
+    ok("dictation: Esc empties the bar", bar.value === "");
+
+    press(w, mic); w.__ears.hear("water the plants", "water the plants");
+    ok("dictation: Android says every phrase twice, the bar only once", bar.value === "water the plants", bar.value);
+    w.__ears.hear("water the plants", "water the plants", "on", "on Sunday");
+    ok("dictation: ...also when it grows", bar.value === "water the plants on Sunday", bar.value);
+    w.__ears.hear("Water the plants", "on Sunday", "add task…");
+    ok("dictation: ...“add task” counts once the browser is sure of it", on() && !row(w, "Water the plants"));
+    w.__ears.hear("Water the plants", "on Sunday", "add task.");
+    ok("dictation: “add task” adds it", !!row(w, "Water the plants") && bar.value === "" && !on(), bar.value);
+    w.__ears.hear("Water the plants", "on Sunday", "add task.");
+    sent = await post(w); await nextTurn();
+    ok("dictation: ...once", sent.body.title === "Water the plants" && bar.value === "" && !w.__posts.length, w.__posts.length);
+
+    press(w, mic); w.__ears.end();
+    ok("dictation: nothing said, nothing left to read", !on() && status(w) === "", status(w));
+    press(w, mic); w.__ears.hear("Buy milk"); key(w, bar, "Escape"); w.__ears.hear("Buy milk and eggs");
+    ok("dictation: Esc empties the bar and stops listening", !on() && bar.value === "", bar.value);
+    press(w, mic); w.__ears.onerror({ error: "network" });
+    ok("dictation: an error ends it, also if the browser doesn't say so", !on() && /needs a network connection/.test(status(w)), status(w));
+    press(w, mic); w.__ears.end("no-speech");
+    ok("dictation: silence is no error, just a hint", !on() && /Didn’t catch anything/.test(status(w)), status(w));
+    press(w, mic); w.__ears.end("not-allowed");
+    ok("dictation: a blocked microphone says what to do", !on() && /Allow it in your browser/.test(status(w)), status(w));
+    w.__noStart = true; press(w, mic); w.__noStart = false;
+    ok("dictation: a microphone that can't start says so", !on() && /Couldn’t start voice input: no microphone here/.test(status(w)), status(w));
+
+    press(w, $(w, "#plPrompt")); press(w, mic); w.__ears.hear("essay for english by friday, add task"); w.__ears.end();
+    ok("voice prompt: once it is said, Syllabix AI would fill the fields", bar.value === "essay for english by friday, add task" && /AI isn’t set up/.test(status(w)) && !w.__ears.continuous, status(w));
+    ok("dictation: no script errors", !w.__errors.length, w.__errors);
+  }
+  {
+    const w = load(); await settle(w);
+    press(w, $(w, "#plMic"));
+    ok("dictation: a browser that can't listen says so", $(w, "#plMic").getAttribute("aria-pressed") === "false" && /isn’t supported in this browser/.test(status(w)), status(w));
   }
 
   /* ===== the archive ===== */

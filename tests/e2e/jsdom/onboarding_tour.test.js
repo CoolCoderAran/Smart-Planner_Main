@@ -10,7 +10,7 @@ setTimeout(() => { console.log("WATCHDOG: test hung"); process.exit(2); }, 10000
 let pass = 0, fail = 0;
 const ok = (n, c, x) => { c ? pass++ : fail++; console.log((c ? "PASS " : "FAIL ") + n + (!c && x !== undefined ? "  [" + x + "]" : "")); };
 const { until } = require("./wait");
-const SCRIPTS = ["theme.js", "prefs.js", "toast.js", "dashboard.js", "vendor/driver/driver.js.iife.js", "planner_nlp.js", "onboarding.js", "tour.js"];
+const SCRIPTS = ["theme.js", "prefs.js", "toast.js", "planner_nlp.js", "quick_add.js", "dashboard.js", "vendor/driver/driver.js.iife.js", "onboarding.js", "tour.js"];
 
 function load(file, { fetchImpl, flagTour, zone } = {}) {
   const page = fs.readFileSync(OUT + file, "utf8");
@@ -155,17 +155,17 @@ const posted = (w, url) => until(() => w.__calls.some(c => c.url === url));
     ok("B: SPTour.start() begins the tour", w.SPTour.start() === true);
     let pop = $(".driver-popover");
     ok("B: popover themed with sp-tour; labelled dialog", pop && pop.classList.contains("sp-tour") && pop.getAttribute("role") === "dialog" && pop.getAttribute("aria-label") === "Syllabix tour");
-    ok("B: step 1 = the bar that adds a task", /^Add a task in one line$/.test(pop.querySelector(".driver-popover-title").textContent) && /Type it the way you’d say it/.test(pop.querySelector(".driver-popover-description").textContent));
+    ok("B: step 1 = Dictation Bar", /Capture anything, hands-free/.test(pop.querySelector(".driver-popover-title").textContent) && /with its day, time, course and length\. Or press the microphone/.test(pop.querySelector(".driver-popover-description").textContent));
     ok("B: progress '1 of 3'", /1 of 3/.test(pop.querySelector(".driver-popover-progress-text").textContent), pop.querySelector(".driver-popover-progress-text").textContent);
-    ok("B: step 1 highlights the bar", $("#addBar").classList.contains("driver-active-element"));
+    ok("B: step 1 highlights #dictation", $("#dictation").classList.contains("driver-active-element"));
     await until(() => d.querySelector(".driver-overlay")); ok("B: overlay rendered", !!d.querySelector(".driver-overlay"));
     await next(w); pop = $(".driver-popover");
-    ok("B: step 2 = the one task to start with", /^Start with this$/.test(pop.querySelector(".driver-popover-title").textContent) && $("#startWith").classList.contains("driver-active-element") && /2 of 3/.test(pop.querySelector(".driver-popover-progress-text").textContent));
+    ok("B: step 2 = Adaptive Schedule Canvas (#schedule)", /adaptive schedule/i.test(pop.querySelector(".driver-popover-title").textContent) && $("#schedule").classList.contains("driver-active-element") && /2 of 3/.test(pop.querySelector(".driver-popover-progress-text").textContent));
     pop.querySelector(".driver-popover-prev-btn").click(); await until(() => /1 of 3/.test(progress(w) || ""));
-    ok("B: Back returns to step 1", /Add a task/.test($(".driver-popover .driver-popover-title").textContent));
+    ok("B: Back returns to step 1", /Capture anything/.test($(".driver-popover .driver-popover-title").textContent));
     await next(w); await next(w); pop = $(".driver-popover");
-    ok("B: step 3 = the week, '3 of 3'", /^Your week$/.test(pop.querySelector(".driver-popover-title").textContent) && $("#schedule").classList.contains("driver-active-element") && /3 of 3/.test(pop.querySelector(".driver-popover-progress-text").textContent));
-    ok("B: the tour shows what is on the page: the side panel stays closed", $("#workspace").dataset.inspector === "closed");
+    ok("B: step 3 = Terra Context drawer (#inspector), '3 of 3'", /Syllabix Intelligence context/.test(pop.querySelector(".driver-popover-title").textContent) && $("#inspector").classList.contains("driver-active-element") && /3 of 3/.test(pop.querySelector(".driver-popover-progress-text").textContent));
+    ok("B: drawer is open for step 3", w.SPWorkspace.isInspectorOpen());
     ok("B: step 3 primary CTA is 'Keep exploring'", /Keep exploring/.test(pop.querySelector(".driver-popover-next-btn").textContent), pop.querySelector(".driver-popover-next-btn").textContent);
     const cta = pop.querySelector(".sp-tour-clear");
     ok("B: step 3 also offers 'Clear sample data & start fresh'", cta && /Clear sample data & start fresh/.test(cta.textContent));
@@ -204,8 +204,12 @@ const posted = (w, url) => until(() => w.__calls.some(c => c.url === url));
     ok("C: replayed tour ends with only 'Keep exploring'", !!d.querySelector(".driver-popover") && !d.querySelector(".sp-tour-clear") && /Keep exploring/.test(d.querySelector(".driver-popover-next-btn").textContent));
   }
   {
-    const w = load("dom_sample.html"); w.document.querySelector("#startWith").remove(); w.SPTour.start();
-    ok("C: without “Start with this” (Settings), the tour has two steps", progress(w) === "1 of 2", progress(w));
+    const w = load("dom_clear.html"); const d = w.document;
+    w.SPWorkspace.closeInspector(); w.SPTour.start(); await next(w); await next(w);
+    const during = w.SPWorkspace.isInspectorOpen();
+    d.querySelector(".driver-popover .driver-popover-next-btn").click(); await tourClosed(w);
+    ok("C: drawer opens for step 3 then returns to how the student had it", during === true && w.SPWorkspace.isInspectorOpen() === false);
+    ok("C: the tour never changed the saved drawer preference", w.localStorage.getItem("sp_dash_panel") === null);
   }
 
   /* ===== D. recalibrate ===== */
