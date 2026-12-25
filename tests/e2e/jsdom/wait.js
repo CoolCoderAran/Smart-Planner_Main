@@ -50,6 +50,7 @@ function heldPosts(w, get) {
   w.__posts = []; w.__loading = 0; w.__delay = false;
   w.__release = (n) => { if (n === undefined) w.__delay = false; waiting.splice(0, n === undefined ? waiting.length : n).forEach(go => go()); };
   w.fetch = (url, o = {}) => {
+    w.__kept = o.keepalive;                                         // (the browser finishes such a request after the page has gone)
     if ((o.method || "GET").toUpperCase() !== "GET") return new Promise((resolve, reject) => w.__posts.push({
       url, body: o.body ? JSON.parse(o.body) : null, csrf: o.headers["X-CSRF-Token"],
       answer: (data, status) => resolve(reply(data, status)), cut: () => reject(new TypeError("Failed to fetch")) }));

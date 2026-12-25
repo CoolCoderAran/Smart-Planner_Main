@@ -18,15 +18,17 @@
     var inspBody = $("#plInspBody"), ruleBox = $("#plRuleBox");
 
     var CAN_DRAG = window.matchMedia("(hover: hover) and (pointer: fine)").matches;   // HTML5 drag-and-drop needs a mouse
-    var VIEWS = { today: "Today", next7: "Next 7 days", blocked: "Blocked / waiting", active: "All active", completed: "Completed" };
-    var SORTS = { mcts: "MCTS order", due: "Due date", priority: "Priority" };
+    var VIEWS = { today: "Today", next7: "Next 7 days", blocked: "Blocked", active: "All active", completed: "Completed" };
+    var SORTS = { mcts: "Study plan", due: "Due date", priority: "Priority" };
+    var FORM = ["title", "priority", "subject", "due_date", "due_time", "estimated_minutes", "recurrence", "notes"];
+    var MOST_ELSEWHERE = 30;                                    // what a search shows from the other views
     var state = {
         view: store("sp_planner_view") in VIEWS ? store("sp_planner_view") : prefs.demo ? "next7" : "today",      // a guest comes to see a week, also at 11 PM
         sort: store("sp_planner_sort") in SORTS ? store("sp_planner_sort") : "mcts",
         allRules: [], risk: null,
         filters: { priority: new Set(), course: new Set(), rule: new Set() },
-        query: "", parsed: null, aiParsed: null, aiText: "",
-        selectedId: null, details: null, draft: null, saved: null,
+        query: "", tag: "", parsed: null, aiParsed: null, aiText: "",
+        selectedId: null, details: null, drafts: {}, saved: null,             // drafts: what was typed into the details and isn't saved yet, by task
         rules: [], rulesByTask: {}, rulesLoaded: false,
         dragId: null, showWaiting: false
     };
@@ -68,6 +70,7 @@
             opts.headers["Content-Type"] = "application/json";
             opts.headers["X-CSRF-Token"] = (document.querySelector('meta[name="csrf-token"]') || {}).content || "";
             opts.body = JSON.stringify(body);
+            opts.keepalive = opts.body.length < 30000;          // it arrives even if the student leaves the page this second
         }
         return fetch(url, opts).then(function (res) {
             return res.json().catch(function () { return {}; }).then(function (d) { return { ok: res.ok, status: res.status, data: d }; });
@@ -84,10 +87,16 @@
     }
 
     /* ------------------------------------------------------------------ formatting */
-    var Q = window.SPQuickAdd, isoToDate = Q.toDate, fmtTime = Q.time, fmtMinutes = Q.minutes, fmtRecurrence = Q.repeats;
+    var Q = window.SPQuickAdd, TEXT = window.SPText, isoToDate = Q.toDate, fmtTime = Q.time, fmtMinutes = Q.minutes, fmtRecurrence = Q.repeats;
     function dayDiff(iso) { return Q.daysBetween(data.today, iso); }
     function fmtDay(iso, long) { return Q.day(iso, data.today, long); }
-    function fmtHours(m) { var h = m / 60; return (Math.round(h * 10) / 10).toString(); }
+    function fullDay(iso) { return TEXT.date(isoToDate(iso), { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" }); }
+    /** The student's day of a moment that the server names in UTC. */
+    function dayOf(moment) {
+        var d = new Intl.DateTimeFormat("en-US", { timeZone: data.tz, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(moment));
+        function get(type) { return d.filter(function (x) { return x.type === type; })[0].value; }
+        return get("year") + "-" + get("month") + "-" + get("day");
+    }
     function quoted(text) { return "“" + text + "”"; }
     function plural(n, what) { return n + " " + what + (n === 1 ? "" : "s"); }
 
@@ -112,10 +121,11 @@
     /* Shows a change and sends it. `apply` works on `data` (and `state.details`) and may run any number of times. `body` may
        be a function (of what was saved before), which gives null if there is nothing left to send. Resolves with the answer. */
     function change(apply, url, body) {
-        var c = { apply: apply, savedAt: Infinity };
+        var c = { apply: apply, savedAt: Infinity }, turn = new Promise(function (go) { c.later = go; });
+        line.then(c.later);
         pending.push(c);
         project();
-        var saved = line.then(function () { return typeof body === "function" ? body() : body; }).then(function (sent) {
+        var saved = turn.then(function () { c.later = null; return typeof body === "function" ? body() : body; }).then(function (sent) {
             return sent ? request(url, "POST", sent) : { ok: false, skipped: true, data: {} };
         }).then(function (res) {
             if (res.ok) c.savedAt = asked;
@@ -125,8 +135,8 @@
         line = saved.catch(function () { /* whatever goes wrong with one, the next one is sent */ });
         return saved;
     }
-    /* A change that can be taken back for five seconds. The server says what exactly has to be undone. */
-    async function undoable(text, apply, restore, what, url, body) {
+    /* A change that can be taken back for five seconds. The server says what exactly has to be undone. `failed` ({text, action}) is for a refusal. */
+    async function undoable(text, apply, restore, what, url, body, failed) {
         var first, takenBack = false;
         var toast = window.SPToast.show(text, { undo: async function () {
             takenBack = true;
@@ -137,10 +147,19 @@
         } });
         first = change(apply, url, body);
         var res = await first;
-        if (!res.ok && !takenBack) { toast.close(); refused("Couldn’t save that", res); }
+        if (!res.ok && !takenBack) { toast.close(); refused(failed ? failed.text : "Couldn’t save that", res, failed && failed.action); }
         settled();
         return res;
     }
+    /* A change of some fields of tasks. `now` changes a task on the page; everything it touches is put back by Undo. */
+    function changeFields(ids, now, text, what, url, body, failed) {
+        var before = {};
+        ids.forEach(function (id) { var t = byId(id); if (t) before[id] = copy(t); });
+        return undoable(text, function () { ids.map(byId).filter(Boolean).forEach(now); }, function () {
+            ids.map(byId).filter(Boolean).forEach(function (t) { CHANGEABLE.forEach(function (name) { t[name] = before[t.id][name]; }); });
+        }, what, url, body, failed);
+    }
+    var CHANGEABLE = FORM.concat(["is_overdue", "sort_order"]);
     function refused(what, res, opts) {
         window.SPToast.error(what + ": " + (res.data.error || "the server answered with error " + res.status + "."), opts);
     }
@@ -190,8 +209,9 @@
         return openTasks().filter(function (t) { return data.waiting.indexOf(t.id) >= 0 && t.due_date && t.due_date < data.today && !t.next_block; });
     }
 
+    function searching() { return !!(state.query || state.tag); }
     function groupsFor(view) {
-        var open = openTasks(), today = data.today;
+        var open = openTasks(), today = data.today, all = !searching() && !anyFilter();             // empty groups are for dropping a task there
         if (view === "today") {
             var waiting = waitingTasks(), mine = open.filter(function (t) {
                 if (t.next_block && (t.next_block.date === today || t.due_date < today)) return t.next_block.date === today;       // late and planned: on that day
@@ -202,11 +222,11 @@
                   tasks: mine.filter(function (t) { return t.next_block && t.next_block.date === today; }) },
                 { key: "unscheduled", label: "Unscheduled", hint: "Due today or a little late, no study block today",
                   tasks: mine.filter(function (t) { return !(t.next_block && t.next_block.date === today); }) }
-            ].concat(state.showWaiting || state.query || anyFilter() ? [{ key: "waiting", label: "From earlier", hint: "Take one, or let Rescue my week find time for them", tasks: waiting }] : []);
+            ].concat(state.showWaiting || !all ? [{ key: "waiting", label: "From earlier", hint: "Take one, or let Rescue my week find time for them", tasks: waiting }] : []);
         }
         if (view === "next7") {
             return data.days.map(function (d) {
-                return { key: d.date, label: d.label, dropDue: d.date, keepEmpty: true,
+                return { key: d.date, label: d.label, dropDue: d.date, keepEmpty: all,
                          load: { minutes: d.scheduled_minutes, capacity: d.capacity_minutes },
                          tasks: open.filter(function (t) { return t.due_date === d.date; }) };
             });
@@ -217,7 +237,7 @@
         }
         if (view === "active") {
             return [1, 2, 3].map(function (p) {
-                return { key: "p" + p, label: ["High", "Medium", "Low"][p - 1] + " priority · P" + p, dropPriority: p, keepEmpty: true,
+                return { key: "p" + p, label: ["High", "Medium", "Low"][p - 1] + " priority · P" + p, dropPriority: p, keepEmpty: all,
                          tasks: open.filter(function (t) { return t.priority === p; }) };
             });
         }
@@ -238,11 +258,19 @@
             var names = (state.rulesByTask[t.id] || []).map(function (r) { return r.rule; });
             if (!names.some(function (n) { return f.rule.has(n); })) return false;
         }
-        if (state.query) {
-            var hay = (t.title + " " + t.subject + " " + t.notes).toLowerCase();
-            return state.query.toLowerCase().split(/\s+/).filter(Boolean).every(function (w) { return hay.indexOf(w) >= 0; });
-        }
-        return true;
+        if (state.tag && t.subject.toLowerCase() !== state.tag.toLowerCase()) return false;
+        return !state.query || found(t.title + " " + t.subject + " " + (t.notes || "") + " " + (t.steps || []).join(" "));
+    }
+    function found(text) {
+        text = text.toLowerCase();
+        return state.query.toLowerCase().split(/\s+/).every(function (word) { return text.indexOf(word) >= 0; });
+    }
+    /* A search looks through all tasks, whichever view is open. What the view itself doesn't show comes after it. */
+    function elsewhere(groups) {
+        if (!state.tag && state.query.length < 2) return null;
+        var here = groups.reduce(function (all, g) { return all.concat(g.tasks); }, []);
+        var tasks = data.tasks.filter(function (t) { return here.indexOf(t) < 0 && matches(t); });
+        return tasks.length ? { key: "elsewhere", label: here.some(matches) ? "Also in your planner" : "Not here, but in your planner", tasks: tasks, most: MOST_ELSEWHERE } : null;
     }
 
     /* ------------------------------------------------------------------ rows */
@@ -264,10 +292,10 @@
     function dueChip(t) {
         if (t.completed || !t.due_date) return null;
         var diff = dayDiff(t.due_date), overdue = diff < 0;
-        var text = overdue ? "Was due " + (diff === -1 ? "yesterday" : diff > -7 ? isoToDate(t.due_date).toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" }) : fmtDay(t.due_date))
+        var text = overdue ? "Was due " + (diff === -1 ? "yesterday" : diff > -7 ? TEXT.date(isoToDate(t.due_date), { weekday: "short", timeZone: "UTC" }) : fmtDay(t.due_date))
             : fmtDay(t.due_date) + (t.due_time && t.due_time !== "23:59" ? " " + fmtTime(t.due_time) : "");
         return el("span", { class: "pl-due" + (overdue ? " is-overdue" : diff === 0 ? " is-today" : ""),
-                            title: "Due " + t.due_date + (t.due_time ? " " + t.due_time : "") }, text);
+                            title: "Due " + fullDay(t.due_date) + (t.due_time ? ", " + fmtTime(t.due_time) : "") }, text);
     }
     function whyLine(why, cls) {
         return el("span", { class: "why why-" + why.kind + (cls ? " " + cls : ""), title: "Why here? " + why.facts.join(" · ") },
@@ -275,9 +303,11 @@
     }
     function renderRow(t) {
         var why = t.next_block && !t.completed && t.next_block.why, age = fresh.id === t.id ? Date.now() - fresh.at : Infinity;
+        var step = state.query && !found(t.title + " " + t.subject) && (t.steps || []).filter(found)[0];         // it was found because of this
         var badges = el("span", { class: "pl-badges" },
+            step ? el("span", { class: "pl-chip pl-step", title: "Subtask: " + step }, icon("list-checks"), el("span", { text: step })) : null,
             t.subtask_total ? ring(t.subtask_done, t.subtask_total) : null,
-            t.next_block && !t.completed ? el("span", { class: "pl-chip pl-slot", title: "Next study block (Rebalance / MCTS): " + t.next_block.title +
+            t.next_block && !t.completed ? el("span", { class: "pl-chip pl-slot", title: "Next study block: " + t.next_block.title +
                 (t.next_block.count > 1 ? " · " + t.next_block.count + " blocks planned" : "") }, icon("clock"), el("span", { text: t.next_block.label })) : null,
             t.blocked_by.length && !t.completed ? el("span", { class: "pl-chip pl-lock", title: "Blocked by: " + t.blocked_by.map(function (d) { return d.title; }).join(", ") },
                 icon("lock"), el("span", { text: "Blocked by: " + t.blocked_by[0].title + (t.blocked_by.length > 1 ? " +" + (t.blocked_by.length - 1) : "") })) :
@@ -286,7 +316,7 @@
             ruleBadge(t),
             t.recurrence ? el("span", { class: "pl-chip pl-rec", title: fmtRecurrence(t.recurrence) }, icon("refresh-cw"), el("span", { class: "sr-only", text: fmtRecurrence(t.recurrence) })) : null,
             dueChip(t),
-            t.subject && t.subject !== "General" ? el("span", { class: "pl-course", style: "--course:" + courseColor(t.subject) }, "#" + t.subject) : null
+            courseTag(t.subject)
         );
         var row = el("li", { class: "pl-row prio-" + t.priority + (t.completed ? " is-done" : "") + (t.is_overdue && !t.completed ? " is-overdue" : "") +
                              (state.selectedId === t.id ? " is-selected" : "") + (why ? " has-why" : "") + (age < 1600 ? " is-new" : "") + (t.id < 0 ? " is-pending" : ""),
@@ -310,6 +340,10 @@
         return row;
     }
 
+    function courseTag(name) {
+        return name && name !== "General" ? el("span", { class: "pl-course", style: "--course:" + courseColor(name), title: name }, "#" + name) : null;
+    }
+
     /* ------------------------------------------------------------------ several tasks at once */
     var batchBar = $("#batchBar");
     function ticked() { return $$(".pl-select:checked", list).map(function (box) { return Number(box.value); }); }
@@ -321,19 +355,24 @@
     }
     batchBar.addEventListener("click", async function (e) {
         var btn = e.target.closest("[data-batch]"), action = btn && btn.dataset.batch, ids = ticked(), what = plural(ids.length, "task"), res;
-        if (!action || (action === "delete" && !confirm("Delete all selected tasks?"))) return;
+        if (!action) return;
         var body = { action: action, task_ids: ids };
-        tick([]);
+        setSelecting(false);
         if (action === "delete") res = await deleteTasks(ids, what, "/planner/batch", body);
         else if (action === "complete") res = await completeTasks(ids, "Done: " + what, what, "/planner/batch", body);
-        else {
-            res = await change(function () { ids.forEach(function (id) { var t = byId(id); if (t) { t.due_date = data.today; t.is_overdue = false; } }); }, "/planner/batch", body);
-            if (res.ok) status(what + " moved to today.", "success");
-            else refused("Couldn’t move " + what, res);
-            settled();
-        }
+        else res = await changeFields(ids, function (t) { t.due_date = data.today; t.is_overdue = false; }, "Moved " + what + " to today.", what, "/planner/batch", body, { text: "Couldn’t move " + what });
         if (!res.ok) tick(ids);                                     // as before, for another try
     });
+    /* A finger can't point at a row to see its tick box, so a button shows them. */
+    var selectBtn = $("#plSelect");
+    function setSelecting(on) {
+        list.classList.toggle("is-selecting", on);
+        selectBtn.setAttribute("aria-pressed", String(on));
+        selectBtn.textContent = on ? "Cancel" : "Select";
+        if (!on) tick([]);
+    }
+    selectBtn.addEventListener("click", function () { setSelecting(selectBtn.getAttribute("aria-pressed") !== "true"); });
+    $("#batchCancel").addEventListener("click", function () { setSelecting(false); list.focus({ preventScroll: true }); });
     function tick(ids) {
         $$(".pl-select", list).forEach(function (box) { box.checked = ids.indexOf(Number(box.value)) >= 0; });
         updateBatchBar();
@@ -342,32 +381,35 @@
     /* ------------------------------------------------------------------ list render */
     function render() {
         var groups = data.tasks.length ? groupsFor(state.view) : [], shown = 0, frag = document.createDocumentFragment();
-        var cross = state.view === "next7" || state.view === "active";
-        groups.forEach(function (g) {
-            var rows = g.tasks.filter(matches).sort(cmp);
+        var cross = state.view === "next7" || state.view === "active", more = elsewhere(groups);
+        groups.concat(more || []).forEach(function (g) {
+            var rows = g.tasks.filter(matches).sort(cmp), total = rows.length;
             if (!rows.length && !g.keepEmpty) return;
             shown += rows.length;
+            if (g.most) rows = rows.slice(0, g.most);
             var head = el("div", { class: "pl-group-head" },
                 el("h3", { text: g.label }),
-                el("span", { class: "pl-group-count", text: String(rows.length) }),
+                el("span", { class: "pl-group-count", text: String(total) }),
                 g.hint ? el("span", { class: "pl-group-hint", text: g.hint }) : null);
             if (g.load) {
                 var pct = g.load.capacity ? Math.min(100, Math.round(g.load.minutes / g.load.capacity * 100)) : 0;
                 head.appendChild(el("span", { class: "pl-load" + (g.load.minutes > g.load.capacity ? " is-over" : pct >= 85 ? " is-high" : ""),
-                                              title: fmtMinutes(g.load.minutes) + " of study blocks scheduled of your " + fmtMinutes(g.load.capacity) + " daily cap" },
+                                              title: fmtMinutes(g.load.minutes) + " of study blocks planned. Your daily limit is " + fmtMinutes(g.load.capacity) + "." },
                     el("span", { class: "pl-load-bar" }, el("span", { style: "width:" + pct + "%" })),
-                    fmtHours(g.load.minutes) + " / " + fmtHours(g.load.capacity) + "h"));
+                    fmtMinutes(g.load.minutes) + " planned"));
             }
-            var ul = el("ul", { class: "pl-rows", "data-group": g.key, "data-cross": cross ? "1" : "0" });
+            var ul = el("ul", { class: "pl-rows", "data-group": g.key, "data-cross": cross && g !== more ? "1" : "0" });
             if (g.dropDue) ul.dataset.due = g.dropDue;
             if (g.dropPriority) ul.dataset.priority = String(g.dropPriority);
             rows.forEach(function (t) { ul.appendChild(renderRow(t)); });
             if (!rows.length) ul.appendChild(el("li", { class: "pl-empty-row", text: state.view === "next7" ? "Nothing due" + (CAN_DRAG ? " — drop a task here to move its due date." : ".") : CAN_DRAG ? "Drop a task here." : "No tasks." }));
+            if (total > rows.length) ul.appendChild(el("li", { class: "pl-empty-row", text: "… and " + (total - rows.length) + " more. Another word narrows it down." }));
             frag.appendChild(el("section", { class: "pl-group", "data-group": g.key }, head, ul));
         });
-        if (state.view === "completed" && data.archived.length && !state.query && !anyFilter()) {
-            shown += data.archived.length;
-            frag.appendChild(archivedGroup());
+        var archived = searching() ? data.archived.filter(function (t) { return matches({ title: t.title, subject: t.subject }); }) : data.archived;
+        if (archived.length && !anyFilter() && (state.view === "completed" || searching())) {
+            shown += archived.length;
+            frag.appendChild(archivedGroup(archived));
         }
         var focused = keyboardFocus();
         var keep = ticked();        // ticks survive a redraw; a task that is no longer shown is no longer selected
@@ -376,18 +418,17 @@
         restoreFocus(focused);
         if (!shown && !groups.some(function (g) { return g.keepEmpty; })) {
             list.appendChild(emptyState());
-        } else if (!shown && (state.query || anyFilter())) {
+        } else if (!shown && (searching() || anyFilter())) {
             list.insertBefore(emptyState(), list.firstChild);
         }
         updateChrome();
     }
-    function archivedGroup() {              // what the Weekly Reset put away
+    function archivedGroup(archived) {      // what the Weekly Reset put away
         return el("section", { class: "pl-group", "data-group": "archived" },
-            el("div", { class: "pl-group-head" }, el("h3", { text: "Archived" }), el("span", { class: "pl-group-count", text: String(data.archived.length) }),
+            el("div", { class: "pl-group-head" }, el("h3", { text: "Archived" }), el("span", { class: "pl-group-count", text: String(archived.length) }),
                el("span", { class: "pl-group-hint", text: "Out of the way, and back whenever you like" })),
-            el("ul", { class: "pl-rows" }, data.archived.map(function (t) {
-                return el("li", { class: "pl-archived" }, el("span", { class: "pl-title", text: t.title }),
-                    t.subject && t.subject !== "General" ? el("span", { class: "pl-course", style: "--course:" + courseColor(t.subject) }, "#" + t.subject) : null,
+            el("ul", { class: "pl-rows" }, archived.map(function (t) {
+                return el("li", { class: "pl-archived" }, el("span", { class: "pl-title", text: t.title }), courseTag(t.subject),
                     el("button", { type: "button", class: "pl-linkbtn", "aria-label": "Restore " + t.title, onclick: function () { restoreArchived(t); } }, "Restore"));
             })));
     }
@@ -415,12 +456,13 @@
     function anyFilter() { var f = state.filters; return f.priority.size || f.course.size || f.rule.size; }
     function emptyState() {
         var is = state.query ? ["No tasks match “" + state.query + "”. Press Enter to add it."] :
+            state.tag ? ["No tasks for " + state.tag + ". Type a title, too, to add one."] :
             anyFilter() ? ["No tasks match these filters.", "Clear filters", function () { $("#plClearFilters").click(); }] :
             !data.tasks.length ? ["Your plan starts with one task.", "Try an example", tryExample] :
             { today: ["Nothing due today.", "See the next 7 days", function () { setView("next7"); }],
               blocked: ["Nothing is waiting. Type after “task name” to make a task wait for another."],
               completed: ["Tick off a task and it lands here."] }[state.view];
-        return el("div", { class: "pl-empty" }, icon(state.query ? "search" : "circle-check", "ic ic-lg"), el("p", { text: is[0] }),
+        return el("div", { class: "pl-empty" }, icon(searching() ? "search" : "circle-check", "ic ic-lg"), el("p", { text: is[0] }),
                   is[1] ? el("button", { type: "button", class: "btn btn-ghost", onclick: is[2] }, is[1]) : null);
     }
     function tryExample() {              // fills the bar, so that the chips explain it; Enter adds it
@@ -430,6 +472,7 @@
     }
     function updateChrome() {
         $("#plViewTitle").textContent = VIEWS[state.view];
+        $("#current-date").textContent = fullDay(data.today);
         $("#plSort").value = state.sort;
         $$(".pl-view").forEach(function (b) { b.setAttribute("aria-selected", String(b.dataset.view === state.view)); });
         var counts = {};
@@ -441,7 +484,7 @@
         if (state.view === "today") {
             var mins = tasksOf("today").reduce(function (s, t) { return s + (t.due_date && t.due_date <= data.today ? t.estimated_minutes || 0 : 0); }, 0);
             var load = data.days[0] ? data.days[0].scheduled_minutes : 0;
-            meta = fmtMinutes(mins) + " of work due · " + fmtHours(load) + " / " + fmtHours(data.max_daily_minutes) + "h scheduled";
+            meta = fmtMinutes(mins) + " of work due · " + fmtMinutes(load) + " planned";
         } else if (state.view === "next7" && CAN_DRAG) {
             meta = "Drag a task onto another day to change its due date";
         } else if (state.view === "active" && CAN_DRAG) {
@@ -522,30 +565,27 @@
                 el("span", { class: "pl-count", text: counts[c] ? String(counts[c]) : "" })));
         });
     }
-    function renderPulse() {             // module 1: today's capacity vs sustainable budget
+    function renderPulse() {             // module 1: today's study blocks and the student's daily limit
         var box = $("#plPulse"), dot = $("#plPulseDot");
         if (!box) return;
-        var today = data.days[0] ? data.days[0].scheduled_minutes : 0;
-        var budget = data.sustainable_daily_minutes || Math.round(0.75 * data.max_daily_minutes);
-        var spikes = state.risk ? state.risk.summary.spike_days
-            : data.days.filter(function (d) { return d.scheduled_minutes > 1.3 * budget; }).length;
-        var pct = budget ? Math.min(100, Math.round(today / budget * 100)) : 0;
-        var level = spikes ? (today > 1.3 * budget ? "is-high" : "is-warn") : "is-ok";
+        var limit = data.max_daily_minutes, today = data.days[0] ? data.days[0].scheduled_minutes : 0;
+        var full = data.days.filter(function (d) { return d.scheduled_minutes > limit; }).length;
+        var level = today > limit ? "is-high" : full ? "is-warn" : "is-ok", usual = data.sustainable_daily_minutes;
         dot.className = "pl-mod-dot " + level;
         box.replaceChildren(
-            el("p", { class: "pl-pulse-num" }, el("strong", { text: fmtHours(today) + "h" }), " / " + fmtHours(budget) + "h today"),
-            el("span", { class: "pl-load-bar is-wide pl-pulse-bar " + level, title: fmtMinutes(today) + " of study blocks scheduled today" },
-                el("span", { style: "width:" + pct + "%" })),
+            el("p", { class: "pl-pulse-num" }, el("strong", { text: fmtMinutes(today) }), " of " + fmtMinutes(limit)),
+            el("span", { class: "pl-load-bar is-wide pl-pulse-bar " + level, title: fmtMinutes(today) + " of study blocks planned today. Your daily limit is " + fmtMinutes(limit) + "." },
+                el("span", { style: "width:" + Math.min(100, Math.round(today / limit * 100)) + "%" })),
             el("p", { class: "pl-pulse-status " + level }, el("span", { class: "pl-mod-dot " + level, "aria-hidden": "true" }),
-                spikes ? spikes + " overloaded day" + (spikes === 1 ? "" : "s") : "Balanced"),
-            el("p", { class: "pl-empty-note", text: data.sustainable_source === "learned" ? "Budget learned from your focus history"
-                                                                                        : "Default budget until you log 5 focus days" }));
+                full ? full + " day" + (full === 1 ? " is" : "s are") + " over your limit" : "Balanced"),
+            el("p", { class: "pl-empty-note", text: data.sustainable_source === "learned" ? "You usually study about " + fmtMinutes(Math.round(usual / 15) * 15 || usual) + " a day."
+                                                                                        : "After 5 days with focus sessions, your usual pace shows here." }));
     }
-    function renderRuleChips() {         // module 3: active Lisp rules with on/off toggles
+    function renderRuleChips() {         // module 3: the student's rules with on/off toggles
         var box = $("#plRuleChips");
         box.replaceChildren();
         if (!state.rulesLoaded) { box.appendChild(el("span", { class: "pl-empty-note", text: "Checking rules…" })); return; }
-        var addRule = el("button", { type: "button", class: "pl-addrule", onclick: startRule }, icon("plus"), "Add rule (/rule …)");
+        var addRule = el("button", { type: "button", class: "pl-addrule", onclick: startRule }, icon("plus"), "Add rule");
         if (!state.allRules.length) { box.appendChild(addRule); return; }
         var affected = {};
         Object.keys(state.rulesByTask).forEach(function (tid) {
@@ -557,12 +597,13 @@
                                "aria-label": (r.is_active ? "Turn off " : "Turn on ") + r.name, onclick: function () { toggleRule(r); } }),
                 el("button", { type: "button", class: "pl-fchip pl-fchip-rule is-" + r.kind, "data-filter": "rule", "data-value": r.name,
                                "aria-pressed": String(state.filters.rule.has(r.name)), disabled: !r.is_active,
-                               title: (r.kind === "hard" ? "Hard rule" : "Soft rule") + " · click to show the tasks it shapes" },
+                               title: KIND[r.kind] + " · click to show the tasks it is about" },
                     el("span", { class: "pl-rule-name", text: r.name }),
                     affected[r.name] ? el("span", { class: "pl-count", text: String(affected[r.name]) }) : null)));
         });
         box.appendChild(addRule);
     }
+    var KIND = { hard: "Rule", soft: "Wish" };                      // (as in the reasons on study blocks, trust.py)
     function startRule() {
         window.SPShell.closeRail();         // first: the bar can't take the focus while the drawer is open
         input.value = "/rule ";
@@ -690,36 +731,44 @@
 
     async function persistOrder(ul, movedId, crossed) {
         var ids = $$(".pl-row", ul).map(function (r) { return Number(r.dataset.id); }).filter(function (id) { return id > 0; });
-        var body = { ordered_ids: ids, moved_id: movedId }, t = byId(movedId), what = "Order saved.";
-        if (crossed && ul.dataset.priority) { body.priority = Number(ul.dataset.priority); what = "Moved to P" + body.priority + "."; }
-        if (crossed && ul.dataset.due) { body.due_date = ul.dataset.due; what = "Now due " + fmtDay(ul.dataset.due, true) + "."; }
-        if (!crossed && state.sort === "mcts" && t && t.next_block) {
-            what = "Order saved. Rows with a planned study block follow the MCTS plan in this sort; switch to Priority or Due date to arrange them freely.";
+        var body = { ordered_ids: ids, moved_id: movedId }, t = byId(movedId), name = quoted(t.title);
+        function order() { ids.forEach(function (id, i) { var x = byId(id); if (x) x.sort_order = (i + 1) * 10; }); }
+        if (crossed && (ul.dataset.priority || ul.dataset.due)) {
+            if (ul.dataset.priority) body.priority = Number(ul.dataset.priority);
+            else body.due_date = ul.dataset.due;
+            await changeFields([movedId].concat(ids), function (x) {
+                order();
+                if (x.id === movedId && body.priority) x.priority = body.priority;
+                if (x.id === movedId && body.due_date) { x.due_date = body.due_date; x.is_overdue = false; }
+            }, name + (body.priority ? " is P" + body.priority + " now." : " is due " + inWords(body.due_date) + " now."), name, "/planner/reorder", body, { text: "Couldn’t move " + name });
+            return;
         }
-        var res = await change(function () {
-            ids.forEach(function (id, i) { var x = byId(id); if (x) x.sort_order = (i + 1) * 10; });
-            var moved = byId(movedId);
-            if (moved && body.priority) moved.priority = body.priority;
-            if (moved && body.due_date) { moved.due_date = body.due_date; moved.is_overdue = false; }
-        }, "/planner/reorder", body);
-        if (res.ok) status(what, "success");
-        else refused(crossed && t ? "Couldn’t move " + quoted(t.title) : "Couldn’t save the new order", res);
+        var res = await change(order, "/planner/reorder", body);
+        if (!res.ok) refused("Couldn’t save the new order", res);
+        else status(state.sort === "mcts" && t.next_block ? "Order saved. Tasks with a study block follow the study plan in this order; sort by priority or due date to arrange them freely."
+            : "Order saved.", "success");
         refresh(true);
     }
+    function inWords(iso) { var day = fmtDay(iso, true); return /^To/.test(day) ? day.toLowerCase() : "on " + day; }
 
     /* ------------------------------------------------------------------ inspector */
-    function closeInspector() {
-        state.selectedId = state.draft = state.saved = null;
-        if (window.SPShell) window.SPShell.closeInspector();
+    function closeInspector() { window.SPShell.closeInspector(); }
+    /* However the panel was closed: what was typed there is saved, and can be undone. */
+    document.addEventListener("shell:inspector", function (e) {
+        if (e.detail.open || !state.selectedId) return;
+        var t = byId(state.selectedId);
+        state.selectedId = state.saved = null;
         $$(".pl-row.is-selected", list).forEach(function (r) { r.classList.remove("is-selected"); });
-    }
+        if (t) saveTask(t, true);
+    });
     async function openInspector(id, section, quiet) {
-        var t = byId(id);
+        var t = byId(id), other = state.selectedId !== id && state.selectedId && byId(state.selectedId);
         if (!t) return;
-        if (state.selectedId !== id) state.draft = state.saved = null;
+        if (state.selectedId !== id) state.saved = null;
         state.selectedId = id;
+        if (other) saveTask(other, true);
         $$(".pl-row", list).forEach(function (r) { r.classList.toggle("is-selected", Number(r.dataset.id) === id); });
-        if (window.SPShell && !window.SPShell.isInspectorOpen()) window.SPShell.openInspector();
+        if (!window.SPShell.isInspectorOpen()) window.SPShell.openInspector();
         if (!quiet || !state.details || state.details.task.id !== id) renderInspector(t, null);
         var drawer = $("#inspector");
         if (!quiet) drawer.focus({ preventScroll: true });          // at once: on a slow connection the focus would wait under the drawer
@@ -742,12 +791,25 @@
 
     /* What was typed and not saved yet survives a redraw, and so does the place of the cursor. */
     inspBody.addEventListener("input", function (e) {
-        if (!e.target.dataset.field) return;
-        state.saved = null;
-        (state.draft = state.draft || {})[e.target.dataset.field] = e.target.value;
+        var name = e.target.dataset.field;
+        if (FORM.indexOf(name) >= 0 || name === "subtask") note(name, e.target.value);
     });
+    function note(name, value) {
+        state.saved = null;
+        (state.drafts[state.selectedId] = state.drafts[state.selectedId] || {})[name] = value;
+    }
+    /* What was typed and is different from the task. Only that is sent, so nothing that was changed elsewhere meanwhile is overwritten. */
+    function unsaved(t) {
+        var typed = state.drafts[t.id] || {}, out = {};
+        FORM.forEach(function (name) {
+            if (!(name in typed)) return;
+            var value = name === "priority" || name === "estimated_minutes" ? Number(typed[name]) : name === "notes" ? typed[name] : typed[name].replace(/\s+/g, " ").trim();
+            if (value !== (t[name] === null || t[name] === undefined ? "" : t[name])) out[name] = value;
+        });
+        return out;
+    }
     function renderInspector(t, d) {
-        var draft = state.draft || {}, at = inspBody.contains(document.activeElement) && document.activeElement, field_ = at && at.dataset.field;
+        var draft = state.drafts[t.id] || {}, at = inspBody.contains(document.activeElement) && document.activeElement, field_ = at && at.dataset.field;
         var select = field_ && at.selectionStart != null ? [at.selectionStart, at.selectionEnd] : null;
         function typed(name, saved) { return name in draft ? draft[name] : saved; }
         var title = el("input", { "data-field": "title", class: "pl-insp-title", value: typed("title", t.title), maxlength: "255", "aria-label": "Title" });
@@ -755,16 +817,13 @@
             [1, 2, 3].map(function (p) { return el("option", { value: p, selected: Number(typed("priority", t.priority)) === p, text: "P" + p + " · " + ["High", "Medium", "Low"][p - 1] }); }));
         var due = el("input", { "data-field": "due_date", type: "date", class: "glass-input", value: typed("due_date", t.due_date || "") });
         var time = el("input", { "data-field": "due_time", type: "time", class: "glass-input", value: typed("due_time", t.due_time || "") });
-        var est = el("input", { "data-field": "estimated_minutes", type: "number", class: "glass-input", min: "1", max: "1440", value: typed("estimated_minutes", t.estimated_minutes || 30) });
+        var est = el("input", { "data-field": "estimated_minutes", type: "number", class: "glass-input", min: "1", max: "1440", value: typed("estimated_minutes", t.estimated_minutes) });
         var course = el("input", { "data-field": "subject", class: "glass-input", value: typed("subject", t.subject || ""), maxlength: "100", list: "plCourseList" });
-        var notes = el("textarea", { "data-field": "notes", class: "glass-input", rows: "4", maxlength: "5000", placeholder: "Notes, links, instructions…" });
+        var notes = el("textarea", { "data-field": "notes", class: "glass-input", rows: "4", maxlength: "20000", placeholder: "Notes, links, instructions…" });
         notes.value = typed("notes", t.notes || "");
         var said = state.saved && state.saved.id === t.id ? state.saved : { text: "", kind: "" };
         var saveState = el("span", { class: "pl-save-state" + (said.kind ? " is-" + said.kind : ""), role: "status", text: said.text });
-        var save = el("button", { type: "button", "data-field": "save", class: "btn btn-primary", onclick: function () {
-            saveTask(t, { title: title.value.trim(), priority: Number(prio.value), due_date: due.value || "", due_time: time.value || "",
-                          estimated_minutes: Number(est.value) || 30, subject: course.value.trim(), notes: notes.value });
-        } }, "Save changes");
+        var save = el("button", { type: "button", "data-field": "save", class: "btn btn-primary", onclick: function () { saveTask(t); } }, "Save changes");
 
         var actual = d && d.row ? d.row.actual_minutes : t.actual_minutes, plan = t.estimated_minutes || 0;
         var ratio = plan ? Math.min(100, Math.round(actual / plan * 100)) : 0;
@@ -776,13 +835,11 @@
                 title),
             el("div", { class: "pl-insp-actions" },
                 t.completed ? null : el("a", { class: "btn btn-primary btn-sm", href: "/focus?task_id=" + t.id }, icon("play"), "Start Focus"),
-                t.recurrence ? el("span", { class: "pl-chip pl-rec" }, icon("refresh-cw"), fmtRecurrence(t.recurrence)) : null,
-                t.recurrence ? el("button", { type: "button", class: "pl-linkbtn", onclick: function () { stopRepeating(t); } }, "Stop repeating") : null,
                 el("button", { type: "button", class: "btn btn-ghost btn-sm pl-delete", onclick: function () { removeTask(t.id); } }, icon("trash-2"), "Delete")),
             el("div", { class: "pl-fields" }, field("Priority", prio), field("Course", course), field("Due date", due), field("Due time", time),
-               field("Estimate (min)", est)),
+               field("Minutes of work", est), repeatField(t, typed("recurrence", t.recurrence || ""))),
             el("div", { class: "pl-estimate", title: "Actual time comes from completed focus sessions on this task and its subtasks." },
-                el("div", { class: "pl-estimate-row" }, el("span", { text: "Estimated " + fmtMinutes(plan) }), el("span", { text: "Actual " + fmtMinutes(actual) +
+                el("div", { class: "pl-estimate-row" }, el("span", { text: "Planned " + fmtMinutes(plan) }), el("span", { text: "Done " + fmtMinutes(actual) +
                     (d && d.focus_sessions ? " · " + d.focus_sessions + " session" + (d.focus_sessions === 1 ? "" : "s") : "") })),
                 el("div", { class: "pl-load-bar is-wide" + (actual > plan ? " is-over" : "") }, el("span", { style: "width:" + ratio + "%" })),
                 d && d.calibration ? calibrationPill(t, d.calibration) : null),
@@ -806,28 +863,44 @@
         else if (at) $("#inspector").focus({ preventScroll: true });          // the control is gone, but not the drawer
     }
 
-    /* The row shows the new values right away. If they are refused it goes back, and the form keeps what was typed. */
-    async function saveTask(t, fields) {
-        var typed = state.draft || {};
-        state.draft = null;
-        state.saved = { id: t.id, text: "Saving…", kind: "" };
-        var res = await change(function () {
-            var row = byId(t.id);
-            if (row) Object.assign(row, fields, { is_overdue: !!fields.due_date && fields.due_date < data.today });
-        }, "/planner/update/" + t.id, fields);
-        state.saved = res.ok ? { id: t.id, text: "Saved", kind: "ok" } : { id: t.id, text: res.data.error || "Couldn’t save.", kind: "error" };
-        if (!res.ok) {
-            if (state.selectedId === t.id) state.draft = Object.assign({}, fields, typed, state.draft);
-            refused("Couldn’t save " + quoted(t.title), res);
-        }
-        project();
-        settled();
+    /* Never, every day, every weekday, or certain days of the week. */
+    var DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], WEEKDAYS = "weekly:mon,tue,wed,thu,fri";
+    function repeatField(t, value) {
+        var certain = value && value !== "daily" && value !== WEEKDAYS, chosen = certain ? value.slice(7).split(",") : [];
+        function set(rec) { note("recurrence", rec); renderInspector(t, state.details && state.details.task.id === t.id ? state.details : null); }
+        var kind = el("select", { "data-field": "repeats", class: "glass-input", onchange: function () {
+            var first = isoToDate((state.drafts[t.id] || {}).due_date || t.due_date || data.today);
+            set(kind.value === "certain" ? "weekly:" + DAYS[(first.getUTCDay() + 6) % 7] : kind.value);
+        } }, [["", "Never"], ["daily", "Every day"], [WEEKDAYS, "Every weekday"], ["certain", "On certain days"]].map(function (o) {
+            return el("option", { value: o[0], selected: o[0] === (certain ? "certain" : value), text: o[1] });
+        }));
+        return [field("Repeats", kind), !certain ? null : el("div", { class: "pl-days", role: "group", "aria-label": "Repeats on" }, DAYS.map(function (d) {
+            var on = chosen.indexOf(d) >= 0, name = Q.repeats("weekly:" + d).slice(6);
+            return el("button", { type: "button", "data-field": "repeats-" + d, class: "pl-day", "aria-pressed": String(on), "aria-label": name, title: name, onclick: function () {
+                var next = DAYS.filter(function (x) { return x === d ? !on : chosen.indexOf(x) >= 0; });
+                if (next.length) set("weekly:" + next.join(","));
+            } }, name.slice(0, 2));
+        }))];
     }
-    async function stopRepeating(t) {
-        var res = await request("/planner/recurrence/" + t.id, "POST", { recurrence: null });
-        if (!res.ok) { status(res.data.error || "Couldn’t update the task.", "error"); return; }
-        status("“" + t.title + "” no longer repeats.", "success");
-        await refresh();
+
+    /* The row shows the new values right away. If they are refused it goes back, and the form keeps what was typed. `byItself`: the panel was
+       closed, or another task opened. Then a field that was left empty is no reason to complain: it stays as it was. */
+    async function saveTask(t, byItself) {
+        var fields = unsaved(t), typed = state.drafts[t.id] || {}, name = quoted(t.title);
+        if (byItself) ["title", "estimated_minutes"].forEach(function (f) { if (!fields[f]) delete fields[f]; });
+        delete state.drafts[t.id];
+        if (typed.subtask) state.drafts[t.id] = { subtask: typed.subtask };
+        if (!Object.keys(fields).length) {
+            if (!byItself) { state.saved = { id: t.id, text: "Saved", kind: "ok" }; project(); }
+            return;
+        }
+        if (!byItself) state.saved = { id: t.id, text: "Saving…", kind: "" };
+        var res = await changeFields([t.id], function (row) { Object.assign(row, fields); row.is_overdue = !row.completed && !!row.due_date && row.due_date < data.today; },
+            "Saved your changes to " + name + ".", name, "/planner/update/" + t.id, fields,
+            { text: "Couldn’t save " + name, action: byItself ? { label: "Open", run: function () { openInspector(t.id); } } : {} });
+        if (!res.ok) state.drafts[t.id] = Object.assign({}, typed, state.drafts[t.id]);
+        if (!byItself) state.saved = res.ok ? { id: t.id, text: "Saved", kind: "ok" } : { id: t.id, text: res.data.error || "Couldn’t save.", kind: "error" };
+        project();
     }
 
     function subtaskSection(t, subs) {
@@ -840,7 +913,7 @@
                 el("span", { text: st.title })));
         });
         var add = el("input", { "data-field": "subtask", class: "glass-input", placeholder: "Add a subtask and press Enter", maxlength: "255",
-                                value: state.draft && state.draft.subtask, "aria-label": "Add a subtask" });
+                                value: (state.drafts[t.id] || {}).subtask, "aria-label": "Add a subtask" });
         add.addEventListener("keydown", async function (e) {
             if (e.key !== "Enter" || !add.value.trim() || add.readOnly) return;
             e.preventDefault();
@@ -849,7 +922,7 @@
             add.readOnly = false;
             if (!res.ok) { status(res.data.error || "Couldn’t add the subtask.", "error"); return; }
             add.value = "";
-            if (state.draft) delete state.draft.subtask;
+            if (state.drafts[t.id]) delete state.drafts[t.id].subtask;
             await refresh();
         });
         s.appendChild(ul);
@@ -881,7 +954,7 @@
                                onclick: function () { setDeps(t, deps.filter(function (x) { return x.id !== d.id; }).map(function (x) { return x.id; })); } }, "×")));
         });
         unlocks.forEach(function (u) { ul.appendChild(el("li", { class: "is-unlocks" }, icon("arrow-right"), el("span", { text: "Unlocks " + u.title }))); });
-        if (!deps.length && !unlocks.length) ul.appendChild(el("li", { class: "pl-muted", text: "No prerequisites. Add one so the scheduler orders them for you." }));
+        if (!deps.length && !unlocks.length) ul.appendChild(el("li", { class: "pl-muted", text: "None. Add one if another task has to be done first." }));
         var options = data.all_tasks.filter(function (x) {
             return !x.completed && x.id !== t.id && !deps.some(function (d) { return d.id === x.id; });
         });
@@ -902,10 +975,10 @@
     }
 
     function scheduleSection(blocks) {
-        var s = section("Schedule · MCTS placement");
+        var s = section("Study blocks");
         if (!blocks.length) {
-            s.appendChild(el("p", { class: "pl-muted" }, "No study blocks planned yet. Use ",
-                el("a", { href: "/dashboard", class: "pl-link", text: "Rebalance Week" }), " to let the optimizer place them."));
+            s.appendChild(el("p", { class: "pl-muted" }, "None planned yet. ",
+                el("a", { href: "/dashboard", class: "pl-link", text: "Rebalance Week" }), " finds time for it."));
             return s;
         }
         var ul = el("ul", { class: "pl-blocks" });
@@ -921,12 +994,12 @@
     }
 
     function rulesSection(rules, warnings) {
-        var s = section("Lisp rules firing on this task", "plInspRules");
+        var s = section("Your rules for this task", "plInspRules");
         (warnings || []).forEach(function (w) { s.appendChild(el("p", { class: "pl-status is-warn", text: w })); });
         if (!rules.length) {
             s.appendChild(el("p", { class: "pl-muted", text: state.rules.length
-                ? "None of your " + state.rules.length + " active rule" + (state.rules.length === 1 ? "" : "s") + " constrain this task in the next 7 days."
-                : "No active rules. Type /rule followed by a preference (e.g. /rule no math after 7pm) to add one." }));
+                ? (state.rules.length === 1 ? "Your rule isn’t" : "None of your " + state.rules.length + " rules is") + " about this task in the next 7 days."
+                : "You have no rules yet. Type /rule and a wish into the bar at the top, such as “/rule no math after 7pm”." }));
             return s;
         }
         // One entry per rule; subtasks it also applies to are listed instead of repeated.
@@ -940,10 +1013,10 @@
         var ul = el("ul", { class: "pl-rule-list" });
         grouped.forEach(function (r) {
             var detail = r.error ? "Skipped: " + r.error
-                : r.kind === "hard" ? "Rules out " + r.blocked + " of " + r.checked + " candidate slots"
-                : "Score " + (r.delta_min === r.delta_max ? fmtDelta(r.delta_max) : fmtDelta(r.delta_min) + " to " + fmtDelta(r.delta_max)) + " across " + r.checked + " slots";
+                : r.kind === "hard" ? "Rules out " + r.blocked + " of " + r.checked + " possible times"
+                : "Gives a time " + (r.delta_min === r.delta_max ? "" : fmtDelta(r.delta_min) + " to ") + fmtDelta(r.delta_max) + " points";
             ul.appendChild(el("li", { class: "is-" + r.kind },
-                el("div", { class: "pl-rule-head" }, el("span", { class: "pl-kind", text: r.kind === "hard" ? "Hard" : "Soft" }), el("code", { text: r.rule })),
+                el("div", { class: "pl-rule-head" }, el("span", { class: "pl-kind", text: KIND[r.kind] }), el("code", { text: r.rule })),
                 r.task_id !== state.selectedId || r.others.length
                     ? el("p", { class: "pl-muted", text: "Applies to: " + [r.task_title].concat(r.others).join(", ") }) : null,
                 r.message ? el("p", { class: "pl-rule-msg", text: r.message }) : null,
@@ -953,10 +1026,6 @@
         return s;
     }
     function fmtDelta(n) { return (n > 0 ? "+" : "") + (Math.round(n * 10) / 10); }
-
-    document.addEventListener("shell:inspector", function (e) {
-        if (!e.detail.open) { state.selectedId = null; $$(".pl-row.is-selected", list).forEach(function (r) { r.classList.remove("is-selected"); }); }
-    });
 
     /* ------------------------------------------------------------------ rule insights (badges) */
     async function loadRuleInsights() {
@@ -978,14 +1047,15 @@
         return Q.parse(text, { today: data.today, now_minutes: data.now_minutes, at: loadedAt, semester_start: data.semester_start,
             courses: data.courses, tasks: data.all_tasks.filter(function (t) { return !t.completed; }) });
     }
-    var KIND_ICON = { date: "calendar-days", time: "clock", priority: "zap", duration: "timer", tag: "graduation-cap",
+    var KIND_ICON = { date: "calendar-days", time: "clock", range: "clock", priority: "zap", duration: "timer", tag: "graduation-cap",
                       recurrence: "refresh-cw", depends: "lock" };
     function chipLabel(span, p) {
         switch (span.kind) {
             case "date":
                 var diff = dayDiff(span.value);
-                return fmtDay(span.value, true) + (diff > 1 && diff < 7 ? " · " + isoToDate(span.value).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" }) : "");
+                return fmtDay(span.value, true) + (diff > 1 && diff < 7 ? " · " + TEXT.date(isoToDate(span.value), { month: "short", day: "numeric", timeZone: "UTC" }) : "");
             case "time": return fmtTime(span.value);
+            case "range": return span.value.split("-").map(fmtTime).join(" – ");
             case "priority": return "P" + span.value;
             case "duration": return fmtMinutes(span.value);
             case "tag": return span.value === p.tags[0] && p.subject ? span.value + " → " + p.subject : span.value;
@@ -1000,9 +1070,9 @@
         chipsEl.replaceChildren();
         if (!input.value.trim()) return;
         if (p.mode === "rule") {
-            chipsEl.appendChild(el("span", { class: "pl-pchip is-rule" }, icon("brain"), "Lisp rule compiler"));
-            chipsEl.appendChild(el("span", { class: "pl-hint", text: isLisp(p.rule_text) ? "Enter to check and save this rule"
-                : p.rule_text ? "Enter to compile “" + p.rule_text + "” into a rule" : "Describe a preference, e.g. /rule no math after 7pm" }));
+            chipsEl.appendChild(el("span", { class: "pl-pchip is-rule" }, icon("brain"), "New rule"));
+            chipsEl.appendChild(el("span", { class: "pl-hint", text: isLisp(p.rule_text) ? "Press Enter to check and save this rule"
+                : p.rule_text ? "Press Enter to turn “" + p.rule_text + "” into a rule" : "Say what you’d like, such as “/rule no math after 7pm”" }));
             if (!p.rule_text) chipsEl.appendChild(el("a", { class: "pl-linkbtn", href: "/docs#rules" }, "See examples"));
             return;
         }
@@ -1050,6 +1120,7 @@
         state.parsed = p;
         renderChips(state.aiParsed || p, !!state.aiParsed);
         state.query = p.mode === "rule" ? "" : p.title;
+        state.tag = p.mode === "rule" ? "" : p.subject || "";
         render();
     }
     input.addEventListener("input", onBarInput);
@@ -1118,7 +1189,7 @@
                     p.recurrence ? fmtRecurrence(p.recurrence) : null].filter(Boolean);
         all.id = id;
         project();
-        var hidden = !$('.pl-row[data-id="' + id + '"]', list) && !state.query && !anyFilter();
+        var hidden = !$('.pl-row[data-id="' + id + '"]', list) && !searching() && !anyFilter();
         status("Added " + quoted(p.title) + (bits.length ? " · " + bits.join(" · ") : "") +
                (missing ? ". " + missing : hidden ? ". You’ll find it under “All active”." : "."), missing ? "warn" : "success");
         settled();
@@ -1126,7 +1197,7 @@
 
     async function refineWithAI(text) {
         if (!data.ai_configured) {      // no key on the server: don't even ask; the local parse stands
-            status("Syllabix AI isn’t set up on this server, so the quick parser read that. Check the fields, then press Add.", "warn");
+            status("Syllabix AI isn’t available here yet, so the text was read without it. Check the details, then press Add.", "warn");
             onBarInput();
             return false;
         }
@@ -1140,7 +1211,7 @@
             return true;
         }
         if (res.data && res.data.code === "AI_NOT_CONFIGURED") data.ai_configured = server.view.ai_configured = false;
-        status((res.data && res.data.error) || "Syllabix AI couldn’t read that; the quick parser’s fields are shown.", "warn");
+        status((res.data && res.data.error) || "Syllabix AI couldn’t read that. The details below were read without it.", "warn");
         onBarInput();
         return false;
     }
@@ -1158,17 +1229,20 @@
     async function compileRule(text) {
         if (isLisp(text)) return saveLispRule(text);
         if (!text) { status("Describe the rule after /rule, e.g. “/rule no math after 7pm”.", "info"); return; }
-        if (!data.ai_configured) { status("Compiling a rule needs Syllabix AI, and it isn’t set up on this server (OPENAI_API_KEY).", "warn"); return; }
         ruleBox.hidden = false;
-        ruleBox.replaceChildren(el("p", { class: "pl-muted", text: "Compiling “" + text + "” into Common Lisp…" }));
+        if (!data.ai_configured) {
+            ruleBox.replaceChildren(el("p", { class: "pl-muted" }, "Only Syllabix AI can turn a sentence into a rule, and it isn’t available here yet. ",
+                el("a", { class: "pl-link", href: "/docs#rules" }, "The guide has ready-made rules"), " that you can paste here."));
+            return;
+        }
+        ruleBox.replaceChildren(el("p", { class: "pl-muted", text: "Turning “" + text + "” into a rule…" }));
         var res = await request("/api/rules/compile", "POST", { text: text, save: false });
-        if (!res.ok) { ruleBox.replaceChildren(el("p", { class: "pl-status is-error", text: res.data.error || "Couldn’t compile that rule." })); return; }
+        if (!res.ok) { ruleBox.replaceChildren(el("p", { class: "pl-status is-error", text: res.data.error || "Couldn’t turn that into a rule." })); return; }
         var cards = res.data.rules.map(function (r) {
             var saveBtn = r.valid ? el("button", { type: "button", class: "btn btn-primary btn-sm" }, "Save rule") : null;
             var card = el("div", { class: "pl-rulecard" + (r.valid ? "" : " is-invalid") },
-                el("div", { class: "pl-rule-head" }, el("span", { class: "pl-kind", text: r.kind === "hard" ? "Hard" : "Soft" }), el("code", { text: r.name })),
-                el("p", { text: r.summary }),
-                el("pre", { class: "pl-lisp", text: r.valid ? r.compiled.canonical : r.lisp_code }),
+                el("div", { class: "pl-rule-head" }, el("span", { class: "pl-kind", text: KIND[r.kind] }), el("strong", { text: r.summary })),
+                el("details", { class: "pl-code", open: !r.valid }, el("summary", { text: "Show the code" }), el("pre", { class: "pl-lisp", text: r.valid ? r.compiled.canonical : r.lisp_code })),
                 r.valid ? null : el("p", { class: "pl-status is-error", text: "Not saved: " + r.error }),
                 saveBtn);
             if (saveBtn) saveBtn.addEventListener("click", async function () {
@@ -1181,7 +1255,7 @@
             });
             return card;
         });
-        var unsupported = (res.data.unsupported || []).length ? el("p", { class: "pl-muted", text: "Couldn’t express: " + res.data.unsupported.join("; ") }) : null;
+        var unsupported = (res.data.unsupported || []).length ? el("p", { class: "pl-muted", text: "Not possible as a rule: " + res.data.unsupported.join("; ") }) : null;
         ruleBox.replaceChildren.apply(ruleBox, cards.concat([unsupported,
             el("button", { type: "button", class: "pl-linkbtn", onclick: function () { ruleBox.hidden = true; } }, "Close")]));
     }
@@ -1220,45 +1294,36 @@
         status(on ? "Voice prompt mode on: tap the mic and speak the whole task." : "Voice prompt mode off.", "info");
     });
 
-    /* ------------------------------------------------------------------ Cognitive Engine v3 */
+    /* ------------------------------------------------------------------ how long it really takes */
     function calibrationPill(t, c) {
-        if (c.basis === "none") return el("p", { class: "pl-calib is-none", text: c.text });
-        var adjusted = !c.opt_out && c.minutes !== c.estimate;
-        var pill = el("div", { class: "pl-calib" + (c.opt_out ? " is-off" : ""), title: "Learned from your completed focus sessions (telemetry). " +
-                               (c.opt_out ? "You chose to use your own estimate." : "Rebalance plans this task with the adjusted time.") },
-            el("span", { class: "pl-calib-pill" }, icon("gauge"), c.opt_out ? "Your estimate" : "Calibrated"),
-            el("span", { class: "pl-calib-text", text: c.opt_out ? "Using your " + c.estimate + "m (calibration would say " + c.minutes + "m)" : c.text }),
-            el("button", { type: "button", class: "pl-linkbtn", onclick: function () { setOverride(t, !c.opt_out); } },
-               c.opt_out ? "Use calibrated" : (adjusted ? "Use my estimate" : "Ignore")));
-        return pill;
+        if (c.basis === "none" || (c.minutes === c.estimate && !c.opt_out)) return el("p", { class: "pl-calib is-none", text: c.text });
+        return el("div", { class: "pl-calib" + (c.opt_out ? " is-off" : ""), title: "Learned from your focus sessions." },
+            el("span", { class: "pl-calib-text" }, icon("gauge"), c.opt_out ? "Rebalance Week uses your " + fmtMinutes(c.estimate) + ". Your focus sessions say " + fmtMinutes(c.minutes) + "." : c.text),
+            el("button", { type: "button", class: "pl-linkbtn", onclick: function () { setOverride(t, !c.opt_out); } }, c.opt_out ? "Use " + fmtMinutes(c.minutes) : "Use my " + fmtMinutes(c.estimate)));
     }
     async function setOverride(t, useMine) {
         var res = await request("/api/telemetry/override", "POST", { task_id: t.id, use_my_estimate: useMine });
         if (!res.ok) { status(res.data.error || "Couldn’t update the estimate.", "error"); return; }
-        status(useMine ? "Rebalance will use your own estimate for “" + t.title + "”." : "Rebalance will use the calibrated time.", "success");
+        status(useMine ? "Rebalance Week uses your own estimate for “" + t.title + "”." : "Rebalance Week uses the time you really need for “" + t.title + "”.", "success");
         openInspector(t.id, null, true);
         loadRisk(true);
     }
 
     function memorySection(t, m) {
-        var s = section("Memory · FSRS spaced repetition", "plInspMemory");
-        var toggle = el("button", { type: "button", class: "pl-switch", role: "switch", "aria-checked": String(m.enabled),
-                                    "aria-label": "Track as an exam / memorization unit",
-                                    onclick: function () { setMemoryUnit(t, !m.enabled); } });
-        s.appendChild(el("div", { class: "pl-mem-head" }, toggle,
-            el("span", { text: m.enabled ? "Tracked as an exam / memorization unit" : "Track as an exam / memorization unit" })));
+        var s = section("Learn it by heart", "plInspMemory"), label = "Plan short reviews before I forget it";
+        s.appendChild(el("div", { class: "pl-mem-head" }, el("button", { type: "button", class: "pl-switch", role: "switch", "aria-checked": String(m.enabled), "aria-label": label,
+                                                                          onclick: function () { setMemoryUnit(t, !m.enabled); } }), el("span", { text: label })));
         if (!m.enabled) {
-            if (m.suggested) s.appendChild(el("p", { class: "pl-muted", text: "Looks like exam material: tracking it adds short review blocks right before you’d start forgetting." }));
+            if (m.suggested) s.appendChild(el("p", { class: "pl-muted", text: "Looks like something to remember for an exam. Then this helps." }));
             return s;
         }
         var st = m.state || {};
         var r = st.retrievability;
         s.appendChild(el("div", { class: "pl-mem-stats" },
-            el("div", {}, el("strong", { text: r == null ? "New" : Math.round(r * 100) + "%" }), el("span", { text: "recall now" })),
-            el("div", {}, el("strong", { text: st.stability_days == null ? "–" : (st.stability_days < 1 ? "<1" : Math.round(st.stability_days)) + " d" }), el("span", { text: "stability" })),
-            el("div", {}, el("strong", { text: st.next_review_at ? (st.due ? "Due now" : fmtDay(st.next_review_at.slice(0, 10))) : "–" }), el("span", { text: "next review" }))));
-        s.appendChild(el("p", { class: "pl-muted", text: "Target retention " + Math.round((st.desired_retention || 0.9) * 100) +
-            "%. Rebalance Week places each review just before recall would drop below it." }));
+            el("div", {}, el("strong", { text: r == null ? "New" : Math.round(r * 100) + "%" }), el("span", { text: "remembered now" })),
+            el("div", {}, el("strong", { text: st.stability_days == null ? "–" : st.stability_days < 1.5 ? "1 day" : Math.round(st.stability_days) + " days" }), el("span", { text: "it lasts about" })),
+            el("div", {}, el("strong", { text: st.next_review_at ? (st.due ? "Now" : fmtDay(dayOf(st.next_review_at))) : "–" }), el("span", { text: "next review" }))));
+        s.appendChild(el("p", { class: "pl-muted", text: "Rebalance Week plans each review just before you’d remember less than " + Math.round((st.desired_retention || 0.9) * 100) + "% of it." }));
         var row = el("div", { class: "pl-rate", role: "group", "aria-label": "How well did you remember it?" });
         [["again", "Again"], ["hard", "Hard"], ["good", "Good"], ["easy", "Easy"]].forEach(function (x) {
             row.appendChild(el("button", { type: "button", class: "pl-rate-btn is-" + x[0], onclick: function () { rateReview(t, x[0]); } }, x[1]));
@@ -1269,8 +1334,8 @@
     }
     async function setMemoryUnit(t, enabled) {
         var res = await request("/api/fsrs/units", "POST", { task_id: t.id, enabled: enabled });
-        if (!res.ok) { status(res.data.error || "Couldn’t update the memory unit.", "error"); return; }
-        status(enabled ? "“" + t.title + "” is now a memory unit: reviews will be scheduled automatically." : "Stopped tracking “" + t.title + "”.", "success");
+        if (!res.ok) { status(res.data.error || "Couldn’t change that.", "error"); return; }
+        status(enabled ? "Rebalance Week plans short reviews for “" + t.title + "” from now on." : "No more reviews for “" + t.title + "”.", "success");
         openInspector(t.id, null, true);
     }
     async function rateReview(t, rating) {
@@ -1300,10 +1365,10 @@
         var r = state.risk || {}, s = r.summary || {}, waiting = waitingTasks(), n = waiting.length, lines = [];
         if (s.rescue_recommended || s.bottlenecks) lines.push(s.headline);
         (r.top_risks || []).filter(function (x) { return x.level !== "low"; }).slice(0, 2).forEach(function (x) {
-            lines.push(x.title + ": " + (new Date(x.due) < new Date() ? "was due " : Math.round(x.probability * 100) + "% risk of missing ") +
-                       fmtDay(x.due.slice(0, 10)));
+            var day = fmtDay(x.due.slice(0, 10), true);              // (the server writes these in the student's zone)
+            lines.push(quoted(x.title) + (new Date(x.due) < new Date() ? " was due " + day : " is due " + day + ": " + Math.round(x.probability * 100) + "% risk that the time won’t be enough"));
         });
-        if (r.next_spike) lines.push(fmtDay(r.next_spike.date) + " is " + Math.round(r.next_spike.ratio * 100) + "% of your sustainable load (" + fmtMinutes(r.next_spike.sustainable_minutes) + ")");
+        if (r.next_spike) lines.push(fmtDay(r.next_spike.date, true) + " has " + fmtMinutes(r.next_spike.planned_minutes) + " of study. Your daily limit is " + fmtMinutes(data.max_daily_minutes) + ".");
         if (r.top_bottleneck && r.top_bottleneck.severity === "alert") lines.push(r.top_bottleneck.message);
         var title = n > 1 ? n + " tasks from earlier are waiting" : n ? quoted(waiting[0].title) + " is waiting from earlier"
             : s.rescue_recommended ? "This week is fuller than it fits" : s.bottlenecks ? "One task holds up others" : "";
@@ -1332,21 +1397,21 @@
     }
     async function proposeRescue() {
         rescueEl.hidden = false;
-        rescueEl.replaceChildren(el("p", { class: "pl-muted", text: "Simulating three recovery plans…" }));
+        rescueEl.replaceChildren(el("p", { class: "pl-muted", text: "Working out three plans…" }));
         var res = await request("/api/rescue/propose", "POST", {});
         if (!res.ok) { rescueEl.replaceChildren(el("p", { class: "pl-status is-error", text: res.data.error || "Couldn’t build rescue plans." })); return; }
         if (res.data.empty) { rescueEl.replaceChildren(el("p", { class: "pl-muted", text: res.data.message })); return; }
         var cards = res.data.plans.map(function (p) {
             var m = p.metrics;
-            return el("div", { class: "pl-plan" + (p.pareto_optimal ? " is-pareto" : "") },
-                el("div", { class: "pl-plan-head" }, el("strong", { text: p.label }), p.pareto_optimal ? el("span", { class: "pl-kind", text: "Pareto-optimal" }) : null),
+            return el("div", { class: "pl-plan" },
+                el("div", { class: "pl-plan-head" }, el("strong", { text: p.label })),
                 el("p", { class: "pl-muted", text: p.note }),
                 el("dl", { class: "pl-plan-metrics" },
                     el("dt", { text: "Deadline work missed" }), el("dd", { text: m.missed_minutes ? fmtMinutes(m.missed_minutes) + " (" + m.deadlines_missed + ")" : "None" }),
                     el("dt", { text: "Blocks moved" }), el("dd", { text: String(m.moved_blocks) }),
                     el("dt", { text: "Busiest day" }), el("dd", { text: fmtMinutes(m.peak_daily_minutes) })),
-                p.overridden_rules.length ? el("p", { class: "pl-plan-note" }, "Relaxes soft rules: ", p.overridden_rules.map(function (n) { return el("code", { text: n }); })) : null,
-                p.deferred.length ? el("p", { class: "pl-plan-note", text: "Defer: " + p.deferred.map(function (x) { return x.title; }).join(", ") }) : null,
+                p.overridden_rules.length ? el("p", { class: "pl-plan-note" }, "Leaves these wishes out: ", p.overridden_rules.map(function (n) { return el("code", { text: n }); })) : null,
+                p.deferred.length ? el("p", { class: "pl-plan-note", text: "For later: " + p.deferred.map(function (x) { return x.title; }).join(", ") }) : null,
                 p.highlights.length ? el("ul", { class: "pl-plan-why", "aria-label": "Why these times" }, p.highlights.map(function (h) {
                     return el("li", {}, el("span", { class: "pl-plan-slot" }, el("strong", { text: h.when }), " " + h.title), whyLine(h.why));
                 })) : null,
@@ -1411,13 +1476,18 @@
             !e.target.closest("#inspector, #inspectorToggle")) closeInspector();
     });
 
+    /* Leaving the page: what is still in the details, or waits for its turn, goes out now. */
+    window.addEventListener("pagehide", function () {
+        var t = state.selectedId && byId(state.selectedId);
+        if (t) saveTask(t, true);
+        pending.forEach(function (c) { if (c.later) { c.later(); } });
+    });
+
     /* ------------------------------------------------------------------ boot */
-    $("#current-date").textContent = new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
     renderCourseChips();
     render();
     var requested = Number(new URLSearchParams(location.search).get("task"));
     if (requested && byId(requested)) openInspector(requested);
-    else if (window.SPShell) window.SPShell.closeInspector();
     loadRuleInsights();
     loadRisk(true);
     var came = new URLSearchParams(location.search);

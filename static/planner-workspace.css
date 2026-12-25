@@ -155,17 +155,20 @@ html:has(> .pl-body) { scroll-padding-top: 168px; }        /* the bar is sticky 
             padding: 10px 14px; border-radius: 12px; background: linear-gradient(var(--bg-elevated), var(--bg-elevated)) var(--bg-canvas); border: 1px solid var(--border-strong);
             box-shadow: var(--shadow-pop); }
 .pl-batch span { font-size: 0.9rem; font-weight: 600; color: var(--text-primary); }
-.pl-batch button { padding: 0.45rem 0.85rem; font-size: 0.82rem; border-radius: 8px; }
+.pl-batch .glass-btn { padding: 0.45rem 0.85rem; font-size: 0.82rem; border-radius: 8px; }
+.pl-batch-cancel { min-height: 28px; margin-right: auto; }
 @media (max-width: 640px) {       /* at the thumb, clear of the bar and the list's top */
     .pl-batch { position: fixed; inset: auto 12px 12px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-    .pl-batch span { grid-column: 1 / -1; }
-    .pl-batch button { min-height: 36px; padding: 4px; font-size: 12px; line-height: 1.2; }
+    .pl-batch span { grid-column: 1 / 3; }
+    .pl-batch-cancel { justify-self: end; margin: 0; padding: 0 4px; }
+    .pl-batch .glass-btn { min-height: 36px; padding: 4px; font-size: 12px; line-height: 1.2; }
     body:has(.pl-batch:not([hidden])) .toast-region { bottom: 116px; }
 }
 
 .pl-viewhead { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; padding: 6px 2px 0; }
 .pl-viewhead h2 { font-size: 19px; font-weight: 700; letter-spacing: -0.02em; color: var(--text-primary); }
 .pl-viewmeta { flex: 1; font-size: 12.5px; color: var(--text-muted); }
+.pl-selectbtn { display: none; }
 
 /* ------------------------------------------------------------------ list */
 .pl-list { display: flex; flex-direction: column; gap: 18px; }
@@ -204,11 +207,11 @@ html:has(> .pl-body) { scroll-padding-top: 168px; }        /* the bar is sticky 
 .pl-grip { color: var(--text-muted); font-size: 11px; letter-spacing: -2px; cursor: grab; opacity: 0; user-select: none; transition: opacity 0.12s; }
 .pl-row:hover .pl-grip, .pl-row:focus-visible .pl-grip { opacity: 1; }
 .pl-row.is-done .pl-grip { visibility: hidden; }
-/* The tick box takes no room until the row is pointed at, focused or part of a selection. Touch screens always show it (below). */
+/* The tick box takes no room until the row is pointed at, focused or part of a selection. On touch screens "Select" shows it. */
 .pl-tick { display: grid; place-items: center; align-self: stretch; width: 0; overflow: hidden; opacity: 0; cursor: pointer; transition: opacity 0.12s; }
 .pl-select { width: 16px; height: 16px; margin: 0; accent-color: var(--accent-primary); cursor: pointer; }
-.pl-row:hover, .pl-row:focus-within, .pl-list.has-selection .pl-row { grid-template-columns: 14px 16px 26px minmax(min(160px, 40%), 1fr) minmax(0, auto) auto; }
-.pl-row:hover .pl-tick, .pl-row:focus-within .pl-tick, .pl-list.has-selection .pl-tick { width: 16px; overflow: visible; opacity: 1; }
+.pl-row:hover, .pl-row:focus-within, .pl-list:is(.has-selection, .is-selecting) .pl-row { grid-template-columns: 14px 16px 26px minmax(min(160px, 40%), 1fr) minmax(0, auto) auto; }
+.pl-row:hover .pl-tick, .pl-row:focus-within .pl-tick, .pl-list:is(.has-selection, .is-selecting) .pl-tick { width: 16px; overflow: visible; opacity: 1; }
 .pl-check { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 1.5px solid var(--prio, var(--border-strong));
             background: transparent; color: transparent; transition: background-color 0.15s, color 0.15s; }
 .pl-check .ic { width: 13px; height: 13px; }
@@ -240,8 +243,9 @@ html:has(> .pl-body) { scroll-padding-top: 168px; }        /* the bar is sticky 
 .pl-due { font-size: 12px; font-weight: 600; color: var(--text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .pl-due.is-today { color: var(--accent-text); }
 .pl-due.is-overdue { color: var(--text-secondary); }          /* late, not wrong: no red */
-.pl-course { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-muted); white-space: nowrap; max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
-.pl-course::before { content: ""; width: 6px; height: 6px; border-radius: 2px; background: var(--course, var(--text-muted)); flex: none; }
+.pl-course { display: block; font-size: 12px; color: var(--text-muted); white-space: nowrap; max-width: 130px; overflow: hidden; text-overflow: ellipsis; }        /* (a flex box would cut it without "…") */
+.pl-course::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 2px; vertical-align: 1px; background: var(--course, var(--text-muted)); }
+.pl-step { color: var(--accent-text); }
 .pl-ring { --p: 0; display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 700; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .pl-ring-dot { width: 14px; height: 14px; border-radius: 50%; background: conic-gradient(var(--accent-primary) calc(var(--p) * 1%), var(--bg-elevated) 0);
                -webkit-mask: radial-gradient(circle, transparent 3.5px, #000 4px); mask: radial-gradient(circle, transparent 3.5px, #000 4px); }
@@ -277,6 +281,10 @@ html:has(> .pl-body) { scroll-padding-top: 168px; }        /* the bar is sticky 
 .pl-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .pl-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .pl-field.is-wide { grid-column: 1 / -1; }
+.pl-days { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
+.pl-day { height: 34px; padding: 0; border: 1px solid var(--border-hairline); border-radius: 9px; background: var(--bg-elevated); color: var(--text-secondary); font-size: 12.5px; font-weight: 600; }
+.pl-day:hover { border-color: var(--border-strong); color: var(--text-primary); }
+.pl-day[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-primary); color: var(--accent-text); }
 .pl-field-label { font-size: 11.5px; font-weight: 600; color: var(--text-muted); }
 .pl-insp .glass-input { width: 100%; height: 36px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--border-hairline); background: var(--bg-elevated); color: var(--text-primary); font: inherit; font-size: 13.5px; }
 .pl-insp textarea.glass-input { height: auto; padding: 8px 10px; resize: vertical; }
@@ -311,6 +319,7 @@ html:has(> .pl-body) { scroll-padding-top: 168px; }        /* the bar is sticky 
 .pl-rule-list > li.is-soft { border-left: 3px solid var(--accent-primary); }
 .pl-rule-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .pl-rule-head code { font: 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--text-primary); }
+.pl-code summary { width: fit-content; min-height: 28px; padding: 4px 0; font-size: 12.5px; color: var(--text-secondary); cursor: pointer; }
 .pl-kind { font-size: 10.5px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; padding: 1px 6px; border-radius: 6px; background: var(--bg-elevated); color: var(--text-secondary); }
 .is-hard > .pl-rule-head .pl-kind, .pl-rulecard .pl-kind { color: var(--accent-text); }
 .pl-rule-msg { font-size: 13px; color: var(--text-primary); }
@@ -325,11 +334,12 @@ html:has(> .pl-body) { scroll-padding-top: 168px; }        /* the bar is sticky 
     .pl-course, .pl-group-hint { display: none; }
 }
 @media (max-width: 640px) {
-    /* Two lines on phones: the whole title, then its badges. Tick box, check and Start Focus are always there; a tap
+    /* Two lines on phones: the whole title, then its badges. The check and Start Focus are always there; a tap
        anywhere else opens the details, which have the other actions. */
-    .pl-row, .pl-row:hover, .pl-row:focus-within, .pl-list.has-selection .pl-row { grid-template-columns: 28px 28px minmax(0, 1fr) auto; gap: 5px 6px; padding: 10px 8px; }
+    .pl-row, .pl-row:hover, .pl-row:focus-within { grid-template-columns: 0 28px minmax(0, 1fr) auto; gap: 5px 6px; padding: 10px 8px 10px 4px; }
+    .pl-list:is(.has-selection, .is-selecting) .pl-row { grid-template-columns: 28px 28px minmax(0, 1fr) auto; }
     .pl-grip { display: none; }
-    .pl-row .pl-tick { grid-column: 1; grid-row: 1 / span 2; width: auto; overflow: visible; opacity: 1; }
+    .pl-row .pl-tick { grid-column: 1; grid-row: 1 / span 2; }
     .pl-select { width: 18px; height: 18px; }
     .pl-row > .pl-check { grid-column: 2; grid-row: 1 / span 2; }
     .pl-title { grid-column: 3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; white-space: normal; line-height: 1.35; }
@@ -360,25 +370,27 @@ html:has(> .pl-body) { scroll-padding-top: 168px; }        /* the bar is sticky 
 /* No pointer that can hover (and no drag and drop, which needs a mouse): nothing waits for one. */
 @media (hover: none) {
     .pl-grip { display: none; }
-    .pl-tick { width: auto; overflow: visible; opacity: 1; }
+    .pl-selectbtn { display: block; min-height: 28px; font-size: 13px; }
+    .pl-list:not(.has-selection, .is-selecting) .pl-row .pl-tick { width: 0; overflow: hidden; visibility: hidden; }
+    .pl-list:is(.has-selection, .is-selecting) .pl-row .pl-tick { width: auto; }
     .pl-select { width: 20px; height: 20px; }
     .pl-actions { width: auto; overflow: visible; opacity: 1; }
     .pl-focus { height: 34px; }
 }
 @media (hover: none) and (min-width: 641px) {
-    .pl-row, .pl-row:hover, .pl-row:focus-within, .pl-list.has-selection .pl-row { grid-template-columns: 0 30px 26px minmax(min(160px, 40%), 1fr) minmax(0, auto) auto; min-height: 48px; }
+    .pl-row, .pl-row:hover, .pl-row:focus-within { grid-template-columns: 0 0 26px minmax(min(160px, 40%), 1fr) minmax(0, auto) auto; min-height: 48px; }
+    .pl-list:is(.has-selection, .is-selecting) .pl-row { grid-template-columns: 0 30px 26px minmax(min(160px, 40%), 1fr) minmax(0, auto) auto; }
     .pl-actions .pl-act { width: 34px; height: 34px; }
     .pl-course { display: none; }
 }
 @media (hover: none) and (max-width: 1100px) { .pl-actions [data-action="open"] { display: none; } }        /* a tap on the row does the same */
+@media (max-width: 380px) { .pl-toolbtn > span:not(.pl-count) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }      /* "Filter" and "Export" don't fit */
 
-/* ------------------------------------------------------------------ Cognitive Engine v3 */
+/* ------------------------------------------------------------------ how long it really takes, reviews, the calm line */
 .pl-calib { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; padding-top: 6px; border-top: 1px dashed var(--border-hairline); font-size: 12.5px; color: var(--text-secondary); }
 .pl-calib.is-none { border: 0; padding: 0; color: var(--text-muted); }
-.pl-calib-pill { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 99px; background: var(--accent-soft); color: var(--accent-text); font-size: 11px; font-weight: 700; }
-.pl-calib-pill .ic { width: 11px; height: 11px; }
-.pl-calib.is-off .pl-calib-pill { background: var(--bg-elevated); color: var(--text-secondary); }
 .pl-calib-text { flex: 1; min-width: 140px; }
+.pl-calib-text .ic { display: inline-block; width: 13px; height: 13px; margin-right: 6px; vertical-align: -2px; color: var(--accent-text); }
 .pl-switch { position: relative; width: 34px; height: 20px; flex: none; padding: 0; border-radius: 99px; border: 1px solid var(--border-strong); background: var(--bg-elevated); }
 .pl-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--text-muted); transition: transform 0.15s; }
 .pl-switch[aria-checked="true"] { background: var(--accent-primary); border-color: transparent; }
@@ -409,7 +421,6 @@ html:has(> .pl-body) { scroll-padding-top: 168px; }        /* the bar is sticky 
 .pl-rescue-head h3 { font-size: 15px; color: var(--text-primary); }
 .pl-plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
 .pl-plan { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; background: var(--bg-elevated); border: 1px solid var(--border-hairline); }
-.pl-plan.is-pareto { border-color: var(--accent-primary); }
 .pl-plan-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; color: var(--text-primary); }
 .pl-plan-metrics { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; margin: 0; font-size: 12.5px; }
 .pl-plan-metrics dt { color: var(--text-muted); } .pl-plan-metrics dd { margin: 0; color: var(--text-primary); font-weight: 600; text-align: right; }
@@ -425,7 +436,7 @@ html:has(> .pl-body) { scroll-padding-top: 168px; }        /* the bar is sticky 
 .pl-plan-why .why > span { white-space: normal; }
 
 /* ------------------------------------------------------------------ inspector: slide-over at every width
-   The Planner starts with it closed (data-inspector-default="closed"), so the list gets the full width;
+   The Planner starts with it closed (shell.js), so the list gets the full width;
    opening a task slides the drawer over the right edge instead of squeezing the list. */
 @media (min-width: 900px) {
     .pl-ws.ws[data-rail][data-inspector] { grid-template-columns: var(--rail-w) minmax(0, 1fr); }

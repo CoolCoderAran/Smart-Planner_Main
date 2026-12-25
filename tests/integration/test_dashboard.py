@@ -129,7 +129,7 @@ class TestDashboard:
         r = c.post(f"/planner/toggle/{ids['today']}", headers={"X-CSRF-Token": tok(), "Referer": "http://localhost/dashboard"})
         assert r.status_code == 302 and r.headers["Location"].endswith("/dashboard")
         assert sql.scalar("SELECT completed FROM planner_tasks WHERE id = %s", ids["today"]) == 1
-        r = c.post("/planner/add", json={"title": "Quick add via bar p1 tomorrow"}, headers={"X-CSRF-Token": tok()})
+        r = c.post("/planner/quick-add", json={"title": "Quick add via bar", "priority": 1}, headers={"X-CSRF-Token": tok()})
         assert r.status_code == 201 and r.get_json()["task"]["priority"] == 1
         r = c.post("/focus/start", json={"task_id": ids["t2"], "mode": "pomodoro", "duration_minutes": 25},
                    headers={"X-CSRF-Token": tok()})

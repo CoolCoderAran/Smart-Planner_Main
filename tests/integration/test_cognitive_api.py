@@ -3,6 +3,7 @@ resistance, energy curve persisted) feeding the optimizer and the one-click over
 units, reviews, review blocks injected into rebalance and the focus-completion prompt; the cached
 risk forecast; and Rescue My Week (three Pareto plans, prerequisite-safe, applied atomically
 through the revision log, undoable, stale-safe, private, rate-limited)."""
+import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -52,7 +53,7 @@ def test_the_profile_learns_per_course_multipliers_and_resists_an_outlier(calibr
     assert courses["calc"]["multiplier"] < 1.7                           # one forgotten 10-hour timer doesn't wreck it
     cal = next(x for x in prof["calibrations"] if x["task_id"] == calibrated.open_calc)
     assert cal["basis"] == "course" and cal["minutes"] > 70
-    assert cal["text"].startswith("Est 60m -> Adjusted ") and "#calc sessions" in cal["text"]
+    assert re.fullmatch(r"You usually need 1 h \d+ min for this, not 1 h \(\d+ focus sessions in Calc\)\.", cal["text"]), cal["text"]
     assert len(prof["energy_curve"]) == 24 and prof["energy_curve"][9]["samples"] >= 6
     scopes = {(r["scope_type"], r["scope_key"]) for r in
               sql("SELECT scope_type, scope_key FROM user_velocity_profiles WHERE user_id = %s", calibrated.user_id)}

@@ -6,6 +6,7 @@ failure mode (refusal, timeout, rate limit, auth, malformed JSON, empty reply), 
 single-system-message history budget on long threads, 1-5 task proposals and accepting them as
 one undoable revision, and metrics written at teardown on the request's own connection.
 """
+from datetime import datetime, timedelta, timezone
 import json
 import re
 
@@ -232,7 +233,7 @@ def test_legacy_local_storage_import_is_capped_and_validated(client, sql):
 # --------------------------------------------------------------------------- prompts, budgets, metrics
 def test_the_system_prompt_keeps_branding_tone_and_live_context(client, use_ai):
     fake = use_ai(completion(parsed=reply()))
-    client.post("/planner/add", json={"title": "Chem lab writeup tomorrow"})
+    client.post("/planner/add", json={"title": "Chem lab writeup", "due_date": (datetime.now(timezone.utc) + timedelta(days=1)).date().isoformat()})
     assert client.post("/api/ai/chat", json={"query": "What next?"}).status_code == 200
     system = fake.calls[0]["messages"][0]["content"]
     assert "Syllabix Intelligence" in system and "COACHING TONE" in system

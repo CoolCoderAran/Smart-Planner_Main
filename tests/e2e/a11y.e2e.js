@@ -160,13 +160,15 @@ async function touch() {
     let page = await visit("planner");
     check(`${size}: this browser can't hover`, await page.evaluate(() => matchMedia("(hover: none)").matches));
     const row = page.locator(".pl-row").nth(1), title = await row.locator(".pl-title").innerText();
+    check(`${size}: one round check per task, no second box beside it`, !(await row.locator(".pl-tick").isVisible()) && await row.locator(".pl-check").isVisible());
+    await page.locator("#plSelect").tap();
     await row.locator(".pl-tick").tap();
     check(`${size}: a tap ticks a task for the batch bar, and nothing else`, await page.isVisible("#batchBar") && (await page.locator("#selectedCount").innerText()) === "1 task selected" &&
           (await page.getAttribute("#workspace", "data-inspector")) === "closed");
     const bar = await page.locator("#batchBar").boundingBox();
     check(`${size}: ...which leaves most of the screen to the list`, bar.height < 110 && bar.y >= 0 && bar.y + bar.height <= viewport.height, JSON.stringify(bar));
-    await row.locator(".pl-tick").tap();
-    check(`${size}: ...and another tap takes it back`, !(await page.isVisible("#batchBar")));
+    await page.locator("#batchCancel").tap();
+    check(`${size}: ...and “Cancel” takes it back`, !(await page.isVisible("#batchBar")) && !(await row.locator(".pl-tick").isVisible()));
     const risk = await page.locator("#plRisk").evaluate(e => ({ text: e.querySelector(".pl-risk-main").getBoundingClientRect().width / e.clientWidth, button: e.querySelector("button").getBoundingClientRect().height }));
     check(`${size}: the risk notice uses the width it has`, risk.text > 0.6 && risk.button >= 28, JSON.stringify(risk));
     const full = font => page.locator(".pl-row").evaluateAll((rows, font) => rows.filter(r => { const t = r.querySelector(".pl-title"); t.style.fontFamily = font; const fits = t.scrollWidth <= t.clientWidth + 1 && t.scrollHeight <= t.clientHeight + 3; t.style.fontFamily = ""; return fits; }).length / rows.length, font);

@@ -2,6 +2,7 @@
 validation, batch actions, quick-add (fields, recurrence, prerequisites), deterministic and AI
 parsing (graceful without a key), drag-and-drop reorder, recurrence on completion, the inspector
 (edges, est vs actual, placement reasons, rule traces) and rule insights."""
+import re
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -51,6 +52,23 @@ def test_the_page_renders_the_3_pane_workspace(client):
     assert ">New task<" not in html
 
 
+def test_the_view_names_the_steps_of_a_task(client, project):
+    task = next(t for t in client.get("/planner/view").get_json()["tasks"] if t["title"] == "Project")
+    assert task["steps"] == ["Step", "Detail", "Done", "Own"]
+
+
+@pytest.mark.parametrize("setting, label", [("12h", "Tomorrow 9:00 PM"), ("24h", "Tomorrow 21:00")])
+def test_study_blocks_keep_to_the_students_clock(client, seed, setting, label):
+    start = datetime.combine(TODAY + timedelta(days=1), datetime.min.time(), ZoneInfo(HERE)).replace(hour=21)
+    task = seed.task(client.user_id, "Essay")
+    seed.event(client.user_id, "Study: Essay", start, start + timedelta(hours=1), source="ai", planner_task_id=task)
+    client.post("/api/settings", json={"changes": {"time_format": setting}})
+    end = {"12h": "10:00 PM", "24h": "22:00"}[setting]
+    block = client.get("/planner/view").get_json()["tasks"][0]["next_block"]
+    assert (block["label"], block["title"]) == (label, f"{label}–{end}")
+    assert client.get(f"/planner/task/{task}/details").get_json()["blocks"][0]["label"] == f"{label}–{end}"
+
+
 def test_the_legacy_json_route_and_the_view_model(client):
     assert set(client.get("/planner").get_json()) == {"tasks"}
     view = client.get("/planner/view").get_json()
@@ -93,7 +111,7 @@ def test_deleting_a_parent_deletes_its_subtasks(client, sql):
     ({"title": "x", "estimated_minutes": "abc"}, "VALIDATION_ERROR"), ({"title": "x", "due_date": "2027-13-40"}, "VALIDATION_ERROR"),
     ({"title": "x", "due_date": "9999-12-31"}, "VALIDATION_ERROR"), ({"title": "x", "due_date": "0001-01-01"}, "VALIDATION_ERROR"),
     ({"title": "x", "due_date": "2027-02-30"}, "VALIDATION_ERROR"), ({"title": "x", "due_time": "25:61", "due_date": "2030-01-01"}, "VALIDATION_ERROR"),
-    ({"title": "p1"}, "VALIDATION_ERROR"),                                              # only a shortcut, no title left
+    ({"title": None}, "VALIDATION_ERROR"), ({"title": "x", "recurrence": "every tuesday"}, "VALIDATION_ERROR"),
 ])
 def test_invalid_task_input_is_rejected_with_nothing_written(client, sql, body, code):
     r = client.post("/planner/add", json=body)
@@ -106,23 +124,22 @@ def test_titles_at_the_limit_unicode_and_long_notes_round_trip(client, sql):
     assert len(title) == 255
     task = client.post("/planner/add", json={"title": title, "notes": "n" * 9000}).get_json()["task"]
     row = sql.one("SELECT title, notes FROM planner_tasks WHERE id = %s", task["id"])
-    assert row["title"] == title and len(row["notes"]) == 5000                          # notes are capped, not rejected
+    assert row["title"] == title and len(row["notes"]) == 9000
+    client.post(f"/planner/update/{task['id']}", json={"notes": "n" * 30_000})
+    assert sql.scalar("SELECT length(notes) FROM planner_tasks WHERE id = %s", task["id"]) == planner.MAX_NOTES_LENGTH            # capped, not rejected
     listed = client.get("/planner/view").get_json()["tasks"]
     assert any(t["title"] == title for t in listed)
 
 
-@pytest.mark.parametrize("typed, title, days", [
-    ("Read chapter 4 today p1", "Read chapter 4", 0), ("Tomorrow: pack the lab kit", ": pack the lab kit", 1),
-    ("Summarise today's lecture", "Summarise today's lecture", None), ("Tomorrow’s homework", "Tomorrow’s homework", None),
-    ("Finish today's worksheet tomorrow", "Finish today's worksheet", 1), ("Print today, hand in tomorrow", "Print , hand in tomorrow", 0),
-])
-def test_a_day_in_the_title_becomes_the_due_date_unless_it_belongs_to_the_next_word(client, typed, title, days):
-    client.post("/api/settings", json={"changes": {"default_due_time": "17:00"}})
-    task = client.post("/planner/add", json={"title": typed}).get_json()["task"]
-    assert (task["title"], task["due_date"]) == (title, None if days is None else d(days))
-    assert task["due_time"] == (None if days is None else "23:59")                          # the whole day, not until five
-    step = client.post("/planner/subtask/add", json={"parent_id": task["id"], "title": typed}).get_json()["task"]
-    assert (step["title"], step["due_date"]) == (task["title"], task["due_date"])
+@pytest.mark.parametrize("title", ["Summary of the USA Today article", "Worksheet p1", "Tomorrow, and tomorrow, and tomorrow", "today", "p2", "Read p1  -\n3"])
+def test_a_title_stays_as_it_was_typed(client, sql, title):
+    """Every save used to read "today" and "p1" in a title as commands: they were gone, and the due date was another one."""
+    said = " ".join(title.split())
+    task = client.post("/planner/add", json={"title": title, "due_date": d(5), "due_time": "17:00", "priority": 2}).get_json()["task"]
+    client.post(f"/planner/update/{task['id']}", json={"title": title, "notes": "Two pages"})
+    step = client.post("/planner/subtask/add", json={"parent_id": task["id"], "title": title}).get_json()["task"]
+    saved = sql("SELECT title, due_date, due_time, priority, notes FROM planner_tasks WHERE id = ANY(%s) ORDER BY id", [task["id"], step["id"]])
+    assert saved == [{"title": said, "due_date": d(5), "due_time": "17:00", "priority": 2, "notes": notes} for notes in ("Two pages", None)]
 
 
 def test_a_leap_day_due_date_is_accepted(client, sql):
@@ -130,9 +147,59 @@ def test_a_leap_day_due_date_is_accepted(client, sql):
     assert sql.scalar("SELECT due_date FROM planner_tasks WHERE id = %s", task["id"]) == "2028-02-29"
 
 
+def test_what_a_form_does_not_send_stays_as_it_is(client, sql):
+    """The phone has moved the task while its details were open on the laptop. A new note there must not move it back."""
+    task = client.post("/planner/add", json={"title": "Essay", "subject": "English", "priority": 1, "estimated_minutes": 90, "due_date": d(2), "due_time": "10:00",
+                                             "recurrence": "daily"}).get_json()["task"]["id"]
+    client.post(f"/planner/update/{task}", json={"due_date": d(4)})
+    client.post(f"/planner/update/{task}", json={"notes": "Ask Dana"})
+    assert sql.one("SELECT title, subject, priority, estimated_minutes, due_date, due_time, recurrence, notes FROM planner_tasks WHERE id = %s", task) == {
+        "title": "Essay", "subject": "English", "priority": 1, "estimated_minutes": 90, "due_date": d(4), "due_time": "10:00", "recurrence": "daily", "notes": "Ask Dana"}
+    client.post(f"/planner/update/{task}", json={"recurrence": None})
+    client.post(f"/planner/update/{task}", json={"due_date": ""})
+    assert sql.one("SELECT due_date, recurrence FROM planner_tasks WHERE id = %s", task) == {"due_date": None, "recurrence": None}
+
+
+def test_a_task_from_before_the_checks_can_still_be_edited(client, sql):
+    old = sql.insert("planner_tasks", user_id=client.user_id, title="Old", subject="", notes=None, due_date="soon", due_time="?")
+    assert client.post(f"/planner/update/{old}", json={"notes": "Still here"}).status_code == 200
+    assert sql.one("SELECT title, notes, due_date FROM planner_tasks WHERE id = %s", old) == {"title": "Old", "notes": "Still here", "due_date": "soon"}
+
+
+@pytest.fixture
+def project(client, seed):
+    """A task due on Friday at five, with steps: two that go along with it, one that is done, one with a day, a priority and a course of its own."""
+    due = {"due_date": d(4), "due_time": "17:00", "priority": 2, "subject": "Bio"}
+    top = seed.task(client.user_id, "Project", **due)
+    step = seed.task(client.user_id, "Step", parent_id=top, **due)
+    return {"Project": top, "Step": step, "Detail": seed.task(client.user_id, "Detail", parent_id=step, **due),
+            "Done": seed.task(client.user_id, "Done", parent_id=top, completed=1, **due),
+            "Own": seed.task(client.user_id, "Own", parent_id=top, due_date=d(1), due_time="09:00", priority=1, subject="Chem")}
+
+
+@pytest.mark.parametrize("change, along, stay", [
+    ({"due_date": d(9)}, ("Project", "Step", "Detail"), ("Done", "Own")), ({"due_time": "08:00"}, ("Project", "Step", "Detail"), ("Done", "Own")),
+    ({"priority": 1}, ("Project", "Step", "Detail"), ("Done",)), ({"subject": "Biology"}, ("Project", "Step", "Detail", "Done"), ("Own",)),
+    ({"estimated_minutes": 240}, ("Project",), ("Step", "Detail", "Done", "Own")), ({"title": "Big project"}, ("Project",), ("Step", "Detail", "Done", "Own"))])
+def test_steps_go_along_with_their_task(client, sql, project, change, along, stay):
+    """Rebalance Week plans the steps. They used to keep the old day, so it planned them for a deadline that was gone."""
+    (column, value), = change.items()
+    before = rows(sql, project, column)
+    undo = client.post(f"/planner/update/{project['Project']}", json=change).get_json()["undo"]
+    now = rows(sql, project, column)
+    assert {name for name in along if now[name] == value} == set(along) and all(now[name] == before[name] for name in stay)
+    assert client.post("/planner/undo", json=undo).get_json()["success"] and rows(sql, project, column) == before
+
+
+def test_a_new_step_starts_with_what_its_task_has(client, sql, seed):
+    top = seed.task(client.user_id, "Paper", priority=1, subject="History", due_date=d(3), due_time="12:00")
+    step = client.post("/planner/subtask/add", json={"parent_id": top, "title": "Outline"}).get_json()["task"]
+    assert (step["priority"], step["subject"], step["due_date"], step["due_time"]) == (1, "History", d(3), "12:00")
+
+
 def test_a_subtask_needs_a_title_that_fits(client, sql):
     parent = add(client, title="Essay")[1]["id"]
-    for title, code in (("today p1", "TITLE_REQUIRED"), ("x" * 256, "TITLE_TOO_LONG")):
+    for title, code in (("  ", "TITLE_REQUIRED"), (None, "TITLE_REQUIRED"), ("x" * 256, "TITLE_TOO_LONG")):
         r = client.post("/planner/subtask/add", json={"parent_id": parent, "title": title})
         assert (r.status_code, r.get_json()["code"]) == (400, code)
     assert sql.scalar("SELECT COUNT(*) FROM planner_tasks WHERE parent_id = %s", parent) == 0
@@ -186,7 +253,7 @@ def test_quick_add_saves_structured_fields(prereq):
 def test_quick_add_with_recurrence_and_a_prerequisite(prereq, sql):
     r, b = add(prereq, title="Write about today's results p1", depends_on=[prereq.prereq["id"]], recurrence="weekly:mon,wed",
                estimated_minutes=45)
-    assert b["title"] == "Write about today's results p1" and b["priority"] == 2      # not re-parsed by the legacy parser
+    assert b["title"] == "Write about today's results p1" and b["priority"] == 2      # the browser has read it already
     assert b["recurrence"] == "weekly:mon,wed" and b["due_date"] >= TODAY.isoformat()
     assert datetime.fromisoformat(b["due_date"]).weekday() in (0, 2)
     assert sql.scalar("SELECT COUNT(*) FROM task_dependencies WHERE task_id = %s AND depends_on_task_id = %s",
@@ -319,13 +386,35 @@ def test_a_repeating_task_whose_date_cannot_be_read_repeats_from_today(client, s
                           client.user_id, b["title"]) == d(1), stored
 
 
-def test_recurrence_can_be_set_and_cleared_only_by_the_owner(client, sql, make_client):
+def test_the_next_occurrence_has_the_same_steps(client, sql, seed):
+    """The weekly lab came back without them."""
+    top = seed.task(client.user_id, "Weekly lab", due_date=d(0), due_time="16:00", recurrence="daily", subject="Bio", priority=1)
+    read, write = (seed.task(client.user_id, title, parent_id=top, due_date=due, due_time="16:00", estimated_minutes=20, subject="Bio", priority=1, notes=notes)
+                   for title, due, notes in (("Read the sheet", d(-1), "p. 12"), ("Write it up", "soon", "")))
+    sources = seed.task(client.user_id, "Sources", parent_id=write, completed=1)
+    seed.task(client.user_id, "Thrown away", parent_id=top, is_deleted=1)
+    client.post(f"/api/intelligence/tasks/{write}/dependencies", json={"depends_on": [read]})
+    undo = client.post(f"/planner/toggle/{top}").get_json()["undo"]
+    new = {r["title"]: r for r in sql("SELECT * FROM planner_tasks WHERE user_id = %s AND id > %s", client.user_id, max(top, read, write, sources) + 1)}
+    assert {title: (r["completed"], r["due_date"], r["due_time"], r["subject"]) for title, r in new.items()} == {
+        "Weekly lab": (0, d(1), "16:00", "Bio"), "Read the sheet": (0, d(0), "16:00", "Bio"), "Write it up": (0, None, "16:00", "Bio"), "Sources": (0, None, None, "General")}
+    assert [new[t]["parent_id"] for t in ("Read the sheet", "Write it up", "Sources")] == [new["Weekly lab"]["id"]] * 2 + [new["Write it up"]["id"]]
+    assert (new["Read the sheet"]["notes"], new["Read the sheet"]["estimated_minutes"]) == ("p. 12", 20)
+    assert sql("SELECT depends_on_task_id AS needed FROM task_dependencies WHERE task_id = %s", new["Write it up"]["id"]) == [{"needed": new["Read the sheet"]["id"]}]
+    assert undo["created_ids"] == sorted(r["id"] for r in new.values())
+    client.post("/planner/undo", json=undo)
+    assert sql.scalar("SELECT COUNT(*) FROM planner_tasks WHERE user_id = %s AND is_deleted = 0 AND id >= %s", client.user_id, new["Weekly lab"]["id"]) == 0
+
+
+def test_repeating_can_be_switched_on_and_off_again(client, sql, make_client):
     _, t = add(client, title="Gym")
-    r = client.post(f"/planner/recurrence/{t['id']}", json={"recurrence": "daily"})
-    assert r.status_code == 200
-    assert client.post(f"/planner/recurrence/{t['id']}", json={"recurrence": None}).status_code == 200
-    assert sql.scalar("SELECT recurrence FROM planner_tasks WHERE id = %s", t["id"]) is None
-    assert make_client().post(f"/planner/recurrence/{t['id']}", json={"recurrence": "daily"}).status_code == 404
+    url, repeats = f"/planner/update/{t['id']}", lambda: sql.one("SELECT recurrence, due_date FROM planner_tasks WHERE id = %s", t["id"])           # noqa: E731
+    assert client.post(url, json={"recurrence": "every other tuesday"}).status_code == 400 and repeats() == {"recurrence": None, "due_date": None}
+    assert client.post(url, json={"recurrence": "daily"}).get_json()["task"]["recurrence"] == "daily"
+    assert repeats() == {"recurrence": "daily", "due_date": d(0)}                                # it needs a day to start from
+    client.post(url, json={"recurrence": ""})
+    assert repeats()["recurrence"] is None
+    assert make_client().post(url, json={"recurrence": "daily"}).status_code == 404
 
 
 # --------------------------------------------------------------------------- inspector + rule insights
@@ -362,7 +451,7 @@ def test_details_explain_block_placement_and_rule_traces(inspected):
     assert block.get("task_id") == inspected.ids["sub"]
     assert any("before the deadline" in x for x in block["reasons"])
     assert any("Rule `early-math` +20" in x for x in block["reasons"])
-    assert any("Respects rule `no-late-math`" in x for x in block["reasons"])
+    assert any(re.match(r"Keeps your rule “.+”, which rules out \d+ of \d+ possible times\.$", x) for x in block["reasons"]), block["reasons"]
     names = {(f["rule"], f["kind"]) for f in det["rules"]}
     assert ("no-late-math", "hard") in names and ("early-math", "soft") in names
     assert any(f.get("blocked") and f["message"].startswith("Blocked by rule `no-late-math`") for f in det["rules"])
@@ -372,9 +461,9 @@ def test_a_block_in_the_best_hours_says_so(inspected):
     def reasons():
         return inspected.get(f"/planner/task/{inspected.ids['main']}/details").get_json()["blocks"][0]["reasons"]
     inspected.post("/api/intelligence/preferences", json={"peak_start": "14:00", "peak_end": "15:00"})                # it begins at 2 PM
-    assert "In your peak focus window (14:00–15:00)." in reasons()
+    assert "In your best focus hours." in reasons()
     inspected.post("/api/intelligence/preferences", json={"peak_start": "12:00", "peak_end": "14:00"})
-    assert not any("peak focus window" in reason for reason in reasons())
+    assert "In your best focus hours." not in reasons()
 
 
 def test_a_block_is_judged_without_its_own_minutes_in_the_load_of_its_day(inspected):
@@ -542,10 +631,42 @@ def test_a_page_that_is_out_of_date_does_not_reopen_what_another_tab_has_done(cl
     assert rows(sql, family, "completed") == dict.fromkeys(family, 0)
 
 
-def test_there_is_nothing_to_undo_about_reopening_or_moving(client, family):
+def test_there_is_nothing_to_undo_about_reopening_or_an_edit_that_changes_nothing(client, family):
     client.post(f"/planner/toggle/{family['Other']}")
     assert client.post(f"/planner/toggle/{family['Other']}").get_json()["undo"] is None
-    assert client.post("/planner/batch", json={"action": "shift_today", "task_ids": [family["Other"]]}).get_json()["undo"] is None
+    assert client.post(f"/planner/update/{family['Other']}", json={"title": "Other"}).get_json()["undo"] is None
+
+
+def everything(sql, client):
+    return sql("SELECT id, title, notes, subject, priority, estimated_minutes, due_date, due_time, recurrence, sort_order FROM planner_tasks WHERE user_id = %s ORDER BY id",
+               client.user_id)
+
+
+@pytest.mark.parametrize("url, body", [
+    ("/planner/batch", {"action": "shift_today", "task_ids": ["Project", "Own"]}),
+    ("/planner/reorder", {"ordered_ids": ["Own", "Project"], "moved_id": "Project", "due_date": d(6)}),
+    ("/planner/reorder", {"ordered_ids": ["Project"], "moved_id": "Project", "priority": 3}), ("/planner/reorder", {"ordered_ids": ["Own", "Project"]}),
+    ("/planner/update/{Project}", {"title": "Other", "notes": "New", "subject": "Art", "priority": 3, "estimated_minutes": 5, "due_date": d(1), "due_time": "07:00", "recurrence": "daily"}),
+])
+def test_moving_and_editing_can_be_undone(client, sql, project, url, body):
+    sql("UPDATE planner_tasks SET sort_order = id %% 7, due_time = CASE WHEN title = 'Own' THEN NULL ELSE due_time END WHERE user_id = %s", client.user_id)
+    before = everything(sql, client)
+    body = {k: [project[x] for x in v] if isinstance(v, list) else project.get(v, v) for k, v in body.items()}
+    undo = client.post(url.format(**project), json=body).get_json()["undo"]
+    assert everything(sql, client) != before
+    assert client.post("/planner/undo", json=undo).status_code == 200 and everything(sql, client) == before
+
+
+def test_undo_of_an_edit_only_takes_what_the_server_has_signed(client, sql, project, make_client):
+    undo = client.post(f"/planner/update/{project['Project']}", json={"title": "New title"}).get_json()["undo"]
+    before = everything(sql, client)
+    for body in ({**undo, "before": undo["before"][::-1]}, {"action": "edit"}, {"action": "edit", "before": 7}, {"action": "edit", "before": "[1, []]"}):
+        r = client.post("/planner/undo", json=body)
+        assert (r.status_code, r.get_json()["code"]) == (400, "INVALID_UNDO")
+    assert make_client().post("/planner/undo", json=undo).status_code == 400 and everything(sql, client) == before
+    client.post(f"/planner/delete/{project['Project']}")
+    r = client.post("/planner/undo", json=undo)
+    assert (r.status_code, r.get_json()["code"]) == (404, "TASK_NOT_FOUND")
 
 
 @pytest.mark.parametrize("body", [{}, {"action": "explode", "task_ids": [1]}, {"action": "delete"}, {"action": "delete", "task_ids": []},

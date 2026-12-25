@@ -3,11 +3,10 @@
 The original planner routes (planner.py: /planner, /add, /update, /toggle, /delete, /subtask/add,
 /batch) are unchanged; this module only adds:
 
-    POST /planner/quick-add              unified bar: already-parsed fields + recurrence + depends_on ids
+    POST /planner/quick-add              unified bar: already-parsed fields + depends_on ids
     POST /planner/parse                  deterministic parse (planner_nlp), same as the in-browser parser
     POST /planner/parse/ai               Syllabix AI parse (Structured Outputs) for ambiguous / spoken text
     POST /planner/reorder                drag-and-drop: order (+ optional new priority / due date)
-    POST /planner/recurrence/<id>        set or clear a task's recurrence
     GET  /planner/view                   the page's view model (refresh without reloading)
     GET  /planner/task/<id>/details      inspector: subtasks, edges, est vs actual, placement reasons, rules
     GET  /planner/insights/rules         which active Lisp rules constrain which tasks (rule badges)
@@ -31,17 +30,17 @@ import planner
 import planner_nlp
 import revisions
 import scheduling_data
+import settings_store
 import trust
 from ai_metrics import Timer, log_request
 from api import api_error, json_body, whole_number
 from auth import require_auth
 from lisp_engine import LispError, Now, Prefs, Slot, State, UserProfile
 from lisp_engine import Task as RuleTask
-from timezones import clock, minutes_of_day, parse_day, user_zone, utc_text
+from timezones import clock, day_label, minutes_of_day, parse_day, user_zone, utc_text
 
 planner_view_bp = Blueprint("planner_view", __name__, url_prefix="/planner")
 
-RECURRENCE_RE = re.compile(r"^(daily|weekly:(mon|tue|wed|thu|fri|sat|sun)(,(mon|tue|wed|thu|fri|sat|sun)){0,6})$")
 MAX_DEPS = 10
 BLOCK_WINDOW_DAYS = 14
 MAX_DETAIL_BLOCKS = 12
@@ -54,17 +53,10 @@ MAX_RULE_EVALS = 60_000
 # ---------------------------------------------------------------------------
 
 
-def _slot_label(start, end, today):
-    day = start.date()
-    if day == today:
-        head = "Today"
-    elif day == today + timedelta(days=1):
-        head = "Tomorrow"
-    elif 0 < (day - today).days < 7:
-        head = start.strftime("%a")
-    else:
-        head = start.strftime("%b %d").replace(" 0", " ")
-    return f"{head} {clock(start)}", f"{head} {clock(start)}–{clock(end)}"
+def _slot_label(start, end, today, use_24h=False):
+    """``("Fri 5:00 PM", "Fri 5:00 PM–6:00 PM")``"""
+    head = f"{day_label(start.date(), today)} {clock(start, use_24h)}"
+    return head, f"{head}–{clock(end, use_24h)}"
 
 
 def _human_span(minutes):
@@ -106,7 +98,7 @@ def _study_blocks(conn, user_id, tz, now, days):
 
 def _task_rows(conn, user_id, tasks, blocks, now):
     """The Planner's rows for these top-level tasks, and ``{id: task}`` of all live tasks."""
-    today = now.date()
+    today, use_24h = now.date(), settings_store.uses_24h(conn, user_id)
     meta = {r["id"]: dict(r) for r in conn.execute(
         "SELECT id, title, completed, parent_id FROM planner_tasks WHERE user_id = %s AND is_deleted = 0",
         (user_id,),
@@ -138,7 +130,7 @@ def _task_rows(conn, user_id, tasks, blocks, now):
         nxt = None
         if upcoming:
             s, e, whose = upcoming[0]
-            short, full = _slot_label(s, e, today)
+            short, full = _slot_label(s, e, today, use_24h)
             nxt = {"start": s.isoformat(), "end": e.isoformat(), "label": short, "title": full,
                    "date": s.date().isoformat(), "count": len(upcoming), "why": None}
             soonest.append((t["id"], whose, s, e))
@@ -149,6 +141,7 @@ def _task_rows(conn, user_id, tasks, blocks, now):
             "completed": bool(t.get("completed")), "is_overdue": bool(t.get("is_overdue")),
             "recurrence": t.get("recurrence"), "sort_order": t.get("sort_order"),
             "subtask_total": len(subs), "subtask_done": sum(1 for s in subs if meta[s]["completed"]),
+            "steps": [meta[s]["title"] for s in sorted(subs)],                      # (the search finds them, too)
             "next_block": nxt,
             "depends_on": [ref(d) for d in dep_ids],
             "blocked_by": [ref(d) for d in dep_ids if not meta[d]["completed"]],
@@ -217,7 +210,7 @@ def view_model(user_id):
 
 
 # ---------------------------------------------------------------------------
-# Quick-add, parse, reorder, recurrence
+# Quick-add, parse, reorder
 # ---------------------------------------------------------------------------
 
 def _int_list(value, limit, what):
@@ -235,33 +228,16 @@ def _int_list(value, limit, what):
 @require_auth
 def quick_add(user_id):
     data = json_body()
-    title = " ".join(str(data.get("title") or "").split())
-    if not title:
-        return api_error("Give the task a title.", "VALIDATION_ERROR", 400)
-    if len(title) > planner.MAX_TITLE_LENGTH:
-        return api_error(f"Task title exceeds maximum length of {planner.MAX_TITLE_LENGTH} characters.",
-                         "VALIDATION_ERROR", 400)
-    # The title was parsed in the browser already: validate the other fields with the shared
-    # validator, but don't let the legacy shortcut parser re-read words like "today's" in it.
-    fields = {k: data[k] for k in ("subject", "priority", "due_date", "due_time", "estimated_minutes", "notes")
-              if data.get(k) not in (None, "")}
-    validated, error = planner.validate_task_input({**fields, "title": "task"}, user_id=user_id)
+    validated, error = planner.validate_task_input({k: v for k, v in data.items() if v not in (None, "")}, user_id=user_id)
     if error:
         return api_error(error, "VALIDATION_ERROR", 400)
-    recurrence = data.get("recurrence") or None
-    if recurrence is not None and not RECURRENCE_RE.match(str(recurrence)):
-        return api_error("Recurrence must look like daily or weekly:mon,wed.", "VALIDATION_ERROR", 400)
     dep_ids, err = _int_list(data.get("depends_on"), MAX_DEPS, "depends_on")
     if err:
         return api_error(err, "VALIDATION_ERROR", 400)
     conn = db.get_db()
     if len(planner.owned_ids(conn, user_id, dep_ids)) != len(dep_ids):
         return api_error("A prerequisite task was not found.", "TASK_NOT_FOUND", 404)
-    if recurrence and not validated["due_date"]:
-        validated["due_date"] = planner_nlp.next_occurrence(recurrence, planner._user_today_date(user_id)).isoformat()
-        validated["due_time"] = validated["due_time"] or "23:59"
-    task_id = planner.insert_task(conn, user_id, **{**validated, "title": title, "notes": validated["notes"] or "",
-                                                    "recurrence": recurrence})
+    task_id = planner.insert_task(conn, user_id, **validated)
     planner.add_prerequisites(conn, user_id, [(task_id, dep) for dep in dep_ids])     # (a new task can't close a cycle)
     milestones.reach(conn, user_id, "first_task")
     conn.commit()
@@ -335,8 +311,8 @@ def _ai_prompt(ctx):
         f"Existing open tasks: {titles}.\n"
         "Rules: title is short and imperative, without the date/priority/duration words "
         "(\"add a two-hour P1 physics lab draft\" -> \"Physics lab draft\"). due_expression repeats the "
-        "date words as spoken; due_date is your best YYYY-MM-DD for it. Priorities: P1/urgent = 1, "
-        "P2/critical/important = 2, P3/nonessential = 3, else null. Durations in minutes. Recurrence only "
+        "date words as spoken; due_date is your best YYYY-MM-DD for it. Priorities: P1/urgent/critical/important = 1, "
+        "P2 = 2, P3/nonessential = 3, else null. Durations in minutes. Recurrence only "
         "if the student said it repeats. depends_on_titles: when they say \"after I finish X\", name the "
         "matching existing task title exactly as listed."
     )
@@ -369,7 +345,7 @@ def _clean_ai(parsed, ctx):
             out["warnings"].append("Syllabix AI returned a date that isn't valid; it was left out.")
     if parsed.due_time and not out["due_time"] and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", parsed.due_time):
         out["due_time"] = parsed.due_time
-    if parsed.recurrence and RECURRENCE_RE.match(parsed.recurrence):
+    if parsed.recurrence and planner.RECURRENCE_RE.match(parsed.recurrence):
         out["recurrence"] = parsed.recurrence
     for title in parsed.depends_on_titles[:MAX_DEPS]:
         out["depends_on"].append({"title": title, "id": planner_nlp._resolve_dep(title, ctx["tasks"])})
@@ -429,6 +405,8 @@ def reorder(user_id):
     conn = db.get_db()
     if len(planner.owned_ids(conn, user_id, ordered)) != len(ordered):
         return api_error("One or more tasks were not found.", "TASK_NOT_FOUND", 404)
+    before = {r["id"]: {"sort_order": r["sort_order"]} for r in conn.execute(
+        "SELECT id, sort_order FROM planner_tasks WHERE user_id = %s AND id = ANY(%s) FOR UPDATE", (user_id, ordered)).fetchall()}
     conn.execute(
         """UPDATE planner_tasks t SET sort_order = o.place * 10
              FROM unnest(%s::bigint[]) WITH ORDINALITY AS o(id, place)
@@ -453,32 +431,10 @@ def reorder(user_id):
                 except ValueError:
                     return api_error("due_date must be YYYY-MM-DD.", "VALIDATION_ERROR", 400)
             changes["due_date"] = raw or None
-        if changes:
-            sets = ", ".join(f"{k} = %s" for k in changes)
-            conn.execute(
-                f"""UPDATE planner_tasks SET {sets},
-                        due_time = CASE WHEN %s::text IS NULL THEN due_time ELSE COALESCE(due_time, '23:59') END,
-                        updated_at = CURRENT_TIMESTAMP
-                     WHERE id = %s AND user_id = %s""",
-                (*changes.values(), changes.get("due_date"), moved, user_id),
-            )
+        for task_id, columns in planner.change_tasks(conn, user_id, [moved], changes).items():
+            before.setdefault(task_id, {}).update(columns)
     conn.commit()
-    return jsonify({"success": True, "ordered": len(ordered), "changes": changes})
-
-
-@planner_view_bp.route("/recurrence/<int:task_id>", methods=["POST"])
-@require_auth
-def set_recurrence(user_id, task_id):
-    value = json_body().get("recurrence") or None
-    if value is not None and not RECURRENCE_RE.match(str(value)):
-        return api_error("Recurrence must look like daily or weekly:mon,wed.", "VALIDATION_ERROR", 400)
-    conn = db.get_db()
-    cur = conn.execute("UPDATE planner_tasks SET recurrence = %s, updated_at = CURRENT_TIMESTAMP "
-                       "WHERE id = %s AND user_id = %s AND is_deleted = 0", (value, task_id, user_id))
-    if cur.rowcount == 0:
-        return api_error("Task not found.", "TASK_NOT_FOUND", 404)
-    conn.commit()
-    return jsonify({"success": True, "recurrence": value})
+    return jsonify({"success": True, "ordered": len(ordered), "changes": changes, "undo": planner.undo_changes(user_id, before)})
 
 
 # ---------------------------------------------------------------------------
@@ -642,7 +598,7 @@ def _placement_reasons(rc, prefs, task_row, start, end, tz, constraining=None):
     constraining = constraining or {}
     reasons = []
     if minutes_of_day(prefs["peak_start"]) <= start.hour * 60 + start.minute < minutes_of_day(prefs["peak_end"]):
-        reasons.append(f"In your peak focus window ({prefs['peak_start']}–{prefs['peak_end']}).")
+        reasons.append("In your best focus hours.")
     deadline = scheduling_data.task_deadline(task_row.get("due_date"), task_row.get("due_time"), tz)
     if deadline is not None:
         slack = (deadline - end).total_seconds() / 60
@@ -656,8 +612,7 @@ def _placement_reasons(rc, prefs, task_row, start, end, tz, constraining=None):
                 reasons.append(info["message"] + " (placed before this rule existed: rebalance to fix)")
             elif b.kind == "hard" and b.name in constraining:
                 f = constraining[b.name]
-                reasons.append(f"Respects rule `{b.name}`, which rules out {f['blocked']} of {f['checked']} "
-                               "candidate slots for this task.")
+                reasons.append(f"Keeps your rule “{trust.rule_words(b.rule)}”, which rules out {f['blocked']} of {f['checked']} possible times.")
     return reasons
 
 
@@ -688,12 +643,12 @@ def task_details(user_id, task_id):
     if rc is not None and rc.bindings:
         findings, _slots, _partial = _rule_findings(rc, [rc.tasks[tid] for tid in sorted(by_id) if tid in rc.tasks])
         rules = [dict(f, task_id=tid, task_title=rc.tasks[tid].title) for tid, found in findings.items() for f in found]
-    prefs = scheduling_data.get_prefs(conn, user_id)
+    prefs, use_24h = scheduling_data.get_prefs(conn, user_id), settings_store.uses_24h(conn, user_id)
     blocks = []
     whys = trust.for_blocks(conn, user_id, tz, now, [((tid, s), tid, s, e) for tid, s, e in planned if tid in by_id][:MAX_DETAIL_BLOCKS])
     for tid, s, e in planned:
         if tid in by_id:
-            _short, full = _slot_label(s, e, now.date())
+            _short, full = _slot_label(s, e, now.date(), use_24h)
             constraining = {f["rule"]: f for f in rules if f.get("blocked")}
             blocks.append({"task_id": tid, "title": by_id[tid]["title"], "start": s.isoformat(), "end": e.isoformat(),
                            "label": full, "why": whys.get((tid, s)),

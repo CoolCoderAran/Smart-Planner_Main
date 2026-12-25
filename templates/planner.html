@@ -70,9 +70,9 @@
                            aria-describedby="plChips plStatus"
                            placeholder="Search, or add: “Lab report fri 5pm p1 #bio 45m” · /rule …">
                     <button type="button" class="pl-icon-toggle" id="plPrompt" aria-pressed="false"
-                            title="Voice prompt mode: speak a whole instruction and Syllabix AI fills every field" aria-label="Voice prompt mode">{{ icon('sparkles') }}</button>
+                            title="Speak a whole sentence and let Syllabix AI fill in the details" aria-label="Voice with Syllabix AI">{{ icon('sparkles') }}</button>
                     <button type="button" class="pl-icon-toggle pl-mic" id="plMic" aria-pressed="false"
-                            title="Voice dictation (hold for prompt mode)" aria-label="Start voice dictation">{{ icon('mic') }}</button>
+                            title="Speak a task (hold to let Syllabix AI fill in the details)" aria-label="Start voice dictation">{{ icon('mic') }}</button>
                     <button type="button" class="btn btn-primary pl-add" id="plAdd">{{ icon('plus', 'ic ic-sm') }}<span>Add</span></button>
                 </div>
                 <div class="pl-chiprow" id="plChips" aria-live="polite"></div>
@@ -95,7 +95,7 @@
                         <span class="sr-only">Sort tasks</span>
                         {{ icon('list', 'ic ic-sm') }}
                         <select id="plSort">
-                            <option value="mcts">MCTS order</option>
+                            <option value="mcts">Study plan</option>
                             <option value="due">Due date</option>
                             <option value="priority">Priority</option>
                         </select>
@@ -125,9 +125,10 @@
 
             <div id="batchBar" class="pl-batch" hidden>
                 <span id="selectedCount"></span>
-                <button type="button" class="glass-btn" data-batch="complete">Mark Completed</button>
-                <button type="button" class="glass-btn" data-batch="shift_today">Shift to Today</button>
-                <button type="button" class="glass-btn danger" data-batch="delete">Delete Selected</button>
+                <button type="button" class="pl-linkbtn pl-batch-cancel" id="batchCancel">Cancel</button>
+                <button type="button" class="glass-btn" data-batch="complete">Mark done</button>
+                <button type="button" class="glass-btn" data-batch="shift_today">Move to today</button>
+                <button type="button" class="glass-btn danger" data-batch="delete">Delete</button>
             </div>
 
             <section class="pl-risk" id="plRisk" aria-live="polite" hidden></section>
@@ -136,6 +137,7 @@
             <div class="pl-viewhead">
                 <h2 id="plViewTitle" class="sr-only">Today</h2>
                 <span class="pl-viewmeta" id="plViewMeta"></span>
+                <button type="button" class="pl-linkbtn pl-selectbtn" id="plSelect" aria-pressed="false" aria-controls="plList">Select</button>
             </div>
 
             <div id="plList" class="pl-list" role="region" aria-label="Tasks" tabindex="-1"></div>
@@ -160,7 +162,7 @@
             <button type="button" class="icon-btn" id="inspectorClose" aria-label="Close task details">{{ icon('x') }}</button>
         </div>
         <div class="pl-insp-body" id="plInspBody">
-            <div class="pl-insp-empty">{{ icon('list-checks', 'ic ic-lg') }}<p>Select a task to see its schedule, prerequisites and the rules shaping it.</p></div>
+            <div class="pl-insp-empty">{{ icon('list-checks', 'ic ic-lg') }}<p>Select a task to see its details.</p></div>
         </div>
     </aside>
 </div>

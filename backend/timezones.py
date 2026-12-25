@@ -62,6 +62,12 @@ def hour_label(hour, use_24h=False):
     return f"{hour % 24:02d}:00" if use_24h else clock(time(hour % 24)).replace(":00", "")
 
 
+def duration(minutes):
+    """``45 min``, ``3 h``, ``1 h 15 min`` (as SPText.duration in the browser)"""
+    hours, rest = divmod(max(0, round(minutes)), 60)
+    return " ".join(filter(None, (f"{hours} h" if hours else "", f"{rest} min" if rest or not hours else "")))
+
+
 def day_label(day, today):
     """A day in a few letters that can only mean one: Today, Tomorrow, Fri (of the next six days), Jan 15, or Jan 15, 2028."""
     ahead = (day - today).days

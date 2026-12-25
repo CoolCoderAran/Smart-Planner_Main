@@ -19,7 +19,8 @@ QUICK_ADD = (
     ("Problem set every mon/wed 8pm #calc 1h", "Comes back every Monday and Wednesday at 8 PM."),
     ("Write up results after “Run experiment” 1h30", "Waits until the task “Run experiment” is done."),
     ("Study guide wed of week 3 #history", "Counts from the semester start you set in Syllabix AI."),
-    ("Email my advisor !!", "! is P1, !! is P2 and !!! is P3."),
+    ("Study group thu 3-4pm", "Thursday at 3 PM, for an hour."),
+    ("Review “The Day After Tomorrow” by friday !", "What stands in quotes stays a title. The ! makes it top priority."),
 )
 
 RULES = (

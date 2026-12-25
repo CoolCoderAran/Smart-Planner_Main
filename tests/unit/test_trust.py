@@ -51,9 +51,9 @@ def test_the_tooltip_has_every_fact_and_the_line_only_two():
 
 
 def test_a_rule_is_quoted_briefly():
-    long = trust._rule_words(rule("Never put two different courses\n   right after each other unless one of them is due tomorrow."))
+    long = trust.rule_words(rule("Never put two different courses\n   right after each other unless one of them is due tomorrow."))
     assert len(long) <= trust.RULE_WORDS and long.startswith("Never put two different courses right after") and long.endswith("…")
-    assert trust._rule_words(rule("", "rest-after-exams")) == "rest after exams"
+    assert trust.rule_words(rule("", "rest-after-exams")) == "rest after exams"
 
 
 def test_the_best_hours_are_learned_or_else_those_of_the_settings():

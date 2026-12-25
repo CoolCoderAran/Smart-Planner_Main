@@ -31,7 +31,7 @@ def _span(delta):
     return _human_span(minutes if minutes < 120 else minutes // 60 * 60)
 
 
-def _rule_words(rule):
+def rule_words(rule):
     text = " ".join((rule.doc or rule.name.replace("-", " ")).split()).rstrip(".")
     return text if len(text) <= RULE_WORDS else text[:RULE_WORDS - 1].rstrip() + "…"
 
@@ -49,7 +49,7 @@ def _in_best_hours(start, end, energy, peak):
 def reason(start, end, now, *, deadline=None, best_hours=False, review=False, rule=None, unlocks=()):
     """``rule``: (what the block has to do with it, the rule): "breaks", "wish" (a soft rule that gives points for it),
     "keeps" (a hard rule about such tasks) or "day" (a hard rule about this day)."""
-    about, words = (rule[0], _rule_words(rule[1])) if rule else (None, "")
+    about, words = (rule[0], rule_words(rule[1])) if rule else (None, "")
     facts = []
     if deadline is not None and deadline <= now:
         facts.append(("catchup", "Time to catch up on this"))

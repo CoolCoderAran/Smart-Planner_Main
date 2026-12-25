@@ -64,7 +64,8 @@ def test_course_segments_and_explanation():
     calc, hist = te.calibrate(p, 60, "calc"), te.calibrate(p, 60, "History")
     assert calc["multiplier"] > 1.2 > 1.0 > 0.92 > hist["multiplier"]
     assert calc["basis"] == "course" and calc["samples"] == 6
-    assert calc["text"] == f"Est 60m -> Adjusted {calc['minutes']}m based on your last 6 #calc sessions ({calc['multiplier']:.2f}x)"
+    assert calc["text"] == "You usually need 1 h 20 min for this, not 1 h (6 focus sessions in calc)."
+    assert te.calibrate(te.Profile(), 60, "calc")["text"].startswith("After a few focus sessions")
     new_course = te.calibrate(p, 60, "Chemistry")
     assert new_course["basis"] in ("size", "global")
     assert abs(new_course["multiplier"] - p.global_.multiplier) < 0.05       # starts at the student's overall pace

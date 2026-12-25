@@ -266,6 +266,10 @@ def _public(settings):
     return {key: settings[key] for key in PUBLIC_KEYS if key in settings}
 
 
+def uses_24h(conn, user_id):
+    return get_settings(conn, user_id)["time_format"] == "24h"
+
+
 def request_prefs():
     """Public preferences for the current request (cached on ``flask.g``).
 

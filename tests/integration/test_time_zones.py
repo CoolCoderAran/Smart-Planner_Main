@@ -94,7 +94,7 @@ def test_today_is_the_students_own_day(make_client, zone):
     c, here = make_client(zone), ZoneInfo(zone)
     before = datetime.now(here).date().isoformat()
     parsed = c.post("/planner/parse", json={"text": "Essay today"}).get_json()["parsed"]["due_date"]
-    typed = c.post("/planner/add", json={"title": "Essay today"}).get_json()["task"]["due_date"]
+    typed = c.post("/planner/quick-add", json={"title": "Essay", "recurrence": "daily"}).get_json()["task"]["due_date"]
     first = c.get("/planner/view").get_json()["days"][0]
     after = datetime.now(here).date().isoformat()                         # (in case midnight passes right now)
     assert before <= parsed <= typed <= first["date"] <= after and first["label"] == "Today"
