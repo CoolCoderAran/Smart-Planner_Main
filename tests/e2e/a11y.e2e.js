@@ -11,7 +11,8 @@ const PHONE = { width: 375, height: 812 }, TABLET = { width: 768, height: 1024 }
 const calm = "*, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }";        // judge what stays, not a frame on the way
 const steps = n => async p => { await p.click('[data-study-mode="balanced"]'); if (n > 2) await p.click('[data-sample="none"]'); };
 const view = name => p => p.click(`.pl-view[data-view="${name}"]`);
-const planner = async (p, name = "active") => { await view(name)(p); await p.waitForSelector("#plRisk button"); await p.waitForSelector("#plRuleChips .pl-rulerow", { state: "attached" }); await p.waitForSelector("#plList .pl-rulechip"); };
+/* Until everything has arrived. What the rules say is on some task in "All active" at any hour; "Today" may be empty late in the evening. */
+const planner = async (p, name = "active") => { await view("active")(p); await p.waitForSelector("#plRisk button"); await p.waitForSelector("#plRuleChips .pl-rulerow", { state: "attached" }); await p.waitForSelector("#plList .pl-rulechip"); await view(name)(p); };
 /* page -> [who, address, what to do there] */
 const PAGES = {
   "login": ["", "/login"], "forgot password": ["", "/forgot-password"], "sign up": ["", "/signup"],

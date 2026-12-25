@@ -20,7 +20,7 @@ const LOCAL = [
 let pass = 0, fail = 0;
 function check(name, ok, detail) {
   ok ? pass++ : fail++;
-  console.log((ok ? "PASS " : "FAIL ") + name + (!ok && detail !== undefined ? "  [" + String(detail).slice(0, 400) + "]" : ""));
+  console.log((ok ? "PASS " : "FAIL ") + name + (!ok && detail !== undefined ? "  [" + String(detail).replace(/\s+/g, " ").slice(0, 400) + "]" : ""));
   return ok;
 }
 
