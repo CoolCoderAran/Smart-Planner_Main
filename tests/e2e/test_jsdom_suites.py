@@ -117,11 +117,13 @@ def write_welcome_pages(out, app, sql):
 
 
 def write_dashboard_fixtures(out, app, sql, make_user):
-    """The dashboard of a student with three tasks; after one is done; the real answers to "Plan my week", and after that."""
+    """The dashboard of a student with three tasks, one of them for Biology, in a semester; after one is done; the real answers to
+    "Plan my week", and after that."""
     uid = make_user()
-    ids = {title: sql.insert("planner_tasks", user_id=uid, title=title, priority=1, estimated_minutes=minutes,
+    ids = {title: sql.insert("planner_tasks", user_id=uid, title=title, priority=1, estimated_minutes=minutes, subject=subject,
                              due_date=(datetime.now(timezone.utc).date() + timedelta(days=days)).isoformat())
-           for title, days, minutes in [("Essay draft", 3, 120), ("Problem set 5", 2, 90), ("Lab report", 5, 60)]}
+           for title, days, minutes, subject in [("Essay draft", 3, 120, "General"), ("Problem set 5", 2, 90, "General"), ("Lab report", 5, 60, "Biology")]}
+    sql.insert("user_schedule_prefs", returning="user_id", user_id=uid, semester_start_date="2027-01-11")
     c = signed_in(app, uid, "dom-csrf")
     headers = {"X-CSRF-Token": "dom-csrf", "X-Requested-With": "XMLHttpRequest"}
 
@@ -137,7 +139,7 @@ def write_dashboard_fixtures(out, app, sql, make_user):
     sql.insert("planner_tasks", user_id=uid, title="Old quiz", completed=1, completed_at=datetime.now(timezone.utc) - timedelta(days=7))
     sql("UPDATE users SET onboarding_completed = TRUE WHERE id = %s", uid)
     dump("dash_look_back.html")
-    json.dump({"preview": preview, "apply": applied}, open(os.path.join(out, "dash_api.json"), "w"), default=str)
+    json.dump({"preview": preview, "apply": applied, "ids": ids}, open(os.path.join(out, "dash_api.json"), "w"), default=str)
     assert applied["created"] >= 1
 
 
@@ -205,7 +207,7 @@ def fixtures(app, sql, make_user, tmp_path_factory):
     return out
 
 
-@pytest.mark.parametrize("suite, minimum", [("calendar", 120), ("onboarding_tour", 64), ("dashboard", 55), ("planner", 112), ("retention", 27)])
+@pytest.mark.parametrize("suite, minimum", [("calendar", 120), ("onboarding_tour", 64), ("dashboard", 64), ("planner", 112), ("retention", 27)])
 def test_jsdom_suite(node, jsdom_node, fixtures, suite, minimum):
     env = dict(jsdom_node, SYLLABIX_JSDOM_FIXTURES=fixtures)
     code, stdout, stderr = run_node(node, os.path.join(E2E, "jsdom", f"{suite}.test.js"), env=env, timeout=180)

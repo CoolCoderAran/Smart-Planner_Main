@@ -96,7 +96,7 @@
             <section class="add-bar" id="addBar" aria-label="Add a task">
                 <div class="add-field">
                     <label class="sr-only" for="addInput">Add a task</label>
-                    <input id="addInput" type="text" autocomplete="off" spellcheck="false" maxlength="255"
+                    <input id="addInput" type="text" autocomplete="off" spellcheck="false" maxlength="500"
                            placeholder="Add a task: “Chem lab report tomorrow p1”">
                     <p class="add-status" id="addStatus" aria-live="polite"></p>
                 </div>
@@ -312,13 +312,15 @@
 
 <!-- Preferences JSON (read by prefs.js) -->
 <script type="application/json" id="app-prefs">{{ user_prefs | tojson }}</script>
+<!-- What the add bar has to know to read a line (read and renewed by dashboard.js) -->
+<script type="application/json" id="parseContext">{{ parse_context | tojson }}</script>
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <script src="{{ url_for('static', filename='prefs.js') }}"></script>
 <script src="{{ url_for('static', filename='toast.js') }}?v=1.0"></script>
-<script src="{{ url_for('static', filename='dashboard.js') }}?v=3.0"></script>
+<script src="{{ url_for('static', filename='planner_nlp.js') }}?v=1.1"></script>
+<script src="{{ url_for('static', filename='dashboard.js') }}?v=3.1"></script>
 <script src="{{ url_for('static', filename='vendor/driver/driver.js.iife.js') }}"></script>
-{% if show_onboarding %}<script src="{{ url_for('static', filename='planner_nlp.js') }}?v=1.0"></script>{% endif %}
-<script src="{{ url_for('static', filename='onboarding.js') }}?v=2.0"></script>
+<script src="{{ url_for('static', filename='onboarding.js') }}?v=2.1"></script>
 <script src="{{ url_for('static', filename='tour.js') }}?v=1.1"></script>
 </body>
 </html>

@@ -148,7 +148,7 @@ def _resolve_date(m, today, semester_start):
     if mm:
         week = int(mm.group(2))
         if semester_start is None:
-            return None, f"“week {week}” needs your semester start date (Settings → Scheduling)."
+            return None, f"“week {week}” needs your semester start date (Syllabix AI → Week plan)."
         if not 1 <= week <= 30:
             return None, None
         wd = mm.group(1) or mm.group(3)

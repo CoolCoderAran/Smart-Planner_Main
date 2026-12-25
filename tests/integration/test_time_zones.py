@@ -1,7 +1,8 @@
 """Students live in every time zone. The night the clocks are set forward has an hour that doesn't exist, the night they
 are set back has one twice, some offsets are no whole hours, "today" is two different days around the world, and browsers
 still report names that were given up long ago."""
-from datetime import datetime, timezone
+import re
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -96,8 +97,11 @@ def test_today_is_the_students_own_day(make_client, zone):
     parsed = c.post("/planner/parse", json={"text": "Essay today"}).get_json()["parsed"]["due_date"]
     typed = c.post("/planner/add", json={"title": "Essay today"}).get_json()["task"]["due_date"]
     first = c.get("/planner/view").get_json()["days"][0]
+    offset = int(re.search(r'"utc_offset": (-?\d+)', c.raw.get("/dashboard").get_data(as_text=True)).group(1))
+    bar = (datetime.now(timezone.utc) + timedelta(minutes=offset)).date().isoformat()             # as static/dashboard.js does it
     after = datetime.now(here).date().isoformat()                         # (in case midnight passes right now)
-    assert before <= parsed <= typed <= first["date"] <= after and first["label"] == "Today"
+    assert before <= parsed <= typed <= first["date"] <= bar <= after and first["label"] == "Today"
+    assert timedelta(minutes=offset) == datetime.now(here).utcoffset()
 
 
 def test_a_deadline_at_midnight_is_on_the_students_day(make_client):

@@ -2,6 +2,7 @@
 of user content, overlapping events split into lanes, the 72h pressure / focus velocity model,
 CRUD that still goes through the classic planner routes, theme persistence + legacy 'nordic'
 migration, and the unverified-email banner. One student's seeded week (TestDashboard, in order)."""
+import json
 import re
 from datetime import datetime, timedelta, timezone
 from html import unescape
@@ -72,6 +73,11 @@ def dash(app, sql):
 def text(html):
     """What a reader sees of a piece of HTML."""
     return " ".join(unescape(re.sub(r"<[^>]+>", " ", html)).split())
+
+
+def knows(page):
+    """What the page tells the parser of its add bar."""
+    return json.loads(re.search(r'<script type="application/json" id="parseContext">(.*?)</script>', page, re.S).group(1))
 
 
 def figures(page):
@@ -336,6 +342,22 @@ def test_the_task_of_the_card_is_not_listed_a_second_time(today, sql):
     today.post("/api/settings", json={"changes": {"dashboard_show_ai_tip": True}})
     sql("UPDATE planner_tasks SET due_date = NULL WHERE id = %s", lab)
     assert today.part("startWith") == "Start with this Lab No due date · Chem · 20 min Start" and "Nothing else for today." in today.tasks()
+
+
+def test_the_bar_knows_what_the_planners_bar_knows(today, seed, sql):
+    """The same parser reads both. Told the same, it makes the same task of the same line."""
+    today.due("Lab", 0, subject="Biology")
+    today.due("Vocabulary", -3, subject="Latin", completed=1)
+    seed.task(today.user_id, "Find <b>sources</b>", parent_id=today.due("Essay", subject="art history"), subject="Library")
+    sql.insert("user_schedule_prefs", returning="user_id", user_id=today.user_id, semester_start_date="2027-01-11")
+    bar, planner = knows(today.page()), today.get("/planner/view").get_json()
+    assert bar["courses"] == planner["courses"] == ["art history", "Biology"]
+    assert bar["semester_start"] == planner["semester_start"] == "2027-01-11"
+    assert sorted((t["id"], t["title"]) for t in bar["tasks"]) == sorted((t["id"], t["title"]) for t in planner["all_tasks"] if not t["completed"])
+    assert [t["title"] for t in bar["tasks"]] == ["Lab", "Essay", "Find <b>sources</b>"]
+    longest = [re.search(r'<input id="%s"[^>]* maxlength="(\d+)"' % name, page).group(1)
+               for name, page in (("addInput", today.page()), ("plInput", today.raw.get("/planner").get_data(as_text=True)))]
+    assert longest[0] == longest[1]
 
 
 def test_hidden_events_stay_hidden(today, seed):

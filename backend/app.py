@@ -1195,6 +1195,13 @@ def dashboard(user_id):
         conn.rollback()
         app.logger.exception("Could not build dashboard workspace data")
         workspace = {"week": [], "pressure": None, "velocity": None, "unscheduled": [], "waiting": []}
+    # The clock goes along as its distance from UTC: the page may stay open past midnight, or come back from the browser's cache.
+    parse_context = {"utc_offset": now.utcoffset() // timedelta(minutes=1), "courses": [], "tasks": [], "semester_start": None}
+    try:
+        parse_context.update(dashboard_data.parse_context(conn, user_id, active_tasks))
+    except Exception:
+        conn.rollback()
+        app.logger.exception("Could not load what the add bar has to know")
     who = prefs.get("display_name") or session.get("username") or "there"
     first_name = str(who).strip().split(" ")[0][:24] or "there"
 
@@ -1225,6 +1232,7 @@ def dashboard(user_id):
 
     return render_template(
         "dashboard.html",
+        parse_context=parse_context,
         reset=reset_card,
         first_name=first_name,
         show_onboarding=show_onboarding,

@@ -1,6 +1,8 @@
 """One part of a page fails, the rest still works. The failures are real: PostgreSQL cancels the query (fixture
 ``times_out``) or refuses the write (``refuses_writes``), so the transaction is aborted, and each test also shows that
 the request goes on from a clean one. Where the failed part is all there is, the answer is a clean error."""
+import json
+import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -64,6 +66,16 @@ def test_the_dashboard_without_a_task_to_start_with(student, times_out, caplog):
     page = r.get_data(as_text=True)
     assert r.status_code == 200 and "Could not pick the task to start with" in caplog.text
     assert 'id="startWith"' not in page and "Study: Essay" in page                         # nothing, rather than "Nothing to do"
+
+
+def test_the_dashboard_whose_bar_knows_neither_courses_nor_tasks(student, times_out, caplog):
+    times_out("SELECT id, title FROM planner_tasks")
+    r = student.raw.get("/dashboard")
+    page = r.get_data(as_text=True)
+    assert r.status_code == 200 and "Could not load what the add bar has to know" in caplog.text
+    bar = json.loads(re.search(r'id="parseContext">(.*?)</script>', page, re.S).group(1))
+    assert bar == {"courses": [], "tasks": [], "semester_start": None, "utc_offset": bar["utc_offset"]}     # dates, times and lengths are read all the same
+    assert 'aria-label="Start with “Essay”"' in page and "Study: Essay" in page
 
 
 def test_the_dashboard_without_knowing_whether_the_address_is_verified(student, times_out):

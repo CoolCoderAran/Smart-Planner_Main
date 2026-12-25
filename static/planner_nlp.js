@@ -8,6 +8,8 @@
  *                            courses: ["Biology"], tasks: [{id, title}] })
  *   -> { mode, title, priority, due_date, due_time, estimated_minutes, subject, tags, recurrence,
  *        depends_on: [{title, id}], rule_text, spans: [{start, end, kind, text, value}], warnings }
+ *   PlannerNLP.fields(parsed)
+ *   -> what POST /planner/quick-add is sent for it, the same from every bar
  */
 (function (root, factory) {
     if (typeof module === "object" && module.exports) module.exports = factory();
@@ -124,7 +126,7 @@
         if (body === "next week") return [add(monday(today), 11), null];
         if ((mm = full("(?:" + WD + "\\s+(?:of\\s+|in\\s+)?)?week\\s+(\\d{1,2})(?:,?\\s+" + WD + ")?", body))) {
             var week = parseInt(mm[2], 10);
-            if (!semester) return [null, "“week " + week + "” needs your semester start date (Settings → Scheduling)."];
+            if (!semester) return [null, "“week " + week + "” needs your semester start date (Syllabix AI → Week plan)."];
             if (week < 1 || week > 30) return [null, null];
             var wd = mm[1] || mm[3];
             return [add(monday(semester), (week - 1) * 7 + (wd ? WEEKDAYS[wd.toLowerCase()] : 4)), null];
@@ -294,5 +296,15 @@
         return out;
     }
 
-    return { parse: parse, nextOccurrence: function (rec, isoDate) { return iso(nextOccurrence(rec, fromIso(isoDate))); } };
+    function fields(p) {                                // (Syllabix AI reads a line, too, and may add notes)
+        var out = { title: p.title }, notes = p.notes ? [p.notes] : [];
+        var needs = p.depends_on.map(function (d) { return d.id; }).filter(Boolean);
+        ["subject", "priority", "due_date", "due_time", "estimated_minutes", "recurrence"].forEach(function (k) { if (p[k]) out[k] = p[k]; });
+        if (needs.length) out.depends_on = needs;
+        if (p.tags.length > 1) notes.push("Tags: " + p.tags.join(" "));
+        if (notes.length) out.notes = notes.join("\n");
+        return out;
+    }
+
+    return { parse: parse, fields: fields, nextOccurrence: function (rec, isoDate) { return iso(nextOccurrence(rec, fromIso(isoDate))); } };
 }));

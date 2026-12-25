@@ -34,12 +34,15 @@ def test_a_student_signs_up_plans_focuses_rescues_and_reviews_progress(node, pla
                                     env=playwright_node, timeout=300)
     passed, failed = checks_from(stdout)
     assert code == 0 and not failed, "\n".join(failed) + "\n" + stderr[-1500:]
-    assert len(passed) >= 96, f"only {len(passed)} checks ran:\n{stdout[-1500:]}"
+    assert len(passed) >= 99, f"only {len(passed)} checks ran:\n{stdout[-1500:]}"
 
     uid = sql.scalar("SELECT id FROM users WHERE email = %s", email)
     assert sql.scalar("SELECT onboarding_completed FROM users WHERE id = %s", uid) is True
     calc = sql.one("SELECT priority, due_time, estimated_minutes FROM planner_tasks WHERE user_id = %s AND title = 'Calc problem set'", uid)
     assert calc == {"priority": 1, "due_time": "17:00", "estimated_minutes": 45}
+    dashboard, planner = sql("""SELECT title, subject, priority, due_date, due_time, estimated_minutes, notes, recurrence FROM planner_tasks
+                                 WHERE user_id = %s AND title LIKE 'Return the calculator%%' ORDER BY id""", uid)           # one line, typed into both bars
+    assert dashboard == planner and (planner["subject"], planner["priority"], planner["due_time"], planner["estimated_minutes"]) == ("Calc", 1, "16:00", 10)
     assert sql("SELECT title, completed, is_deleted FROM planner_tasks WHERE user_id = %s AND title IN ('Old worksheet', 'Spare reading') ORDER BY title", uid) == \
         [{"title": "Old worksheet", "completed": 0, "is_deleted": 1}, {"title": "Spare reading", "completed": 1, "is_deleted": 0}]
     assert sql.one("SELECT kind, message, route FROM user_feedback WHERE user_id = %s", uid) == {"kind": "bug", "message": "The planner is n", "route": "/dashboard"}

@@ -131,7 +131,8 @@ STATE = "SELECT onboarding_completed o, study_mode s, has_sample_data h, timezon
 def asks(c):
     """Does the dashboard show the welcome steps? (Asked from a fresh browser: nothing is remembered on the client.)"""
     html = c.get("/dashboard").get_data(as_text=True)
-    assert ('data-onboarding="required"' in html) == ('id="obSkip"' in html) == ("planner_nlp.js" in html)
+    assert ('data-onboarding="required"' in html) == ('id="obSkip"' in html)
+    assert html.count("/planner_nlp.js") == 1                                   # with them or without: the add bar reads with it as well
     return 'data-onboarding="required"' in html
 
 

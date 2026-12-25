@@ -1108,18 +1108,10 @@
         if (local.mode === "rule") return compileRule(local.rule_text);
         var p = state.aiParsed && state.aiText === text ? state.aiParsed : local;
         if (!p.title) { status("Add a title — the rest of the text became dates, tags or a priority.", "error"); return; }
-        var deps = p.depends_on.filter(function (d) { return d.id; }).map(function (d) { return d.id; });
         var missing = p.depends_on.filter(function (d) { return !d.id; }).map(function (d) { return d.title; });
-        var payload = { title: p.title };
-        ["subject", "priority", "due_date", "due_time", "estimated_minutes", "recurrence"].forEach(function (k) { if (p[k]) payload[k] = p[k]; });
-        if (deps.length) payload.depends_on = deps;
-        var notes = [];
-        if (p.notes) notes.push(p.notes);
-        if (p.tags && p.tags.length > 1) notes.push("Tags: " + p.tags.join(" "));
-        if (notes.length) payload.notes = notes.join("\n");
         input.value = "";
         state.aiParsed = null;
-        addTask(payload, text, p === local ? null : p, missing);
+        addTask(window.PlannerNLP.fields(p), text, p === local ? null : p, missing);
         onBarInput();
         status("");
         var row = $(".pl-row.is-new", list);

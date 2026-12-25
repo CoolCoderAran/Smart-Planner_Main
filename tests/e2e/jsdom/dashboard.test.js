@@ -33,7 +33,7 @@ function load(routes, page = BEFORE, saved = {}) {
     return json({ error: "unexpected " + method + " " + p }, 500);
   };
   w.eval(fs.readFileSync(S + "theme-boot.js", "utf8"));
-  for (const f of ["theme.js", "prefs.js", "toast.js", "dashboard.js"]) w.eval(fs.readFileSync(S + f, "utf8"));
+  for (const f of ["theme.js", "prefs.js", "toast.js", "planner_nlp.js", "dashboard.js"]) w.eval(fs.readFileSync(S + f, "utf8"));
   return w;
 }
 const happy = {
@@ -193,19 +193,55 @@ const later = " You can undo it later, too: Syllabix AI → History.";
     ok("undo refused: says so, and then shows what the server has", !done("Essay draft"));
 
     const input = d.getElementById("addInput"), send = d.getElementById("addBtn"), said = () => d.getElementById("addStatus").textContent;
-    input.value = "Water the plants <b>today</b>"; send.click();
-    ok("add: a row at once, the text as text, and room for the next one", !!rowOf("Water the plants <b>today</b>") && input.value === "" && !!d.querySelector(".day-panel:not([hidden]) .task-pending"));
+    input.value = "Water the <b>plants</b> today"; send.click();
+    ok("add: a row at once, the title as text, and room for the next one", !!rowOf("Water the <b>plants</b>") && input.value === "" && !!d.querySelector(".day-panel:not([hidden]) .task-pending"));
     send.click();
     sent = await post();
-    ok("add: an empty bar adds nothing", sent.body.title === "Water the plants <b>today</b>" && !w.__posts.length);
+    ok("add: an empty bar adds nothing", sent.body.title === "Water the <b>plants</b>" && !w.__posts.length, JSON.stringify(sent.body));
     sent.cut(); await until(() => !d.querySelector(".task-pending"));
-    ok("add without a connection: the row is gone, the text is back, a toast says why", input.value === "Water the plants <b>today</b>" && /Couldn’t reach the server/.test(toasts().pop().textContent), toasts().map(t => t.textContent));
+    ok("add without a connection: the row is gone, the text is back as it was typed, a toast says why", input.value === "Water the <b>plants</b> today" && /Couldn’t reach the server/.test(toasts().pop().textContent), toasts().map(t => t.textContent));
     send.click(); input.value = "Next"; sent = await post(); w.page = AFTER;
     sent.answer({ success: true, task: { title: "Water the plants", due_date: null } }, 201); await until(() => studyTitles(w).length);
     ok("add: the page is renewed in place once it is saved", !d.querySelector(".task-pending") && input.value === "Next" && said() === "Added “Water the plants”.", said());
-    send.click(); (await post()).answer({ success: true, task: { title: "Next", due_date: "2027-01-08" } }, 201); await until(() => /Next/.test(said()));
+    send.click(); (await post()).answer({ success: true, task: { title: "Next", due_date: "2027-01-08", due_time: "23:59" } }, 201); await until(() => /Next/.test(said()));
     ok("add: it says when it is due, the way people say it", said() === "Added “Next”, due Friday, Jan 8.", said());
     ok("tasks: no script errors", w.__errors.length === 0, w.__errors);
+  }
+
+  /* ===== the bar reads a line the way the Planner's bar does ===== */
+  {
+    const w = load({}), d = w.document, input = d.getElementById("addInput"), said = () => d.getElementById("addStatus").textContent;
+    heldPosts(w, () => w.page); w.page = BEFORE;
+    const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);                        // (this student lives by UTC)
+    const type = (text) => { input.value = text; d.getElementById("addBtn").click(); };
+    const add = async (text) => { type(text); await until(() => w.__posts.length); return w.__posts.shift() || { body: {}, answer() {} }; };
+    const save = async (sent, task) => { sent.answer({ success: true, task }, 201); await until(() => said().startsWith("Added “" + task.title) && !w.__loading); await nextTurn(); };
+    const is = (sent, want) => sent.url === "/planner/quick-add" && Object.keys(sent.body).length === Object.keys(want).length && Object.keys(want).every(k => JSON.stringify(sent.body[k]) === JSON.stringify(want[k]));
+    let sent = await add("Return the calculator tomorrow 4pm p1 #bio 45m");
+    ok("read: a time, a course and a length; what is left is the title", is(sent, { title: "Return the calculator", due_date: day(1), due_time: "16:00", priority: 1, subject: "Biology", estimated_minutes: 45 })
+      && d.querySelector(".task-pending .task-title").textContent === "Return the calculator", JSON.stringify(sent.body));
+    await save(sent, { title: "Return the calculator", due_date: "2027-01-08", due_time: "16:00" });
+    ok("read: the line under the bar has the time as well", /^Added “Return the calculator”, due Friday, Jan 8, 4:00\sPM\.$/.test(said()), said());
+    sent = await add("Write it up wed of week 3 after “Problem set 5” #bio #lab");
+    ok("read: a week of the semester, what has to be done before, and a second tag", is(sent, { title: "Write it up", due_date: "2027-01-27", subject: "Biology", depends_on: [API.ids["Problem set 5"]], notes: "Tags: #bio #lab" }), JSON.stringify(sent.body));
+    w.page = TICKED; await save(sent, { title: "Write it up", due_date: "2027-01-27", due_time: "23:59" });
+    sent = await add("Hand it in after “Problem set 5”"); await save(sent, { title: "Hand it in", due_date: null });
+    ok("read: it knows what has changed since the page was opened, and says what it can't find", is(sent, { title: "Hand it in" }) && said() === "Added “Hand it in”. Couldn’t find “Problem set 5”, so it won’t wait for that.", said());
+    w.Date.now = () => Date.now() + 864e5;
+    sent = await add("Call home today");
+    ok("read: “today” is the day on which it is typed, also if the page was left open overnight", is(sent, { title: "Call home", due_date: day(1) }), JSON.stringify(sent.body));
+    await save(sent, { title: "Call home", due_date: null });
+    for (const [text, why] of [["/rule no math after 7pm", "Rules go in the Planner’s bar. Type a task here."], ["tomorrow 5pm p1", "Give the task a name too."]]) {
+      d.getElementById("addBtn").focus(); type(text); await nextTurn();
+      ok(`read: “${text}” isn't a task: it says so, and the text stays`, !w.__posts.length && !d.querySelector(".task-pending") && input.value === text && said() === why && d.activeElement === input, said());
+    }
+    ok("read: no script errors", w.__errors.length === 0, w.__errors);
+    const other = load({}, BEFORE.replace(/"time_format": ?"12h"/, '"time_format": "24h"').replace(/"semester_start": ?"2027-01-11"/, '"semester_start": null'));
+    heldPosts(other, () => BEFORE);
+    const line = other.document.getElementById("addStatus");
+    other.document.getElementById("addInput").value = "Essay week 3 4pm"; other.document.getElementById("addBtn").click(); await until(() => other.__posts.length);
+    other.__posts.shift().answer({ success: true, task: { title: "Essay week 3", due_date: "2027-01-08", due_time: "16:00" } }, 201); await until(() => /^Added/.test(line.textContent));
+    ok("read: the time on the student's own clock, and what is missing to read the rest", line.textContent === "Added “Essay week 3”, due Friday, Jan 8, 16:00. “week 3” needs your semester start date (Syllabix AI → Week plan).", line.textContent);
   }
 
   /* ===== why each block is there, and Undo ===== */

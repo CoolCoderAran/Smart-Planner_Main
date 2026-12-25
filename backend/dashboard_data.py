@@ -6,6 +6,7 @@ plain dicts and does no arithmetic of its own.
 
     build(conn, user_id, tz, now, settings, active_tasks, show_events) -> dict
     start_with(conn, user_id, now, settings, active_tasks)             -> the one task to begin with
+    parse_context(conn, user_id, active_tasks)                         -> what the add bar has to know to read a line
 
 Keys that build() returns
     week            7 day dicts (today first) with tasks, events, all-day events and the hours that the events take
@@ -20,7 +21,7 @@ from datetime import datetime, timedelta
 
 import overdue as late_tasks
 import trust
-from scheduling_data import STUDY_BLOCK_SOURCES, dependency_edges, is_appointment, task_deadline, top_level
+from scheduling_data import STUDY_BLOCK_SOURCES, dependency_edges, get_prefs, is_appointment, task_deadline, top_level
 from timezones import clock, clock_at, hour_label, minutes_of_day, to_local, utc_text
 
 HOUR_PX = 60            # height of one timeline hour
@@ -191,6 +192,21 @@ def start_with(conn, user_id, now, settings, active_tasks):
     facts = [why, when[:1].lower() + when[1:] if why else when, "" if first["subject"] == "General" else first["subject"],
              f"{first['estimated_minutes']} min"]
     return {"id": first["id"], "title": first["title"], "facts": [fact for fact in facts if fact]}
+
+
+# ---------------------------------------------------------------------------
+# the add bar
+# ---------------------------------------------------------------------------
+
+def parse_context(conn, user_id, active_tasks):
+    """What static/planner_nlp.js has to know about a student, the same as in the Planner (planner_view.build_view), so that a line
+    means the same in both bars: the courses, the open tasks another one can wait for, steps included, and the semester's start."""
+    return {
+        "courses": sorted({t["subject"] for t in active_tasks if t["subject"]}, key=str.lower),
+        "tasks": conn.execute("SELECT id, title FROM planner_tasks WHERE user_id = %s AND is_deleted = 0 AND completed = 0 ORDER BY id",
+                              (user_id,)).fetchall(),
+        "semester_start": get_prefs(conn, user_id)["semester_start_date"],
+    }
 
 
 # ---------------------------------------------------------------------------

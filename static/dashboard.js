@@ -174,26 +174,44 @@
         return m ? m.content : "";
     }
 
-    function dueWords(date) {
-        return date ? ", due " + new Date(date + "T12:00").toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" }) : "";
+    function dueWords(task) {
+        if (!task.due_date) return "";
+        var timed = task.due_time && task.due_time !== "23:59";                     // (what has no time of its own is stored like that)
+        return ", due " + new Date(task.due_date + "T12:00").toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" }) +
+            (timed ? ", " + window.AppPrefs.formatTime(new Date("2000-01-01T" + task.due_time)) : "");
     }
 
-    /* The planner API understands "tomorrow" and "p1" in the text. */
+    /* The same parser as in the Planner's bar, and it is told the same, so that a line means the same in both. The clock is the
+       student's and goes on while the page is open: "today" is the day on which it is typed. */
+    function read(text) {
+        var known = JSON.parse($("#parseContext").textContent), now = new Date(Date.now() + known.utc_offset * 60000).toISOString();
+        return window.PlannerNLP.parse(text, { today: now.slice(0, 10), nowMinutes: now.slice(11, 13) * 60 + Number(now.slice(14, 16)),
+            semesterStart: known.semester_start, courses: known.courses, tasks: known.tasks });
+    }
+
     async function addFromBar() {
         var text = input.value.trim();
         if (!text) return;
+        var p = read(text);
+        if (p.mode === "rule" || !p.title) {
+            say(p.mode === "rule" ? "Rules go in the Planner’s bar. Type a task here." : "Give the task a name too.");
+            input.focus();
+            return;
+        }
         var row = document.createElement("ul");
         row.className = "tasks task-pending";
         row.innerHTML = '<li class="task-row"><span class="task-title"></span></li>';
-        $(".task-title", row).textContent = text;
+        $(".task-title", row).textContent = p.title;
         input.value = "";
         say("Adding…");
         try {
             var data = await change(function () {
                 var head = $(".day-panel:not([hidden]) .tasks-col .col-head");
                 if (head) head.insertAdjacentElement("afterend", row);
-            }, "/planner/add", { title: text });
-            say("Added “" + data.task.title + "”" + dueWords(data.task.due_date) + ".");
+            }, "/planner/quick-add", window.PlannerNLP.fields(p));
+            var missing = p.depends_on.filter(function (d) { return !d.id; }).map(function (d) { return d.title; });
+            say(["Added “" + data.task.title + "”" + dueWords(data.task) + "."].concat(p.warnings,
+                missing.length ? "Couldn’t find “" + missing.join("”, “") + "”, so it won’t wait for that." : []).join(" "));
         } catch (err) {
             row.remove();
             window.SPToast.error("Couldn’t add “" + text + "”: " + err.message);
@@ -294,7 +312,7 @@
     /* ------------------------------------------ what changes with the tasks
        These parts are taken over from a freshly rendered page. The rest stays as it is, and so do the day that was chosen, the
        place of the keyboard and what isn't saved yet. */
-    var LIVE = ["startWith", "figures", "weekFix", "weekBody", "nextDays"], turns = 0;
+    var LIVE = ["startWith", "figures", "weekFix", "weekBody", "nextDays", "parseContext"], turns = 0;
     async function refresh() {
         var turn = ++turns, stale = "Saved, but the page couldn’t be refreshed. Reload it to see the change.";
         var res = await fetch(window.location.pathname, {

@@ -271,7 +271,21 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     await undo();
     await chore.locator(".task-check").waitFor();
     check("dashboard: ticked off, and back again", Number(await numbers.innerText()) === pending + 1 && await page.evaluate(() => window.samePage === true), await numbers.innerText());
+
+    /* ---- one line, typed into both bars (test_browser_journey.py compares the two tasks) ---- */
+    const errand = "Return the calculator tomorrow 4pm p1 #calc 10m", line = page.locator("#addStatus");
+    await page.fill("#addInput", errand);
+    const [added] = await Promise.all([page.waitForResponse(r => /\/planner\/(quick-)?add$/.test(r.url())), page.press("#addInput", "Enter")]);
+    await page.waitForFunction(() => /^Added “Return/.test(document.querySelector("#addStatus").textContent));
+    check("dashboard: the bar reads the time as well, and says when it is due", added.status() === 201 && /^Added “Return the calculator”, due \w+day, \w{3} \d{1,2}, 4:00\sPM\.$/.test(await line.innerText()), await line.innerText());
+    const { task } = await added.json(), onItsDay = page.locator(`#day-${task.due_date} .task-row`, { has: page.locator(`[data-task="${task.id}"]`) });
+    await onItsDay.waitFor({ state: "attached" }).catch(() => null);
+    const row = (await onItsDay.allTextContents()).join().replace(/\s+/g, " ").trim();
+    check("...and the task is on its day, with the time, the course and the length", row === "Return the calculator Tomorrow · 4:00 PM · Calc · 10m high", row);
     clean("dashboard");
+    await page.goto(base + "/planner");
+    check("the Planner's bar takes the same line", await quickAdd(errand) === 201);
+    await page.goto(base + "/dashboard");
 
     /* ---- the Weekly Reset: offered once, everything in one click, and back ---- */
     const daysAgo = n => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
