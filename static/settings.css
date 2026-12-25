@@ -642,3 +642,4 @@ textarea.field { resize: vertical; min-height: 110px; line-height: 1.5; }
    SYLLABIX POLISH — settings live inside the shared workspace shell
    ========================================================================== */
 @media (max-width: 899px) { .settings-shell { gap: 20px; } .settings-rail { position: static; } }
+.is-demo [data-own-account] { display: none; }      /* until settings.js has taken them out */

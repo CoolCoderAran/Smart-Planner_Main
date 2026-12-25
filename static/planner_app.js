@@ -21,7 +21,7 @@
     var VIEWS = { today: "Today", next7: "Next 7 days", blocked: "Blocked / waiting", active: "All active", completed: "Completed" };
     var SORTS = { mcts: "MCTS order", due: "Due date", priority: "Priority" };
     var state = {
-        view: store("sp_planner_view") in VIEWS ? store("sp_planner_view") : "today",
+        view: store("sp_planner_view") in VIEWS ? store("sp_planner_view") : prefs.demo ? "next7" : "today",      // a guest comes to see a week, also at 11 PM
         sort: store("sp_planner_sort") in SORTS ? store("sp_planner_sort") : "mcts",
         allRules: [], risk: null,
         filters: { priority: new Set(), course: new Set(), rule: new Set() },

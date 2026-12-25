@@ -23,14 +23,15 @@
     <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
 
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.4">
-    <link rel="stylesheet" href="{{ url_for('static', filename='settings.css') }}?v=3.4">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.5">
+    <link rel="stylesheet" href="{{ url_for('static', filename='settings.css') }}?v=3.5">
 </head>
 
 {# ---------- reusable control macros ---------- #}
 
-{% macro row(id, label, desc, keywords='') -%}
-<div class="s-row" data-row="{{ id }}" data-keywords="{{ (label ~ ' ' ~ desc ~ ' ' ~ keywords) | lower }}">
+{# own_account: what a guest of the demo doesn't have (backend/demo.py). settings.css hides it, settings.js takes it out. #}
+{% macro row(id, label, desc, keywords='', own_account=false) -%}
+<div class="s-row" data-row="{{ id }}" data-keywords="{{ (label ~ ' ' ~ desc ~ ' ' ~ keywords) | lower }}"{% if own_account %} data-own-account{% endif %}>
     <div class="s-row-text">
         <label for="f-{{ id }}" id="l-{{ id }}">{{ label }}</label>
         <p id="d-{{ id }}">{{ desc }}</p>
@@ -85,7 +86,7 @@
 </header>
 {%- endmacro %}
 
-<body class="ws-body settings-page">
+<body class="ws-body settings-page{% if user_prefs.demo %} is-demo{% endif %}">
 {% set shell_title = 'Settings' %}
 {% set shell_sub = 'Account, appearance and integrations' %}
 {% include 'partials/page_open.html' %}
@@ -95,7 +96,7 @@
         <!-- ================= SECTION RAIL ================= -->
         <aside class="settings-rail">
             <div class="sets-title">
-                <p>Signed in as <strong>{{ settings_data.email or settings_data.username }}</strong></p>
+                <p>{% if user_prefs.demo %}You’re in the <strong>demo</strong>{% else %}Signed in as <strong>{{ settings_data.email or settings_data.username }}</strong>{% endif %}</p>
             </div>
 
             <div class="settings-search">
@@ -110,8 +111,8 @@
                 <a href="#focus" data-nav="focus"><i data-lucide="timer" aria-hidden="true"></i><span>Focus timer</span><b class="dirty-dot" hidden></b></a>
                 <a href="#planner" data-nav="planner"><i data-lucide="list-checks" aria-hidden="true"></i><span>Planner defaults</span><b class="dirty-dot" hidden></b></a>
                 <a href="#ai" data-nav="ai"><i data-lucide="sparkles" aria-hidden="true"></i><span>Syllabix AI</span><b class="dirty-dot" hidden></b></a>
-                <a href="#integrations" data-nav="integrations"><i data-lucide="plug-zap" aria-hidden="true"></i><span>Integrations</span></a>
-                <a href="#security" data-nav="security"><i data-lucide="shield-check" aria-hidden="true"></i><span>Security</span></a>
+                <a href="#integrations" data-nav="integrations" data-own-account><i data-lucide="plug-zap" aria-hidden="true"></i><span>Integrations</span></a>
+                <a href="#security" data-nav="security" data-own-account><i data-lucide="shield-check" aria-hidden="true"></i><span>Security</span></a>
                 <a href="#data" data-nav="data"><i data-lucide="database" aria-hidden="true"></i><span>Your data</span></a>
             </nav>
         </aside>
@@ -129,11 +130,11 @@
                         {{ text('display_name', maxlength=100, placeholder=settings_data.username, autocomplete='nickname') }}
                     {% endcall %}
 
-                    {% call row('username', 'Username', 'Your sign-in name. It can’t be changed.', 'login account') %}
+                    {% call row('username', 'Username', 'Your sign-in name. It can’t be changed.', 'login account', own_account=true) %}
                         <output class="static-value" id="f-username">{{ settings_data.username }}</output>
                     {% endcall %}
 
-                    {% call row('email', 'Email', 'Used for account recovery and the newsletter, never shared.', 'e-mail address contact') %}
+                    {% call row('email', 'Email', 'Used for account recovery and the newsletter, never shared.', 'e-mail address contact', own_account=true) %}
                         {{ text('email', type='email', maxlength=254, autocomplete='email') }}
                     {% endcall %}
 
@@ -147,7 +148,7 @@
                         <p class="hint" id="tzPreview" aria-live="polite"></p>
                     {% endcall %}
 
-                    {% call row('member_since', 'Member since', 'The day your account was created.', 'joined created') %}
+                    {% call row('member_since', 'Member since', 'The day your account was created.', 'joined created', own_account=true) %}
                         <output class="static-value" id="memberSince">—</output>
                     {% endcall %}
                 </div>
@@ -332,7 +333,7 @@
             </section>
 
             <!-- ---------- INTEGRATIONS ---------- -->
-            <section class="s-section" id="integrations" data-section="integrations" aria-labelledby="h-integrations">
+            <section class="s-section" id="integrations" data-section="integrations" aria-labelledby="h-integrations" data-own-account>
                 {{ sectionHead('integrations', 'Integrations', 'Connect Syllabix to the tools you already use.') }}
                 <div class="s-rows">
                     {% call row('google', 'Google Calendar', 'Pull your Google events into the calendar and push events you create here back to Google.', 'sync gcal connect account') %}
@@ -350,7 +351,7 @@
             </section>
 
             <!-- ---------- SECURITY ---------- -->
-            <section class="s-section" id="security" data-section="security" aria-labelledby="h-security">
+            <section class="s-section" id="security" data-section="security" aria-labelledby="h-security" data-own-account>
                 {{ sectionHead('security', 'Security', 'Keep your account yours.') }}
                 <div class="s-rows">
                     {% call row('password', 'Change password', 'You’ll stay signed in here. Every other device is signed out.', 'credentials passphrase secret') %}
@@ -446,7 +447,7 @@
                     {% endcall %}
                 </div>
 
-                <div class="danger-zone" data-keywords="delete account close remove permanently">
+                <div class="danger-zone" data-keywords="delete account close remove permanently" data-own-account>
                     <div>
                         <h3>Delete account</h3>
                         <p>Permanently removes your account, tasks, focus history, calendar events and connections. This can’t be undone.</p>
@@ -501,7 +502,7 @@
 
 {% include 'partials/page_close.html' %}
     <script type="application/json" id="settings-data">{{ {"settings": settings_data} | tojson }}</script>
-    <script src="{{ url_for('static', filename='settings.js') }}?v=2.5"></script>
+    <script src="{{ url_for('static', filename='settings.js') }}?v=2.6"></script>
 </body>
 </html>
 

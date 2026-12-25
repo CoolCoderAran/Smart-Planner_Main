@@ -1,0 +1,11 @@
+{# "Try Live Demo (No Sign-Up)", for the landing and the login page. A form, because it makes an account (backend/demo.py), and
+   so it works without JavaScript as well. Set demo_class, the look of the button, before including this. #}
+<form action="/demo" method="POST" data-demo>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="timezone" value="">
+    <button type="submit" class="{{ demo_class }}">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z"/></svg>
+        <span>{{ 'Back to your demo' if user_prefs.demo else 'Try Live Demo (No Sign-Up)' }}</span>
+    </button>
+</form>
+<script src="{{ url_for('static', filename='demo.js') }}?v=1.0" defer></script>

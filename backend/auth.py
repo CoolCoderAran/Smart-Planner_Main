@@ -3,12 +3,13 @@ import hashlib
 import secrets
 from functools import wraps
 
-from flask import g, redirect, request, session, url_for
+from flask import flash, g, redirect, request, session, url_for
 
 import db
 from api import api_error, wants_json
 
 _UNSET = object()
+DEMO_HOURS = 24                 # after that a guest of the demo (demo.py) is signed out, and the account may be deleted
 
 
 def same_secret(a, b):
@@ -27,7 +28,7 @@ def get_authenticated_user_id():
 
     The session cookie is only trusted while the account still exists and its
     ``session_version`` matches; bumping the version (password change, "sign out
-    other devices") invalidates every other browser at once.
+    other devices") invalidates every other browser at once. A guest's ends with the demo.
     """
     cached = g.get("_auth_user_id", _UNSET)
     if cached is not _UNSET:
@@ -36,14 +37,38 @@ def get_authenticated_user_id():
     user_id = session.get("user_id")
     if user_id is not None:
         row = db.get_db().execute(
-            "SELECT session_version FROM users WHERE id = %s", (user_id,)
+            """SELECT session_version, is_demo,
+                      is_demo AND created_at < (now() AT TIME ZONE 'UTC') - %s * interval '1 hour' AS over
+                 FROM users WHERE id = %s""", (DEMO_HOURS, user_id)
         ).fetchone()
-        if row is None or (row["session_version"] or 0) != session.get("sv", 0):
+        # A cookie of the demo never opens a student's account, not even if a restored backup gives out its number once more.
+        was_demo = session.get("demo", False)
+        if row is None or row["over"] or row["is_demo"] != was_demo or (row["session_version"] or 0) != session.get("sv", 0):
             session.clear()
+            if was_demo:
+                flash("The demo has ended. Start it again, or create a free account.", "demo")
             user_id = None
+        else:
+            g._auth_is_guest = row["is_demo"]
 
     g._auth_user_id = user_id
     return user_id
+
+
+def is_guest():
+    """Is this a guest of the demo (demo.py)? They have an account like every student, but a borrowed one."""
+    return get_authenticated_user_id() is not None and g.get("_auth_is_guest", False)
+
+
+def has_account():
+    """Is somebody signed in to an account of their own? A guest isn't, and may still log in or sign up."""
+    return get_authenticated_user_id() is not None and not is_guest()
+
+
+def sign_out():
+    """Nobody is signed in in this browser any more, and in this request neither."""
+    session.clear()
+    g.pop("_auth_user_id", None)
 
 
 def _signed_in(refuse):

@@ -137,6 +137,15 @@ button.rail-link { width: 100%; border: 0; background: transparent; text-align: 
 .btn-block { width: 100%; }
 .btn:disabled { opacity: 0.55; cursor: not-allowed; box-shadow: none; }
 
+/* ------------------------------------------------ the guest demo's banner (partials/demo_banner.html) */
+.demo-bar { display: flex; align-items: center; justify-content: center; gap: 6px 16px; padding: 6px var(--pad-x); border-bottom: 1px solid var(--border-hairline);
+            background: var(--accent-soft); color: var(--text-secondary); font-size: 13px; line-height: 1.45; }
+.demo-bar strong { color: var(--text-primary); font-weight: 700; }
+.demo-bar a { color: var(--accent-text); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.demo-bar .btn { height: 30px; padding: 0 12px; border-radius: 8px; font-size: 12.5px; }
+@media (max-width: 560px) { .demo-bar { justify-content: space-between; gap: 10px; padding-inline: 12px; font-size: 12.5px; } .demo-bar .btn { padding: 0 10px; } }
+@media (pointer: coarse) { .demo-bar .btn { height: 36px; } }
+
 /* theme selector pill */
 .theme-pill { position: relative; }
 .pill-btn {

@@ -16,9 +16,9 @@ import requests
 from dotenv import load_dotenv
 from flask import (
     Flask,
+    abort,
     copy_current_request_context,
     flash,
-    g,
     jsonify,
     make_response,
     redirect,
@@ -45,6 +45,7 @@ import calendar_sync
 import config
 import dashboard_data
 import db
+import demo
 import email_service
 import focus
 import focus_cockpit
@@ -70,7 +71,8 @@ import weekly_reset
 from timezones import clock, day_bounds, user_zone, zone
 
 from api import api_error, json_body, sent_fields, site_url, truthy, wants_json
-from auth import get_authenticated_user_id, pkce_pair, require_auth, require_auth_page, same_secret
+from auth import (get_authenticated_user_id, has_account, is_guest, pkce_pair, require_auth, require_auth_page, same_secret,
+                  sign_out)
 from validator import email_is_plausible
 
 
@@ -102,7 +104,9 @@ ai_metrics.init_app(app)
 
 @app.cli.command("init-db")
 def init_db_command():
-    """Create the PostgreSQL schema and seed canonical achievements. Exit code 75: the database can't be reached now."""
+    """Create the PostgreSQL schema and seed canonical achievements. Exit code 75: the database can't be reached now.
+
+    start.sh runs this before the server, so it is also the moment to delete old demo accounts (all, if the demo is off)."""
     try:
         db.init_db()
     except psycopg.Error as exc:
@@ -111,6 +115,20 @@ def init_db_command():
         click.echo(f"The database can't be reached: {exc}", err=True)
         raise SystemExit(75) from None
     print("Syllabix PostgreSQL schema initialized.")
+    try:
+        demo.cleanup_demo_users(demo.DEMO_HOURS if config.demo_enabled() else 0)
+    except psycopg.Error:                       # no reason not to start
+        app.logger.warning("Old demo accounts stay for now", exc_info=True)
+
+
+@app.cli.command("cleanup-demo")
+@click.option("--max-age-hours", type=click.IntRange(min=0), default=demo.DEMO_HOURS, show_default=True,
+              help="Younger ones stay. With less than the default, demos end that are still in use; 0 ends all.")
+def cleanup_demo_command(max_age_hours):
+    """Delete the accounts of the guest demo that are over, with everything in them. Never touches a student's account.
+
+    The server does this by itself when it starts and whenever somebody starts a demo."""
+    print(f"Deleted demo accounts: {demo.cleanup_demo_users(max_age_hours)}")
 
 
 @app.cli.command("seed-demo")
@@ -177,7 +195,7 @@ app.config.setdefault("MAX_CONTENT_LENGTH", 25 * 1024 * 1024)
 
 @app.context_processor
 def inject_csrf_token():
-    return {"csrf_token": csrf_token}
+    return {"csrf_token": csrf_token, "demo_enabled": config.demo_enabled}
 
 
 _NAV_SECTIONS = (
@@ -261,10 +279,25 @@ def protect_state_changes():
     if not same_secret(supplied, expected):
         if wants_json():
             return api_error("CSRF validation failed.", "CSRF_FAILED", 403)
+        if request.endpoint == "start_demo" and get_authenticated_user_id() is not None:
+            return redirect(url_for("planner.planner_index"))       # an old page, from the back button: the demo is running already
         flash("Your form expired. Please try again.")
+        if request.endpoint == "start_demo":
+            return redirect(url_for("login"))                       # says so next to a button that works
         fallback = "dashboard" if get_authenticated_user_id() is not None else "login"
         return redirect(request.referrer or url_for(fallback))
     return None
+
+
+@app.before_request
+def keep_guests_in_the_demo():
+    refused = demo.refusal()
+    if refused is None:
+        return None
+    message, code, status = refused
+    if wants_json():
+        return api_error(message, code, status)
+    return render_template("error.html", code=status, title=_ERROR_COPY[status][0], message=message), status
 
 
 @app.after_request
@@ -356,7 +389,7 @@ def _dashboard_suggestion(next_task, today_events_count, focus_today):
 
 @app.route("/")
 def home():
-    if get_authenticated_user_id() is not None:
+    if has_account():
         return redirect(url_for("dashboard"))
     return render_template("home.html")
 
@@ -399,13 +432,13 @@ def _auth_failure(template, message, code, status, *, retry_after=None, **contex
 
 
 def _start_session(user_id, username, session_version=0):
-    """Sign a browser in. Rotating the CSRF token on login prevents fixation."""
-    session.clear()
+    """Sign a browser in. Rotating the CSRF token on login prevents fixation. A demo that was open in it ends here."""
+    demo.leave()
+    sign_out()
     session.permanent = True
     session["user_id"] = user_id
     session["username"] = username
     session["sv"] = session_version or 0
-    g.pop("_auth_user_id", None)
     session["csrf_token"] = secrets.token_urlsafe(32)
 
 
@@ -468,9 +501,39 @@ def _unsubscribe_email(email):
     return True
 
 
+# ---------------------------------------------------------------------------
+# The guest demo (its rules are in demo.py)
+# ---------------------------------------------------------------------------
+
+@app.route("/demo", methods=["GET", "POST"])
+def start_demo():
+    if not config.demo_enabled():
+        abort(404)
+    if request.method == "GET":
+        return redirect(url_for("login"))                   # where the button is: opening an address must not make accounts
+    if get_authenticated_user_id() is None:                 # otherwise the demo goes on, and an account of one's own even more so
+        wait = demo.wait()
+        if wait:
+            return _auth_failure("login.html", throttle.retry_message(wait, "The demo is in great demand right now"),
+                                 "RATE_LIMITED", 429, retry_after=wait, google_signin_url=_google_signin_url())
+        _start_session(*demo.create(db.get_db(), str(sent_fields().get("timezone", "")).strip()))
+        session["demo"], session.permanent = True, False    # gone when the browser is closed
+    if wants_json():
+        return jsonify({"success": True, "redirect": url_for("planner.planner_index")})
+    return redirect(url_for("planner.planner_index"))
+
+
+@app.route("/demo/exit", methods=["POST"])
+def exit_demo():
+    demo.leave()
+    if wants_json():
+        return jsonify({"success": True, "redirect": url_for("home")})
+    return redirect(url_for("home"))
+
+
 @app.route("/signup", methods=["GET", "POST"])
 def signup():
-    if get_authenticated_user_id() is not None:
+    if has_account():
         return redirect(url_for("dashboard"))
 
     if request.method == "GET":
@@ -565,7 +628,7 @@ def signup():
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
-    if get_authenticated_user_id() is not None:
+    if has_account():
         return redirect(url_for("dashboard"))
 
     if request.method == "GET":
@@ -593,12 +656,12 @@ def login():
         if "@" in identifier:
             row = conn.execute(
                 """SELECT id, username, password_hash, session_version FROM users
-                    WHERE lower(email) = %s ORDER BY id LIMIT 1""",
+                    WHERE lower(email) = %s AND NOT is_demo ORDER BY id LIMIT 1""",
                 (identifier.lower(),),
             ).fetchone()
         else:
             row = conn.execute(
-                "SELECT id, username, password_hash, session_version FROM users WHERE username = %s",
+                "SELECT id, username, password_hash, session_version FROM users WHERE username = %s AND NOT is_demo",
                 (identifier,),
             ).fetchone()
 
@@ -652,7 +715,7 @@ def _google_fail(message):
 
 @app.route("/auth/google")
 def google_signin():
-    if get_authenticated_user_id() is not None:
+    if has_account():
         return redirect(url_for("dashboard"))
     if not config.google_client().configured:
         return _google_fail("Google sign-in isn't available right now. Please use your email and password.")
@@ -840,7 +903,7 @@ def google_signin_callback():
 def _verify_page(state, status=200):
     return make_response(
         render_template("verify_email.html", state=state,
-                        logged_in=get_authenticated_user_id() is not None),
+                        logged_in=has_account()),
         status,
     )
 
@@ -913,7 +976,7 @@ def inject_email_state():
     """
     def email_unverified():
         user_id = get_authenticated_user_id()
-        if user_id is None:
+        if user_id is None or is_guest():
             return False
         try:
             row = db.get_db().execute(
@@ -960,6 +1023,8 @@ def forgot_password():
     if not email_is_plausible(email):
         return _auth_failure("forgot_password.html", "Enter a valid email address.",
                              "VALIDATION_FAILED", 400, **ctx)
+
+    demo.leave()                # whoever asks has an account of their own, and no mail is ever sent out of a demo
 
     @copy_current_request_context
     def mail_a_link():
@@ -1047,6 +1112,7 @@ def unsubscribe(token):
 
 @app.route("/logout", methods=["POST"])
 def logout():
+    demo.leave()
     session.clear()
     if wants_json():
         return jsonify({"success": True, "redirect": url_for("login")})

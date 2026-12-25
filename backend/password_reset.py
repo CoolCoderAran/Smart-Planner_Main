@@ -30,10 +30,11 @@ def _digest(token: str) -> str:
 
 
 def issue(conn, email: str) -> str | None:
-    """A new token for the account with this address (in lower case), or None if there is no such account."""
+    """A new token for the account with this address (in lower case), or None if there is no such account. A guest of the
+    demo has none that could be reset."""
     token = secrets.token_urlsafe(32)
     user = conn.execute(
-        "SELECT id FROM users WHERE lower(email) = %s ORDER BY id LIMIT 1 FOR UPDATE", (email,)).fetchone()
+        "SELECT id FROM users WHERE lower(email) = %s AND NOT is_demo ORDER BY id LIMIT 1 FOR UPDATE", (email,)).fetchone()
     if user is None:
         return None
     conn.execute("DELETE FROM password_reset_tokens WHERE user_id = %s AND created_at < now() - %s", (user["id"], KEPT))

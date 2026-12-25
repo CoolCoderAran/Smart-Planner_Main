@@ -69,6 +69,11 @@ def base_url() -> str:
     return app_base_url() or _text("RENDER_EXTERNAL_URL").rstrip("/")
 
 
+def demo_enabled() -> bool:
+    """The guest demo (demo.py), unless the operator switches it off."""
+    return _on("DEMO_MODE") or not _text("DEMO_MODE")
+
+
 def trusted_proxies() -> int:
     """How many proxies in front of the app can be believed about a visitor's address."""
     return _number("TRUSTED_PROXY_COUNT", 1, 0)

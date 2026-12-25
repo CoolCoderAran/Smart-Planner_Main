@@ -10,7 +10,7 @@
 
 <div x-data='authForm({{ cfg|tojson }})'>
     <h1 class="auth-title">Create your account</h1>
-    <p class="auth-sub">Free forever for the basics. No credit card required.</p>
+    <p class="auth-sub">Free forever for the basics. No credit card required.{% if user_prefs.demo %} You start with a fresh planner; the demo stays behind.{% endif %}</p>
 
     <div class="mt-7">
         {{ error_callout(message) }}

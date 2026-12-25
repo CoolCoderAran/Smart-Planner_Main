@@ -15,7 +15,8 @@ tests/
                        time zones (clock changes, "Asia/Calcutta"), parts of a page that fail (test_degraded.py) and
                        everything that can go wrong between two calendars (calendar/test_sync_trouble.py)
   e2e/                 headless Chromium (Playwright): a student's journey, the first visit with the sample semester,
-                       a password reset, the welcome steps with /docs and the ? window, theme matrix, stored XSS,
+                       a password reset, the welcome steps with /docs and the ? window, theme matrix, stored XSS, the
+                       guest demo (into it from the landing and the login page, its banner in every theme, out again),
                        accessibility (audit.js: contrast, focus rings, touch, layout at three sizes); jsdom browser-logic suites
 ```
 
@@ -51,7 +52,7 @@ with the reason.
 would be in production. The fixtures are in integration/conftest.py: `times_out("FROM events")` lets PostgreSQL cancel
 every query with this text, `refuses_writes("events")` is a full disk, `account_deleted_meanwhile` is a student who
 deletes the account in another tab, and `meet(module, "name")` holds two requests until both are through that
-function, which makes a race certain instead of likely.
+function, which makes a race certain instead of likely. `start_demo()` is a visitor who presses "Try Live Demo".
 
 **Two rule engines.** Python's is the reference. If you change the rule language on purpose, write its answers for the
 Go tests anew (`python tests/support/rule_answers.py`) and make engine-go/ agree; see engine-go/README.md.

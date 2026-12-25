@@ -1,5 +1,5 @@
-{# Slim hairline banner shown while sample data exists (users.has_sample_data). #}
-{% if has_sample_data %}
+{# Slim hairline banner shown while sample data exists (users.has_sample_data). In the demo everything is, and that has a banner. #}
+{% if has_sample_data and not user_prefs.demo %}
 <div class="sample-bar" id="sampleBar" role="region" aria-label="Sample data">
     <div class="sample-bar-in">
         <span class="sample-ico" aria-hidden="true"><svg class="ic ic-sm" focusable="false"><use href="#i-sparkles"/></svg></span>

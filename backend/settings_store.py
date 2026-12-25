@@ -25,7 +25,7 @@ import email_service
 import password_reset
 import throttle
 from api import api_error, json_body
-from auth import get_authenticated_user_id, require_auth
+from auth import get_authenticated_user_id, is_guest, require_auth
 from timezones import utc_iso, zone
 from validator import email_is_plausible
 
@@ -34,6 +34,7 @@ settings_bp = Blueprint("settings_api", __name__)
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 EMAIL_TAKEN = "That email is already used by another account."
+NO_EMAIL_IN_DEMO = "The demo has no email address. Create a free account to use yours."
 PASSWORD_FAILURES = (8, 15 * 60)        # wrong current passwords per account
 
 # "obsidian" (Calm Obsidian) is the default. "nordic" (Nordic Forest) was retired:
@@ -275,7 +276,7 @@ def request_prefs():
         return cached
 
     prefs = {key: value for key, value in defaults().items() if key in PUBLIC_KEYS}
-    prefs["authenticated"] = False
+    prefs["authenticated"] = prefs["demo"] = False
 
     try:
         user_id = get_authenticated_user_id()
@@ -283,7 +284,7 @@ def request_prefs():
             settings = get_settings(db.get_db(), user_id)
             if settings:
                 prefs = _public(settings)
-                prefs["authenticated"] = True
+                prefs["authenticated"], prefs["demo"] = True, is_guest()
     except Exception as exc:  # noqa: BLE001
         if not db.unreachable(exc):             # that is in the log already, once for every request
             current_app.logger.exception("Could not load user preferences for request")
@@ -340,7 +341,9 @@ def apply_changes(conn, user_id, changes):
         else:
             pref_updates[key] = value
 
-    if "email" in core_updates:
+    if "email" in core_updates and is_guest():      # it would send mail to any address a visitor types
+        errors["email"] = NO_EMAIL_IN_DEMO
+    elif "email" in core_updates:
         new_email = core_updates["email"] != current["email"].strip().lower()
         taken = conn.execute(
             "SELECT 1 FROM users WHERE lower(email) = %s AND id <> %s",
@@ -516,7 +519,7 @@ def usage_summary(user_id):
         "events": events,
         "achievements": badges,
         "ai_requests_today": ai_today,
-        "ai_daily_limit": ai.MAX_DAILY_REQUESTS,
+        "ai_daily_limit": ai.daily_limit(),
     })
 
 

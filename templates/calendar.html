@@ -13,7 +13,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='landing-tailwind.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.4">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.5">
     <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}?v=3.5">
     <link rel="stylesheet" href="{{ url_for('static', filename='calendar.css') }}?v=3.3">
 </head>
@@ -25,7 +25,8 @@
 
 <div id="workspace" class="ws min-h-screen w-full" data-rail="expanded" data-inspector="closed"
      data-tz="{{ tz_name }}" data-today="{{ today_date }}" data-week-start="{{ user_prefs.week_start }}"
-     data-time-format="{{ user_prefs.time_format }}" data-gcal="{{ 'true' if gcal_configured else 'false' }}">
+     data-time-format="{{ user_prefs.time_format }}" data-gcal="{{ 'true' if gcal_configured else 'false' }}"
+     data-demo="{{ 'true' if user_prefs.demo else 'false' }}">
 
     <!-- ============================================================ RAIL -->
     {% set rail_extra %}
@@ -33,10 +34,10 @@
         <section class="cal-rail" aria-labelledby="calRailTitle">
             <div class="cal-rail-head">
                 <h2 id="calRailTitle" class="rail-label">Calendars</h2>
-                <button type="button" class="icon-btn icon-btn-sm" id="addCalendarBtn" aria-label="Add a calendar" title="Add a calendar">{{ icon('plus') }}</button>
+                <button type="button" class="icon-btn icon-btn-sm" id="addCalendarBtn" aria-label="Add a calendar" title="Add a calendar"{% if user_prefs.demo %} hidden{% endif %}>{{ icon('plus') }}</button>
             </div>
             <ul class="cal-list" id="calList" aria-live="polite"><li class="cal-list-empty rail-label">Loading calendars…</li></ul>
-            <div class="cal-rail-sync rail-label">
+            <div class="cal-rail-sync rail-label"{% if user_prefs.demo %} hidden{% endif %}>
                 <button type="button" class="btn btn-ghost btn-sm btn-block" id="syncAllBtn">{{ icon('refresh-cw', 'ic ic-sm') }} Sync now</button>
                 <p class="cal-sync-status" id="syncStatus" role="status" aria-live="polite"></p>
             </div>
@@ -46,6 +47,7 @@
 
     <!-- =========================================================== MAIN -->
     <div class="ws-main">
+        {% include 'partials/demo_banner.html' %}
         {% include 'partials/verify_banner.html' %}
 
         <header class="ws-topbar cal-topbar">
@@ -195,7 +197,7 @@
 <script src="{{ url_for('static', filename='prefs.js') }}"></script>
 <script src="{{ url_for('static', filename='shell.js') }}?v=1.1"></script>
 <script src="{{ url_for('static', filename='toast.js') }}?v=1.0"></script>
-<script src="{{ url_for('static', filename='calendar.js') }}?v=3.2"></script>
+<script src="{{ url_for('static', filename='calendar.js') }}?v=3.3"></script>
 </body>
 </html>
 

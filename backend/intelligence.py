@@ -31,7 +31,7 @@ import calendar_engine
 import config
 import db
 from api import api_error, json_body, sent_fields, truthy, whole_number
-from auth import require_auth
+from auth import is_guest, require_auth
 import mcts_scheduler
 import openai_client
 import planner
@@ -60,6 +60,7 @@ PROPOSALS = {
 PROPOSAL_KEEP = timedelta(hours=48)
 REBALANCE_PER_MINUTE = 6
 REBALANCE_PER_DAY = 150
+GUEST_FILES_PER_MINUTE, GUEST_FILES_PER_DAY = 3, 20         # a crafted PDF keeps a processor busy for a while
 
 
 def _push_if(user_id, needed):
@@ -336,6 +337,10 @@ def ingest_preview(user_id):
     text = str(data.get("text") or "").strip()
     upload = request.files.get("file") if request.files else None
 
+    if upload and upload.filename and is_guest():
+        rate_error = throttle.quota_error("syllabus files", user_id, GUEST_FILES_PER_MINUTE, GUEST_FILES_PER_DAY)
+        if rate_error:
+            return api_error(rate_error, "RATE_LIMITED", 429)
     try:
         if upload and upload.filename:
             pdf_text = syllabus_ingest.extract_pdf_text(upload.read(syllabus_ingest.MAX_PDF_BYTES + 1))

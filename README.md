@@ -15,6 +15,7 @@ around your calendar. You see why every block is where it is, and every change c
 - **Calendars**: two-way sync with Google, Outlook and iCloud, and .ics links
 - **Weekly Reset**: a minute to see what got done and to move or archive the rest, without a word about what was missed
 - **Focus Mode**, spaced repetition, statistics, badges, four themes. `/docs` explains it to students.
+- **Live demo** without signing up: one click on the landing page opens a planner with a full sample semester
 
 **Built with** Python 3.12+, Flask, PostgreSQL (Psycopg 3), plain JavaScript and CSS, and an optional helper in Go for small servers.
 
@@ -41,7 +42,7 @@ npm ci && npx tailwindcss --config tailwind.config.js --input frontend/landing-t
 python backend/app.py
 ```
 
-It is at <http://127.0.0.1:5000>. `flask --app backend/app.py seed-demo` makes a demo account with a full semester (`--help` has more).
+It is at <http://127.0.0.1:5000>. `flask --app backend/app.py seed-demo` makes a permanent account with a full semester (`--help` has more).
 Without a mail server, the links of mails are written to the log.
 
 ### With and without the Go engine
@@ -91,6 +92,26 @@ real containers on half a processor, stops the database, kills the engine and re
 **More processors:** one process for each, for example `WEB_CONCURRENCY=4` and `WEB_CPUS=4`, and about 100 MB for each. PostgreSQL has to allow
 `WEB_CONCURRENCY` x (`DB_POOL_SIZE` + 4) connections, twice that during a deploy.
 
+## The live demo
+
+"Try Live Demo (No Sign-Up)" on the landing and the login page gives a visitor an account of their own with the sample semester
+([`backend/demo.py`](backend/demo.py)). It is a row of `users` marked `is_demo`, and a guest can use only what is listed there: no
+mail, no password, no address, no connections to other services. Whatever is added to the app is closed to guests until it is put on
+that list.
+
+It ends with "Exit Demo" or after 24 hours. **Nothing has to be set up for the cleanup:** old demo accounts are deleted when the server
+starts and whenever somebody starts a demo. To have them gone within the hour on a quiet site as well, run this every hour from cron:
+
+```bash
+flask --app backend/app.py cleanup-demo
+```
+
+With Docker Compose that is `docker compose exec -T web python -m flask --app backend/app.py cleanup-demo`.
+
+Limits: 10 demos a minute, 30 an hour and 60 a day from one address (a class can try it together), 1,000 a day in all, which is about
+90 MB; 20 AI requests a day from one address and 200 in all, the most that guests can spend of your OpenAI budget. `DEMO_MODE=0` and a restart switch
+the demo off and delete its accounts.
+
 ## Feedback and the funnel
 
 There is no analytics service and no tracking script. Both answers are in your own PostgreSQL.
@@ -98,7 +119,7 @@ There is no analytics service and no tracking script. Both answers are in your o
 What students wrote under "Feedback / Report a bug", newest first:
 
 ```sql
-SELECT created_at, kind, route, message FROM user_feedback ORDER BY created_at DESC LIMIT 50;
+SELECT created_at, user_id IS NULL AS from_the_demo, kind, route, message FROM user_feedback ORDER BY created_at DESC LIMIT 50;
 ```
 
 How many of the accounts of each week got how far (`backend/milestones.py` says what counts):
@@ -112,6 +133,7 @@ SELECT date_trunc('week', u.created_at)::date AS signed_up,
        count(*) FILTER (WHERE m.endpoint = 'milestone:first_focus_session') AS focus,
        count(*) FILTER (WHERE m.endpoint = 'milestone:first_rescue') AS rescue
   FROM users u LEFT JOIN ai_request_metrics m ON m.user_id = u.id AND m.endpoint LIKE 'milestone:%' AND m.status <> 'backfilled'
+ WHERE NOT u.is_demo
  GROUP BY 1 ORDER BY 1 DESC;
 ```
 

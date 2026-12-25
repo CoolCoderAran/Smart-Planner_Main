@@ -8,7 +8,7 @@ setTimeout(() => { console.log("FAIL watchdog: the password reset hung"); proces
 (async () => {
   const { page, problems, close } = await open(base, { width: 1280, height: 860 });
   const clean = step => { const p = drain(problems); check(`${step}: no console errors, page errors or 5xx`, p.length === 0, p.join(" | ")); };
-  const error = page.locator(".auth-error"), submit = page.locator("form button[type=submit]");
+  const error = page.locator(".auth-error"), submit = page.locator("form:not([data-demo]) button[type=submit]");
   try {
     await page.goto(base + "/login");
     await page.getByRole("link", { name: "Forgot password?" }).click();
