@@ -344,6 +344,14 @@ def test_login_without_a_csrf_token_is_refused_with_an_inline_message(app):
     assert "Your form expired" in page and "auth-error" in page
 
 
+def test_logging_out_in_a_tab_that_is_signed_out_already_just_leads_to_the_login(client):
+    old = client.csrf
+    assert client.raw.post("/logout", data={"csrf_token": old}).headers["Location"] == "/login"
+    client.raw.get("/login")                                                                     # the other tab, with a new session
+    r = client.raw.post("/logout", data={"csrf_token": old}, headers={"Referer": "http://localhost/dashboard"})
+    assert r.headers["Location"] == "/login" and "expired" not in client.raw.get("/login").get_data(as_text=True)
+
+
 def test_logout_ends_the_session(app):
     c = signup(app, unique("bye"))
     assert c.get("/dashboard").status_code == 200
@@ -498,20 +506,20 @@ def test_a_new_address_has_to_be_proven_again(app, sql, mail_configured):
 
     def change(email):
         mail_configured.clear()
-        r = c.post("/api/settings", json={"changes": {"email": email}}, headers={"X-CSRF-Token": token(c)})
+        r = c.post("/api/settings", json={"changes": {"email": email}, "password": PW}, headers={"X-CSRF-Token": token(c)})
         assert r.status_code == 200 and r.get_json()["settings"]["email"] == email
         return sql.scalar("SELECT email_verified FROM users WHERE id = %s", uid)
     sql("DELETE FROM auth_throttle")
     second = unique("second")
     assert change(second) is False
-    assert [m["to"] for m in mail_configured.emails] == [[second]]
+    assert [m["to"][0].split("@")[0] for m in mail_configured.emails] == ["first", "second"]                 # the old one is told
     # A reset link proves its address, so one that went to the old address must not vouch for the new one.
     assert app.test_client().get(f"/reset-password/{old_link}").status_code == 400
-    link = link_in(mail_configured.emails[0], "verify-email")
+    link = link_in(mail_configured.emails[1], "verify-email")
     assert app.test_client().get(urllib.parse.urlparse(link).path).status_code == 200
     assert sql.scalar("SELECT email_verified FROM users WHERE id = %s", uid) is True
     assert change(second) is True and mail_configured.emails == []                         # saved again unchanged
-    assert change(unique("third")) is False and mail_configured.emails == []               # one mail a minute, as elsewhere
+    assert change(unique("third")) is False and [m["to"] for m in mail_configured.emails] == [[second]]     # one link a minute, as elsewhere
 
 
 def test_reset_requests_are_rate_limited_per_email_and_per_ip(app, sql):
@@ -609,7 +617,7 @@ def test_putting_a_strangers_address_on_my_account_does_not_get_me_their_google_
     mine = sql.scalar("SELECT max(id) FROM users")
     sql("UPDATE users SET email_verified = TRUE WHERE id = %s", mine)
     victim = unique("stranger")
-    r = attacker.post("/api/settings", json={"changes": {"email": victim}}, headers={"X-CSRF-Token": token(attacker)})
+    r = attacker.post("/api/settings", json={"changes": {"email": victim}, "password": PW}, headers={"X-CSRF-Token": token(attacker)})
     assert r.status_code == 200
     _, _, _, r2 = google(victim, "sub-stranger")
     assert r2.headers["Location"].endswith("/login")

@@ -243,6 +243,30 @@ def write_assistant_fixtures(out, app, sql, make_user, mp):
     json.dump(api, open(os.path.join(out, "assistant_api.json"), "w"), default=str)
 
 
+def write_settings_fixtures(out, app, sql, make_user):
+    """The real /settings page of a student with a password, a Google calendar and a school feed that broke; the answers to a wrong
+    and to the right password for a new address; and the page of a student who logs in with Google."""
+    from werkzeug.security import generate_password_hash
+    uid, error = make_user("America/New_York", password_hash=generate_password_hash("right"), email_verified=True), "The school’s server didn’t answer."
+    with app.app_context():
+        cn = db.get_db()
+        eng.create_connection(cn, uid, "google", "primary", display_name="Google Calendar", access_token="a", refresh_token="b", expires_in=3600, scope="x", can_write=True)
+        feed = eng.create_connection(cn, uid, "ics", "feed", display_name="Canvas", source_url="https://canvas.example/f.ics")
+        cn.commit()
+    sql("UPDATE calendar_connections SET last_synced_at = now() AT TIME ZONE 'utc' WHERE user_id = %s", uid)
+    sql("UPDATE calendar_connections SET status = 'error', last_error = %s WHERE id = %s", error, feed)
+    c, headers = signed_in(app, uid), {"X-CSRF-Token": "T", "X-Requested-With": "XMLHttpRequest"}
+    open(os.path.join(out, "settings_page.html"), "w").write(c.get("/settings").get_data(as_text=True))
+    api = {"settings": c.get("/api/settings").get_json()["settings"], "usage": c.get("/api/settings/usage").get_json(),
+           "connections": c.get("/api/calendar/connections").get_json(), "feed_error": error}
+    move = lambda password: c.post("/api/settings", json={"changes": {"email": f"moved-{uid}@example.com"}, "password": password}, headers=headers)      # noqa: E731
+    api["wrong"], api["saved"] = move("nope").get_json(), {**move("right").get_json(), "confirmation_sent": True}
+    assert api["wrong"]["code"] == "WRONG_PASSWORD" and api["saved"]["success"] and api["settings"]["theme"] == "obsidian"
+    json.dump(api, open(os.path.join(out, "settings_api.json"), "w"), default=str)
+    google = signed_in(app, make_user("America/New_York", password_set=False, google_sub=f"sub-{uid}"))
+    open(os.path.join(out, "settings_google.html"), "w").write(google.get("/settings").get_data(as_text=True))
+
+
 @pytest.fixture(scope="module")
 def fixtures(app, sql, make_user, tmp_path_factory):
     out = str(tmp_path_factory.mktemp("jsdom"))
@@ -255,12 +279,13 @@ def fixtures(app, sql, make_user, tmp_path_factory):
         write_energy_round_trip(out, app, sql, make_user)
         write_planner_fixtures(out, app, sql, make_user)
         write_reset_fixtures(out, app, sql, make_user)
+        write_settings_fixtures(out, app, sql, make_user)
         write_assistant_fixtures(out, app, sql, make_user, mp)
     return out
 
 
 @pytest.mark.parametrize("suite, minimum", [("calendar", 150), ("onboarding_tour", 65), ("dashboard_rebalance", 85), ("dashboard_panel", 34), ("planner", 185), ("retention", 27),
-                                            ("assistant", 74)])
+                                            ("assistant", 74), ("settings", 37)])
 def test_jsdom_suite(node, jsdom_node, fixtures, suite, minimum):
     env = dict(jsdom_node, SYLLABIX_JSDOM_FIXTURES=fixtures)
     code, stdout, stderr = run_node(node, os.path.join(E2E, "jsdom", f"{suite}.test.js"), env=env, timeout=180)

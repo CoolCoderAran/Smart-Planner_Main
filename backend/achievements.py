@@ -17,14 +17,34 @@ def unlock(conn, user_id, achievement_ids):
     )
 
 
+REVIEWS = """SELECT COALESCE(SUM(s.reps), 0) AS n FROM fsrs_states s JOIN planner_tasks t ON t.id = s.task_id
+              WHERE s.user_id = %s AND NOT t.is_sample"""
+
+
+def reset(conn, user_id):
+    """Takes all badges away. From now on only what happens after this moment counts. Returns how many of those on the page went."""
+    gone = [row["achievement_id"] for row in conn.execute(
+        "DELETE FROM user_achievements WHERE user_id = %s RETURNING achievement_id", (user_id,)).fetchall()]
+    conn.execute(f"UPDATE users SET badges_since = %s, badges_reviews_before = ({REVIEWS}) WHERE id = %s",
+                 (datetime.now(timezone.utc).replace(tzinfo=None), user_id, user_id))
+    return len(set(gone) & set(MASTERY_IDS))
+
+
+def _starts(conn, user_id):
+    """``(the moment badges are counted from, reviews done before it)``: when the student has reset them, else the beginning."""
+    row = conn.execute("SELECT badges_since, badges_reviews_before FROM users WHERE id = %s", (user_id,)).fetchone()
+    return (row["badges_since"] or datetime(1970, 1, 1), row["badges_reviews_before"]) if row else (datetime(1970, 1, 1), 0)
+
+
 def _collect_stats(conn, user_id, tz):
     """Gather every metric the achievement rules need with a handful of queries."""
+    since, _reviews = _starts(conn, user_id)
     # Sample-week rows (Cycle 4 onboarding) must never earn permanent badges.
     sessions = conn.execute(
         """SELECT completed_at, duration_minutes, mode
              FROM focus_sessions
-            WHERE user_id = %s AND status = 'completed' AND NOT is_sample AND completed_at IS NOT NULL""",
-        (user_id,),
+            WHERE user_id = %s AND status = 'completed' AND NOT is_sample AND completed_at >= %s""",
+        (user_id, since),
     ).fetchall()
 
     modes = Counter()
@@ -53,15 +73,15 @@ def _collect_stats(conn, user_id, tz):
 
     task_count = conn.execute(
         """SELECT COUNT(*) AS value FROM planner_tasks
-            WHERE user_id = %s AND is_deleted = 0 AND parent_id IS NULL AND NOT is_sample""",
-        (user_id,),
+            WHERE user_id = %s AND is_deleted = 0 AND parent_id IS NULL AND NOT is_sample AND created_at >= %s""",
+        (user_id, since),
     ).fetchone()["value"]
 
     created = conn.execute(
         "SELECT created_at FROM users WHERE id = %s", (user_id,)
     ).fetchone()
     account_age_days = 0
-    created_local = to_local(created["created_at"], tz) if created else None
+    created_local = to_local(max(created["created_at"], since), tz) if created else None
     if created_local is not None:
         account_age_days = (today - created_local.date()).days
 
@@ -263,11 +283,12 @@ def collect_mastery_stats(conn, user_id, tz):
     now = datetime.now(tz)
     prefs = scheduling_data.get_prefs(conn, user_id)
     peak_s, peak_e = minutes_of_day(prefs["peak_start"]), minutes_of_day(prefs["peak_end"])
+    since, reviews_before = _starts(conn, user_id)
     rows = conn.execute(
         """SELECT started_at, completed_at, duration_minutes, pause_count, total_paused_seconds, calibrated_minutes
              FROM focus_sessions
-            WHERE user_id = %s AND status = 'completed' AND NOT is_sample AND completed_at IS NOT NULL""",
-        (user_id,),
+            WHERE user_id = %s AND status = 'completed' AND NOT is_sample AND completed_at >= %s""",
+        (user_id, since),
     ).fetchall()
     stats = {"best_streak": 0, "longest_session": 0, "early_sessions": 0, "night_sessions": 0, "peak_sessions": 0,
              "flow_sessions": 0, "calibrated_sessions": 0}
@@ -288,11 +309,11 @@ def collect_mastery_stats(conn, user_id, tz):
         cal = r["calibrated_minutes"]
         stats["calibrated_sessions"] += bool(cal) and abs(minutes - cal) <= CALIBRATED_TOLERANCE * cal
     stats["best_streak"] = analytics_engine.grace_streak(days, now.date())["best"]
-    one = lambda sql: conn.execute(sql, (user_id,)).fetchone()["n"] or 0  # noqa: E731
-    stats["rules_created"] = one("SELECT COUNT(*) AS n FROM symbolic_rules WHERE user_id = %s AND NOT is_sample")
-    stats["rescues_applied"] = one("SELECT COUNT(*) AS n FROM rescue_proposals WHERE user_id = %s AND consumed_at IS NOT NULL")
-    stats["reviews_done"] = one("""SELECT COALESCE(SUM(s.reps), 0) AS n FROM fsrs_states s
-                                     JOIN planner_tasks t ON t.id = s.task_id WHERE s.user_id = %s AND NOT t.is_sample""")
+    one = lambda sql, *more: conn.execute(sql, (user_id, *more)).fetchone()["n"] or 0  # noqa: E731
+    from_then = since.replace(tzinfo=timezone.utc)
+    stats["rules_created"] = one("SELECT COUNT(*) AS n FROM symbolic_rules WHERE user_id = %s AND NOT is_sample AND created_at >= %s", from_then)
+    stats["rescues_applied"] = one("SELECT COUNT(*) AS n FROM rescue_proposals WHERE user_id = %s AND consumed_at >= %s", from_then)
+    stats["reviews_done"] = max(0, one(REVIEWS) - reviews_before)
     stats["peak_label"] = f"{prefs['peak_start']}–{prefs['peak_end']}"
     return stats
 

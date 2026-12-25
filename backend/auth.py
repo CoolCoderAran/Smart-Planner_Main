@@ -3,7 +3,7 @@ import hashlib
 import secrets
 from functools import wraps
 
-from flask import flash, g, redirect, request, session, url_for
+from flask import flash, g, make_response, redirect, request, session, url_for
 
 import db
 from api import api_error, wants_json
@@ -82,8 +82,16 @@ def _signed_in(refuse):
     return decorator
 
 
+def outdated(message, code, status):
+    """The answer to a page that is older than the session: signed out, or out and in again, in another tab or on purpose on another
+    device. By the header static/toast.js knows on any page that nothing will work there before it is reloaded, and says so."""
+    response = make_response(api_error(message, code, status))
+    response.headers["X-Page-Outdated"] = "1"
+    return response
+
+
 def _refuse():
-    return api_error("Unauthorized access.", "AUTH_REQUIRED", 401)
+    return outdated("You’re logged out. Log in, then try again.", "AUTH_REQUIRED", 401)
 
 
 def _login_page():

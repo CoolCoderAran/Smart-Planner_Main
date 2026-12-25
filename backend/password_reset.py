@@ -21,7 +21,7 @@ KEPT = timedelta(days=1)
 
 def hide_links(record) -> bool:
     """A logging filter that takes the tokens out of requested addresses."""
-    record.msg, record.args = re.sub(r"(/reset-password/)[^\s/?]+", r"\1...", record.getMessage()), ()
+    record.msg, record.args = re.sub(r"(/(?:reset-password|restore-address)/)[^\s/?]+", r"\1...", record.getMessage()), ()
     return True
 
 

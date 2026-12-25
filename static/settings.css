@@ -59,8 +59,7 @@ body.settings-page {
     display: flex;
     align-items: center;
 }
-.settings-search svg,
-.settings-search i {
+.settings-search .ic {
     position: absolute;
     left: 12px;
     width: 16px;
@@ -103,7 +102,7 @@ body.settings-page {
     border-left: 3px solid transparent;
     transition: background 0.15s ease, color 0.15s ease;
 }
-.sets-nav a svg, .sets-nav a i { width: 17px; height: 17px; flex: none; }
+.sets-nav a .ic { width: 17px; height: 17px; flex: none; }
 .sets-nav a span { flex: 1; }
 .sets-nav a:hover { background: var(--card-bg-hover); color: var(--text-title); }
 .sets-nav a[aria-current="true"] {
@@ -147,14 +146,18 @@ body.settings-page {
 /* ---------- Rows ---------- */
 .s-rows { display: flex; flex-direction: column; }
 
+/* The words beside the control, or above it where there is no room for both: that depends on the side bar and the zoom, not only on
+   the window. */
 .s-row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(240px, 360px);
+    display: flex;
+    flex-wrap: wrap;
     gap: 12px 40px;
     padding: 20px 0;
     border-bottom: 1px solid var(--card-border);
-    align-items: start;
+    align-items: flex-start;
 }
+.s-row[hidden] { display: none; }
+.s-row-text { flex: 1 1 300px; min-width: 0; }
 
 .s-row-text label {
     display: block;
@@ -169,7 +172,7 @@ body.settings-page {
     color: var(--text-muted);
 }
 
-.s-row-control { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; min-width: 0; }
+.s-row-control { flex: 0 1 360px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; min-width: 0; }
 
 .s-row.is-dirty .s-row-text label::after {
     content: "Unsaved";
@@ -597,8 +600,15 @@ textarea.field { resize: vertical; min-height: 110px; line-height: 1.5; }
 .settings-main.is-searching .s-section { margin-top: -32px; }
 .settings-main.is-searching .s-section:first-of-type { margin-top: 0; }
 
+/* ---------- The other calendars ---------- */
+.calendar-lines { list-style: none; width: 100%; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.calendar-lines li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; font-size: 0.88rem; overflow-wrap: anywhere; }
+.calendar-lines strong { font-weight: 600; color: var(--text-title); }
+.calendar-lines span { font-size: 0.8rem; color: var(--text-muted); }
+.calendar-lines .is-off span { color: var(--warning); }
+
 /* ---------- Small screens ---------- */
-@media (max-width: 960px) {
+@media (max-width: 1180px) {
     .settings-shell { grid-template-columns: minmax(0, 1fr); }
 
     .settings-rail {
@@ -615,7 +625,6 @@ textarea.field { resize: vertical; min-height: 110px; line-height: 1.5; }
     .sets-nav a[aria-current="true"] { border-bottom-color: var(--accent-primary); }
 
     .settings-main { gap: 48px; }
-    .s-row { grid-template-columns: minmax(0, 1fr); gap: 10px; }
     .s-head { flex-direction: column; align-items: flex-start; gap: 12px; }
     .usage-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .danger-zone { flex-direction: column; align-items: flex-start; }

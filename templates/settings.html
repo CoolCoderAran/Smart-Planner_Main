@@ -20,14 +20,14 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
-
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.8">
-    <link rel="stylesheet" href="{{ url_for('static', filename='settings.css') }}?v=3.5">
+    <link rel="stylesheet" href="{{ url_for('static', filename='settings.css') }}?v=3.6">
 </head>
 
 {# ---------- reusable control macros ---------- #}
+
+{% macro icon(name, cls='ic') -%}<svg class="{{ cls }}" aria-hidden="true" focusable="false"><use href="#i-{{ name }}"/></svg>{%- endmacro %}
 
 {# own_account: what a guest of the demo doesn't have (backend/demo.py). settings.css hides it, settings.js takes it out. #}
 {% macro row(id, label, desc, keywords='', own_account=false) -%}
@@ -96,24 +96,24 @@
         <!-- ================= SECTION RAIL ================= -->
         <aside class="settings-rail">
             <div class="sets-title">
-                <p>{% if user_prefs.demo %}You’re in the <strong>demo</strong>{% else %}Signed in as <strong>{{ settings_data.email or settings_data.username }}</strong>{% endif %}</p>
+                <p>{% if user_prefs.demo %}You’re in the <strong>demo</strong>{% else %}Logged in as <strong id="loggedInAs">{{ settings_data.email or settings_data.username }}</strong>{% endif %}</p>
             </div>
 
             <div class="settings-search">
-                <i data-lucide="search" aria-hidden="true"></i>
+                {{ icon("search") }}
                 <input id="settingsSearch" type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off">
                 <kbd aria-hidden="true">/</kbd>
             </div>
 
             <nav class="sets-nav" id="railNav" aria-label="Settings sections">
-                <a href="#profile" data-nav="profile"><i data-lucide="user-round" aria-hidden="true"></i><span>Profile</span><b class="dirty-dot" hidden></b></a>
-                <a href="#appearance" data-nav="appearance"><i data-lucide="palette" aria-hidden="true"></i><span>Appearance</span><b class="dirty-dot" hidden></b></a>
-                <a href="#focus" data-nav="focus"><i data-lucide="timer" aria-hidden="true"></i><span>Focus timer</span><b class="dirty-dot" hidden></b></a>
-                <a href="#planner" data-nav="planner"><i data-lucide="list-checks" aria-hidden="true"></i><span>Planner defaults</span><b class="dirty-dot" hidden></b></a>
-                <a href="#ai" data-nav="ai"><i data-lucide="sparkles" aria-hidden="true"></i><span>Syllabix AI</span><b class="dirty-dot" hidden></b></a>
-                <a href="#integrations" data-nav="integrations" data-own-account><i data-lucide="plug-zap" aria-hidden="true"></i><span>Integrations</span></a>
-                <a href="#security" data-nav="security" data-own-account><i data-lucide="shield-check" aria-hidden="true"></i><span>Security</span></a>
-                <a href="#data" data-nav="data"><i data-lucide="database" aria-hidden="true"></i><span>Your data</span></a>
+                <a href="#profile" data-nav="profile">{{ icon("user-round") }}<span>Profile</span><b class="dirty-dot" hidden></b></a>
+                <a href="#appearance" data-nav="appearance">{{ icon("palette") }}<span>Appearance</span><b class="dirty-dot" hidden></b></a>
+                <a href="#focus" data-nav="focus">{{ icon("timer") }}<span>Focus timer</span><b class="dirty-dot" hidden></b></a>
+                <a href="#planner" data-nav="planner">{{ icon("list-checks") }}<span>Planner defaults</span><b class="dirty-dot" hidden></b></a>
+                <a href="#ai" data-nav="ai">{{ icon("sparkles") }}<span>Syllabix AI</span><b class="dirty-dot" hidden></b></a>
+                <a href="#integrations" data-nav="integrations" data-own-account>{{ icon("plug-zap") }}<span>Integrations</span></a>
+                <a href="#security" data-nav="security" data-own-account>{{ icon("shield-check") }}<span>Security</span></a>
+                <a href="#data" data-nav="data">{{ icon("database") }}<span>Your data</span></a>
             </nav>
         </aside>
 
@@ -135,10 +135,15 @@
                     {% endcall %}
 
                     {% call row('email', 'Email', 'Used for account recovery and the newsletter, never shared.', 'e-mail address contact', own_account=true) %}
+                        {% if has_password %}
                         {{ text('email', type='email', maxlength=254, autocomplete='email') }}
+                        {% else %}
+                        <output class="static-value" id="f-email">{{ settings_data.email }}</output>
+                        <p class="hint">To change it, set a password first, with <a href="/forgot-password">Forgot password</a>. You log in with Google, so this account has none yet.</p>
+                        {% endif %}
                     {% endcall %}
 
-                    {% call row('timezone', 'Timezone', 'Decides when “today” starts, when tasks are due and how streaks roll over.', 'time zone clock region location utc') %}
+                    {% call row('timezone', 'Time zone', 'Decides when “today” starts, when tasks are due and how streaks roll over.', 'time zone clock region location utc') %}
                         <div class="field-with-action">
                             <input type="text" id="f-timezone" class="field" list="timezoneList" data-setting="timezone" data-kind="text"
                                    autocomplete="off" spellcheck="false" aria-describedby="d-timezone tzPreview">
@@ -166,7 +171,7 @@
                             </button>
                             <button type="button" role="radio" aria-checked="false" data-value="modern" class="theme-tile">
                                 <span class="tile-art tile-modern" aria-hidden="true"><i></i><i></i><i></i></span>
-                                <span class="tile-name">Modern light</span>
+                                <span class="tile-name">Modern Light</span>
                             </button>
                             <button type="button" role="radio" aria-checked="false" data-value="glass" class="theme-tile">
                                 <span class="tile-art tile-glass" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -174,7 +179,7 @@
                             </button>
                             <button type="button" role="radio" aria-checked="false" data-value="midnight" class="theme-tile">
                                 <span class="tile-art tile-midnight" aria-hidden="true"><i></i><i></i><i></i></span>
-                                <span class="tile-name">Midnight cyber</span>
+                                <span class="tile-name">Midnight Cyber</span>
                             </button>
                         </div>
                     {% endcall %}
@@ -334,7 +339,7 @@
 
             <!-- ---------- INTEGRATIONS ---------- -->
             <section class="s-section" id="integrations" data-section="integrations" aria-labelledby="h-integrations" data-own-account>
-                {{ sectionHead('integrations', 'Integrations', 'Connect Syllabix to the tools you already use.') }}
+                {{ sectionHead('integrations', 'Integrations', 'The calendars Syllabix works with.') }}
                 <div class="s-rows">
                     {% call row('google', 'Google Calendar', 'Pull your Google events into the calendar and push events you create here back to Google.', 'sync gcal connect account') %}
                         <div class="status-line">
@@ -347,6 +352,11 @@
                             <button type="button" class="sbtn sbtn-quiet" id="gcalDisconnect" hidden>Disconnect</button>
                         </div>
                     {% endcall %}
+
+                    {% call row('calendars', 'Other calendars', 'Outlook, iCloud, and links or files from your school (.ics). You add and remove them on the calendar page.', 'sync outlook microsoft apple icloud ics canvas feed subscribe connect') %}
+                        <ul class="calendar-lines" id="otherCalendars"><li class="hint">Checking…</li></ul>
+                        <a class="sbtn sbtn-secondary" href="/calendar?calendars=1">Open my calendars</a>
+                    {% endcall %}
                 </div>
             </section>
 
@@ -356,9 +366,9 @@
                 <div class="s-rows">
                     {% call row('password', 'Change password', 'You’ll stay signed in here. Every other device is signed out.', 'credentials passphrase secret') %}
                         {% if not has_password %}
-                        <p class="mini-label">You signed in with Google, so this account has no password yet. To add one, use <a href="/forgot-password">Forgot password</a> on the login page. It works through an emailed link.</p>
+                        <p class="mini-label">You log in with Google, so this account has no password yet. To set one, use <a href="/forgot-password">Forgot password</a>. It works through a link in an email.</p>
                         {% endif %}
-                        <form id="passwordForm" class="stack" autocomplete="off" novalidate>
+                        <form id="passwordForm" class="stack" autocomplete="off" novalidate{% if not has_password %} hidden{% endif %}>
                             <input type="text" name="username" value="{{ settings_data.username }}" autocomplete="username" hidden>
                             <div class="stack-item">
                                 <label class="mini-label" for="pw-current">Current password</label>
@@ -479,6 +489,23 @@
         </form>
     </dialog>
 
+    <dialog id="addressDialog" class="dialog" aria-labelledby="addressTitle">
+        <form class="dialog-body" id="addressForm" autocomplete="off" novalidate>
+            <h3 id="addressTitle">Change your email address?</h3>
+            <p>Mail about your account will go to <strong id="addressNew"></strong>, also when you forget your password. Enter your password, so that we know it’s you.</p>
+            <div class="stack-item">
+                <input type="text" name="username" value="{{ settings_data.username }}" autocomplete="username" hidden>
+                <label class="mini-label" for="address-password">Your password</label>
+                <input type="password" id="address-password" class="field" autocomplete="current-password" required>
+                <p class="field-error" data-error-for="email_password" role="alert" hidden></p>
+            </div>
+            <div class="dialog-actions">
+                <button type="button" class="sbtn sbtn-quiet" id="addressCancel">Cancel</button>
+                <button type="submit" class="sbtn sbtn-primary" id="addressSubmit">Change address</button>
+            </div>
+        </form>
+    </dialog>
+
     <dialog id="deleteDialog" class="dialog" aria-labelledby="deleteTitle">
         <form class="dialog-body" id="deleteForm" autocomplete="off" novalidate>
             <h3 id="deleteTitle">Delete your account?</h3>
@@ -502,7 +529,7 @@
 
 {% include 'partials/page_close.html' %}
     <script type="application/json" id="settings-data">{{ {"settings": settings_data} | tojson }}</script>
-    <script src="{{ url_for('static', filename='settings.js') }}?v=2.6"></script>
+    <script src="{{ url_for('static', filename='settings.js') }}?v=2.7"></script>
 </body>
 </html>
 

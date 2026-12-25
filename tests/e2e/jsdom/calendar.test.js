@@ -18,7 +18,7 @@ function load(opts = {}) {
   const dom = new JSDOM(PAGE.replace(/data-tz="[^"]*"/, m => opts.tz ? `data-tz="${opts.tz}"` : m), { runScripts: "outside-only", url: "http://localhost/calendar" + (opts.search || ""), pretendToBeVisual: true, virtualConsole: vc });
   const w = dom.window; w.__errors = errors; w.__calls = []; w.__flags = opts.flags || {};
   w.matchMedia = (q) => ({ matches: q.includes("min-width: 1280px"), addEventListener() {}, removeEventListener() {} });
-  w.Element.prototype.scrollIntoView = function () {};
+  w.Element.prototype.scrollIntoView = function () { w.__scrolledTo = this.id; };
   w.navigator.clipboard = { writeText: async (t) => { w.__copied = t; } };
   const json = (data, status = 200) => ({ ok: status < 400, status, json: async () => data });
   w.fetch = trackRequests(w, async (url, o = {}) => {
@@ -294,6 +294,8 @@ const titleOf = (el) => (el.querySelector(".ev-title, .ag-title") || el).textCon
   ok("no script errors during the whole session", w.__errors.length === 0, w.__errors.join(";"));
 
   /* ===== OAuth return banners ===== */
+  { const w2 = load({ search: "?calendars=1" }); await settle(w2);
+    ok("“Open my calendars” in the settings leads to where they are added and removed", w2.document.getElementById("workspace").getAttribute("data-inspector") === "open" && w2.__scrolledTo === "inspConnect" && w2.location.search === "", [w2.__scrolledTo, w2.location.search]); }
   { const w2 = load({ search: "?gcal_readonly=1&gcal_connected=1" }); await settle(w2);
     ok("?gcal_readonly=1 shows the read-only warning with a Reconnect action", /read-only/.test($(w2, "#calAlerts").textContent) && /Reconnect/.test($(w2, "#calAlerts").textContent));
     ok("...and the query string is removed from the address bar", w2.location.search === ""); }

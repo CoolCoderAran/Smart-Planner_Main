@@ -1,0 +1,11 @@
+Your Syllabix email address was changed
+
+Your Syllabix account now uses {{ new_address }}. Mail about your account goes there from now on.
+
+Was that you? Then there is nothing to do. If not, this puts your old address back, signs out every device and lets you choose a new password:
+
+{{ cta_url }}
+
+The link works for {{ days }} days.
+--
+Syllabix. Built for students.

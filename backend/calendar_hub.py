@@ -138,17 +138,6 @@ def _google_redirect_uri():
     return config.google_redirect_uri() or f"{site_url()}/api/calendar/google/callback"
 
 
-@calendar_hub_bp.route("/google/status", methods=["GET"])
-@require_auth
-def google_status(user_id):
-    conn = db.get_db()
-    mine = [c for c in engine.list_connections(conn, user_id) if c["provider"] == "google"]
-    first = mine[0] if mine else None
-    return jsonify({"configured": config.google_client().configured, "connected": first is not None,
-                    "last_synced_at": first["last_synced_at"] if first else None,
-                    "status": first["status"] if first else None, "can_write": first["can_write"] if first else None})
-
-
 @calendar_hub_bp.route("/google/connect", methods=["GET"])
 @require_auth
 def google_connect(user_id):

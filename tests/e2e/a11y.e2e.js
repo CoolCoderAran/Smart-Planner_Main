@@ -114,6 +114,18 @@ async function viewports() {
       }, list);
       check(`laptop: what ${name} has in the side bar gets some room`, room >= least && !over, `${room}px, ${over} parts overlap`);
     }
+    if (size === "desktop") {
+      const page = await visit("settings");
+      for (const width of [1180, 1100, 1024, 980]) {
+        await page.setViewportSize({ width, height: 768 });
+        await settled(page);
+        none(`${width} pixels wide: the settings have room for their words, beside the control or above it`, await page.locator(".s-row").evaluateAll(rows => rows.flatMap(row => {
+          const [text, control] = [".s-row-text", ".s-row-control"].map(part => row.querySelector(part).getBoundingClientRect());
+          return text.width >= 250 && (text.right <= control.left + 1 || text.bottom <= control.top + 1) ? [] : [`${row.dataset.row}: ${Math.round(text.width)}px`];
+        })));
+      }
+      await page.setViewportSize(viewport);
+    }
     if (size === "phone") {
       const [left, right] = await (await visit("calendar")).evaluate(() => { const r = document.querySelector(".wk-col.is-today").getBoundingClientRect(); return [r.left, r.right]; });
       check("phone: the calendar's week opens where today can be seen", left >= 0 && right <= viewport.width, `${left} to ${right}`);

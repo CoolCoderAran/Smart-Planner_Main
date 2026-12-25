@@ -1,0 +1,13 @@
+{% extends "email/base.html" %}
+{% from "email/_macros.html" import button %}
+{% block title %}Your email address was changed{% endblock %}
+{% block preheader %}If that wasn’t you, you can take it back.{% endblock %}
+{% block heading %}Your address was changed{% endblock %}
+{% block body %}
+<p style="margin:0 0 14px;">Your Syllabix account now uses <strong style="color:#FAFAFA;">{{ new_address }}</strong>. Mail about your account goes there from now on.</p>
+<p style="margin:0 0 22px;">Was that you? Then there is nothing to do. If not, this puts your old address back, signs out every device and lets you choose a new password:</p>
+{{ button(cta_url, 'This wasn’t me') }}
+<p style="margin:0 0 6px;font-size:13px;">Or paste this link into your browser:</p>
+<p style="margin:0 0 22px;font-size:12px;word-break:break-all;"><a href="{{ cta_url }}" style="color:#C7D2FE;">{{ cta_url }}</a></p>
+<p style="margin:0;font-size:12px;color:#71717A;">The link works for {{ days }} days.</p>
+{% endblock %}

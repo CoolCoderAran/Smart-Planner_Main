@@ -126,8 +126,8 @@ def test_a_service_that_is_not_set_up_on_this_server(client, monkeypatch):
         for step in ("connect", "callback?code=abc&state=x"):
             r = client.get(f"/api/calendar/{service}/{step}")
             assert (r.status_code, r.get_json()["code"]) == (503, code)
-    assert client.get("/api/calendar/google/status").get_json() == {"configured": False, "connected": False, "last_synced_at": None,
-                                                                    "status": None, "can_write": None}
+    listed = client.get("/api/calendar/connections").get_json()
+    assert {p["id"]: p["configured"] for p in listed["providers"]} == {"google": False, "microsoft": False, "apple": True, "ics": True} and listed["connections"] == []
 
 
 # --------------------------------------------------------------------------- Google's own buttons (older pages still use them)
@@ -147,8 +147,8 @@ def test_google_sync_reports_what_happened(client, google_connected, monkeypatch
     monkeypatch.setattr(base.http, "request", lambda *a, **kw: FakeResp(200, {"items": [lab], "nextSyncToken": "t"}))
     assert client.post("/api/calendar/google/sync").get_json() == {"message": "Google Calendar synced.", "pulled": 1, "exported": 0,
                                                                    "deleted": 0, "conflicts": 0}
-    status = client.get("/api/calendar/google/status").get_json()
-    assert status["connected"] and status["can_write"] and status["status"] == "connected" and status["last_synced_at"]
+    (google,) = client.get("/api/calendar/connections").get_json()["connections"]
+    assert google["can_write"] and google["status"] == "connected" and google["last_synced_at"]
     monkeypatch.setattr(base.http, "request", lambda *a, **kw: FakeResp(503))
     r = client.post("/api/calendar/google/sync")
     assert (r.status_code, r.get_json()["code"], r.get_json()["needs_reauth"]) == (502, "SYNC_FAILED", False)

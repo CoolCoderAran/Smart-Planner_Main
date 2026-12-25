@@ -157,7 +157,7 @@ class TestDashboard:
 
     def test_the_unverified_banner_shows_until_verified(self, dash, sql):
         html = dash.c.get("/dashboard").get_data(as_text=True)
-        assert 'id="spvb"' in html and "Resend verification email" in html
+        assert 'id="spvb"' in html and "Send it again" in html
         assert 'id="spvb-x"' in html and 'data-endpoint="/resend-verification"' in html
         sql("UPDATE users SET email_verified = TRUE WHERE id = %s", dash.uid)
         assert 'id="spvb"' not in dash.c.get("/dashboard").get_data(as_text=True)

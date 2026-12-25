@@ -20,6 +20,7 @@ from flask import Blueprint, Response, current_app, g, jsonify, request, session
 from psycopg.errors import UniqueViolation
 from werkzeug.security import check_password_hash, generate_password_hash
 
+import achievements
 import db
 import email_service
 import password_reset
@@ -327,7 +328,7 @@ def apply_changes(conn, user_id, changes):
     current = get_settings(conn, user_id)
     if current is None:
         return None, {"_form": "Account not found."}
-    new_email = False
+    new_email = False                   # (its owner has shown the password: see _proof_for_address)
 
     errors = {}
     core_updates = {}
@@ -395,8 +396,6 @@ def apply_changes(conn, user_id, changes):
         )
 
     conn.commit()
-    if new_email and not email_service.verification_wait(user_id):
-        email_service.send_welcome_and_verification_email(core_updates["email"])
     return get_settings(conn, user_id), {}
 
 
@@ -450,16 +449,44 @@ def read_settings(user_id):
     return jsonify({"settings": settings, "defaults": defaults()})
 
 
+def _proof_for_address(user_id, account, changes, password):
+    """Whoever has the address can have the account: that is where “Forgot password” sends the way in. So a new one needs the
+    password, as a new password and deleting the account do. The answer if that is missing, else None."""
+    if not isinstance(changes, dict) or "email" not in changes or is_guest():           # (a guest has none, apply_changes says so)
+        return None
+    wanted, error = _coerce("email", changes["email"])
+    if error or wanted == (account["email"] or "").strip().lower():
+        return None
+    if not account["password_set"]:
+        message = "Your account has no password yet. Set one first, with “Forgot password” on the login page."
+        return api_error(message, "NO_PASSWORD_SET", 400, fields={"email": message})
+    if not password:
+        message = "Enter your password to change your email address."
+        return api_error(message, "PASSWORD_REQUIRED", 403, fields={"email_password": message})
+    return _wrong_password(user_id, account["password_hash"], str(password), "email_password", "That’s not your password.")
+
+
 @settings_bp.route("/api/settings", methods=["POST"])
 @require_auth
 def write_settings(user_id):
-    changes = json_body().get("changes")
-    settings, errors = apply_changes(db.get_db(), user_id, changes)
+    conn, data = db.get_db(), json_body()
+    account = conn.execute("SELECT email, email_verified, password_hash, password_set FROM users WHERE id = %s", (user_id,)).fetchone()
+    changes = data.get("changes")
+    refusal = _proof_for_address(user_id, account, changes, data.get("password"))
+    if refusal:
+        return refusal
+    settings, errors = apply_changes(conn, user_id, changes)
     if errors:
         return api_error(
             "Some settings need attention.", "VALIDATION_FAILED", 400, fields=errors
         )
-    return jsonify({"success": True, "settings": settings})
+    answer = {"success": True, "settings": settings}
+    if settings["email"] != (account["email"] or ""):
+        # The old address is told, with a way back. Only one that had been confirmed: any other may be a stranger's, mistyped.
+        if account["email"] and account["email_verified"]:
+            email_service.send_address_changed_email(user_id, account["email"], settings["email"])
+        answer["confirmation_sent"] = not email_service.verification_wait(user_id) and email_service.send_verification_email(settings["email"])
+    return jsonify(answer)
 
 
 @settings_bp.route("/api/settings/reset", methods=["POST"])
@@ -504,7 +531,7 @@ def usage_summary(user_id):
     events = scalar(
         "SELECT COUNT(*) FROM events WHERE user_id = %s AND is_deleted = 0"
     )
-    badges = scalar("SELECT COUNT(*) FROM user_achievements WHERE user_id = %s")
+    badges = scalar("SELECT COUNT(*) FROM user_achievements WHERE user_id = %s AND left(achievement_id, 8) = 'mastery_'")    # those on Analytics
 
     import ai  # imported lazily: ai.py depends on planner, which uses this module
     ai_today = scalar(
@@ -549,9 +576,7 @@ def change_password(user_id):
 
     conn = db.get_db()
     if not has_password(conn, user_id):
-        return api_error(
-            "Your account uses Google sign-in and has no password yet. Use “Forgot password” "
-            "on the login page to set one.", "NO_PASSWORD_SET", 400)
+        return api_error("Your account has no password yet. Set one with “Forgot password” on the login page.", "NO_PASSWORD_SET", 400)
     stored_hash = _user_password_hash(conn, user_id)
     refusal = _wrong_password(user_id, stored_hash, current_password, "current_password",
                               "Your current password is incorrect.")
@@ -605,12 +630,6 @@ def _clear_focus_history(conn, user_id):
     ).rowcount
 
 
-def _clear_achievements(conn, user_id):
-    return conn.execute(
-        "DELETE FROM user_achievements WHERE user_id = %s", (user_id,)
-    ).rowcount
-
-
 def _clear_chat_history(conn, user_id):
     return conn.execute(            # their messages go with them
         "DELETE FROM chat_threads WHERE user_id = %s", (user_id,)
@@ -620,7 +639,7 @@ def _clear_chat_history(conn, user_id):
 DATA_TOOLS = {
     "completed-tasks": _clear_completed_tasks,
     "focus-history": _clear_focus_history,
-    "achievements": _clear_achievements,
+    "achievements": achievements.reset,
     "chat-history": _clear_chat_history,
 }
 
@@ -682,7 +701,7 @@ def delete_account(user_id):
 
 def _csv_safe(value):
     """Neutralise spreadsheet formula injection in exported cells."""
-    text = "" if value is None else str(value)
+    text = "" if value is None else ", ".join(map(str, value)) if isinstance(value, list) else str(value)
     return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
 
 
@@ -701,17 +720,38 @@ def _collect_export(conn, user_id):
         },
         "settings": {key: value for key, value in settings.items()
                      if key in PREFERENCES or key in ("default_focus_mins", "break_mins", "ai_tone")},
+        "notepad": conn.execute("SELECT focus_notes FROM users WHERE id = %s", (user_id,)).fetchone()["focus_notes"] or "",
         "tasks": _rows(
             conn,
-            """SELECT id, parent_id, title, subject, priority, due_date, due_time,
-                      estimated_minutes, completed, completed_at, archived_at, notes, created_at
-                 FROM planner_tasks WHERE user_id = %s AND (is_deleted = 0 OR archived_at IS NOT NULL) ORDER BY id""",
+            """SELECT t.id, t.parent_id, t.title, t.subject, t.priority, t.due_date, t.due_time, t.recurrence,
+                      t.estimated_minutes, t.completed, t.completed_at, t.archived_at, t.notes, t.created_at,
+                      ARRAY(SELECT d.depends_on_task_id FROM task_dependencies d WHERE d.task_id = t.id ORDER BY 1) AS waits_for
+                 FROM planner_tasks t WHERE t.user_id = %s AND (t.is_deleted = 0 OR t.archived_at IS NOT NULL) ORDER BY t.id""",
+            (user_id,),
+        ),
+        "rules": _rows(
+            conn,
+            """SELECT name, kind, source_nl AS written_as, lisp_code AS code, is_active, created_at
+                 FROM symbolic_rules WHERE user_id = %s ORDER BY id""",
+            (user_id,),
+        ),
+        "chats": _rows(
+            conn,
+            """SELECT t.id AS conversation, t.title, m.created_at, m.role AS said_by, m.content AS text
+                 FROM chat_messages m JOIN chat_threads t ON t.id = m.thread_id
+                WHERE m.user_id = %s ORDER BY t.id, m.id""",
+            (user_id,),
+        ),
+        "reviews": _rows(
+            conn,
+            """SELECT t.title AS task_title, s.reps AS reviews_done, s.last_reviewed_at, s.next_review_at
+                 FROM fsrs_states s JOIN planner_tasks t ON t.id = s.task_id WHERE s.user_id = %s AND t.is_deleted = 0 ORDER BY s.id""",
             (user_id,),
         ),
         "focus_sessions": _rows(
             conn,
             """SELECT fs.id, fs.mode, fs.status, fs.started_at, fs.completed_at,
-                      fs.duration_minutes, fs.note, pt.title AS task_title
+                      fs.duration_minutes, fs.outcome, fs.note, pt.title AS task_title
                  FROM focus_sessions fs
                  LEFT JOIN planner_tasks pt ON pt.id = fs.task_id AND pt.user_id = fs.user_id
                 WHERE fs.user_id = %s ORDER BY fs.id""",
@@ -761,17 +801,21 @@ def export_data(user_id):
     buffer = io.StringIO()
     writer = csv.writer(buffer)
     _csv_section(writer, "TASKS",
-                 ["id", "parent_id", "title", "subject", "priority", "due_date", "due_time",
-                  "estimated_minutes", "completed", "completed_at", "archived_at", "notes", "created_at"],
+                 ["id", "parent_id", "title", "subject", "priority", "due_date", "due_time", "recurrence",
+                  "estimated_minutes", "completed", "completed_at", "archived_at", "waits_for", "notes", "created_at"],
                  export["tasks"])
     _csv_section(writer, "FOCUS SESSIONS (UTC)",
                  ["id", "mode", "status", "started_at", "completed_at",
-                  "duration_minutes", "task_title", "note"],
+                  "duration_minutes", "outcome", "task_title", "note"],
                  export["focus_sessions"])
     _csv_section(writer, "CALENDAR EVENTS (UTC)",
                  ["id", "title", "description", "location", "category",
                   "start_time", "end_time", "is_all_day", "source"],
                  export["events"])
+    _csv_section(writer, "MEMORY REVIEWS (UTC)", ["task_title", "reviews_done", "last_reviewed_at", "next_review_at"], export["reviews"])
+    _csv_section(writer, "SCHEDULING RULES", ["name", "kind", "written_as", "code", "is_active", "created_at"], export["rules"])
+    _csv_section(writer, "SYLLABIX AI CHATS (UTC)", ["conversation", "title", "created_at", "said_by", "text"], export["chats"])
+    _csv_section(writer, "NOTEPAD", ["text"], [{"text": export["notepad"]}] if export["notepad"] else [])
     _csv_section(writer, "ACHIEVEMENTS", ["title", "description", "earned_at"],
                  export["achievements"])
     _csv_section(writer, "FEEDBACK (UTC)", ["created_at", "kind", "message", "route"], export["feedback"])

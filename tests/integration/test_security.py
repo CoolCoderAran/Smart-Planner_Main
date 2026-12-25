@@ -25,7 +25,7 @@ import pytest
 import safe_json
 from support.fakes import completion
 
-PUBLIC = {"home", "about", "login", "signup", "forgot_password", "reset_password", "verify_email", "terms", "privacy",
+PUBLIC = {"home", "about", "login", "signup", "forgot_password", "reset_password", "restore_address", "verify_email", "terms", "privacy",
           "contact", "favicon", "static", "google_signin", "google_signin_callback", "subscribe", "unsubscribe",
           "api_newsletter", "calendar_feed.private_feed", "logout", "health.healthz", "start_demo", "exit_demo"}
 CSRF_EXEMPT = {"unsubscribe"}                    # RFC 8058 one-click: the signed token in the URL is the credential
@@ -66,6 +66,7 @@ def test_every_protected_page_and_api_rejects_anonymous_readers(anon, method, ur
             assert not url.startswith("/api/") and r.headers["Location"].endswith("/login")
         else:
             assert r.get_json()["code"] in ("AUTH_REQUIRED", "UNAUTHENTICATED")
+            assert r.headers.get("X-Page-Outdated") == "1" or r.get_json()["code"] == "UNAUTHENTICATED"        # toast.js offers to reload
         assert b"<html" not in r.data or b"/login" in r.data
 
 
@@ -84,6 +85,7 @@ def test_every_protected_write_rejects_anonymous_callers_even_with_a_valid_csrf_
 def test_every_state_changing_route_requires_the_csrf_token(client, method, url, endpoint):
     r = client.raw.open(url, method=method, json={}, headers={"X-Requested-With": "XMLHttpRequest"})
     assert r.status_code == 403 and r.get_json()["code"] == "CSRF_FAILED"
+    assert r.headers["X-Page-Outdated"] == "1" and r.get_json()["error"] == "This page is out of date. Reload it, then try again."
     wrong = client.raw.open(url, method=method, json={}, headers={"X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": "nope"})
     assert wrong.status_code == 403
 

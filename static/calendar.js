@@ -922,6 +922,7 @@
     });
 
     /* ================================================================== boot */
+    var toCalendars = false;
     (function consumeRedirectParams() {
         var q = new URLSearchParams(window.location.search), changed = false;
         function take(name) { if (q.has(name)) { q.delete(name); changed = true; return true; } return false; }
@@ -929,13 +930,17 @@
         if (take("gcal_readonly")) alertBar("warn", "<strong>Google is connected read-only.</strong> You didn’t allow editing, so Syllabix can import events but not send them. Reconnect and keep “View and edit events” ticked.", "oauth-ro", { label: "Reconnect", connect: "google" });
         if (take("gcal_error")) alertBar("error", "Google Calendar couldn’t be connected. Please try again.", "oauth-err");
         if (take("outlook_connected")) alertBar("ok", "<strong>Outlook connected.</strong> Your first sync is running.", "oauth");
+        toCalendars = take("calendars");            // from the settings: to where calendars are added and removed
         if (take("outlook_error")) alertBar("error", "Outlook couldn’t be connected. Please try again.", "oauth-err");
         if (changed && window.history.replaceState) window.history.replaceState({}, "", window.location.pathname + (q.toString() ? "?" + q : ""));
     })();
 
     renderView();
-    refreshAll(false);
-    loadSubscription();
+    var loaded = Promise.all([refreshAll(false), loadSubscription()]);
+    if (toCalendars) {
+        window.SPShell.openInspector();
+        loaded.then(function () { $("#inspConnect").scrollIntoView({ block: "start" }); });
+    }
     setInterval(tickRail, 30000);
 
     window.SPCal = { zonedToMs: zonedToMs, keyOf: keyOf, addDays: addDays, weekStartKey: weekStartKey, dayStartMs: dayStartMs, layoutLanes: layoutLanes, normalise: normalise, ago: ago, state: state, setView: setView, go: go, openEditor: openEditor, parts: parts };

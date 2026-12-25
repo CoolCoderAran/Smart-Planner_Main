@@ -229,7 +229,7 @@ def test_a_reset_withdraws_the_other_links_of_this_account_only(app, account):
 
 @pytest.mark.parametrize("url, change", [
     ("/api/settings/password", lambda: {"current_password": OLD, "new_password": NEW, "confirm_password": NEW}),
-    ("/api/settings", lambda: {"changes": {"email": f"{uuid.uuid4().hex[:12]}@school.edu"}}),
+    ("/api/settings", lambda: {"changes": {"email": f"{uuid.uuid4().hex[:12]}@school.edu"}, "password": OLD}),
 ], ids=["password", "address"])
 def test_a_change_in_the_settings_withdraws_the_links(app, account, login, url, change):
     """A link that went to the old address must not open the account to whoever reads mail there."""

@@ -38,7 +38,7 @@ NOTE = "Sample data. It goes when the demo ends."
 # account of one's own are here: they go by a password or a signed link, never by the session of a guest.
 PUBLIC = frozenset({
     "static", "health", "home", "about", "terms", "privacy", "contact", "favicon", "calendar_feed.private_feed",
-    "login", "signup", "logout", "google_signin", "google_signin_callback", "forgot_password", "reset_password", "verify_email",
+    "login", "signup", "logout", "google_signin", "google_signin_callback", "forgot_password", "reset_password", "restore_address", "verify_email",
     "unsubscribe", "start_demo", "exit_demo",
 })
 # And this is the demo: it only ever touches the rows of the account that asks.
@@ -50,7 +50,7 @@ OPEN = frozenset({
     "ai.accept_proposed_task",
     "settings_api.read_settings", "settings_api.write_settings", "settings_api.reset_settings", "settings_api.usage_summary",
     "settings_api.clear_data", "settings_api.export_data",
-    "calendar_hub.list_connections", "calendar_hub.google_status", "calendar_hub.subscription_info", "calendar_hub.stats",
+    "calendar_hub.list_connections", "calendar_hub.subscription_info", "calendar_hub.stats",
     "calendar_hub.sync_history",
 })
 

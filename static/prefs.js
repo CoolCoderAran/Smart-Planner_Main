@@ -58,7 +58,7 @@
                     Object.keys(window.APP_PREFS).forEach(function (key) {
                         if (key in data.settings) window.APP_PREFS[key] = data.settings[key];
                     });
-                    apply(window.APP_PREFS);
+                    apply(Object.assign({}, window.APP_PREFS, { theme: null }));         // (that has changed at once, see theme.js, and maybe once more since)
                 }
                 return data;
             });

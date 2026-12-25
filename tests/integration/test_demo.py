@@ -139,8 +139,8 @@ def test_the_banner_is_on_every_page_for_guests_and_for_nobody_else(guest, clien
 
 def test_guests_are_not_shown_what_they_cannot_use(guest, client):
     theirs, mine = guest.raw.get("/settings").get_data(as_text=True), client.raw.get("/settings").get_data(as_text=True)
-    assert "is-demo" in theirs and "Signed in as" not in theirs and "@demo.invalid</strong>" not in theirs
-    assert "settings-page is-demo" not in mine and "Signed in as" in mine
+    assert "is-demo" in theirs and "Logged in as" not in theirs and "@demo.invalid</strong>" not in theirs
+    assert "settings-page is-demo" not in mine and "Logged in as" in mine
     hidden = re.findall(r'(?:data-row|id)="([a-z_]+)"[^>]*data-own-account', theirs)
     assert set(hidden) == {"username", "email", "member_since", "integrations", "security"}
     assert 'data-demo="true"' in guest.raw.get("/calendar").get_data(as_text=True)

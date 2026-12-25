@@ -73,7 +73,7 @@ import weekly_reset
 from timezones import clock, day_bounds, user_zone, zone
 
 from api import api_error, json_body, sent_fields, site_url, truthy, wants_json
-from auth import (get_authenticated_user_id, has_account, is_guest, pkce_pair, require_auth, require_auth_page, same_secret,
+from auth import (get_authenticated_user_id, has_account, is_guest, outdated, pkce_pair, require_auth, require_auth_page, same_secret,
                   sign_out)
 from validator import email_is_plausible
 
@@ -282,7 +282,9 @@ def protect_state_changes():
 
     if not same_secret(supplied, expected):
         if wants_json():
-            return api_error("CSRF validation failed.", "CSRF_FAILED", 403)
+            return outdated("This page is out of date. Reload it, then try again.", "CSRF_FAILED", 403)
+        if request.endpoint == "logout" and get_authenticated_user_id() is None:
+            return redirect(url_for("login"))                       # signed out in another tab: that was all they wanted
         if request.endpoint == "start_demo" and get_authenticated_user_id() is not None:
             return redirect(url_for("planner.planner_index"))       # an old page, from the back button: the demo is running already
         flash("Your form expired. Please try again.")
@@ -963,7 +965,7 @@ def resend_verification():
         response.headers["Retry-After"] = str(wait)
         return response
 
-    sent = email_service.send_welcome_and_verification_email(row["email"])
+    sent = email_service.send_verification_email(row["email"])
     if wants_json():
         if not sent:
             return api_error("Email isn't available right now. Please try again later.",
@@ -974,24 +976,50 @@ def resend_verification():
 
 @app.context_processor
 def inject_email_state():
-    """Lets any template (e.g. the dashboard) call ``email_unverified()``.
+    """Lets any template (e.g. the dashboard) call ``email_unverified()``: the address that waits to be confirmed, or "".
 
     Lazy on purpose: the query only runs where a template actually calls it.
     """
     def email_unverified():
         user_id = get_authenticated_user_id()
         if user_id is None or is_guest():
-            return False
+            return ""
         try:
             row = db.get_db().execute(
                 "SELECT email, email_verified FROM users WHERE id = %s", (user_id,)
             ).fetchone()
         except Exception:
             db.get_db().rollback()
-            return False
-        return bool(row and row["email"] and not row["email_verified"])
+            return ""
+        return row["email"] or "" if row and not row["email_verified"] else ""
 
     return {"email_unverified": email_unverified}
+
+
+@app.route("/restore-address/<token>", methods=["GET", "POST"])
+def restore_address(token):
+    """“This wasn't me”, from the notice that an account has a new address (email_service.send_address_changed_email). It went to
+    the old one, which had been confirmed. Puts that back, signs out every device and leads on to a new password."""
+    status, was = email_service.read_restore_token(token)
+    if status != "ok":
+        return make_response(render_template("restore_address.html", state=status), 410 if status == "expired" else 400)
+    if request.method == "GET":             # mail scanners follow links, and that must not change anything
+        return render_template("restore_address.html", state="confirm", email=was["email"])
+
+    conn = db.get_db()
+    try:
+        found = conn.execute(
+            """UPDATE users SET email = %s, email_verified = TRUE, session_version = COALESCE(session_version, 0) + 1
+                WHERE id = %s RETURNING id""", (was["email"], was["id"])).fetchone()
+    except pg_errors.UniqueViolation:       # by now the address belongs to another account
+        found = None
+    if found is None:
+        conn.rollback()
+        return make_response(render_template("restore_address.html", state="invalid"), 400)
+    password_reset.withdraw(conn, was["id"])            # links that went to the other address
+    way_in = password_reset.issue(conn, was["email"])
+    conn.commit()
+    return redirect(url_for("reset_password", token=way_in))
 
 
 # ---------------------------------------------------------------------------

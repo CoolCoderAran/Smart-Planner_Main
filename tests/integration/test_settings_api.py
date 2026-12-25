@@ -96,30 +96,59 @@ def test_the_study_day_must_end_after_it_starts(user):
     assert save(user, work_start="06:00", work_end="23:30").status_code == 200
 
 
+def readdress(c, email, password=PW, **more):
+    return c.post("/api/settings", json={"changes": {"email": email, **more}, "password": password})
+
+
 def test_email_changes_are_normalised_and_must_be_unique(user, make_user, sql):
     other = make_user(email="taken@syllabix.test")
-    assert save(user, email="  Taken@Syllabix.TEST ").get_json()["fields"] == {"email": "That email is already used by another account."}
-    r = save(user, email="  New.Address@Example.COM ")
+    assert readdress(user, "  Taken@Syllabix.TEST ").get_json()["fields"] == {"email": "That email is already used by another account."}
+    r = readdress(user, "  New.Address@Example.COM ")
     assert r.status_code == 200 and r.get_json()["settings"]["email"] == "new.address@example.com"
     assert sql.scalar("SELECT email FROM users WHERE id = %s", other) == "taken@syllabix.test"
 
 
 def test_two_students_taking_one_address_at_the_same_moment_do_not_both_get_it(make_client, sql, meet, at_once):
-    a, b = make_client(), make_client()
+    a, b = (make_client(password_hash=generate_password_hash(PW)) for _ in range(2))
     a.get("/api/settings"), b.get("/api/settings")
     meet(psycopg.Cursor, "execute", when=lambda _cursor, query, *_: "WHERE lower(email)" in str(query))     # both have seen that it is free
-    answers = at_once(*(lambda c=c: save(c, email="wanted@syllabix.test") for c in (a, b)))
+    answers = at_once(*(lambda c=c: readdress(c, "wanted@syllabix.test") for c in (a, b)))
     assert sorted(r.status_code for r in answers) == [200, 400]
     refused = next(r for r in answers if r.status_code == 400)
     assert refused.get_json()["fields"] == {"email": "That email is already used by another account."}
     assert sql.scalar("SELECT COUNT(*) FROM users WHERE email = 'wanted@syllabix.test'") == 1
 
 
-WRONG = [("/api/settings/password", {"current_password": "nope", "new_password": "N3w-Passw0rd-Here!", "confirm_password": "N3w-Passw0rd-Here!"}),
+def test_a_new_address_needs_the_password(user, sql):
+    """Whoever has the address can have the account: that is where “Forgot password” sends the way in."""
+    was = sql.scalar("SELECT email FROM users WHERE id = %s", user.user_id)
+    for password, code, message in ((None, "PASSWORD_REQUIRED", "Enter your password to change your email address."), ("", "PASSWORD_REQUIRED", None),
+                                    ("nope", "WRONG_PASSWORD", "That’s not your password.")):
+        r = readdress(user, "mine-now@example.com", password, display_name="Somebody else")
+        assert (r.status_code, r.get_json()["code"]) == (403, code) and set(r.get_json()["fields"]) == {"email_password"}
+        assert message in (None, r.get_json()["error"])
+    now = user.get("/api/settings").get_json()["settings"]
+    assert now["email"] == was and now["display_name"] != "Somebody else"                       # nothing of it is saved
+    assert save(user, email=f"  {was.upper()} ", display_name="Ana").status_code == 200          # that is no new address
+    assert readdress(user, "not-an-address", None).get_json()["fields"] == {"email": "Enter a valid email address."}
+    assert readdress(user, "mine-now@example.com").status_code == 200
+
+
+def test_an_account_without_a_password_sets_one_before_the_address_changes(make_client, sql):
+    """It was made with Google. The link for a first password goes to the old address, and that is the proof."""
+    c = make_client(password_hash="x", password_set=False)
+    was = sql.scalar("SELECT email FROM users WHERE id = %s", c.user_id)
+    r = readdress(c, "elsewhere@example.com", "")
+    assert (r.status_code, r.get_json()["code"]) == (400, "NO_PASSWORD_SET") and "Forgot password" in r.get_json()["fields"]["email"]
+    assert sql.scalar("SELECT email FROM users WHERE id = %s", c.user_id) == was
+
+
+WRONG = [("/api/settings", {"changes": {"email": "elsewhere@example.com"}, "password": "nope"}),
+         ("/api/settings/password", {"current_password": "nope", "new_password": "N3w-Passw0rd-Here!", "confirm_password": "N3w-Passw0rd-Here!"}),
          ("/api/settings/delete-account", {"confirmation": "DELETE", "password": "nope"})]
 
 
-def test_guessing_the_password_in_the_settings_is_limited_across_both_forms(user, sql):
+def test_guessing_the_password_in_the_settings_is_limited_across_all_three_forms(user, sql):
     """A browser left open must not be a way to find the password out."""
     limit = settings_store.PASSWORD_FAILURES[0]
     codes = [user.post(url, json=body).status_code for url, body in (WRONG * limit)[:limit + 2]]
@@ -235,7 +264,8 @@ def test_a_google_only_account_is_told_to_set_a_password_first(make_client):
 @pytest.fixture
 def history(user, make_client, seed, sql):
     stranger = make_client()
-    ach = sql.scalar("SELECT id FROM achievements ORDER BY id LIMIT 1")
+    user.get("/api/achievements")                         # (writes down which badges there are)
+    ach = "mastery_night_owl"
     for uid in (user.user_id, stranger.user_id):
         seed.task(uid, "Open")
         seed.task(uid, "Done", completed=1)
@@ -266,6 +296,33 @@ def test_each_data_tool_clears_exactly_its_data_for_this_student(user, history, 
     else:
         assert sql.scalar(count, user.user_id) == sql.scalar(f"{count} AND {kept_where}", user.user_id)
     assert sql.scalar(count, history.user_id) == theirs                                    # nobody else's data moves
+
+
+def test_reset_badges_stay_away_and_can_be_earned_again(make_client, seed, sql):
+    """They are worked out from what the student has done, so all of them used to be back as soon as Analytics was opened."""
+    c, now = make_client("America/New_York"), datetime.now(timezone.utc)
+    task = seed.task(c.user_id, "Vocabulary")
+
+    def session(ago):
+        seed.focus_session(c.user_id, duration_minutes=70, started_at=utc(now - ago - timedelta(minutes=70)), completed_at=utc(now - ago))
+    for days in (1, 2, 3):
+        session(timedelta(days=days))
+    c.post("/api/rules", json={"lisp_code": "(defrule mine :soft (task) 1)"})
+    sql("INSERT INTO fsrs_states (user_id, task_id, reps) VALUES (%s, %s, 12)", c.user_id, task)
+    sql("INSERT INTO rescue_proposals (user_id, payload, consumed_at) VALUES (%s, '{}', now() - interval '5 hours')", c.user_id)
+    sql("UPDATE symbolic_rules SET created_at = created_at - interval '5 hours' WHERE user_id = %s", c.user_id)
+    badges = lambda: {b["id"].removeprefix("mastery_") for b in c.get("/api/achievements").get_json()["badges"] if b["unlocked"]}      # noqa: E731
+    had = badges()
+    assert {"first_flame", "deep_diver", "flow_master", "rule_architect", "rescue_pilot", "memory_keeper"} <= had
+    assert c.get("/api/settings/usage").get_json()["achievements"] == len(had)                  # the same number as on Analytics
+    assert c.post("/api/settings/data/achievements", json={"confirm": True}).get_json()["removed"] == len(had)
+    assert badges() == set() and c.get("/api/settings/usage").get_json()["achievements"] == 0
+    c.post("/planner/add", json={"title": "Essay"})                                             # (looks for badges as well)
+    assert badges() == set()
+    sql("UPDATE users SET badges_since = badges_since - interval '3 hours' WHERE id = %s", c.user_id)
+    session(timedelta(hours=1))
+    sql("UPDATE fsrs_states SET reps = 22 WHERE task_id = %s", task)
+    assert badges() == {"deep_diver", "flow_master", "memory_keeper"}                            # but not three days in a row
 
 
 @pytest.mark.parametrize("body", [{}, {"confirm": "true"}, {"confirm": 1}, {"confirm": False}])
@@ -330,7 +387,35 @@ def test_the_json_export_is_complete_and_raw(exportable):
     r = exportable.raw.get("/settings/export?format=JSON")
     assert r.status_code == 200 and r.mimetype == "application/json"
     data = json.loads(r.get_data(as_text=True))
-    assert {"exported_at", "note", "profile", "settings", "tasks", "focus_sessions", "events", "achievements"} <= set(data)
+    assert {"exported_at", "note", "profile", "settings", "tasks", "focus_sessions", "events", "achievements", "rules", "chats", "reviews", "notepad"} <= set(data)
     titles = [t["title"] for t in data["tasks"]]
     assert "=HYPERLINK(\"http://evil\")" in titles and "Trashed" not in titles                # JSON keeps values verbatim
     assert data["profile"]["timezone"] == "America/New_York" and "password_hash" not in json.dumps(data)
+
+
+def test_the_export_has_everything_a_student_has_written(user, make_client, seed, sql):
+    """Chats, rules, the notepad and the notes of a session used to be missing, although it says “everything you’ve created”."""
+    stranger = make_client()
+    for uid, whose in ((user.user_id, "my"), (stranger.user_id, "THEIR")):
+        first, second = seed.task(uid, f"{whose} reading"), seed.task(uid, f"{whose} essay", recurrence="weekly:mon")
+        sql("INSERT INTO task_dependencies (user_id, task_id, depends_on_task_id) VALUES (%s, %s, %s)", uid, second, first)
+        seed.focus_session(uid, task_id=second, duration_minutes=40, note=f"{whose} session note", outcome="progress")
+        sql("UPDATE users SET focus_notes = %s WHERE id = %s", f"{whose} notepad", uid)
+        sql.insert("symbolic_rules", user_id=uid, name="calm", kind="soft", source_nl=f"{whose} wish", lisp_code=f'(defrule calm :soft "{whose} rule" (task) 1)')
+        sql("INSERT INTO fsrs_states (user_id, task_id, reps) VALUES (%s, %s, 3)", uid, first)
+        thread = sql.insert("chat_threads", user_id=uid, title=f"{whose} chat")
+        for role, text in (("user", f"{whose} question"), ("assistant", f"{whose} answer")):
+            sql("INSERT INTO chat_messages (thread_id, user_id, role, content) VALUES (%s, %s, %s, %s)", thread, uid, role, text)
+    text = user.raw.get("/settings/export?format=json").get_data(as_text=True)
+    data = json.loads(text)
+    assert data["notepad"] == "my notepad" and [(m["title"], m["said_by"], m["text"]) for m in data["chats"]] == [
+        ("my chat", "user", "my question"), ("my chat", "assistant", "my answer")]
+    assert [(r["written_as"], r["code"]) for r in data["rules"]] == [("my wish", '(defrule calm :soft "my rule" (task) 1)')]
+    assert [(t["title"], t["recurrence"], len(t["waits_for"])) for t in data["tasks"]] == [("my reading", None, 0), ("my essay", "weekly:mon", 1)]
+    assert data["tasks"][1]["waits_for"] == [data["tasks"][0]["id"]] and data["reviews"][0]["reviews_done"] == 3
+    assert data["focus_sessions"][0]["note"] == "my session note" and data["focus_sessions"][0]["outcome"] == "progress"
+    table = user.raw.get("/settings/export").get_data(as_text=True)
+    cells = [cell for row in csv.reader(io.StringIO(table)) for cell in row]
+    for wanted in ("my notepad", "my question", "my answer", "my wish", "my session note", "weekly:mon", "NOTEPAD", "SCHEDULING RULES", "SYLLABIX AI CHATS (UTC)"):
+        assert wanted in cells, wanted
+    assert str(data["tasks"][0]["id"]) in cells and "THEIR" not in table + text
