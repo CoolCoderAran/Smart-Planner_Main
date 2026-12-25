@@ -111,7 +111,7 @@ class TestGoogleSync:
         assert r1["pulled"] == 2
         assert sql.scalar("SELECT COUNT(*) FROM events WHERE user_id = %s AND provider = 'google' AND is_deleted = 0 "
                           "AND external_id IN ('rem1','rem2')", g.uid) == 2
-        assert sql.scalar("SELECT COUNT(*) FROM planner_tasks WHERE user_id = %s AND subject = 'Google Calendar'", g.uid) == 2
+        assert sql.scalar("SELECT COUNT(*) FROM planner_tasks WHERE user_id = %s", g.uid) == 0          # a class is no task
         tok = g.conn_row()["sync_token"]
         assert tok and tok.startswith("tok")
         g.fake.remote_edit("rem1", summary="Remote class (edited)")

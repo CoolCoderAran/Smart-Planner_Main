@@ -1171,15 +1171,6 @@ def dashboard(user_id):
     ).fetchall()
     active_tasks = [dict(task) for task in tasks if not task["completed"]]
 
-    today_events_count = conn.execute(
-        """SELECT COUNT(*) AS n
-             FROM events
-            WHERE user_id = %s AND is_deleted = 0
-              AND ((is_all_day = 0 AND start_time >= %s AND start_time < %s)
-                   OR (is_all_day = 1 AND start_time <= %s AND end_time > %s))""",
-        (user_id, start_utc, end_utc, today_str, today_str),
-    ).fetchone()["n"]
-
     focus_today = conn.execute(
         """SELECT COALESCE(SUM(duration_minutes), 0) AS minutes
            FROM focus_sessions
@@ -1200,14 +1191,12 @@ def dashboard(user_id):
     # Additive and failure-tolerant: the classic dashboard values below must still
     # render if this block ever has a problem.
     try:
-        workspace = dashboard_data.build(
-            conn, user_id, user_tz, now, prefs, active_tasks,
-            show_events=bool(prefs.get("dashboard_show_events", True)),
-        )
+        workspace = dashboard_data.build(conn, user_id, user_tz, now, prefs, active_tasks)
     except Exception:
         conn.rollback()
         app.logger.exception("Could not build dashboard workspace data")
-        workspace = {"week": [], "timeline": None, "pressure": None, "velocity": None, "unscheduled": [], "waiting": []}
+        workspace = {"week": [], "pressure": None, "velocity": None, "unscheduled": [], "waiting": []}
+    today_events_count = workspace["week"][0]["event_count"] if workspace["week"] else 0
     who = prefs.get("display_name") or session.get("username") or "there"
     first_name = str(who).strip().split(" ")[0][:24] or "there"
 

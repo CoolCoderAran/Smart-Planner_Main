@@ -11,7 +11,7 @@
     ('analytics', '/analytics', 'Analytics',    'chart-column'),
 ] %}
 {% set _name = user_prefs.display_name or session.get('username') or 'Student' %}
-<aside class="ws-rail" id="rail" aria-label="Workspace navigation">
+<aside class="ws-rail{% if rail_extra %} has-lists{% endif %}" id="rail" aria-label="Workspace navigation">
     <div class="rail-top">
         <a href="/dashboard" class="rail-brand" aria-label="Syllabix dashboard">
             <img src="{{ url_for('static', filename='logo.svg') }}" alt="" width="30" height="30">
@@ -22,7 +22,7 @@
         </button>
     </div>
 
-    <nav class="rail-nav{% if rail_extra %} rail-nav-compact{% endif %}" aria-label="Primary">
+    <nav class="rail-nav" aria-label="Primary">
         {% for key, href, label, icon in _nav %}
         <a href="{{ href }}" class="rail-link{% if active_page == key %} is-active{% endif %}"{% if active_page == key %} aria-current="page"{% endif %} title="{{ label }}">{{ _i(icon) }}<span class="rail-label">{{ label }}</span></a>
         {% endfor %}

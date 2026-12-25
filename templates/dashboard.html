@@ -59,7 +59,7 @@
 </li>
 {% endmacro %}
 
-<div id="workspace" class="ws min-h-screen w-full" data-rail="expanded" data-inspector="closed"
+<div id="workspace" class="ws min-h-screen w-full" data-rail="expanded" data-inspector="closed" data-inspector-key="sp_dash_panel"
      data-study-mode="{{ study_mode or '' }}" data-has-sample="{{ 'true' if has_sample_data else 'false' }}"
      data-onboarding="{{ 'required' if show_onboarding else 'done' }}">
 
@@ -204,31 +204,31 @@
                                     <h3>{{ icon('calendar-days', 'ic ic-sm') }} Timeline</h3>
                                     <span class="col-sub">{{ day.long_label }}</span>
                                 </div>
+                                {% if user_prefs.dashboard_show_events %}
                                 {% if day.all_day %}
                                 <ul class="allday">
-                                    {% for ev in day.all_day %}<li>{{ ev.title }}</li>{% endfor %}
+                                    {% for ev in day.all_day %}<li>{{ ev.title }}{% if ev.note %} <span>{{ ev.note }}</span>{% endif %}</li>{% endfor %}
                                 </ul>
                                 {% endif %}
-                                {% if user_prefs.dashboard_show_events and timeline %}
-                                <div class="timeline" style="height: {{ timeline.height_px + 16 }}px">
-                                    {% for h in timeline.hours %}
+                                <div class="timeline" style="height: {{ day.timeline.height_px + 16 }}px">
+                                    {% for h in day.timeline.hours %}
                                     <div class="tl-hour" style="top: {{ h.top + 8 }}px"><span>{{ h.label }}</span></div>
                                     {% endfor %}
                                     <div class="tl-events">
                                         {% for ev in day.events %}
-                                        <a href="/calendar" class="tl-event{% if ev.height < 40 %} is-short{% endif %}" title="{{ ev.title }} · {{ ev.start_label }} – {{ ev.end_label }}{% if ev.why %} · Why here? {{ ev.why.facts | join(' · ') }}{% endif %}"
+                                        <a href="/calendar" class="tl-event{% if ev.height < 40 %} is-short{% endif %}" title="{{ ev.title }} · {{ ev.when }}{% if ev.why %} · Why here? {{ ev.why.facts | join(' · ') }}{% endif %}"
                                            style="top: {{ ev.top + 8 }}px; height: {{ ev.height }}px; left: calc({{ ev.left_pct }}% + 2px); width: calc({{ ev.width_pct }}% - 4px)">
                                             <strong>{{ ev.title }}</strong>
-                                            <span class="tl-sub"><span>{{ ev.start_label }} – {{ ev.end_label }}</span>
+                                            <span class="tl-sub"><span>{{ ev.when }}</span>
                                                 {% if ev.why %}<span class="why why-{{ ev.why.kind }}">{{ icon(ev.why.icon) }}<span><span class="sr-only">Why here: </span>{{ ev.why.text }}</span></span>{% endif %}</span>
                                         </a>
                                         {% endfor %}
-                                        {% if day.is_today and timeline.now_px is not none %}
-                                        <div class="tl-now" style="top: {{ timeline.now_px + 8 }}px" role="img" aria-label="Current time"></div>
+                                        {% if day.timeline.now_px is not none %}
+                                        <div class="tl-now" style="top: {{ day.timeline.now_px + 8 }}px" role="img" aria-label="Current time"></div>
                                         {% endif %}
                                     </div>
                                 </div>
-                                {% if not day.events %}
+                                {% if not day.events and not day.all_day %}
                                 <p class="empty">Nothing on the calendar. A clear runway for focus blocks.</p>
                                 {% endif %}
                                 {% else %}
@@ -426,6 +426,7 @@
 <script type="application/json" id="barKnows">{{ bar | tojson }}</script>
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <script src="{{ url_for('static', filename='prefs.js') }}"></script>
+<script src="{{ url_for('static', filename='shell.js') }}?v=2.0"></script>
 <script src="{{ url_for('static', filename='toast.js') }}?v=1.0"></script>
 <script src="{{ url_for('static', filename='planner_nlp.js') }}?v=1.0"></script>
 <script src="{{ url_for('static', filename='quick_add.js') }}?v=1.0"></script>

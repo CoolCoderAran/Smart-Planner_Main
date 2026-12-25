@@ -21,7 +21,7 @@
 <svg class="{{ cls }}" aria-hidden="true" focusable="false"><use href="#i-{{ name }}"/></svg>
 {%- endmacro %}
 
-<div id="workspace" class="ws pl-ws" data-rail="expanded" data-inspector="closed" data-inspector-default="closed">
+<div id="workspace" class="ws pl-ws" data-rail="expanded" data-inspector="closed">
 
     <!-- ============================================================ RAIL: Planner context modules -->
     {% set rail_extra %}
@@ -170,7 +170,7 @@
 <script type="application/json" id="app-prefs">{{ user_prefs | tojson }}</script>
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <script src="{{ url_for('static', filename='prefs.js') }}"></script>
-<script src="{{ url_for('static', filename='shell.js') }}?v=1.1"></script>
+<script src="{{ url_for('static', filename='shell.js') }}?v=2.0"></script>
 <script src="{{ url_for('static', filename='planner_nlp.js') }}?v=1.0"></script>
 <script src="{{ url_for('static', filename='quick_add.js') }}?v=1.0"></script>
 <script src="{{ url_for('static', filename='toast.js') }}?v=1.0"></script>

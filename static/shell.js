@@ -1,7 +1,10 @@
-/* Workspace shell shared by every signed-in page (rail collapse, drawers, theme pill).
- * Pages without an inspector (Planner, AI, Focus, Analytics, Settings) simply omit #inspector.
- * Uses the same localStorage keys as the dashboard so the layout a student chose carries over.
- *   window.SPShell.{openInspector, closeInspector, isInspectorOpen} */
+/* Workspace shell shared by every signed-in page: the side bar, the panel on the right, the drawers of small screens, the theme pill.
+ * Pages without a panel simply omit #inspector.
+ *   window.SPShell.openInspector(by)     by: the id of the element that gets the focus back when it is closed again
+ *   window.SPShell.closeInspector()  .isInspectorOpen()  .closeRail()
+ * A panel is closed until the student opens it (DESIGN_RULES.md, rule 8). With data-inspector-key on #workspace it then stays the way
+ * they leave it on a wide screen, where it has a column of its own. Without one (the Planner) it belongs to a single task.
+ * document "shell:inspector" {open, was, byStudent} follows every change. */
 (function () {
     "use strict";
     var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -38,38 +41,45 @@
     }
     if (railOpen) railOpen.addEventListener("click", function () { setRailDrawer(true); });
 
-    /* inspector */
+    /* panel */
     var inspector = $("#inspector"), toggle = $("#inspectorToggle"), closeBtn = $("#inspectorClose");
-    // Pages whose inspector is a per-item slide-over (Planner) start closed and don't share the
-    // calendar's remembered open/closed state.
-    var startsClosed = ws.getAttribute("data-inspector-default") === "closed";
-    function setInspector(open, remember) {
+    var KEY = ws.getAttribute("data-inspector-key"), openedBy = "inspectorToggle";
+    function isOpen() { return ws.getAttribute("data-inspector") === "open"; }
+    function remembered() { return !!KEY && WIDE.matches && store(KEY) === "open"; }
+    function setInspector(open, byStudent) {
+        var was = isOpen();
         ws.setAttribute("data-inspector", open ? "open" : "closed");
         if (toggle) toggle.setAttribute("aria-expanded", String(open));
         if (inspector) { if (open) inspector.removeAttribute("inert"); else inspector.setAttribute("inert", ""); }
-        if (remember && !startsClosed) store("sp_ws_inspector", open ? "open" : "closed");
+        if (byStudent && KEY && WIDE.matches) store(KEY, open ? "open" : "closed");
         syncScrim();
-        document.dispatchEvent(new CustomEvent("shell:inspector", { detail: { open: open } }));
+        document.dispatchEvent(new CustomEvent("shell:inspector", { detail: { open: open, was: was, byStudent: !!byStudent } }));
     }
-    setInspector(inspector && !startsClosed && WIDE.matches ? store("sp_ws_inspector") !== "closed" : false, false);
+    function closeAndGoBack() {
+        setInspector(false, true);
+        var back = document.getElementById(openedBy) || toggle;
+        if (back) back.focus({ preventScroll: true });
+    }
+    setInspector(remembered(), false);
     if (toggle) toggle.addEventListener("click", function () {
-        setInspector(ws.getAttribute("data-inspector") !== "open", true);
-        if (ws.getAttribute("data-inspector") === "open" && !WIDE.matches) inspector.focus();
+        openedBy = "inspectorToggle";
+        setInspector(!isOpen(), true);
+        if (isOpen() && !WIDE.matches) inspector.focus();
     });
-    if (closeBtn) closeBtn.addEventListener("click", function () { setInspector(false, true); if (toggle) toggle.focus(); });
-    WIDE.addEventListener("change", function (e) { if (inspector && !startsClosed) setInspector(e.matches ? store("sp_ws_inspector") !== "closed" : false, false); });
+    if (closeBtn) closeBtn.addEventListener("click", closeAndGoBack);
+    WIDE.addEventListener("change", function () { if (KEY) setInspector(remembered(), false); });
     function syncScrim() {
-        var drawer = ws.getAttribute("data-rail-open") === "true" || (ws.getAttribute("data-inspector") === "open" && !WIDE.matches);
+        var drawer = ws.getAttribute("data-rail-open") === "true" || (isOpen() && !WIDE.matches);
         if (scrim) scrim.hidden = !drawer;
         $(".ws-main", ws).toggleAttribute("inert", drawer);     // Tab stays in the drawer, as the scrim keeps the mouse there
     }
-    if (scrim) scrim.addEventListener("click", function () { setRailDrawer(false); setInspector(false, false); });
+    if (scrim) scrim.addEventListener("click", function () { setRailDrawer(false); setInspector(false, true); });
     COMPACT.addEventListener("change", function () { setRailDrawer(false); labelCollapse(); });
     window.SPShell = {
-        openInspector: function () { setInspector(true, false); },
+        openInspector: function (by) { if (by) openedBy = by; setInspector(true, !!by); },
         closeInspector: function () { setInspector(false, false); },
         closeRail: function () { setRailDrawer(false); },
-        isInspectorOpen: function () { return ws.getAttribute("data-inspector") === "open"; }
+        isInspectorOpen: isOpen
     };
 
     /* theme pill */
@@ -105,7 +115,7 @@
             if (e.key !== "Escape" || ws.hasAttribute("inert")) return;             // a window in front has its own Esc
             if (!menu.hidden) { setMenu(false); themeBtn.focus(); }
             else if (ws.getAttribute("data-rail-open") === "true") setRailDrawer(false);
-            else if (inspector && !startsClosed && !WIDE.matches && ws.getAttribute("data-inspector") === "open") { setInspector(false, false); if (toggle) toggle.focus(); }
+            else if (KEY && !WIDE.matches && isOpen()) closeAndGoBack();
         });
     }
 

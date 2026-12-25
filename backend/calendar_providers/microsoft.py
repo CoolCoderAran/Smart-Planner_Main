@@ -26,8 +26,6 @@ SCOPES = "offline_access User.Read Calendars.ReadWrite"
 CREATION_KEY = "String {6f0a3c52-9d1e-4b7a-8c55-2e4f7b1d90a3} Name SyllabixCreationKey"         # a property of the event that only apps see
 PREFER_READ = 'outlook.timezone="UTC", odata.maxpagesize=100, outlook.body-content-type="text"'
 PREFER_WRITE = 'outlook.timezone="UTC"'
-SETUP_HINT = ("Outlook sync isn't set up on this server. An admin needs to set MS_CLIENT_ID and "
-              "MS_CLIENT_SECRET (Azure app registration).")
 
 
 def _auth_url_base() -> str:

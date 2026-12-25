@@ -53,11 +53,12 @@ def test_ics_transp_and_outlook_busy_status_are_honoured_and_default_is_busy():
 
 
 # --------------------------------------------------------------------------- Outlook OAuth
-def test_outlook_needs_both_client_variables_and_says_which(monkeypatch):
-    monkeypatch.delenv("MS_CLIENT_ID", raising=False)
-    monkeypatch.delenv("MS_CLIENT_SECRET", raising=False)
-    hint = {p["id"]: p for p in eng.provider_availability()}["microsoft"]
-    assert hint["configured"] is False and "MS_CLIENT_ID" in hint["setup_hint"] and "MS_CLIENT_SECRET" in hint["setup_hint"]
+def test_outlook_needs_both_client_variables_and_a_student_reads_nothing_about_them(monkeypatch):
+    for name in ("MS_CLIENT_ID", "MS_CLIENT_SECRET", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"):
+        monkeypatch.delenv(name, raising=False)
+    offered = {p["id"]: (p["configured"], p["setup_hint"]) for p in eng.provider_availability()}
+    assert offered == {"google": (False, "Not available here yet."), "microsoft": (False, "Not available here yet."),
+                       "apple": (True, ""), "ics": (True, "")}
     monkeypatch.setenv("MS_CLIENT_ID", "msid")
     monkeypatch.setenv("MS_CLIENT_SECRET", "mssecret")
     assert {p["id"]: p for p in eng.provider_availability()}["microsoft"]["configured"] is True

@@ -11,6 +11,7 @@ Guarantees for every response in this module
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 import time
 from functools import wraps
@@ -124,6 +125,8 @@ def sync_one(user_id, connection_id):
         result = engine.sync_connection(conn, user_id, connection_id)
     except LookupError:
         return api_error("Calendar not found.", "NOT_FOUND", 404)
+    if result is None:
+        return api_error("This calendar came from a file. Import a newer file to update it.", "NO_LINK", 400)
     return jsonify({"results": [result], **_connections_payload(conn, user_id)})
 
 
@@ -150,8 +153,7 @@ def google_status(user_id):
 @require_auth
 def google_connect(user_id):
     if not config.google_client().configured:
-        return api_error("Google Calendar sync isn't set up on this server. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.",
-                         "GOOGLE_NOT_CONFIGURED", 503)
+        return api_error("Google Calendar can't be connected here yet.", "GOOGLE_NOT_CONFIGURED", 503)
     state = secrets.token_urlsafe(24)
     session["google_oauth_state"] = state
     session["google_oauth_ts"] = int(time.time())
@@ -162,7 +164,7 @@ def google_connect(user_id):
 @require_auth
 def google_callback(user_id):
     if not config.google_client().configured:
-        return api_error("Google Calendar sync isn't set up on this server.", "GOOGLE_NOT_CONFIGURED", 503)
+        return api_error("Google Calendar can't be connected here yet.", "GOOGLE_NOT_CONFIGURED", 503)
     if request.args.get("error"):
         return redirect(url_for("calendar_page", gcal_error=request.args["error"][:40]))
     expected = session.pop("google_oauth_state", None)
@@ -236,7 +238,7 @@ def _ms_redirect_uri():
 @require_auth
 def microsoft_connect(user_id):
     if not config.microsoft_client().configured:
-        return api_error(microsoft.SETUP_HINT, "MS_NOT_CONFIGURED", 503)
+        return api_error("Outlook can't be connected here yet.", "MS_NOT_CONFIGURED", 503)
     verifier, challenge = pkce_pair()
     state = secrets.token_urlsafe(24)
     session["ms_oauth"] = {"state": state, "verifier": verifier, "ts": int(time.time())}
@@ -247,7 +249,7 @@ def microsoft_connect(user_id):
 @require_auth
 def microsoft_callback(user_id):
     if not config.microsoft_client().configured:
-        return api_error(microsoft.SETUP_HINT, "MS_NOT_CONFIGURED", 503)
+        return api_error("Outlook can't be connected here yet.", "MS_NOT_CONFIGURED", 503)
     pending = session.pop("ms_oauth", None)
     if request.args.get("error"):
         return redirect(url_for("calendar_page", outlook_error=request.args["error"][:40]))
@@ -323,13 +325,13 @@ def ics_import(user_id):
             raw = upload.read(MAX_UPLOAD + 1)
             if len(raw) > ics_module.MAX_ICS_BYTES:
                 return api_error("That file is too large (5 MB limit).", "TOO_LARGE", 413)
-            name = (upload.filename or "Imported .ics")[:120]
+            name = re.sub(r"\.(ics|ical|ifb)$", "", (upload.filename or "").strip(), flags=re.I)[:120] or "Imported calendar"
             result = engine.import_ics_text(conn, user_id, raw.decode("utf-8-sig", errors="replace"), name)
         elif str(data.get("text", "")).strip():
             text = str(data["text"])
             if len(text.encode("utf-8")) > ics_module.MAX_ICS_BYTES:
                 return api_error("That calendar text is too large (5 MB limit).", "TOO_LARGE", 413)
-            result = engine.import_ics_text(conn, user_id, text, "Pasted .ics")
+            result = engine.import_ics_text(conn, user_id, text, "Pasted calendar")
         elif str(data.get("url", "")).strip():
             url, name = str(data["url"]).strip(), str(data.get("name", "")).strip() or None
             if truthy(data.get("subscribe")):
@@ -344,7 +346,7 @@ def ics_import(user_id):
                 with engine.syncing(user_id):
                     text = ics_module.safe_fetch(url)
                 conn = db.get_db()
-                result = engine.import_ics_text(conn, user_id, text, name or "Imported link")
+                result = engine.import_ics_text(conn, user_id, text, name or "Imported calendar")
         else:
             return api_error("Upload a .ics file, paste calendar text, or enter a calendar link.", "VALIDATION_ERROR", 400)
     except ProviderError as exc:

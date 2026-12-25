@@ -37,6 +37,7 @@ FETCH_DEADLINE = 25             # seconds for a whole download
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _DAYS = re.compile(r"^DT(?:START|END)[^:\r\n]*:(\d{8})", re.M)
 _MORE_DATES = re.compile(r"^(?:RRULE|RDATE|RECURRENCE-ID|DURATION)", re.M)
+_NAME = re.compile(r"^X-WR-CALNAME(?:;[^:\r\n]*)?:([^\r\n]*(?:\r?\n[ \t][^\r\n]*)*)", re.M | re.I)
 
 
 # ---------------------------------------------------------------------------
@@ -122,6 +123,13 @@ def _fetch(current, adapter):
 
 def _clean(value, limit) -> str:
     return _CONTROL.sub("", str(value or "")).strip()[:limit]
+
+
+def calendar_name(text) -> str:
+    """What the calendar in this .ics text is called, or an empty string."""
+    found = _NAME.search(text.split("BEGIN:VEVENT", 1)[0])
+    name = re.sub(r"\r?\n[ \t]", "", found[1]) if found else ""
+    return " ".join(_clean(re.sub(r"\\([\\;,nN])", lambda c: " " if c[1] in "nN" else c[1], name), 200).split())
 
 
 def _to_utc(value, user_tz):

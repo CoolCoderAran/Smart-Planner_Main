@@ -172,8 +172,7 @@ def build_terra_context(user_id, conn=None, now=None, *, workspace=None, active_
     if active_tasks is None:
         active_tasks = dashboard_data.fetch_active_tasks(conn, user_id)
     if workspace is None:
-        workspace = dashboard_data.build(conn, user_id, tz, now, settings, active_tasks,
-                                         show_events=True)
+        workspace = dashboard_data.build(conn, user_id, tz, now, settings, active_tasks)
 
     use_24h = settings.get("time_format") == "24h"
     views = [dashboard_data._task_view(t, tz, today, use_24h) for t in active_tasks]

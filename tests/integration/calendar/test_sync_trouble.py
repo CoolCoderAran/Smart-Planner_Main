@@ -13,7 +13,6 @@ import requests
 
 import calendar_engine as eng
 import db
-import revisions
 from calendar_providers import base, google, microsoft
 from calendar_providers.base import RemoteEvent
 from support.calendar_fakes import GOOGLE_ACCESS, GOOGLE_REFRESH, FakeGoogle, FakeGraph, FakeICloud, unique_id, vcal, vevent
@@ -249,17 +248,16 @@ def test_no_transaction_is_open_while_we_wait_for_the_other_server(linked, add_e
 
 
 # --------------------------------------------------------------------------- two syncs at the same time
-def test_two_syncs_that_find_the_same_new_event_make_one_event_and_one_task(connect):
+def test_two_syncs_that_find_the_same_new_event_make_one_event(connect):
     linked = connect("google")
     lab = RemoteEvent(unique_id("race"), "Lab", start_time=days_ahead(3, "15:00"), end_time=days_ahead(3, "16:00"), etag="1")
     with linked.app.app_context():
         conn = db.get_db()
-        row, now, tz = linked.connection(), eng._now(), timezone.utc
-        outcomes = [eng.apply_remote(conn, linked.client.user_id, row, lab, now, tz, known={}) for _ in range(2)]     # neither has seen it before
+        row, now = linked.connection(), eng._now()
+        outcomes = [eng.apply_remote(conn, linked.client.user_id, row, lab, now, known={}) for _ in range(2)]         # neither has seen it before
         conn.commit()
     assert outcomes == ["created", "unchanged"]
-    tasks = linked.sql("SELECT id, title FROM planner_tasks WHERE user_id = %s", linked.client.user_id)
-    assert tasks == [{"id": linked.event(lab.external_id)["planner_task_id"], "title": "Lab"}]
+    assert linked.sql("SELECT title, planner_task_id FROM events WHERE user_id = %s", linked.client.user_id) == [{"title": "Lab", "planner_task_id": None}]
 
 
 def test_a_pull_that_imports_our_own_new_event_before_we_have_its_id_leaves_one_copy(linked, add_event, monkeypatch):
@@ -273,13 +271,12 @@ def test_a_pull_that_imports_our_own_new_event_before_we_have_its_id_leaves_one_
         with linked.app.app_context():                          # another thread is just reading that calendar
             other = db.get_db()
             row, theirs = eng.load_connection(other, linked.client.user_id, linked.cid)
-            eng._apply_pull(other, linked.client.user_id, row, theirs, provider.pull(theirs, window), {}, eng._new_stats())
+            eng._apply_pull(other, linked.client.user_id, row, provider.pull(theirs, window), {}, eng._new_stats())
         return result
     monkeypatch.setattr(type(provider), "push_create", push_create)
     linked.push()
     rows = linked.sql("SELECT id, title, sync_status FROM events WHERE user_id = %s AND is_deleted = 0", linked.client.user_id)
     assert rows == [{"id": mine, "title": "Study group", "sync_status": "synced"}]
-    assert linked.sql("SELECT title FROM planner_tasks WHERE user_id = %s", linked.client.user_id) == []      # nor a task for the copy
 
 
 def test_an_event_added_while_the_other_calendar_is_being_read_stays(linked, monkeypatch):
@@ -625,16 +622,43 @@ def test_a_deletion_that_is_undone_brings_the_event_back(linked, add_event):
     linked.client.post(f"/api/calendar/events/delete/{event}")
     linked.push()
     assert linked.titles_there() == []
-    with linked.app.app_context():
-        conn = db.get_db()
-        conn.execute("UPDATE events SET is_deleted = 0 WHERE id = %s", (event,))
-        revisions._revive_events(conn, linked.client.user_id, [event])
-        eng.after_local_change(conn, linked.client.user_id, event, "update")
-        conn.commit()
+    assert linked.client.post(f"/api/calendar/events/restore/{event}").status_code == 200
     linked.push()
     linked.sync()
     assert linked.titles_there() == ["Study group"]
     assert linked.sql("SELECT is_deleted, sync_status FROM events WHERE user_id = %s", linked.client.user_id) == [{"is_deleted": 0, "sync_status": "synced"}]
+
+
+def test_a_deletion_that_is_undone_while_it_is_being_sent_is_undone_there_too(linked, monkeypatch):
+    """The server needs a second to answer, and that is when "Undo" is pressed. The event used to come back here, and to be gone
+    again after the next sync, because it was gone there."""
+    rid = linked.seed("Lab")
+    linked.sync()
+    event = linked.event(rid)["id"]
+    interrupt(monkeypatch, linked, "push_delete", lambda: linked.client.post(f"/api/calendar/events/restore/{event}"))
+    linked.client.post(f"/api/calendar/events/delete/{event}")
+    linked.send()
+    for _ in range(2):
+        linked.sync()
+        assert linked.titles_there() == ["Lab"]
+        assert linked.sql("SELECT title, is_deleted, sync_status FROM events WHERE user_id = %s", linked.client.user_id) == [
+            {"title": "Lab", "is_deleted": 0, "sync_status": "synced"}]
+
+
+def test_a_deletion_that_could_not_be_sent_leaves_one_copy_when_it_is_undone(connect):
+    linked = connect("google")
+    rid = linked.seed("Lab")
+    linked.sync()
+    event = linked.event(rid)["id"]
+    linked.service.fail_write = (400, "invalid")
+    linked.client.post(f"/api/calendar/events/delete/{event}")
+    linked.send()
+    assert linked.event(rid)["sync_status"] == "error"
+    linked.service.fail_write = None
+    linked.client.post(f"/api/calendar/events/restore/{event}")
+    linked.send()
+    linked.sync()
+    assert linked.titles_there() == ["Lab"] and linked.sql.scalar("SELECT COUNT(*) FROM events WHERE user_id = %s", linked.client.user_id) == 1
 
 
 # --------------------------------------------------------------------------- what cannot be sent stays queued

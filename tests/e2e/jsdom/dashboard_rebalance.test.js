@@ -33,7 +33,7 @@ function load(routes, { page = BEFORE, speech = false, mouse = true } = {}) {
   };
   if (speech) fakeSpeech(w);
   w.eval(fs.readFileSync(S + "theme-boot.js", "utf8"));
-  for (const f of ["theme.js", "prefs.js", "toast.js", "planner_nlp.js", "quick_add.js", "dashboard.js"]) w.eval(fs.readFileSync(S + f, "utf8"));
+  for (const f of ["theme.js", "prefs.js", "shell.js", "toast.js", "planner_nlp.js", "quick_add.js", "dashboard.js"]) w.eval(fs.readFileSync(S + f, "utf8"));
   return w;
 }
 const happy = {

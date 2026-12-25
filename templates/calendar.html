@@ -15,7 +15,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.8">
     <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}?v=4.2">
-    <link rel="stylesheet" href="{{ url_for('static', filename='calendar.css') }}?v=3.3">
+    <link rel="stylesheet" href="{{ url_for('static', filename='calendar.css') }}?v=4.0">
 </head>
 <body class="ws-body cal-body">
 {% include 'partials/icons.html' %}
@@ -25,7 +25,8 @@
 
 <div id="workspace" class="ws min-h-screen w-full" data-rail="expanded" data-inspector="closed"
      data-tz="{{ tz_name }}" data-today="{{ today_date }}" data-week-start="{{ user_prefs.week_start }}"
-     data-time-format="{{ user_prefs.time_format }}" data-gcal="{{ 'true' if gcal_configured else 'false' }}"
+     data-time-format="{{ user_prefs.time_format }}" data-inspector-key="sp_cal_inspector"
+     data-task-minutes="{{ user_prefs.default_task_minutes }}" data-task-priority="{{ user_prefs.default_priority }}" data-task-due="{{ user_prefs.default_due_time }}"
      data-demo="{{ 'true' if user_prefs.demo else 'false' }}">
 
     <!-- ============================================================ RAIL -->
@@ -52,12 +53,13 @@
 
         <header class="ws-topbar cal-topbar">
             <button type="button" class="icon-btn only-compact" id="railOpen" aria-label="Open navigation" aria-controls="rail">{{ icon('menu') }}</button>
+            <h1 class="cal-title">Calendar</h1>
 
             <div class="cal-nav" role="group" aria-label="Date navigation">
                 <button type="button" class="icon-btn" id="calPrev" aria-label="Previous">{{ icon('chevron-left') }}</button>
                 <button type="button" class="btn btn-ghost btn-sm" id="calToday" title="Today (T)">Today</button>
                 <button type="button" class="icon-btn" id="calNext" aria-label="Next">{{ icon('chevron-right') }}</button>
-                <h1 class="cal-range" id="calRange" aria-live="polite">Calendar</h1>
+                <p class="cal-range" id="calRange" aria-live="polite"></p>
             </div>
 
             <div class="cal-views" role="tablist" aria-label="Calendar view">
@@ -110,12 +112,15 @@
         <form id="evForm" novalidate>
             <label class="f-label" for="evTitle">Title</label>
             <input id="evTitle" class="f-input" maxlength="255" autocomplete="off" required>
-            <div class="f-row">
-                <div><label class="f-label" for="evDate">Date</label><input id="evDate" type="date" class="f-input" required></div>
-                <div data-timed><label class="f-label" for="evStart">Start</label><input id="evStart" type="time" class="f-input"></div>
-                <div data-timed><label class="f-label" for="evEnd">End</label><input id="evEnd" type="time" class="f-input"></div>
+            <div class="f-row f-when">
+                <div><label class="f-label" for="evDate" id="evDateLabel">Start date</label><input id="evDate" type="date" class="f-input" required></div>
+                <div data-timed><label class="f-label" for="evStart" id="evStartLabel">Start time</label><input id="evStart" type="time" class="f-input"></div>
             </div>
-            <label class="f-check" data-event-only><input id="evAllDay" type="checkbox"> <span>All-day</span></label>
+            <div class="f-row f-when" data-event-only>
+                <div><label class="f-label" for="evEndDate">End date</label><input id="evEndDate" type="date" class="f-input" required></div>
+                <div data-timed><label class="f-label" for="evEnd">End time</label><input id="evEnd" type="time" class="f-input"></div>
+            </div>
+            <label class="f-check" data-event-only><input id="evAllDay" type="checkbox"> <span>All day</span></label>
             <div data-event-only>
                 <label class="f-label" for="evLocation">Location</label>
                 <input id="evLocation" class="f-input" maxlength="255" autocomplete="off">
@@ -124,8 +129,8 @@
             </div>
             <div data-task-only hidden>
                 <div class="f-row">
-                    <div><label class="f-label" for="tkSubject">Course / subject</label><input id="tkSubject" class="f-input" maxlength="100"></div>
-                    <div><label class="f-label" for="tkMinutes">Estimate (min)</label><input id="tkMinutes" type="number" min="1" max="1440" class="f-input" value="30"></div>
+                    <div><label class="f-label" for="tkSubject">Course</label><input id="tkSubject" class="f-input" maxlength="100"></div>
+                    <div><label class="f-label" for="tkMinutes">Minutes of work</label><input id="tkMinutes" type="number" min="1" max="1440" class="f-input" value="30"></div>
                     <div><label class="f-label" for="tkPriority">Priority</label>
                         <select id="tkPriority" class="f-input"><option value="1">High</option><option value="2" selected>Medium</option><option value="3">Low</option></select></div>
                 </div>
@@ -195,9 +200,9 @@
 <script type="application/json" id="app-prefs">{{ user_prefs | tojson }}</script>
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <script src="{{ url_for('static', filename='prefs.js') }}"></script>
-<script src="{{ url_for('static', filename='shell.js') }}?v=1.1"></script>
+<script src="{{ url_for('static', filename='shell.js') }}?v=2.0"></script>
 <script src="{{ url_for('static', filename='toast.js') }}?v=1.0"></script>
-<script src="{{ url_for('static', filename='calendar.js') }}?v=3.3"></script>
+<script src="{{ url_for('static', filename='calendar.js') }}?v=4.0"></script>
 </body>
 </html>
 

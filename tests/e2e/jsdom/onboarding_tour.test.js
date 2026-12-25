@@ -10,7 +10,7 @@ setTimeout(() => { console.log("WATCHDOG: test hung"); process.exit(2); }, 10000
 let pass = 0, fail = 0;
 const ok = (n, c, x) => { c ? pass++ : fail++; console.log((c ? "PASS " : "FAIL ") + n + (!c && x !== undefined ? "  [" + x + "]" : "")); };
 const { until } = require("./wait");
-const SCRIPTS = ["theme.js", "prefs.js", "toast.js", "planner_nlp.js", "quick_add.js", "dashboard.js", "vendor/driver/driver.js.iife.js", "onboarding.js", "tour.js"];
+const SCRIPTS = ["theme.js", "prefs.js", "shell.js", "toast.js", "planner_nlp.js", "quick_add.js", "dashboard.js", "vendor/driver/driver.js.iife.js", "onboarding.js", "tour.js"];
 
 function load(file, { fetchImpl, flagTour, zone } = {}) {
   const page = fs.readFileSync(OUT + file, "utf8");
@@ -165,7 +165,7 @@ const posted = (w, url) => until(() => w.__calls.some(c => c.url === url));
     ok("B: Back returns to step 1", /Capture anything/.test($(".driver-popover .driver-popover-title").textContent));
     await next(w); await next(w); pop = $(".driver-popover");
     ok("B: step 3 = Terra Context drawer (#inspector), '3 of 3'", /Syllabix Intelligence context/.test(pop.querySelector(".driver-popover-title").textContent) && $("#inspector").classList.contains("driver-active-element") && /3 of 3/.test(pop.querySelector(".driver-popover-progress-text").textContent));
-    ok("B: drawer is open for step 3", w.SPWorkspace.isInspectorOpen());
+    ok("B: drawer is open for step 3", w.SPShell.isInspectorOpen());
     ok("B: step 3 primary CTA is 'Keep exploring'", /Keep exploring/.test(pop.querySelector(".driver-popover-next-btn").textContent), pop.querySelector(".driver-popover-next-btn").textContent);
     const cta = pop.querySelector(".sp-tour-clear");
     ok("B: step 3 also offers 'Clear sample data & start fresh'", cta && /Clear sample data & start fresh/.test(cta.textContent));
@@ -205,10 +205,10 @@ const posted = (w, url) => until(() => w.__calls.some(c => c.url === url));
   }
   {
     const w = load("dom_clear.html"); const d = w.document;
-    w.SPWorkspace.closeInspector(); w.SPTour.start(); await next(w); await next(w);
-    const during = w.SPWorkspace.isInspectorOpen();
+    w.SPShell.closeInspector(); w.SPTour.start(); await next(w); await next(w);
+    const during = w.SPShell.isInspectorOpen();
     d.querySelector(".driver-popover .driver-popover-next-btn").click(); await tourClosed(w);
-    ok("C: drawer opens for step 3 then returns to how the student had it", during === true && w.SPWorkspace.isInspectorOpen() === false);
+    ok("C: drawer opens for step 3 then returns to how the student had it", during === true && w.SPShell.isInspectorOpen() === false);
     ok("C: the tour never changed the saved drawer preference", w.localStorage.getItem("sp_dash_panel") === null);
   }
 

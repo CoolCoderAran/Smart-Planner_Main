@@ -8,7 +8,7 @@ const [mode, base, student, newcomer, tired, password] = process.argv.slice(2);
 setTimeout(() => { console.log("FAIL watchdog: the accessibility checks hung"); process.exit(2); }, 300000).unref();         // the themes take a minute on GitHub
 
 const THEMES = ["obsidian", "modern", "glass", "midnight"];
-const PHONE = { width: 375, height: 812 }, TABLET = { width: 768, height: 1024 }, DESKTOP = { width: 1440, height: 900 };
+const PHONE = { width: 375, height: 812 }, TABLET = { width: 768, height: 1024 }, DESKTOP = { width: 1440, height: 900 }, LAPTOP = { width: 1366, height: 640 };      // what a small one has left inside the browser
 const calm = "*, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }";        // judge what stays, not a frame on the way
 const steps = n => async p => { await p.click('[data-study-mode="balanced"]'); if (n > 2) await p.click('[data-sample="none"]'); };
 const view = name => p => p.click(`.pl-view[data-view="${name}"]`);
@@ -55,7 +55,8 @@ async function everyKind(page, view) {
       const start = today + day * 864e5 + (out.length % 22 + 1) * 36e5;
       const why = [["late", "triangle-alert"], ["rule", "shield-check"], ["memory", "brain"], ["peak", "flame"]][out.length % 4];
       out.push({ id: out.length + 1, entity_type, is_sample, provider, completed, why: entity_type === "task" ? null : { kind: why[0], icon: why[1], text: "In your best focus hours · 3 days before it’s due", facts: ["…"] }, title: `${provider} ${entity_type}${is_sample ? ", sample" : ""}${completed ? ", done" : ""}`,
-        start_time: new Date(start).toISOString(), end_time: new Date(start + 3e6).toISOString() });
+        start_time: new Date(start).toISOString(), end_time: new Date(start + 3e6).toISOString(),
+        due_date: SPCal.keyOf(start), due_time: new Date((start - SPCal.dayStartMs(SPCal.keyOf(start)) + 3e6)).toISOString().slice(11, 16) });
     }
     return out;
   });
@@ -98,13 +99,24 @@ const none = (name, list) => check(name, list.length === 0, list.slice(0, 5).joi
 
 /* ---- nothing sticks out, is cut off or lies under something, at any size ---- */
 async function viewports() {
-  await Promise.all([["phone", PHONE, true], ["tablet", TABLET, true], ["desktop", DESKTOP, false]].map(async ([size, viewport, isMobile]) => {
+  await Promise.all([["phone", PHONE, true], ["tablet", TABLET, true], ["desktop", DESKTOP, false], ["laptop", LAPTOP, false]].map(async ([size, viewport, isMobile]) => {
     const { visit, close } = await visitor(viewport, isMobile);
     for (const name of CORE) {
       const page = await visit(name);
       let found = await page.evaluate(() => AUDIT.layout());
       if (/^planner, (a task|export|rescue)/.test(name)) found = found.filter(f => !/lies under/.test(f));         // the drawer, the menu and the messages are meant to lie on top
       none(`${size}: ${name} fits`, found);
+    }
+    if (size === "laptop") for (const [name, list, least] of [["planner", ".pl-rail", 200], ["calendar", ".cal-list", 100], ["analytics", ".an-courses", 50]]) {
+      const { room, over } = await (await visit(name)).evaluate(list => {
+        const parts = [...document.querySelector("#rail").children].map(e => e.getBoundingClientRect()), inner = document.querySelector(list);
+        return { room: inner.clientHeight, over: parts.slice(1).filter((r, i) => r.top < parts[i].bottom - 1).length };
+      }, list);
+      check(`laptop: what ${name} has in the side bar gets some room`, room >= least && !over, `${room}px, ${over} parts overlap`);
+    }
+    if (size === "phone") {
+      const [left, right] = await (await visit("calendar")).evaluate(() => { const r = document.querySelector(".wk-col.is-today").getBoundingClientRect(); return [r.left, r.right]; });
+      check("phone: the calendar's week opens where today can be seen", left >= 0 && right <= viewport.width, `${left} to ${right}`);
     }
     await close(size);
   }));

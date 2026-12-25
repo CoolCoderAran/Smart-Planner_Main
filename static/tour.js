@@ -55,7 +55,7 @@
                     doneBtnText: "Keep exploring"
                 },
                 onHighlightStarted: function () {
-                    if (window.SPWorkspace) window.SPWorkspace.openInspector();
+                    if (window.SPShell) window.SPShell.openInspector();
                 },
                 // The inspector column animates open; re-measure once it has settled.
                 onHighlighted: function () {
@@ -102,7 +102,7 @@
         var onboarding = document.getElementById("onboarding");
         if (onboarding && !onboarding.hidden && onboarding.getAttribute("data-required") === "true") return false;
 
-        var inspectorWasOpen = window.SPWorkspace ? window.SPWorkspace.isInspectorOpen() : true;
+        var inspectorWasOpen = window.SPShell ? window.SPShell.isInspectorOpen() : true;
         var steps = buildSteps();
         active = factory({
             steps: steps,
@@ -124,7 +124,7 @@
             onDestroyed: function () {
                 active = null;
                 // Put the drawer back the way the student had it.
-                if (!inspectorWasOpen && window.SPWorkspace) window.SPWorkspace.closeInspector();
+                if (!inspectorWasOpen && window.SPShell) window.SPShell.closeInspector();
             }
         });
         active.drive();

@@ -309,6 +309,7 @@ def test_an_odd_oauth_state_is_simply_wrong(client, app, monkeypatch, url):
 def owned(make_client, seed, sql, use_ai):
     """User A with one of everything; returns (client A, ids, snapshot())."""
     from support.calendar_fakes import vcal, vevent
+    from support.clock import days_ahead
     import ai
     a = make_client()
     uid = a.user_id
@@ -322,7 +323,8 @@ def owned(make_client, seed, sql, use_ai):
     revision = a.post("/planner/accept-proposal", json={"title": "A's AI task"}).get_json()["revision_id"]
     event = a.post("/api/calendar/events/add", json={"title": "A's event", "start_time": "2030-01-05T10:00",
                                                      "end_time": "2030-01-05T11:00"}).get_json()["event_id"]
-    a.post("/api/calendar/ics/import", json={"text": vcal(vevent("a@x", "A's feed event", "20300106T100000Z", "20300106T110000Z"))})
+    soon = [days_ahead(6, clock).translate({45: "", 58: "", 32: "T"}) + "Z" for clock in ("10:00", "11:00")]
+    a.post("/api/calendar/ics/import", json={"text": vcal(vevent("a@x", "A's feed event", *soon))})
     connection = sql.scalar("SELECT id FROM calendar_connections WHERE user_id = %s", uid)
     writable = sql.insert("calendar_connections", user_id=uid, provider="google", display_name="A's Google", can_write=True)
     rescue = sql.insert("rescue_proposals", user_id=uid, payload=json.dumps({"plans": []}))

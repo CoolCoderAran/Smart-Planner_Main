@@ -13,9 +13,6 @@
     var ws = $("#workspace");
     if (!ws) return;
 
-    var COMPACT = window.matchMedia("(max-width: 899px)");
-    var WIDE = window.matchMedia("(min-width: 1280px)");
-
     function store(key, value) {
         try {
             if (value === undefined) return localStorage.getItem(key);
@@ -24,138 +21,23 @@
         return null;
     }
 
-    /* ------------------------------------------------------------ rail */
-    var collapseBtn = $("#railCollapse");
-    function labelCollapse() {              // in the drawer of a small screen the same button closes it
-        var closed = ws.getAttribute("data-rail") === "collapsed";
-        var label = COMPACT.matches ? "Close navigation" : closed ? "Expand sidebar" : "Collapse sidebar";
-        if (COMPACT.matches) collapseBtn.removeAttribute("aria-pressed"); else collapseBtn.setAttribute("aria-pressed", String(closed));
-        collapseBtn.setAttribute("aria-label", label);
-        collapseBtn.setAttribute("title", label);
-    }
-    function setRail(state) {
-        ws.setAttribute("data-rail", state);
-        labelCollapse();
-        store("sp_ws_rail", state);
-    }
-    labelCollapse();
-    if (store("sp_ws_rail") === "collapsed") setRail("collapsed");
-    collapseBtn.addEventListener("click", function () {
-        if (COMPACT.matches) setRailDrawer(false);
-        else setRail(ws.getAttribute("data-rail") === "collapsed" ? "expanded" : "collapsed");
-    });
-
-    var scrim = $("#scrim");
-    var railOpen = $("#railOpen");
-    function setRailDrawer(open) {
-        var was = ws.getAttribute("data-rail-open") === "true";
-        if (open) ws.setAttribute("data-rail-open", "true"); else ws.removeAttribute("data-rail-open");
-        railOpen.setAttribute("aria-expanded", String(open));
-        syncScrim();
-        if (open) $(".rail-link", ws).focus();                  // the focus goes in with the drawer and comes back out with it
-        else if (was) railOpen.focus();
-    }
-    railOpen.addEventListener("click", function () { setRailDrawer(true); });
-
-    /* ------------------------------------------------------- inspector
-       Closed until the student opens it. On a wide screen, where it has a column of its own, it then stays as they leave it. */
-    var inspector = $("#inspector"), inspToggle = $("#inspectorToggle"), openedBy = "inspectorToggle", seenOn = store("sp_energy_seen");
-    function isOpen() { return ws.getAttribute("data-inspector") === "open"; }
-    function setInspector(open, byStudent) {
-        var was = isOpen();
-        ws.setAttribute("data-inspector", open ? "open" : "closed");
-        inspToggle.setAttribute("aria-expanded", String(open));
-        if (open) inspector.removeAttribute("inert"); else inspector.setAttribute("inert", "");
-        if (byStudent && WIDE.matches) store("sp_dash_panel", open ? "open" : "closed");
-        if (byStudent && was && !open) { seenOn = nudge().dataset.day; store("sp_energy_seen", seenOn); calmNudge(); }
-        syncScrim();
-    }
-    /* "Energy today?" leads here. Whoever has seen the question and closed the panel again isn't asked a second time that day. */
+    /* "Energy today?" leads to the panel (shell.js). Whoever has seen the question and closed the panel again isn't asked a second
+       time that day. */
+    var inspector = $("#inspector"), seenOn = store("sp_energy_seen");
     function nudge() { return $("#energyNudge"); }                              // (renewed together with the schedule)
     function calmNudge() { if (seenOn === nudge().dataset.day) nudge().classList.add("is-quiet"); }
     calmNudge();
-    setInspector(WIDE.matches && store("sp_dash_panel") === "open", false);
-    inspToggle.addEventListener("click", function () {
-        openedBy = "inspectorToggle";
-        setInspector(!isOpen(), true);
-        if (isOpen() && !WIDE.matches) inspector.focus();
+    document.addEventListener("shell:inspector", function (e) {
+        if (!e.detail.byStudent || !e.detail.was || e.detail.open) return;
+        seenOn = nudge().dataset.day;
+        store("sp_energy_seen", seenOn);
+        calmNudge();
     });
     $(".ws-main", ws).addEventListener("click", function (e) {
         if (!e.target.closest("#energyNudge")) return;
-        openedBy = "energyNudge";
-        setInspector(true, true);
+        window.SPShell.openInspector("energyNudge");
         inspector.scrollTop = 0;
         ($('.energy-level[aria-pressed="true"]') || $(".energy-level")).focus({ preventScroll: true });
-    });
-    function closeInspector() { setInspector(false, true); $("#" + openedBy).focus({ preventScroll: true }); }
-    $("#inspectorClose").addEventListener("click", closeInspector);
-    WIDE.addEventListener("change", function (e) { setInspector(e.matches && store("sp_dash_panel") === "open", false); });
-
-    /* Small public API for other modules (the guided tour opens the inspector for step 3).
-       It never persists: a tour must not change the student's saved layout. */
-    window.SPWorkspace = {
-        openInspector: function () { setInspector(true, false); },
-        closeInspector: function () { setInspector(false, false); },
-        isInspectorOpen: isOpen
-    };
-
-    /* Scrim only exists for the overlay drawers. */
-    function syncScrim() {
-        var railDrawer = ws.getAttribute("data-rail-open") === "true";
-        var inspDrawer = isOpen() && !WIDE.matches;
-        scrim.hidden = !(railDrawer || inspDrawer);
-        $(".ws-main", ws).toggleAttribute("inert", railDrawer || inspDrawer);       // Tab stays in the drawer
-    }
-    scrim.addEventListener("click", function () { setRailDrawer(false); setInspector(false, true); });
-    COMPACT.addEventListener("change", function () { setRailDrawer(false); labelCollapse(); });
-
-    /* ----------------------------------------------------- theme pill */
-    var themeBtn = $("#themeBtn"), themeMenu = $("#themeMenu"), themeName = $("#themeName");
-    var themeSwatch = $(".swatch", themeBtn);
-
-    function renderTheme() {
-        var current = window.AppTheme ? window.AppTheme.get() : "obsidian";
-        var meta = (window.AppTheme ? window.AppTheme.list : []).filter(function (t) { return t.id === current; })[0];
-        themeName.textContent = meta ? meta.name : "Theme";
-        themeBtn.setAttribute("aria-label", "Theme: " + themeName.textContent);     // small screens hide the text
-        themeSwatch.className = "swatch swatch-" + current;
-        $$("[data-theme-choice]", themeMenu).forEach(function (b) {
-            b.setAttribute("aria-checked", String(b.getAttribute("data-theme-choice") === current));
-        });
-    }
-    function setMenu(open) {
-        themeMenu.hidden = !open;
-        themeBtn.setAttribute("aria-expanded", String(open));
-        if (open) {
-            var active = $('[aria-checked="true"]', themeMenu) || $("[data-theme-choice]", themeMenu);
-            active.focus();
-        }
-    }
-    themeBtn.addEventListener("click", function (e) { e.stopPropagation(); setMenu(themeMenu.hidden); });
-    themeMenu.addEventListener("click", function (e) {
-        var choice = e.target.closest("[data-theme-choice]");
-        if (!choice) return;
-        window.AppTheme.set(choice.getAttribute("data-theme-choice"));
-        setMenu(false);
-        themeBtn.focus();
-    });
-    themeMenu.addEventListener("keydown", function (e) {
-        var items = $$("[data-theme-choice]", themeMenu), i = items.indexOf(document.activeElement);
-        if (e.key === "ArrowDown") { items[(i + 1) % items.length].focus(); e.preventDefault(); }
-        if (e.key === "ArrowUp") { items[(i - 1 + items.length) % items.length].focus(); e.preventDefault(); }
-    });
-    document.addEventListener("click", function (e) {
-        if (!themeMenu.hidden && !e.target.closest("#themePill")) setMenu(false);
-    });
-    document.addEventListener("themechange", renderTheme);
-    renderTheme();
-
-    /* Escape closes whatever is open, innermost first. */
-    document.addEventListener("keydown", function (e) {
-        if (e.key !== "Escape" || ws.hasAttribute("inert")) return;                // a window in front has its own Esc
-        if (!themeMenu.hidden) { setMenu(false); themeBtn.focus(); return; }
-        if (ws.getAttribute("data-rail-open") === "true") { setRailDrawer(false); return; }
-        if (isOpen() && !WIDE.matches) closeInspector();
     });
 
     /* ------------------------------------------------- week day tabs */

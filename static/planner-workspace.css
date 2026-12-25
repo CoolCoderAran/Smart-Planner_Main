@@ -7,7 +7,7 @@
 .pl-ws { min-height: 100vh; }
 
 /* ------------------------------------------------------------------ rail: 3 context modules */
-.pl-rail { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 4px; margin-top: 16px; padding-top: 12px;
+.pl-rail { min-height: 0; display: flex; flex-direction: column; gap: 4px; margin-top: 12px; padding-top: 12px;
            border-top: 1px solid var(--border-hairline); overflow-y: auto; scrollbar-width: thin; }
 .pl-rail-h { font-size: 11.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
 .pl-mod { padding: 2px 0 8px; }

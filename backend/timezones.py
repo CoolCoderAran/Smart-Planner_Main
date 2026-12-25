@@ -62,6 +62,14 @@ def hour_label(hour, use_24h=False):
     return f"{hour % 24:02d}:00" if use_24h else clock(time(hour % 24)).replace(":00", "")
 
 
+def day_label(day, today):
+    """A day in a few letters that can only mean one: Today, Tomorrow, Fri (of the next six days), Jan 15, or Jan 15, 2028."""
+    ahead = (day - today).days
+    if 0 <= ahead < 7:
+        return ("Today", "Tomorrow")[ahead] if ahead < 2 else day.strftime("%a")
+    return f"{day:%b} {day.day}" + (f", {day.year}" if abs(ahead) > 300 else "")
+
+
 def minutes_of_day(hhmm):
     """``HH:MM`` as minutes since midnight."""
     hours, minutes = str(hhmm).split(":")[:2]

@@ -395,3 +395,43 @@ def test_every_foreign_key_can_be_checked_without_reading_the_whole_table(sql):
 
 def test_signing_in_finds_the_address_by_index(sql):
     assert sql.scalar("SELECT COUNT(*) FROM pg_indexes WHERE tablename = 'users' AND indexdef LIKE '%(lower(email))'") == 1
+
+
+# --------------------------------------------------------------------------- 0012: what two faults of the calendar left behind
+def test_tasks_made_of_google_events_go_out_of_sight_unless_somebody_used_them(make_user, seed, sql):
+    uid = make_user()
+
+    def imported(title, **columns):
+        task = seed.task(uid, title, subject="Google Calendar", **columns)
+        seed.event(uid, title, "2030-01-01 10:00:00", "2030-01-01 11:00:00", planner_task_id=task, source="google")
+        return task
+    untouched = {imported("Chemistry class"), imported("Lena's birthday")}
+    kept = {name: imported(name, **columns) for name, columns in (("done", {"completed": 1}), ("edited", {}), ("steps", {}), ("studied", {}),
+                                                                   ("memory", {}), ("waits", {}), ("needed", {}))}
+    sql("UPDATE planner_tasks SET updated_at = updated_at + interval '1 minute' WHERE id = %s", kept["edited"])
+    seed.task(uid, "A step", parent_id=kept["steps"])
+    seed.focus_session(uid, task_id=kept["studied"], duration_minutes=25)
+    sql("INSERT INTO fsrs_states (user_id, task_id) VALUES (%s, %s)", uid, kept["memory"])
+    sql("INSERT INTO task_dependencies (user_id, task_id, depends_on_task_id) VALUES (%s, %s, %s)", uid, kept["waits"], kept["needed"])
+    own = seed.task(uid, "My own", subject="Google Calendar")                                 # typed by hand, with that course
+    linked = seed.task(uid, "Lab report", subject="Chemistry")
+    seed.event(uid, "Lab", "2030-01-01 10:00:00", "2030-01-01 11:00:00", planner_task_id=linked, source="google")
+    for _ in range(2):
+        _run_migration("0012_calendar_repairs")
+        assert {r["id"] for r in sql("SELECT id FROM planner_tasks WHERE user_id = %s AND is_deleted = 1", uid)} == untouched
+    assert {own, linked, *kept.values()} <= {r["id"] for r in sql("SELECT id FROM planner_tasks WHERE user_id = %s AND is_deleted = 0", uid)}
+
+
+def test_uploaded_calendars_that_were_called_broken_are_fine_again(make_user, sql):
+    uid = make_user()
+    for key, link in (("file", None), ("link", "v1:secret")):
+        sql.insert("calendar_connections", user_id=uid, provider="ics", external_calendar_id=key, source_url_enc=link, status="error",
+                   last_error="This calendar has no link to refresh from.")
+    _run_migration("0012_calendar_repairs")
+    assert sql("SELECT external_calendar_id AS key, status, last_error IS NULL AS fine FROM calendar_connections WHERE user_id = %s ORDER BY id", uid) == [
+        {"key": "file", "status": "connected", "fine": True}, {"key": "link", "status": "error", "fine": False}]
+
+
+def _run_migration(version):
+    with db.get_pool().connection() as conn, open(dict(db._migration_files())[version], encoding="utf-8") as script:
+        conn.execute(script.read())

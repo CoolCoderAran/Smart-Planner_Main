@@ -33,13 +33,12 @@ from psycopg import errors as pg_errors
 
 import config
 import db
-import planner
 import secret_box
-from calendar_providers import PROVIDER_LABELS, get_provider, google, microsoft
+from calendar_providers import PROVIDER_LABELS, get_provider, google
 from calendar_providers import ics as ics_module
 from calendar_providers.base import (Connection, ProviderError, RemoteConflict, RemoteEvent,
                                      RemoteGone, Window, naive_utc, sanitize_error)
-from timezones import parse_utc, user_zone, utc_iso, utc_text
+from timezones import user_zone, utc_iso, utc_text
 
 logger = logging.getLogger("syllabix.calendar")
 
@@ -47,6 +46,7 @@ STALE_AFTER = timedelta(minutes=5)       # opportunistic sync threshold
 HISTORY_KEEP = 40
 PUSH_BATCH = 100
 MAX_LINKS = 20                           # subscribed .ics links per student
+MAX_UPLOADS = 20                         # imported .ics files per student
 MANUAL_SYNC_SECONDS = 30                 # after this the rest goes on in the background
 BACKGROUND_SYNCS = 4                     # at a time; each keeps one of the 10 database connections, and one of its own to send
 FEED_PAST_DAYS = 120
@@ -64,17 +64,12 @@ def _now() -> datetime:
 # ===========================================================================
 
 def provider_availability():
-    """What the UI may offer, and the setup hint for anything that needs server config."""
-    return [
-        {"id": "google", "label": PROVIDER_LABELS["google"], "kind": "oauth",
-         "configured": config.google_client().configured,
-         "setup_hint": "" if config.google_client().configured else "Google sync isn't set up on this server (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET)."},
-        {"id": "microsoft", "label": PROVIDER_LABELS["microsoft"], "kind": "oauth",
-         "configured": config.microsoft_client().configured,
-         "setup_hint": "" if config.microsoft_client().configured else microsoft.SETUP_HINT},
-        {"id": "apple", "label": PROVIDER_LABELS["apple"], "kind": "password", "configured": True, "setup_hint": ""},
-        {"id": "ics", "label": PROVIDER_LABELS["ics"], "kind": "file", "configured": True, "setup_hint": ""},
-    ]
+    """What the UI may offer. Google and Outlook need keys of the server (.env.example says which); without them there is a
+    hint for the student, who can't do anything about it."""
+    ready = {"google": config.google_client().configured, "microsoft": config.microsoft_client().configured}
+    return [{"id": provider, "label": PROVIDER_LABELS[provider], "kind": kind, "configured": ready.get(provider, True),
+             "setup_hint": "" if ready.get(provider, True) else "Not available here yet."}
+            for provider, kind in (("google", "oauth"), ("microsoft", "oauth"), ("apple", "password"), ("ics", "file"))]
 
 
 def _public(row, counts=None):
@@ -87,6 +82,7 @@ def _public(row, counts=None):
         "account": row["account_label"], "visible": bool(row["is_visible"]),
         "is_default_target": bool(row["is_default_target"]), "can_write": bool(row["can_write"]),
         "status": row["status"], "needs_reauth": row["status"] == "needs_reauth",
+        "is_file": row["provider"] == "ics" and not row["source_url_enc"],
         "last_synced_at": utc_iso(row["last_synced_at"]), "last_error": row["last_error"],
         "event_count": counts.get(row["id"], {}).get("events", 0),
         "pending_count": counts.get(row["id"], {}).get("pending", 0),
@@ -285,20 +281,6 @@ def _new_stats():
 # pull: apply remote changes (the conflict rules)
 # ===========================================================================
 
-def _create_google_task(conn, user_id, remote, tz):
-    """Existing behaviour, preserved: a new Google event also becomes one planner task."""
-    due_date, due_time, minutes = None, None, 30
-    if remote.is_all_day:
-        due_date = remote.start_time[:10] or None
-    else:
-        start, end = parse_utc(remote.start_time), parse_utc(remote.end_time)
-        local = start.astimezone(tz)
-        due_date, due_time = local.strftime("%Y-%m-%d"), local.strftime("%H:%M")
-        minutes = min(max(int((end - start).total_seconds() // 60), 1), 1440)
-    return planner.insert_task(conn, user_id, title=remote.title, notes=remote.description[:5000], due_date=due_date,
-                               due_time=due_time, estimated_minutes=minutes, subject="Google Calendar")
-
-
 def _linked_events(conn, connection_id, external_ids):
     """The events this connection has under these remote ids, as ``{remote id: event}``."""
     return {row["external_id"]: row for row in conn.execute(
@@ -331,7 +313,7 @@ def _soft_delete_remote(conn, ex, remote, now, provider_label):
     return conflict
 
 
-def apply_remote(conn, user_id, c_row, remote: RemoteEvent, now, tz, known=None):
+def apply_remote(conn, user_id, c_row, remote: RemoteEvent, now, known=None):
     """Apply ONE remote event. Returns 'created' | 'updated' | 'unchanged' | 'deleted' | 'conflict'.
 
     Never sets sync_status='pending' (invariant 1). ``known``: the connection's events by remote id, if already loaded."""
@@ -361,9 +343,6 @@ def apply_remote(conn, user_id, c_row, remote: RemoteEvent, now, tz, known=None)
              remote.external_id if provider == "google" else None, provider, c_row["id"], remote.external_id,
              remote.etag, now, remote.modified_at, remote.transparency)).fetchone()
         if row is not None:
-            if provider == "google":            # only now: the loser of a race must not leave a second task
-                conn.execute("UPDATE events SET planner_task_id = %s WHERE id = %s",
-                             (_create_google_task(conn, user_id, remote, tz), row["id"]))
             return "created"
         ex = _linked_events(conn, c_row["id"], [remote.external_id])[remote.external_id]    # lost a race: fall through
 
@@ -396,11 +375,11 @@ def apply_remote(conn, user_id, c_row, remote: RemoteEvent, now, tz, known=None)
     return "updated"
 
 
-def _apply_all(conn, user_id, c_row, remotes, now, tz):
+def _apply_all(conn, user_id, c_row, remotes, now):
     """Apply remote events in turn; yields what became of each."""
     known, done = _linked_events(conn, c_row["id"], [remote.external_id for remote in remotes]), set()
     for remote in remotes:      # (if one is listed twice, the second has to look at what the first left)
-        yield apply_remote(conn, user_id, c_row, remote, now, tz, None if remote.external_id in done else known)
+        yield apply_remote(conn, user_id, c_row, remote, now, None if remote.external_id in done else known)
         done.add(remote.external_id)
 
 
@@ -416,9 +395,9 @@ def _expected(conn, connection_id, window):
     return {r["id"]: r["external_id"] for r in rows}
 
 
-def _apply_pull(conn, user_id, c_row, c, result, expected, stats):
-    now, tz = _now(), c.user_tz
-    for outcome in _apply_all(conn, user_id, c_row, result.events, now, tz):
+def _apply_pull(conn, user_id, c_row, result, expected, stats):
+    now = _now()
+    for outcome in _apply_all(conn, user_id, c_row, result.events, now):
         if outcome in ("created", "updated"):
             stats["pulled"] += 1
         elif outcome == "deleted":
@@ -500,14 +479,12 @@ def _synced(conn, ev, res, provider, c_id, now, note=None):
 def _link_created(conn, ev, res, provider_name, connection_id, now):
     """Write a freshly created remote id back onto the local event. If a concurrent pull already
     imported that very remote event as a separate row, the unique index rejects the write-back;
-    that imported copy IS this event, so drop it (and the task it came with) and link ours."""
+    that imported copy IS this event, so drop it and link ours."""
     try:
         with conn.transaction():
             _synced(conn, ev, res, provider_name, connection_id, now)
     except pg_errors.UniqueViolation:
-        conn.execute("""WITH copy AS (DELETE FROM events WHERE connection_id = %s AND external_id = %s AND id <> %s
-                                      RETURNING planner_task_id)
-                        DELETE FROM planner_tasks WHERE id IN (SELECT planner_task_id FROM copy)""",
+        conn.execute("DELETE FROM events WHERE connection_id = %s AND external_id = %s AND id <> %s",
                      (connection_id, res.external_id, ev["id"]))
         _synced(conn, ev, res, provider_name, connection_id, now)
 
@@ -534,7 +511,13 @@ def _send(conn, provider, c_row, c, ev, now, stats):
     """Bring one event of the queue to the other calendar and note that here. The caller commits."""
     if ev["is_deleted"] and ev["external_id"]:
         provider.push_delete(c, ev)
-        conn.execute("UPDATE events SET sync_status = 'synced', last_synced_at = %s, sync_error = NULL WHERE id = %s", (now, ev["id"]))
+        # If the student has undone that in the meantime, the event stays in the queue, to be created there again.
+        conn.execute(
+            """UPDATE events SET last_synced_at = %s, sync_error = NULL,
+                      sync_status = CASE WHEN is_deleted = 1 THEN 'synced' ELSE 'pending' END,
+                      external_id = CASE WHEN is_deleted = 1 THEN external_id END, etag = CASE WHEN is_deleted = 1 THEN etag END,
+                      google_event_id = CASE WHEN is_deleted = 1 THEN google_event_id END
+                WHERE id = %s""", (now, ev["id"]))
         stats["deleted"] += 1
     elif ev["is_deleted"]:
         conn.execute("UPDATE events SET sync_status = 'local' WHERE id = %s", (ev["id"],))
@@ -643,10 +626,12 @@ def _queue_backfill(conn, user_id, c_row):
 
 def sync_connection(conn, user_id, connection_id, trigger="manual"):
     """Pull then push for one connection. Never raises for provider failures: they are recorded
-    (history + connection state) and reflected in the returned summary."""
+    (history + connection state) and reflected in the returned summary. None for an uploaded file: there is nothing to pull."""
     c_row, c = load_connection(conn, user_id, connection_id)
     if c_row is None:
         raise LookupError("connection not found")
+    if c_row["provider"] == "ics" and not c_row["source_url_enc"]:
+        return None
     provider = get_provider(c_row["provider"])
     hid = _begin_history(conn, user_id, c_row["provider"], connection_id, trigger)
     stats, started, error, status, needs_reauth, can_write = _new_stats(), time.monotonic(), None, "ok", False, None
@@ -654,7 +639,7 @@ def sync_connection(conn, user_id, connection_id, trigger="manual"):
     try:
         expected = _expected(conn, connection_id, window)
         result = provider.pull(c, window)
-        _apply_pull(conn, user_id, c_row, c, result, expected, stats)
+        _apply_pull(conn, user_id, c_row, result, expected, stats)
         _mark_connection(conn, connection_id, ok=True, sync_token=result.next_sync_token,
                          set_token=result.next_sync_token is not None)
         if c_row["can_write"]:
@@ -679,10 +664,14 @@ def sync_connection(conn, user_id, connection_id, trigger="manual"):
             "needs_reauth": needs_reauth, **stats}
 
 
+# An uploaded .ics file is a calendar as well, but there is nowhere to refresh it from.
+REFRESHABLE = "(provider <> 'ics' OR source_url_enc IS NOT NULL)"
+
+
 def sync_all(conn, user_id):
     adopt_legacy_google(conn, user_id)
     ids = [r["id"] for r in conn.execute(
-        "SELECT id FROM calendar_connections WHERE user_id = %s ORDER BY id", (user_id,)).fetchall()]
+        f"SELECT id FROM calendar_connections WHERE user_id = %s AND {REFRESHABLE} ORDER BY id", (user_id,)).fetchall()]
     until, results = time.monotonic() + MANUAL_SYNC_SECONDS, []
     while ids and time.monotonic() < until:
         results.append(sync_connection(conn, user_id, ids.pop(0)))
@@ -788,8 +777,8 @@ def opportunistic_sync(conn, user_id):
         _last_auto[user_id] = now
     cutoff = _now() - STALE_AFTER
     ids = [r["id"] for r in conn.execute(
-        """SELECT id FROM calendar_connections WHERE user_id = %s AND status = 'connected'
-              AND (last_synced_at IS NULL OR last_synced_at < %s)""", (user_id, cutoff)).fetchall()]
+        f"""SELECT id FROM calendar_connections WHERE user_id = %s AND status = 'connected' AND {REFRESHABLE}
+               AND (last_synced_at IS NULL OR last_synced_at < %s)""", (user_id, cutoff)).fetchall()]
     if ids:
         _spawn(_auto_sync_worker, user_id, ids)
     return ids
@@ -803,18 +792,38 @@ def _ics_connection(conn, user_id, key, name, source_url=None):
     return create_connection(conn, user_id, "ics", key, display_name=name, source_url=source_url, can_write=False)
 
 
-def import_ics_text(conn, user_id, text, name="Imported .ics"):
-    """One-off import of an uploaded/pasted .ics. De-duplicates by UID: re-importing the same
-    file (or an updated export) updates in place and never creates duplicates."""
+def _uploaded_calendar(conn, user_id, events):
+    """The key of the calendar that this file belongs to: the one that most of its events are in already (it is the same file
+    again, or a newer export of it), else a new one. So a timetable and the shifts at work stay two calendars."""
+    known = conn.execute(
+        """SELECT c.external_calendar_id AS key FROM events e JOIN calendar_connections c ON c.id = e.connection_id
+            WHERE c.user_id = %s AND c.provider = 'ics' AND c.source_url_enc IS NULL AND e.external_id = ANY(%s)
+            GROUP BY c.id ORDER BY COUNT(*) DESC, c.id LIMIT 1""",
+        (user_id, [event.external_id for event in events])).fetchone()
+    if known:
+        return known["key"]
+    uploads = conn.execute("SELECT COUNT(*) AS n FROM calendar_connections WHERE user_id = %s AND provider = 'ics' "
+                           "AND source_url_enc IS NULL", (user_id,)).fetchone()["n"]
+    if uploads >= MAX_UPLOADS:
+        raise ProviderError(f"You can keep up to {MAX_UPLOADS} imported calendars. Remove one first.", "too_many")
+    return "upload-" + secrets.token_hex(8)
+
+
+def import_ics_text(conn, user_id, text, name="Imported calendar"):
+    """One-off import of an uploaded/pasted .ics, as a calendar of its own that is called what the file says, or ``name``.
+    De-duplicates by UID: re-importing the same file (or an updated export) updates in place and never creates duplicates."""
     tz = user_zone(conn, user_id)
     now = datetime.now(timezone.utc)
     events, skipped = ics_module.parse_ics(text, tz, Window(now - timedelta(days=365), now + timedelta(days=730)))
-    c_id = _ics_connection(conn, user_id, "upload", name)
-    c_row = conn.execute("SELECT * FROM calendar_connections WHERE id = %s", (c_id,)).fetchone()
     counts = {"created": 0, "updated": 0, "unchanged": 0, "removed": 0}
+    if not events:
+        return {"connection_id": None, "total": 0, "skipped": skipped, **counts}
+    c_id = _ics_connection(conn, user_id, _uploaded_calendar(conn, user_id, events), ics_module.calendar_name(text) or name)
+    c_row = conn.execute("SELECT * FROM calendar_connections WHERE id = %s", (c_id,)).fetchone()
     stamp = _now()
-    for outcome in _apply_all(conn, user_id, c_row, events, stamp, tz):
+    for outcome in _apply_all(conn, user_id, c_row, events, stamp):
         counts[{"created": "created", "updated": "updated", "deleted": "removed"}.get(outcome, "unchanged")] += 1
+    conn.execute("UPDATE calendar_connections SET last_synced_at = %s WHERE id = %s", (stamp, c_id))
     conn.commit()
     return {"connection_id": c_id, "total": len(events), "skipped": skipped, **counts}
 

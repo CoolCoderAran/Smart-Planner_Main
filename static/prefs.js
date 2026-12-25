@@ -4,6 +4,9 @@
  * exposes them as window.APP_PREFS and sets the data-* attributes that
  * hub.css reacts to. It also offers AppPrefs.save() so any page can persist a
  * change (the dashboard theme menu uses it).
+ *
+ * SPText writes durations, days and times the same way on every page. The pages are in English, so dates are too, whatever
+ * language the browser speaks.
  */
 (function () {
     "use strict";
@@ -64,11 +67,31 @@
 
     /* Format a Date as a clock time using the user's 12h/24h preference. */
     function formatTime(date, options) {
-        return date.toLocaleTimeString([], Object.assign(
-            { hour: "numeric", minute: "2-digit", hour12: prefs.time_format !== "24h" },
+        return date.toLocaleTimeString("en-US", Object.assign(
+            { hour: "numeric", minute: "2-digit" }, prefs.time_format === "24h" ? { hourCycle: "h23" } : { hour12: true },
             options || {}
         ));
     }
+
+    /* 45 min, 3 h, 1 h 15 min */
+    function duration(minutes) {
+        var m = Math.max(0, Math.round(minutes || 0)), h = Math.floor(m / 60);
+        return (h ? h + " h" : "") + (h && m % 60 ? " " : "") + (m % 60 || !h ? m % 60 + " min" : "");
+    }
+
+    /* Minutes since midnight as a time: 5:30 PM or 17:30 */
+    function clock(minutes) {
+        var h = Math.floor(minutes / 60) % 24, m = String(Math.floor(minutes % 60)).padStart(2, "0");
+        return prefs.time_format === "24h" ? String(h).padStart(2, "0") + ":" + m : ((h % 12) || 12) + ":" + m + (h < 12 ? " AM" : " PM");
+    }
+
+    window.SPText = {
+        duration: duration,
+        clock: clock,
+        time: formatTime,
+        date: function (date, options) { return date.toLocaleDateString("en-US", options); },
+        number: function (n) { return Number(n).toLocaleString("en-US"); }
+    };
 
     window.AppPrefs = { apply: apply, save: save, formatTime: formatTime };
     apply(prefs);

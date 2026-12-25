@@ -12,7 +12,7 @@ from support.samples import RULES
 
 NOW, HERE = datetime.now(timezone.utc), noon_zone()
 
-WEEK_EVENTS = "SELECT id, title, start_time, end_time, is_all_day, category"       # dashboard_data.build
+WEEK_EVENTS = "SELECT e.id, e.title, e.start_time, e.end_time, e.is_all_day, e.category"       # dashboard_data.build
 PREFERENCES = "SELECT username, email, display_name, default_focus_mins"            # settings_store.get_settings
 RULE_QUERY = "WHERE user_id = %s AND is_active ORDER BY priority DESC"              # rules_api.active_rules
 VELOCITY = "FROM user_velocity_profiles"                                            # telemetry_engine.get_profile

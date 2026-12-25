@@ -103,7 +103,9 @@ def test_today_is_the_students_own_day(make_client, zone):
 def test_a_deadline_at_midnight_is_on_the_students_day(make_client):
     """11:59 PM on Pago Pago is already the day after tomorrow on Kiritimati."""
     c = make_client("Pacific/Pago_Pago")
-    c.post("/planner/add", json={"title": "Essay", "due_date": "2030-01-05", "due_time": "23:59", "estimated_minutes": 1})
-    (task,) = c.get("/api/calendar/feed?start=2030-01-06T10:00:00Z&end=2030-01-06T12:00:00Z").get_json()["feed"]
-    assert (task["due_date"], task["start_time"]) == ("2030-01-05", "2030-01-06T10:59:00Z")
-    assert datetime.fromisoformat(task["start_time"]).astimezone(timezone.utc).date().isoformat() == "2030-01-06"
+    for title, due_time in (("Essay", "23:59"), ("Quiz", "23:58")):
+        c.post("/planner/add", json={"title": title, "due_date": "2030-01-05", "due_time": due_time, "estimated_minutes": 90})
+    tasks = {t["title"]: t for t in c.get("/api/calendar/feed?start=2030-01-06T10:00:00Z&end=2030-01-06T10:59:00Z").get_json()["feed"]}
+    assert (tasks["Essay"]["is_all_day"], tasks["Essay"]["start_time"], tasks["Essay"]["end_time"]) == (1, "2030-01-05", "2030-01-06")
+    assert (tasks["Quiz"]["is_all_day"], tasks["Quiz"]["start_time"], tasks["Quiz"]["end_time"]) == (0, "2030-01-06T10:28:00Z", "2030-01-06T10:58:00Z")
+    assert c.get("/api/calendar/feed?start=2030-01-06T11:00:00Z&end=2030-01-07T11:00:00Z").get_json()["feed"] == []       # the next day there

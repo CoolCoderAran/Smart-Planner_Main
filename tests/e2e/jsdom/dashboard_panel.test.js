@@ -21,7 +21,7 @@ function load(html, { wide = true, storage = {}, blocked = false } = {}) {
   Object.entries(storage).forEach(([k, v]) => w.localStorage.setItem(k, v));
   if (blocked) Object.defineProperty(w, "localStorage", { get() { throw new w.DOMException("blocked", "SecurityError"); } });
   heldPosts(w, () => w.page); w.page = html;
-  for (const f of ["theme-boot.js", "theme.js", "prefs.js", "toast.js", "planner_nlp.js", "quick_add.js", "dashboard.js"]) w.eval(fs.readFileSync(S + f, "utf8"));
+  for (const f of ["theme-boot.js", "theme.js", "prefs.js", "shell.js", "toast.js", "planner_nlp.js", "quick_add.js", "dashboard.js"]) w.eval(fs.readFileSync(S + f, "utf8"));
   return w;
 }
 const parts = (w) => {
@@ -66,7 +66,7 @@ const parts = (w) => {
   /* ===== the tour borrows the panel ===== */
   {
     const w = load(BEFORE), p = parts(w);
-    w.SPWorkspace.openInspector(); const during = w.SPWorkspace.isInspectorOpen(); w.SPWorkspace.closeInspector();
+    w.SPShell.openInspector(); const during = w.SPShell.isInspectorOpen(); w.SPShell.closeInspector();
     ok("the tour opens and closes it without a trace", during && !p.open() && !p.quiet() && w.localStorage.getItem("sp_dash_panel") === null);
   }
 

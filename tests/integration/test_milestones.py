@@ -8,7 +8,6 @@ import pytest
 from psycopg.rows import dict_row
 
 import ai_metrics
-import calendar_engine
 import db
 import milestones
 import planner
@@ -80,8 +79,6 @@ def test_every_way_to_add_a_task_counts(client, reached, url, body):
 def test_what_the_student_did_not_add_does_not_count(client, app, reached, sql):
     with app.app_context():
         conn = db.get_db()
-        calendar_engine._create_google_task(conn, client.user_id, type("Remote", (), {"title": "From Google", "description": "", "is_all_day": True, "start_time": "2030-01-01"}),
-                                            timezone.utc)
         sample_seeder.seed_sample_week(client.user_id, "balanced", conn=conn)
         weekly = planner.insert_task(conn, client.user_id, title="Weekly", recurrence="daily")
         conn.commit()
