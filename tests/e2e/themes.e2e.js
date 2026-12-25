@@ -11,6 +11,30 @@ const VIEWPORTS = [["desktop", { width: 1440, height: 900 }, false], ["mobile", 
 const PAGES = ["/dashboard", "/planner", "/calendar", "/focus", "/ai", "/analytics", "/settings", "/docs", "/weekly-reset"];
 const SIGNED_OUT = { "/forgot-password": "/forgot-password", "/reset-password": resetPath };
 
+/** The two-coloured dots of the theme picker that aren't round. Eight times as big, the ring around a dot has to go on with the
+ *  colour that is beside it. (Under a see-through ring the pattern used to start again with the colours swapped: a square, it seemed.) */
+async function squarish(page) {
+  const found = [];
+  await page.click("#themeBtn");
+  for (const dot of await page.locator("#themePill .swatch").all()) {
+    await dot.evaluate(e => { e.style.zoom = 8; });
+    const picture = (await dot.screenshot({ animations: "disabled" })).toString("base64");
+    await dot.evaluate(e => { e.style.zoom = ""; });
+    const swapped = await page.evaluate(async picture => {
+      const image = await createImageBitmap(await (await fetch("data:image/png;base64," + picture)).blob());
+      const canvas = new OffscreenCanvas(image.width, image.height).getContext("2d");
+      canvas.drawImage(image, 0, 0);
+      const at = (x, y) => canvas.getImageData(Math.round(x * image.width), Math.round(y * image.height), 1, 1).data;
+      const far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+      const upper = at(0.3, 0.3), lower = at(0.7, 0.7);                            // the two halves; then the ring on opposite sides
+      return [[at(0.03, 0.5), at(0.97, 0.5)], [at(0.5, 0.03), at(0.5, 0.97)]].some(([a, b]) => far(a, upper) > far(b, upper) + 2 || far(b, lower) > far(a, lower) + 2);
+    }, picture);
+    if (swapped) found.push(await dot.getAttribute("class"));
+  }
+  await page.keyboard.press("Escape");
+  return found;
+}
+
 (async () => {
   for (const [label, viewport, isMobile] of VIEWPORTS) {
     const { page, problems, close } = await open(base, viewport, { isMobile });
@@ -36,6 +60,7 @@ const SIGNED_OUT = { "/forgot-password": "/forgot-password", "/reset-password": 
           check(`${name}: no horizontal overflow`, over <= 1, `${over}px wider than the viewport`);
           const p = drain(problems);
           check(`${name}: zero console errors`, p.length === 0, p.join(" | "));
+          if (path === "/dashboard") { const odd = await squarish(page); check(`${theme} ${label}: the dots in the theme picker are round`, !odd.length, odd.join(", ")); }
         }
       }
     } catch (err) {
