@@ -108,7 +108,9 @@
 .week-day:last-child { border-right: 0; }
 .week-day:hover { background: var(--bg-elevated); }
 .week-day.is-selected { background: var(--bg-elevated); border-bottom-color: var(--accent-primary); }
-.wd-name { font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.wd-name { font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap; }
+.day-panels, .week { container-type: inline-size; }
+@container (max-width: 860px) { .is-today .wd-day { display: none; } }          /* "Today" says it all where "Fri · today" doesn't fit */
 .week-day.is-today .wd-name { color: var(--accent-text); }
 .wd-num { font-size: 26px; font-weight: 700; letter-spacing: -0.03em; line-height: 1; color: var(--text-primary); }
 .wd-load { display: block; width: 100%; height: 4px; border-radius: 99px; background: var(--bg-canvas); box-shadow: inset 0 0 0 1px var(--border-hairline); overflow: hidden; }
@@ -121,7 +123,7 @@
 .col { padding: 32px 0; min-width: 0; }
 .timeline-col { padding-right: clamp(20px, 3vw, 48px); border-right: 1px solid var(--border-hairline); }
 .tasks-col { padding-left: clamp(20px, 3vw, 48px); }
-.col-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+.col-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 24px; margin-bottom: 18px; }
 .col-head h3 { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-primary); }
 .col-sub { font-size: 13px; color: var(--text-muted); }
 .link { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; font-size: 13px; font-weight: 600; color: var(--accent-text); }
@@ -336,7 +338,7 @@ body.ob-lock { overflow: hidden; }
     background: var(--bg-surface); border: 1px solid var(--border-hairline); border-radius: 16px; color: var(--text-secondary);
     transition: border-color 0.15s, background-color 0.15s, transform 0.15s, box-shadow 0.15s;
 }
-.ob-card:hover { border-color: var(--accent-primary); background: var(--bg-elevated); transform: translateY(-2px); box-shadow: 0 0 0 4px var(--accent-soft); }
+@media (hover: hover) { .ob-card:hover:not(.is-current) { border-color: var(--border-strong); background: var(--bg-elevated); transform: translateY(-2px); } }          /* pointing isn't choosing */
 .ob-card:active { transform: translateY(0); }
 .ob-card.is-current { border-color: var(--accent-primary); }
 .ob-card.is-busy { border-color: var(--accent-primary); }
@@ -364,7 +366,6 @@ body.ob-lock { overflow: hidden; }
 .ob-rule input { flex: none; width: 16px; height: 16px; margin-top: 2px; accent-color: var(--accent-primary); }
 .ob-rule > span { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .ob-rule strong { color: var(--text-primary); }
-.ob-rule code { margin-top: 4px; overflow-x: auto; white-space: pre; font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--accent-text); }
 .ob-nav { display: flex; gap: 10px; }
 .ob-status { min-height: 20px; margin-top: 18px; font-size: 13.5px; color: var(--text-secondary); }
 .ob-status.is-error { color: var(--danger); }

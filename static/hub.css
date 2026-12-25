@@ -28,7 +28,7 @@
     --bg-canvas: #09090B;
     --bg-surface: #111114;
     --bg-elevated: #1A1A1F;
-    --bg-header: rgba(9, 9, 11, 0.82);
+    --bg-header: rgba(9, 9, 11, 0.95);          /* large headings must not shine through (blurred or not) */
     --canvas-image: none;
     --border-hairline: rgba(255, 255, 255, 0.08);
     --border-strong: rgba(255, 255, 255, 0.16);
@@ -61,7 +61,7 @@
     --bg-canvas: #F8FAFC;
     --bg-surface: #FFFFFF;
     --bg-elevated: #F1F5F9;
-    --bg-header: rgba(255, 255, 255, 0.86);
+    --bg-header: rgba(255, 255, 255, 0.95);
     --canvas-image: none;
     --border-hairline: #E2E8F0;
     --border-strong: #CBD5E1;
@@ -94,7 +94,7 @@
     --bg-canvas: #0F172A;
     --bg-surface: rgba(255, 255, 255, 0.05);
     --bg-elevated: rgba(255, 255, 255, 0.09);
-    --bg-header: rgba(15, 23, 42, 0.75);
+    --bg-header: rgba(15, 23, 42, 0.92);
     --canvas-image: linear-gradient(135deg, #0F172A 0%, #1E1B4B 50%, #311042 100%);
     --border-hairline: rgba(255, 255, 255, 0.12);
     --border-strong: rgba(255, 255, 255, 0.22);
@@ -127,7 +127,7 @@
     --bg-canvas: #000000;
     --bg-surface: #0D0D0D;
     --bg-elevated: #171717;
-    --bg-header: rgba(9, 9, 11, 0.86);
+    --bg-header: rgba(9, 9, 11, 0.95);
     --canvas-image: none;
     --border-hairline: #262626;
     --border-strong: #3A3A3A;

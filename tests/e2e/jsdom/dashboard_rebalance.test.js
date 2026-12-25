@@ -66,8 +66,9 @@ const studyTitles = (w) => [...w.document.querySelectorAll(".tl-event strong")].
       w.__calls[1].body.proposal_id === API.preview.proposal_id && w.__calls[1].body.option === API.preview.best);
     ok("button stayed disabled for every request", w.__calls.every(c => c.disabled));
     ok("schedule refreshed with the saved study blocks", studyTitles(w).length === API.apply.created, studyTitles(w));
-    ok("success status with the apply summary", status(w).classList.contains("is-success")
-      && status(w).textContent.startsWith(API.apply.summary));
+    const said = [...w.document.querySelectorAll(".toast-text")].map(t => t.textContent);
+    ok("what it did is said once, with Undo beside it, and how to undo it later", status(w).classList.contains("is-success") && said.join() === API.apply.summary + "."
+      && status(w).textContent === "You can undo this any time under Syllabix AI → History.", [said, status(w).textContent]);
     ok("button re-enabled, not busy", !btn.disabled && !btn.hasAttribute("aria-busy") && !d.getElementById("schedule").hasAttribute("aria-busy"));
     ok("selected day kept across the refresh", d.querySelector(".week-day.is-selected").getAttribute("data-day") === picked
       && !d.getElementById("day-" + picked).hidden);

@@ -35,7 +35,9 @@ setTimeout(() => { console.log("FAIL watchdog: the guide hung"); process.exit(2)
     await page.locator('[data-study-mode="finals_crunch"]').focus();
     await press("Tab");
     await press("Enter");
-    check("Enter on a card leads to step 2", (await focused()) === "semester", await focused());
+    const inDialog = () => page.evaluate(() => document.activeElement.matches(".ob-dialog"));
+    check("Enter on a card leads to step 2, where no card looks chosen yet", /^2 of 3$/i.test(await page.locator("#obProgress").innerText()) && await inDialog(), await focused());
+    await press("Tab");
     await press("Tab");
     await press("Enter");
     check("...and to step 3, in the task field", (await focused()) === "obTask", await focused());

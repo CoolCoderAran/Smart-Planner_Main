@@ -283,8 +283,8 @@ def build(conn, user_id, tz, now, settings, active_tasks):
         "pct": pct, "bar_pct": min(pct, 100),
         "task_count": len(due_soon),
         "overdue_count": sum(1 for v in due_soon if v["due_at"].date() < today),
-        "work_hours": round(work_needed / 60, 1),
-        "capacity_hours": round(capacity / 60, 1),
+        "work_minutes": work_needed, "work_hours": round(work_needed / 60, 1),
+        "capacity_minutes": capacity, "capacity_hours": round(capacity / 60, 1),
         "top": [v for v in due_soon if v["id"] not in waiting_ids][:4],
     }
 

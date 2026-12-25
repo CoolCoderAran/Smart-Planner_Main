@@ -106,7 +106,7 @@ select.glass-input option {
 .fx-qitem { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; text-align: left;
             border-radius: 12px; border: 1px solid var(--border-hairline); background: var(--bg-elevated); color: var(--text-primary); cursor: pointer;
             transition: border-color 0.15s, background-color 0.15s; }
-.fx-qitem:hover, .fx-qitem:focus-visible { border-color: var(--accent-primary); }
+@media (hover: hover) { .fx-qitem:hover:not(.is-live) { border-color: var(--border-strong); } }
 .fx-qitem.is-live { border-color: var(--accent-primary); background: var(--accent-soft); }
 .fx-qtitle { flex: 1 1 auto; font-weight: 600; font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* the task's title comes first: a long course name gives way, then what the task is needed for, never a time */

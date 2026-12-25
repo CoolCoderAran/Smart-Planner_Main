@@ -54,7 +54,8 @@ const posted = (w, url) => until(() => w.__calls.some(c => c.url === url));
     const ov = $("#onboarding"), ws = $("#workspace");
     ok("A: modal open on first visit, at step 1 of 3", !ov.hidden && ov.getAttribute("data-required") === "true" && step(w) === "1" && $("#obProgress").textContent === "1 of 3");
     ok("A: workspace inert + page scroll locked while asking", ws.hasAttribute("inert") && d.body.classList.contains("ob-lock"));
-    ok("A: focus lands on a card", d.activeElement && d.activeElement.classList.contains("ob-card"), d.activeElement && d.activeElement.className);
+    ok("A: the focus is in the window, on no card: it would look chosen", d.activeElement === $(".ob-dialog"), d.activeElement && d.activeElement.className);
+    ok("A: a rule is offered in words, not as code", /Also add a rule: No math after 7 PM/.test($(".ob-rule").textContent) && !/defrule/.test($(".ob-dialog").textContent));
     ok("A: close button hidden in required mode", $("#obClose").hidden);
     esc(w, ov); ok("A: Escape can't dismiss the steps by accident", !ov.hidden);
     ov.dispatchEvent(new w.MouseEvent("mousedown", { bubbles: true })); ok("A: nor can a click on the backdrop", !ov.hidden);
@@ -66,13 +67,13 @@ const posted = (w, url) => until(() => w.__calls.some(c => c.url === url));
     ok("A: Shift+Tab from the first wraps to the last", d.activeElement === btns[btns.length - 1]);
 
     $('[data-study-mode="finals_crunch"]').click();
-    ok("A: a card moves on to step 2, focused and announced", step(w) === "2" && d.activeElement.dataset.sample === "semester" && $(".ob-dialog").getAttribute("aria-labelledby") === "obTitle2");
+    ok("A: a card moves on to step 2, focused and announced", step(w) === "2" && d.activeElement === $(".ob-dialog") && $(".ob-dialog").getAttribute("aria-labelledby") === "obTitle2");
     $("#obBack").click();
     ok("A: Back shows the answer that was given", step(w) === "1" && $('[data-study-mode="finals_crunch"]').getAttribute("aria-pressed") === "true" && d.activeElement.dataset.studyMode === "finals_crunch");
     walk(w, "finals_crunch", "semester");
     ok("A: step 3 starts in the task field with an example read out", step(w) === "3" && d.activeElement.id === "obTask" && /^For example Lab report .*5:00.*P1 #Bio 45 min/.test($("#obPreview").textContent), $("#obPreview").textContent);
     type(w, "Essay draft p2 #english 1h");
-    ok("A: the preview follows what is typed", /^Reads as Essay draft P2 #English 60 min/.test($("#obPreview").textContent), $("#obPreview").textContent);
+    ok("A: the preview follows what is typed", /^Reads as Essay draft P2 #English 1 h /.test($("#obPreview").textContent), $("#obPreview").textContent);
     ok("A: nothing was sent before Finish", w.__calls.length === 0, w.__calls.length);
     w.fetch = (url, opts) => { w.__calls.push({ url, opts }); return new Promise(() => {}); };   // stays pending
     $("#obFinish").click(); await posted(w, API);
@@ -137,7 +138,7 @@ const posted = (w, url) => until(() => w.__calls.some(c => c.url === url));
     walk(w, "balanced", "none"); w.document.querySelector("#obFinish").click();
     await until(() => w.document.querySelector("#obStatus").classList.contains("is-error"));
     const odd = load("dom_new.html", { zone: "Mars/Olympus" });
-    ok("A: a saved zone this browser doesn't know can't trap the student", step(odd) === "1" && odd.document.querySelector("#obZone").value !== "Mars/Olympus" && odd.document.activeElement.classList.contains("ob-card"));
+    ok("A: a saved zone this browser doesn't know can't trap the student", step(odd) === "1" && odd.document.querySelector("#obZone").value !== "Mars/Olympus" && odd.document.activeElement.classList.contains("ob-dialog"));
     ok("A: a changed time zone is sent; a refused one leads back to step 1", bodies(w, API)[0].timezone === "Asia/Tokyo" && step(w) === "1" && zone.value === saved && /timezone/.test(w.document.querySelector("#obStatus").textContent));
   }
 

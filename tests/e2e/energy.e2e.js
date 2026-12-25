@@ -89,7 +89,7 @@ setTimeout(() => { console.log("FAIL watchdog: the day hung"); process.exit(2); 
     await pick(named(/^High/).click());
     check("phone: high adds work to the day as it was planned", /^More today: 1\d\d instead of 80 min\. “Statistics” comes on top/.test(await note()), await note());
     await page.keyboard.press("Escape");
-    check("phone: back on the page, the row says so", /High energy · 1\d\d min left today/.test(await row.innerText()) && !(await page.isVisible("#scrim")), await row.innerText());
+    check("phone: back on the page, the row says so", /High energy · [12] h( \d+ min)? left today/.test(await row.innerText()) && !(await page.isVisible("#scrim")), await row.innerText());
     const late = drain(problems);
     check("a clean console on the phone", late.length === 0, late.join(" | "));
   } catch (e) {

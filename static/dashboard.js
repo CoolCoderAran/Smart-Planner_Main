@@ -319,9 +319,8 @@
                 option: plan.best
             });
             await refreshSchedule();
-            var summary = (result.summary || "Week rebalanced") + ".";
-            setRebalanceStatus(summary + " Undo anytime from Syllabix AI → History.", "success");
-            window.SPToast.applied(summary, result.revision_id, function () {
+            setRebalanceStatus("You can undo this any time under Syllabix AI → History.", "success");       // (what it did is said once, below)
+            window.SPToast.applied((result.summary || "Your week is planned") + ".", result.revision_id, function () {
                 setRebalanceStatus("Your week is as it was before.", "");
                 refreshSchedule().catch(function (err) { setRebalanceStatus(err.message, "error"); });
             });

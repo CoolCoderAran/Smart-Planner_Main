@@ -36,6 +36,11 @@
 <svg class="battery" viewBox="0 0 30 48" aria-hidden="true" focusable="false"><path d="M10 6V3a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v3z"/><rect class="battery-case" x="2.5" y="6.5" width="25" height="39" rx="6"/>{% for i in range(3) %}<rect{% if i > ('low', 'okay', 'high').index(level) %} class="is-empty"{% endif %} x="7" y="{{ 33 - 11 * i }}" width="16" height="8.5" rx="2.5"/>{% endfor %}</svg>
 {%- endmacro %}
 
+{# "1 h 15 min", with small units #}
+{% macro figure(minutes) -%}
+{% for part in ((minutes or 0) | duration).split(' ') %}{% if loop.index is odd %}{{ part }}{% else %}<small> {{ part }} </small>{% endif %}{% endfor %}
+{%- endmacro %}
+
 {% macro task_row(task) %}
 <li class="task-row">
     <form method="POST" action="{{ url_for('planner.toggle_task', task_id=task.id) }}" class="task-check-form" data-task="{{ task.id }}">
@@ -49,7 +54,7 @@
         <span class="task-meta">
             {{ task.due_label }}
             {% if task.subject %}<span aria-hidden="true">·</span> {{ task.subject }}{% endif %}
-            {% if task.estimated_minutes %}<span aria-hidden="true">·</span> {{ task.estimated_minutes }}m{% endif %}
+            {% if task.estimated_minutes %}<span aria-hidden="true">·</span> {{ task.estimated_minutes | duration }}{% endif %}
         </span>
     </div>
     <span class="pill pill-{{ task.priority_label }}">{{ task.priority_label }}</span>
@@ -136,7 +141,7 @@
             <button type="button" class="nudge{% if energy %} is-{{ energy.level }}{% endif %}{% if energy or not pending_tasks_count %} is-quiet{% endif %}"
                     id="energyNudge" aria-controls="inspector" data-day="{{ today }}">
                 {{ battery(energy.level if energy else 'okay') }}
-                {% if energy %}<span class="nudge-answer">{{ energy.level | capitalize }} energy · {% if energy.minutes_left %}{{ energy.minutes_left }} min{% else %}nothing{% endif %} left today</span> <b class="nudge-answer">Change</b>
+                {% if energy %}<span class="nudge-answer">{{ energy.level | capitalize }} energy · {% if energy.minutes_left %}{{ energy.minutes_left | duration }}{% else %}nothing{% endif %} left today</span> <b class="nudge-answer">Change</b>
                 {% else %}<span class="nudge-tab">Energy today?</span><span class="nudge-row">How much energy do you have today?</span>{{ icon('chevron-right') }}
                 {% endif %}
             </button>
@@ -149,7 +154,7 @@
                 </div>
                 <div class="metric">
                     <span class="metric-label">{{ icon('clock', 'ic ic-sm') }} <span>Focus<span class="wide-only"> today</span></span></span>
-                    <span class="metric-value">{{ today_focus_mins or 0 }}<small>m<span class="wide-only"> of {{ user_prefs.daily_goal_mins }}</span></small></span>
+                    <span class="metric-value"><span class="wide-only">{{ figure(today_focus_mins) }}<small>of {{ user_prefs.daily_goal_mins | duration }}</small></span><span class="slim-only">{{ today_focus_mins }}<small> min</small></span></span>
                 </div>
                 <div class="metric">
                     <span class="metric-label">{{ icon('flame', 'ic ic-sm') }} Streak</span>
@@ -187,7 +192,7 @@
                     <button type="button" role="tab" id="tab-{{ day.date }}" class="week-day {% if day.is_today %}is-today is-selected{% endif %}"
                             data-day="{{ day.date }}" aria-selected="{{ 'true' if day.is_today else 'false' }}"
                             aria-controls="day-{{ day.date }}" tabindex="{{ 0 if day.is_today else -1 }}">
-                        <span class="wd-name">{{ day.weekday }}{% if day.is_today %} · today{% endif %}</span>
+                        <span class="wd-name">{% if day.is_today %}<span class="wd-day">{{ day.weekday }} · </span>today{% else %}{{ day.weekday }}{% endif %}</span>
                         <span class="wd-num">{{ day.day_num }}</span>
                         <span class="wd-load" aria-hidden="true"><span class="{{ 'is-high' if day.load_pct >= 85 else '' }}" style="width: {{ day.load_pct }}%"></span></span>
                         <span class="wd-counts">{{ day.task_count }} task{{ '' if day.task_count == 1 else 's' }}{% if user_prefs.dashboard_show_events %} · {{ day.event_count }} event{{ '' if day.event_count == 1 else 's' }}{% endif %}</span>
@@ -250,7 +255,7 @@
 
                                 {% if day.tasks %}
                                 <p class="group-label">{% if day.is_today %}Due today{% else %}Due {{ day.weekday }}{% endif %}
-                                    <span>· {{ day.est_minutes }} min</span></p>
+                                    <span>· {{ day.est_minutes | duration }}</span></p>
                                 <ul class="tasks">{% for task in day.tasks %}{{ task_row(task) }}{% endfor %}</ul>
                                 {% endif %}
 
@@ -318,7 +323,7 @@
         <!-- 72-hour deadline pressure -->
         <section class="insp-section" id="pressure" aria-labelledby="pressureTitle">
             <div class="insp-title">
-                <h3 id="pressureTitle">{{ icon('gauge', 'ic ic-sm') }} Deadline pressure · 72h</h3>
+                <h3 id="pressureTitle">{{ icon('gauge', 'ic ic-sm') }} Deadline pressure · 3 days</h3>
                 {% if pressure %}<span class="chip chip-{{ pressure.level }}">{{ pressure.label }}</span>{% endif %}
             </div>
             {% if pressure %}
@@ -330,8 +335,8 @@
                 <span style="width: {{ pressure.bar_pct }}%"></span>
             </div>
             <p class="insp-note">
-                {{ pressure.task_count }} deadline{{ '' if pressure.task_count == 1 else 's' }} · {{ pressure.work_hours }} h of work
-                vs {{ pressure.capacity_hours }} h free{% if pressure.overdue_count %} · {{ pressure.overdue_count }} from earlier{% endif %}
+                {{ pressure.task_count }} deadline{{ '' if pressure.task_count == 1 else 's' }} · {{ pressure.work_minutes | duration }} of work,
+                {{ pressure.capacity_minutes | duration }} free{% if pressure.overdue_count %} · {{ pressure.overdue_count }} from earlier{% endif %}
             </p>
             {% if pressure.top %}
             <ul class="due-list">

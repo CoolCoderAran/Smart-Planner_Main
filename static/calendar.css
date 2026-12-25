@@ -225,7 +225,7 @@ textarea.f-input { resize: vertical; min-height: 64px; }
 .btn-danger-ghost { color: var(--danger); border-color: transparent; } .btn-danger-ghost:hover { background: var(--danger-soft); }
 .cn-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .cn-card { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 16px; text-align: left; background: var(--bg-surface); border: 1px solid var(--border-hairline); border-radius: 14px; color: var(--text-secondary); transition: border-color 0.15s, background-color 0.15s; }
-.cn-card:hover:not(:disabled) { border-color: var(--accent-primary); background: var(--bg-elevated); }
+@media (hover: hover) { .cn-card:hover:not(:disabled) { border-color: var(--border-strong); background: var(--bg-elevated); } }
 .cn-card:disabled { opacity: 0.65; cursor: not-allowed; }
 .cn-card strong { font-size: 14.5px; color: var(--text-primary); } .cn-card .dot { margin-right: 6px; } .cn-card span { font-size: 12.5px; line-height: 1.45; }
 .cn-card .hint { color: var(--warning); }

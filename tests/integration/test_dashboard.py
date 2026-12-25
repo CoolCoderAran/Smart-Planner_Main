@@ -79,7 +79,7 @@ class TestDashboard:
         assert re.findall(r'data-theme-choice="(\w+)"', html) == ["obsidian", "modern", "glass", "midnight"]
         assert 'id="dictMic"' in html and 'data-slot="transcript"' in html
         assert 'data-action="rebalance-week"' in html and "Rebalance Week" in html
-        assert all(x in html for x in ("Deadline pressure · 72h", 'data-slot="focus-velocity"', 'data-slot="pacing"', "Next up"))
+        assert all(x in html for x in ("Deadline pressure · 3 days", 'data-slot="focus-velocity"', 'data-slot="pacing"', "Next up"))
         assert re.findall(r'data-level="(\w+)"', html) == ["low", "okay", "high"] and "wearable" not in html.lower()
         assert html.count('<div class="metric">') == 5 and "New task" not in html          # tasks go into the bar below
         assert html.count('role="tab"') == 7 and html.count('role="tabpanel"') == 7
@@ -290,7 +290,7 @@ def test_hiding_events_changes_what_is_shown_but_not_the_numbers(make_client, se
 
     def page():
         text = " ".join(c.raw.get("/dashboard").get_data(as_text=True).split())
-        return "Field trip" in text, re.search(r"[\d.]+ h of work vs [\d.]+ h free", text)[0]
+        return "Field trip" in text, re.search(r"[\d hmin]+ of work, [\d hmin]+ free", text)[0]
     shown, numbers = page()
     c.post("/api/settings", json={"changes": {"dashboard_show_events": False}})
     assert shown and page() == (False, numbers)
