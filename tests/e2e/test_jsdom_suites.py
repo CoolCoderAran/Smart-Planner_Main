@@ -165,6 +165,20 @@ def write_planner_fixtures(out, app, sql, make_user):
     json.dump(api, open(os.path.join(out, "planner_api.json"), "w"), default=str)
 
 
+def write_reset_fixtures(out, app, sql, make_user):
+    """The real /weekly-reset page of a student with three tasks left over, before and after one of them was moved."""
+    uid = make_user("America/New_York", onboarding_completed=True)
+    today = datetime.now(TZ).date()
+    ids = [sql.insert("planner_tasks", user_id=uid, title=title, due_date=(today - timedelta(days=days)).isoformat(), due_time="17:00")
+           for title, days in (("Old poem", 8), ("Older poem", 9), ("Oldest poem", 10))]
+    c = signed_in(app, uid)
+    open(os.path.join(out, "reset_before.html"), "w").write(c.get("/weekly-reset").get_data(as_text=True))
+    answer = c.post("/weekly-reset", json={"move": [ids[1]]}, headers={"X-CSRF-Token": "T", "X-Requested-With": "XMLHttpRequest"}).get_json()
+    open(os.path.join(out, "reset_after.html"), "w").write(c.get("/weekly-reset").get_data(as_text=True))
+    assert answer["left"] == 2
+    json.dump({"answer": answer, "id": ids[1], "moved": "Older poem"}, open(os.path.join(out, "reset_api.json"), "w"))
+
+
 @pytest.fixture(scope="module")
 def fixtures(app, sql, make_user, tmp_path_factory):
     out = str(tmp_path_factory.mktemp("jsdom"))
@@ -175,10 +189,11 @@ def fixtures(app, sql, make_user, tmp_path_factory):
         mp.delenv("OPENAI_API_KEY")
         write_rebalance_round_trip(out, app, sql, make_user)
         write_planner_fixtures(out, app, sql, make_user)
+        write_reset_fixtures(out, app, sql, make_user)
     return out
 
 
-@pytest.mark.parametrize("suite, minimum", [("calendar", 120), ("onboarding_tour", 65), ("dashboard_rebalance", 36), ("planner", 90)])
+@pytest.mark.parametrize("suite, minimum", [("calendar", 120), ("onboarding_tour", 65), ("dashboard_rebalance", 36), ("planner", 112), ("retention", 27)])
 def test_jsdom_suite(node, jsdom_node, fixtures, suite, minimum):
     env = dict(jsdom_node, SYLLABIX_JSDOM_FIXTURES=fixtures)
     code, stdout, stderr = run_node(node, os.path.join(E2E, "jsdom", f"{suite}.test.js"), env=env, timeout=180)

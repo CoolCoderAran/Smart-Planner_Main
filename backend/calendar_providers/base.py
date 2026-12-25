@@ -257,6 +257,13 @@ _REDACT = [
 ]
 
 
+def redact(text) -> str:
+    """Take out what looks like a token, a password or a key."""
+    for pattern, replacement in _REDACT:
+        text = pattern.sub(replacement, text)
+    return text
+
+
 def sanitize_error(text, *secrets, limit=300) -> str:
     """Make provider/server text safe to store or show: strips tokens, passwords, JWTs, long
     opaque strings and any explicitly supplied secret values; collapses whitespace; truncates."""
@@ -264,9 +271,7 @@ def sanitize_error(text, *secrets, limit=300) -> str:
     for secret in secrets:
         if secret and len(str(secret)) >= 4:
             out = out.replace(str(secret), "[redacted]")
-    for pattern, replacement in _REDACT:
-        out = pattern.sub(replacement, out)
-    return out[:limit]
+    return redact(out)[:limit]
 
 
 class SyncTokenExpired(ProviderError):

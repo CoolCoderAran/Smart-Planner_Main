@@ -1,0 +1,40 @@
+/* The Weekly Reset (templates/weekly_reset.html). Only tokens from hub.css, so all four themes come for free. */
+.rs { width: 100%; max-width: 728px; margin: 0 auto; padding: 0 0 80px; display: flex; flex-direction: column; gap: 18px; }
+.rs-card { padding: clamp(18px, 3vw, 28px); border-radius: 18px; background: var(--bg-surface); border: 1px solid var(--border-hairline); box-shadow: var(--shadow-card); }
+.rs-card:focus { outline: none; }
+.rs-card h2 { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; color: var(--text-primary); }
+.rs-lead { margin-top: 6px; font-size: 14px; line-height: 1.55; color: var(--text-secondary); }
+.rs-hint { margin-top: 14px; font-size: 13px; color: var(--text-muted); }
+
+.rs-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 18px 24px; margin: 20px 0; }
+.rs-figures dt { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--text-secondary); }
+.rs-figures dd { margin: 4px 0 0; font-size: 28px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.rs-figures dd small { font-size: 14px; font-weight: 600; letter-spacing: 0; color: var(--text-secondary); }
+.rs-figures dd.rs-note { font-size: 13px; font-weight: 500; letter-spacing: 0; color: var(--text-secondary); }
+
+.rs-days { display: flex; justify-content: space-between; max-width: 420px; margin: 0; padding: 0; list-style: none; }
+.rs-days li { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); }
+.rs-dot { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; border: 1.5px solid var(--border-strong); }
+.is-active .rs-dot { border-color: var(--success); background: var(--success-soft); color: var(--success); }
+
+.rs-done { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 20px 0 0; padding: 16px 0 0; border-top: 1px solid var(--border-hairline); list-style: none; font-size: 13.5px; color: var(--text-secondary); }
+.rs-done li { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.rs-done li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rs-done .ic { color: var(--success); }
+
+.rs-all { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0 6px; }
+.rs-open { margin: 0; padding: 0; list-style: none; }
+.rs-open li { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; padding: 12px 0; border-bottom: 1px solid var(--border-hairline); }
+.rs-open li:last-child { border-bottom: 0; }
+.rs-task { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rs-title { font-size: 14.5px; font-weight: 600; color: var(--text-primary); overflow-wrap: anywhere; }
+.rs-meta { font-size: 13px; color: var(--text-secondary); }
+.rs-acts { display: flex; flex: none; flex-wrap: wrap; gap: 6px; }
+.rs .btn-sm { height: 34px; padding: 0 12px; font-size: 13px; }
+.rs-end { display: flex; justify-content: flex-end; }
+
+@media (max-width: 640px) {
+    .rs-open li { flex-direction: column; align-items: stretch; }
+    .rs-acts .btn { flex: 1; min-height: 38px; }
+    .rs-all .btn, .rs-end form, .rs-end .btn { width: 100%; }
+}

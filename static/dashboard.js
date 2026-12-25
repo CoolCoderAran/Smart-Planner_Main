@@ -273,6 +273,18 @@
             if (!takenBack) window.SPToast.error("Couldn’t complete “" + title + "”: " + err.message);
         }
     });
+    /* "Skip this week": the card is gone at once. */
+    var resetCard = $("#resetCard");
+    if (resetCard) $("form", resetCard).addEventListener("submit", async function (e) {
+        e.preventDefault();
+        resetCard.hidden = true;
+        input.focus({ preventScroll: true });
+        try { await postJSON("/weekly-reset", { done: true }); }
+        catch (err) {
+            resetCard.hidden = false;
+            window.SPToast.error("Couldn’t save that: " + err.message);
+        }
+    });
     send.addEventListener("click", addFromBar);
     input.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); addFromBar(); } });
     input.addEventListener("input", function () { if (bar.classList.contains("is-error")) say(IDLE_TEXT); });
@@ -317,6 +329,7 @@
     /* Swap the numbers, the week tabs and the day panels for freshly rendered ones, keeping the selected day. */
     var schedules = 0;
     async function refreshSchedule() {
+        var lookingThrough = function () { return $(".waiting details"); };
         var turn = ++schedules;
         var current = $("#schedule");
         var selected = $(".week-day.is-selected");
@@ -334,6 +347,7 @@
         var focused = document.activeElement && document.activeElement.closest(".task-check-form, .week-day, .tl-event");
         var numbers = doc.querySelector(".metrics");
         if (numbers) $(".metrics").replaceChildren.apply($(".metrics"), Array.from(document.importNode(numbers, true).childNodes));
+        var wasOpen = lookingThrough() && lookingThrough().open;
         while (head.nextSibling) current.removeChild(head.nextSibling);
         var freshHead = $(".section-head", fresh);
         var node = freshHead ? freshHead.nextSibling : fresh.firstChild;
@@ -345,6 +359,7 @@
         bindWeekTabs();
         var keep = selectedDay && tabs.filter(function (t) { return t.getAttribute("data-day") === selectedDay; })[0];
         if (keep) selectDay(keep, false);
+        if (wasOpen && lookingThrough()) lookingThrough().open = true;
         unsaved.forEach(function (show) { show(); });
         if (focused && !focused.isConnected) {                      // whoever works with the keyboard goes on from there
             var id = focused.dataset.task, panel = $(".day-panel:not([hidden])");

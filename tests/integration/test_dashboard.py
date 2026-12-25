@@ -86,7 +86,8 @@ class TestDashboard:
         html = dash.html
         assert "<script>alert(1)</script>" not in html and "&lt;script&gt;alert(1)&lt;/script&gt;" in html
         assert re.search(r'Pending tasks</span>\s*<span class="metric-value">6<', html)
-        assert "Overdue essay" in html and "is-danger" in html and "Read novel ch. 4" in html
+        assert "Overdue essay" in html and "Was due yesterday" in html and "Read novel ch. 4" in html
+        assert "Overdue ·" not in html and "is-danger" not in html                        # late, and no reason to shout
         assert "6 AM" in html and "Early class" in html                                   # timeline widened
         assert html.count("width: calc(50.0% - 4px)") >= 2                                # overlapping lanes
         assert "School holiday" in html

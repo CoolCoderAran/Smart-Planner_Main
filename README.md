@@ -13,6 +13,7 @@ around your calendar. You see why every block is where it is, and every change c
 - **Rules** of one's own ("No math after 7 PM") in a small sandboxed Lisp
 - **Syllabus import** from a PDF or text, and **Terra**, a chat that proposes schedules (both need an OpenAI key)
 - **Calendars**: two-way sync with Google, Outlook and iCloud, and .ics links
+- **Weekly Reset**: a minute to see what got done and to move or archive the rest, without a word about what was missed
 - **Focus Mode**, spaced repetition, statistics, badges, four themes. `/docs` explains it to students.
 
 **Built with** Python 3.12+, Flask, PostgreSQL (Psycopg 3), plain JavaScript and CSS, and an optional helper in Go for small servers.
@@ -89,6 +90,33 @@ real containers on half a processor, stops the database, kills the engine and re
 
 **More processors:** one process for each, for example `WEB_CONCURRENCY=4` and `WEB_CPUS=4`, and about 100 MB for each. PostgreSQL has to allow
 `WEB_CONCURRENCY` x (`DB_POOL_SIZE` + 4) connections, twice that during a deploy.
+
+## Feedback and the funnel
+
+There is no analytics service and no tracking script. Both answers are in your own PostgreSQL.
+
+What students wrote under "Feedback / Report a bug", newest first:
+
+```sql
+SELECT created_at, kind, route, message FROM user_feedback ORDER BY created_at DESC LIMIT 50;
+```
+
+How many of the accounts of each week got how far (`backend/milestones.py` says what counts):
+
+```sql
+SELECT date_trunc('week', u.created_at)::date AS signed_up,
+       count(DISTINCT u.id) AS accounts,
+       count(*) FILTER (WHERE m.endpoint = 'milestone:onboarding_completed' AND m.status = 'ok') AS welcome_steps,
+       count(*) FILTER (WHERE m.endpoint = 'milestone:first_task') AS task,
+       count(*) FILTER (WHERE m.endpoint = 'milestone:first_rule') AS rule,
+       count(*) FILTER (WHERE m.endpoint = 'milestone:first_focus_session') AS focus,
+       count(*) FILTER (WHERE m.endpoint = 'milestone:first_rescue') AS rescue
+  FROM users u LEFT JOIN ai_request_metrics m ON m.user_id = u.id AND m.endpoint LIKE 'milestone:%' AND m.status <> 'backfilled'
+ GROUP BY 1 ORDER BY 1 DESC;
+```
+
+A milestone holds the account's number and the time, nothing that was typed. Accounts from before this was counted are marked
+`backfilled` and left out here. Feedback and milestones are deleted together with the account.
 
 ## Security
 

@@ -343,6 +343,7 @@ ATTACKS = [
     ("POST", "/planner/subtask/add", {"parent_id": "{task}", "title": "pwned"}),
     ("POST", "/planner/recurrence/{task}", {"recurrence": "daily"}), ("POST", "/planner/reorder", {"ordered_ids": ["{task}"]}),
     ("POST", "/planner/batch", {"action": "delete", "task_ids": ["{task}"]}), ("POST", "/planner/undo", {"action": "delete", "task_ids": ["{task}"]}),
+    ("POST", "/planner/restore/{task}", {}),
     ("POST", "/planner/quick-add", {"title": "pwned", "depends_on": ["{task}"]}),
     ("GET", "/api/intelligence/tasks/{task}/dependencies", None),
     ("GET", "/api/telemetry/profile?task_id={task}", None),

@@ -12,6 +12,7 @@ from psycopg.errors import UniqueViolation
 
 import achievements
 import db
+import milestones
 import streaks
 from api import api_error, sent_fields, whole_number
 from auth import require_auth, require_auth_json, require_auth_page
@@ -373,6 +374,8 @@ def complete_focus(user_id):
               AND status = 'active'""",
         (utc_iso(now), elapsed_minutes, utc_text(now), note, session_id, user_id),
     ).rowcount
+    if updated:
+        milestones.reach(conn, user_id, "first_focus_session")
     conn.commit()
 
     if not updated:

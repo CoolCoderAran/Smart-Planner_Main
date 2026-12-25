@@ -154,6 +154,18 @@ def test_undoing_a_task_also_deletes_its_synced_study_blocks_remotely(client, co
     assert ev(sql, block)["is_deleted"] == 0 and fake.ops()[-1] == "create" and ev(sql, block)["external_id"] not in (None, remote)
 
 
+def test_archiving_a_task_in_the_weekly_reset_clears_its_synced_study_blocks_and_undo_brings_them_back(client, connected, seed, sql):
+    fake, _cid = connected(client, "google")
+    task = seed.task(client.user_id, "Old essay", due_date=days_ahead(-20)[:10])
+    (block,), _rev = apply_blocks(client, {"task_id": task, "title": "Old essay", "date": days_ahead(28)[:10], "start_time": "09:00", "end_time": "10:00"})
+    remote = ev(sql, block)["external_id"]
+    r = client.post("/weekly-reset", json={"archive": [task]}).get_json()
+    assert r["summary"] == "Archived 1 task" and "needs_push" not in r and ev(sql, block)["is_deleted"] == 1
+    assert fake.calls[-1][:2] == ("delete", remote)
+    client.post(f"/api/intelligence/revisions/{r['revision_id']}/undo", json={})
+    assert ev(sql, block)["is_deleted"] == 0 and fake.ops() == ["create", "delete", "create"]
+
+
 def test_local_only_events_are_never_pushed(client, monkeypatch):
     fake = RecordingProvider("ics")
     monkeypatch.setattr(calendar_engine, "get_provider", lambda name: fake)

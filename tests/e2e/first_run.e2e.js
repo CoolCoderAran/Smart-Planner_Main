@@ -59,16 +59,18 @@ setTimeout(() => { console.log("FAIL watchdog: the first visit hung"); process.e
     /* ---- Planner ---- */
     await go("/planner");
     await page.waitForSelector("#plRisk button", { timeout: 15000 });
+    const calm = await page.locator("#plRisk").innerText();
+    check("the planner says calmly that the week is full", /This week is fuller than it fits/.test(calm) && /Rescue my week/.test(calm) && !/at risk|overdue/i.test(calm), calm);
+    await page.click("#plRisk summary");
     const risk = await page.locator("#plRisk").innerText();
-    check("the planner warns about the week", /\d deadlines at risk/.test(risk) && /\d bottlenecks/.test(risk) && /Research paper/.test(risk), risk);
-    check("...and calls a missed deadline overdue", /Return library book: overdue since Yesterday/.test(risk), risk);
+    check("...and has the reasons for whoever asks", /\d deadlines at risk/.test(risk) && /\d bottlenecks/.test(risk) && /Research paper/.test(risk) && /Return library book: was due Yesterday/.test(risk), risk);
     await some("#plRuleChips .pl-rulerow", 3);
     check("three rules are active", (await texts("#plRuleChips .pl-rule-name")).sort().join() === "friday-evenings-off,no-late-calculus,p1-in-my-best-hours" &&
           (await page.locator('#plRuleChips .pl-switch[aria-checked="true"]').count()) === 3);
     await page.click('.pl-view[data-view="blocked"]');
     const waiting = await texts("#plList .pl-row");
     check("steps that wait for others are listed as blocked", waiting.length === 9 && waiting.some(t => /first draft/.test(t)), waiting.length);
-    await page.click("#plRisk button");
+    await page.click(".pl-rescue-btn");
     await page.waitForSelector("#plRescue .pl-plan", { timeout: 20000 });
     const plans = await texts("#plRescue .pl-plan-metrics");
     check("Rescue my week has three different answers", plans.length === 3 && new Set(plans).size === 3, plans.join(" / "));

@@ -22,13 +22,14 @@ from timezones import plausible, to_local, user_zone
 
 task_export_bp = Blueprint("task_export", __name__, url_prefix="/planner")
 
+# (status: open, done or archived)
 COLUMNS = ("title", "course", "priority", "due_date", "due_time", "estimated_minutes", "status", "completed_at",
            "part_of", "waits_for", "repeats", "notes", "created_at", "id", "part_of_id")
 DEADLINE_MINUTES = 15           # how long a deadline is in a calendar: it ends when the task is due
 
 
 def task_rows(conn, user_id):
-    """Every task as COLUMNS, each one followed by its subtasks. Times are on the student's own clock."""
+    """Every task as COLUMNS, each one followed by its subtasks, the archived ones last. Times are on the student's own clock."""
     tz = user_zone(conn, user_id)
 
     def clock_time(value):
@@ -40,6 +41,7 @@ def task_rows(conn, user_id):
         task = waiting.pop()
         tasks.append(task)
         waiting.extend(task["subtasks"][::-1])
+    tasks += conn.execute("SELECT * FROM planner_tasks WHERE user_id = %s AND archived_at IS NOT NULL ORDER BY id", (user_id,)).fetchall()
     titles = {t["id"]: t["title"] for t in tasks}
     needs = {}
     for task_id, needed in sorted(scheduling_data.dependency_edges(conn, user_id)):
@@ -47,7 +49,7 @@ def task_rows(conn, user_id):
             needs.setdefault(task_id, []).append(titles[needed])
     return [{
         "title": t["title"], "course": t["subject"], "priority": t["priority"], "due_date": t["due_date"], "due_time": t["due_time"],
-        "estimated_minutes": t["estimated_minutes"], "status": "done" if t["completed"] else "open",
+        "estimated_minutes": t["estimated_minutes"], "status": "archived" if t["archived_at"] else "done" if t["completed"] else "open",
         "completed_at": clock_time(t["completed_at"]), "part_of": titles.get(t["parent_id"]), "waits_for": needs.get(t["id"], []),
         "repeats": t["recurrence"], "notes": t["notes"], "created_at": clock_time(t["created_at"]), "id": t["id"],
         "part_of_id": t["parent_id"],

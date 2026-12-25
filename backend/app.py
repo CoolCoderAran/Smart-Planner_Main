@@ -51,6 +51,7 @@ import focus_cockpit
 import guide
 import health
 import analytics_api
+import feedback
 import intelligence
 import rules_api
 import onboarding
@@ -65,6 +66,7 @@ import terra_context
 import settings_store
 import streaks
 import throttle
+import weekly_reset
 from timezones import clock, day_bounds, user_zone, zone
 
 from api import api_error, json_body, sent_fields, site_url, truthy, wants_json
@@ -165,6 +167,8 @@ app.register_blueprint(planner_view.planner_view_bp)
 app.register_blueprint(task_export.task_export_bp)
 app.register_blueprint(cognitive_api.cognitive_bp)
 app.register_blueprint(guide.guide_bp)
+app.register_blueprint(feedback.feedback_bp)
+app.register_blueprint(weekly_reset.weekly_reset_bp)
 app.register_blueprint(health.health_bp)
 
 # 25 MB cap for syllabus PDF uploads (the ingest service enforces 10 MB per PDF); JSON gets less (below).
@@ -1133,7 +1137,7 @@ def dashboard(user_id):
     except Exception:
         conn.rollback()
         app.logger.exception("Could not build dashboard workspace data")
-        workspace = {"week": [], "timeline": None, "pressure": None, "velocity": None, "unscheduled": []}
+        workspace = {"week": [], "timeline": None, "pressure": None, "velocity": None, "unscheduled": [], "waiting": []}
     who = prefs.get("display_name") or session.get("username") or "there"
     first_name = str(who).strip().split(" ")[0][:24] or "there"
 
@@ -1156,8 +1160,16 @@ def dashboard(user_id):
         conn.rollback()
         app.logger.exception("Could not load onboarding/Terra context for the dashboard")
 
+    reset_card = None
+    try:
+        reset_card = None if show_onboarding else weekly_reset.card(conn, user_id, now, prefs)
+    except Exception:
+        conn.rollback()
+        app.logger.exception("Could not prepare the weekly reset for the dashboard")
+
     return render_template(
         "dashboard.html",
+        reset=reset_card,
         first_name=first_name,
         show_onboarding=show_onboarding,
         first_rule=guide.RULES[0],

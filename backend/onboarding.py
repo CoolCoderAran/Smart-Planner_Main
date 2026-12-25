@@ -14,6 +14,7 @@ from __future__ import annotations
 from flask import Blueprint, current_app, jsonify
 
 import db
+import milestones
 import sample_seeder
 import settings_store
 from api import api_error, json_body
@@ -52,6 +53,8 @@ def complete_onboarding(user_id):
             WHERE id = %s RETURNING study_mode""",
         (study_mode, user_id),
     ).fetchone()["study_mode"]
+    if not already_completed:
+        milestones.reach(conn, user_id, "onboarding_completed", "skipped" if skipped else "ok")
     conn.commit()
 
     seeded = {"seeded": False}

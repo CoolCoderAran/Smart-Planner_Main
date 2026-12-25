@@ -23,6 +23,7 @@ from typing import List, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 import cpu_limit
+import milestones
 import planner
 import relative_dates
 from task_dag import break_cycles, validate_dag
@@ -337,5 +338,7 @@ def apply_ingest(conn, user_id, preview, selected_refs=None, subject=None):
     planner.add_prerequisites(conn, user_id, [(ref_to_id[ref], ref_to_id[needed]) for ref, needed in edges])
     summary = f"Imported {len(items)} item(s) ({created_tasks} tasks incl. subtasks) from syllabus: {course}"
     revision_id = recorder.finish(summary)
+    if created_tasks:
+        milestones.reach(conn, user_id, "first_task")
     return {"revision_id": revision_id, "created_tasks": created_tasks,
             "dependencies": len(edges), "task_ids": ref_to_id, "summary": summary}

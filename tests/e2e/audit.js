@@ -103,7 +103,7 @@ module.exports = () => {
 
     touch() {
       const out = new Set(), root = front(), all = [...root.querySelectorAll(CONTROLS)].filter(shown);
-      const layer = el => chain(el).find(n => /fixed|sticky/.test(getComputedStyle(n).position));      // the list scrolls under a bar: no neighbours
+      const layer = el => chain(el).find(n => n.matches(".pl-popover") || /fixed|sticky/.test(getComputedStyle(n).position));      // the list lies under a bar or an open menu: no neighbours
       for (const el of root.querySelectorAll(CONTROLS)) {
         if (el.closest("[hidden], [inert]") || !el.checkVisibility() || !el.getClientRects().length || chain(el).some(n => getComputedStyle(n).visibility === "hidden")) continue;       // not on the page now
         if (!shown(el)) { if (!standsIn(el)) out.add(`invisible: ${name(el)} ${says(el)}`); continue; }

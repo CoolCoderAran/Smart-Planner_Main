@@ -72,7 +72,8 @@ def test_history_persists_and_follows_the_student_across_devices(client, use_ai,
     assert threads[0]["id"] == thread_id and threads[0]["message_count"] == 4
     assert [m["role"] for m in msgs] == ["user", "assistant", "user", "assistant"]
     assert msgs[1]["payload"]["proposed_schedule"][0]["title"] == "Essay"
-    usage = sql("SELECT endpoint, status, total_tokens FROM ai_request_metrics WHERE user_id = %s ORDER BY id", client.user_id)
+    usage = sql("""SELECT endpoint, status, total_tokens FROM ai_request_metrics
+                    WHERE user_id = %s AND endpoint NOT LIKE 'milestone:%%' ORDER BY id""", client.user_id)
     assert [u["endpoint"] for u in usage] == ["chat", "chat"] and usage[0] == {"endpoint": "chat", "status": "ok",
                                                                                 "total_tokens": 200}
 

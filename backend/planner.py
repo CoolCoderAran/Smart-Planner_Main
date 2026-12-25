@@ -4,6 +4,7 @@ from flask import Blueprint, current_app, jsonify, render_template, request, red
 from psycopg import sql
 
 import achievements
+import milestones
 import settings_store
 from api import api_error, json_body, truthy, wants_json, whole_number
 from auth import require_auth
@@ -280,6 +281,7 @@ def add_task(user_id):
 
     conn = get_db()
     task_id = insert_task(conn, user_id, **{**validated, "notes": validated["notes"] or ""})
+    milestones.reach(conn, user_id, "first_task")
     conn.commit()
 
     _check_achievements_safely(user_id)
@@ -386,6 +388,33 @@ def delete_task(user_id, task_id):
     return jsonify({"success": True, "message": "Task deleted successfully.", "undo": undo})
 
 
+def archived_tasks(conn, user_id):
+    """What the Weekly Reset put away, latest first. Steps are only listed if their task is still there."""
+    return conn.execute(
+        """SELECT t.id, t.title, t.subject, t.due_date, t.archived_at FROM planner_tasks t
+             LEFT JOIN planner_tasks p ON p.id = t.parent_id
+            WHERE t.user_id = %s AND t.archived_at IS NOT NULL AND (p.id IS NULL OR p.archived_at IS DISTINCT FROM t.archived_at)
+            ORDER BY t.archived_at DESC, t.id""", (user_id,)).fetchall()
+
+
+@planner_bp.route("/restore/<int:task_id>", methods=["POST"])
+@require_auth
+def restore_archived(user_id, task_id):
+    """Bring an archived task back, with the steps that were archived together with it."""
+    conn = get_db()
+    restored = conn.execute(
+        """WITH RECURSIVE family AS (
+               SELECT id, archived_at FROM planner_tasks WHERE user_id = %s AND id = %s AND archived_at IS NOT NULL
+               UNION
+               SELECT t.id, t.archived_at FROM planner_tasks t JOIN family f ON t.parent_id = f.id AND t.archived_at = f.archived_at)
+           UPDATE planner_tasks SET is_deleted = 0, archived_at = NULL, updated_at = CURRENT_TIMESTAMP
+            WHERE id IN (SELECT id FROM family)""", (user_id, task_id)).rowcount
+    if not restored:
+        return api_error("Task not found.", "TASK_NOT_FOUND", 404)
+    conn.commit()
+    return jsonify({"success": True, "restored": restored})
+
+
 @planner_bp.route("/undo", methods=["POST"])
 @require_auth
 def undo_action(user_id):
@@ -405,7 +434,7 @@ def undo_action(user_id):
         return api_error("This can’t be undone any more: the task is gone for good.", "TASK_NOT_FOUND", 404)
     if action == "delete":
         restored = conn.execute(
-            """UPDATE planner_tasks SET is_deleted = 0, updated_at = CURRENT_TIMESTAMP
+            """UPDATE planner_tasks SET is_deleted = 0, archived_at = NULL, updated_at = CURRENT_TIMESTAMP
                 WHERE user_id = %s AND id = ANY(%s) AND is_deleted = 1""", (user_id, task_ids)).rowcount
     else:
         restored = conn.execute(

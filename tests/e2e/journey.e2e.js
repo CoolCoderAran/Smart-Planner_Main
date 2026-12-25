@@ -273,6 +273,38 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     check("dashboard: ticked off, and back again", Number(await numbers.innerText()) === pending + 1 && await page.evaluate(() => window.samePage === true), await numbers.innerText());
     clean("dashboard");
 
+    /* ---- the Weekly Reset: offered once, everything in one click, and back ---- */
+    const daysAgo = n => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+    for (const [title, days] of [["Old poem", 9], ["Older poem", 11]]) await api(page, "POST", "/planner/add", { title, due_date: daysAgo(days) });
+    await page.reload();
+    check("the dashboard offers the weekly reset", /2 tasks from before this week are still open/.test(await page.locator("#resetCard").innerText()));
+    check("...and keeps late tasks behind one line", /2 tasks from earlier are waiting/.test(await page.locator(".waiting").innerText()) && !(await page.locator(".waiting .task-row").first().isVisible()));
+    await page.locator("#resetCard a").click();
+    await page.locator('.rs-open li').first().waitFor();
+    const reset = async act => check("...it is saved", (await Promise.all([page.waitForResponse(r => r.url().endsWith("/weekly-reset") && r.request().method() === "POST"), act()]))[0].status() === 200);
+    await reset(() => page.click('[name="archive"][value="all"]'));
+    await page.getByText("Nothing left over").waitFor();
+    await page.locator(".toast-action", { hasText: "Undo" }).last().click();
+    await page.locator('.rs-open li').nth(1).waitFor();
+    check("archived in one click, and brought back in one", (await page.locator(".rs-open li:visible").count()) === 2);
+    await reset(() => page.click('[name="move"][value="all"]'));
+    await page.getByText("Nothing left over").waitFor();
+    await Promise.all([page.waitForURL(/\/dashboard$/), page.getByRole("button", { name: "Done, on to this week" }).click()]);
+    check("done: it isn't offered again", (await page.locator("#resetCard").count()) === 0 && (await page.locator(".waiting").count()) === 0);
+    clean("weekly reset");
+
+    /* ---- Feedback / Report a bug ---- */
+    await page.locator("[data-feedback-open]").focus();
+    await page.keyboard.press("Enter");
+    check("feedback: opens by keyboard, ready to type", await page.evaluate(() => document.activeElement.id === "feedbackMessage" && document.querySelector("#feedback").matches(":modal")));
+    await page.keyboard.type("The planner is n");
+    check("...without setting off a shortcut of the page", await page.isVisible("#feedback") && !(await page.isVisible("#shortcuts")));
+    await page.getByText("Something is broken").click();
+    await Promise.all([page.waitForResponse("**/api/feedback"), page.click("#feedbackSend")]);
+    await page.locator(".toast.success").waitFor();
+    check("...sent, closed, thanked, and the focus is back", !(await page.isVisible("#feedback")) && await page.evaluate(() => document.activeElement.hasAttribute("data-feedback-open")));
+    clean("feedback");
+
     /* ---- Syllabix AI: a suggestion clicked twice ---- */
     await page.route("**/api/ai/status", route => route.fulfill({ contentType: "application/json", body: '{"configured": true}' }));
     await Promise.all([page.waitForResponse("**/api/ai/status"), page.goto(base + "/ai")]);

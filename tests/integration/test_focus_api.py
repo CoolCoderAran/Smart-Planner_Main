@@ -273,13 +273,13 @@ def test_out_of_range_planned_minutes_never_reach_the_credit(client, sql, planne
 # --------------------------------------------------------------------------- the cockpit's reasons, the check-in, the shift
 def test_the_cockpit_says_why_this_task_and_why_now(make_client, seed):
     c = make_client(HERE)
-    late = seed.task(c.user_id, "Overdue essay", subject="English", due_date=(NOW - timedelta(days=3)).date().isoformat())
+    late = seed.task(c.user_id, "Late essay", subject="English", due_date=(NOW - timedelta(days=1)).date().isoformat())
     c.post("/api/intelligence/preferences", json={"peak_start": "11:00", "peak_end": "14:00"})                       # it is about noon
     c.post("/api/rules", json={"lisp_code": '(defrule english-first :soft (task) (if (string-equal (task-course task) "English") 30 0))'})
     c.post("/api/rules", json={"lisp_code": '(defrule no-math :soft (task) (if (string-equal (task-course task) "Math") 30 0))'})
     ctx = c.get(f"/focus/cockpit?task_id={late}").get_json()
-    assert ctx["task"]["why"]["chips"] == ["Peak focus window", "Overdue", "Rule english-first"]
-    assert ctx["queue"][0]["label"] == "Overdue"
+    assert ctx["task"]["why"]["chips"] == ["Peak focus window", "Was due yesterday", "Rule english-first"]
+    assert ctx["queue"][0]["label"] == "Was due yesterday"
 
 
 @pytest.fixture

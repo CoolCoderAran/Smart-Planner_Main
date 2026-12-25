@@ -18,8 +18,8 @@
     <!-- Compiled Tailwind (build.sh) for layout utilities; colours come from theme tokens -->
     <link rel="stylesheet" href="{{ url_for('static', filename='landing-tailwind.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.3">
-    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}?v=3.4">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.4">
+    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}?v=3.5">
     <!-- Driver.js (vendored, pinned) + our theme-aware skin -->
     <link rel="stylesheet" href="{{ url_for('static', filename='vendor/driver/driver.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='tour.css') }}?v=1.0">
@@ -108,6 +108,22 @@
                 <button type="button" class="btn btn-primary dict-send" id="dictSend">{{ icon('send') }} Add</button>
             </section>
 
+            {% if reset %}
+            <!-- ------------------------------------------- last week, once a week -->
+            <section class="reset-card" id="resetCard" aria-labelledby="resetTitle">
+                <div>
+                    <p class="eyebrow">Weekly Reset · about a minute</p>
+                    <h2 id="resetTitle">{{ reset.headline }}</h2>
+                    {% if reset.left %}<p>{{ reset.left }} task{{ '' if reset.left == 1 else 's' }} from before this week {{ 'is' if reset.left == 1 else 'are' }} still open. Move or archive {{ 'it' if reset.left == 1 else 'them' }} in one go.</p>{% endif %}
+                </div>
+                <form method="POST" action="/weekly-reset">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" name="done" value="1" class="btn btn-ghost">Skip this week</button>
+                    <a href="/weekly-reset" class="btn btn-primary">Take a look</a>
+                </form>
+            </section>
+            {% endif %}
+
             <!-- ----------------------------------------------------- metric strip -->
             <section class="metrics" aria-label="Today at a glance">
                 <div class="metric">
@@ -123,7 +139,7 @@
                 <div class="metric">
                     <span class="metric-label">{{ icon('flame', 'ic ic-sm') }} Streak</span>
                     <span class="metric-value">{{ current_streak or 0 }}<small> days</small></span>
-                    <span class="metric-sub">keep it warm</span>
+                    <span class="metric-sub">{{ 'in a row' if current_streak else 'starts with your next session' }}</span>
                 </div>
                 <div class="metric">
                     <span class="metric-label">{{ icon('calendar-days', 'ic ic-sm') }} Events today</span>
@@ -215,7 +231,7 @@
                                 </div>
 
                                 {% if day.overdue %}
-                                <p class="group-label is-danger">Overdue</p>
+                                <p class="group-label">From earlier</p>
                                 <ul class="tasks">{% for task in day.overdue %}{{ task_row(task) }}{% endfor %}</ul>
                                 {% endif %}
 
@@ -230,7 +246,17 @@
                                 <ul class="tasks">{% for task in unscheduled %}{{ task_row(task) }}{% endfor %}</ul>
                                 {% endif %}
 
-                                {% if not day.tasks and not day.overdue and not (day.is_today and unscheduled) %}
+                                {% if day.is_today and waiting %}
+                                <div class="waiting">
+                                    <details>
+                                        <summary>{% if waiting|length == 1 %}“{{ waiting[0].title }}” is waiting from earlier{% else %}{{ waiting|length }} tasks from earlier are waiting{% endif %}</summary>
+                                        <ul class="tasks">{% for task in waiting %}{{ task_row(task) }}{% endfor %}</ul>
+                                    </details>
+                                    <a href="/planner?rescue=1" class="btn btn-ghost btn-sm">{{ icon('wand-sparkles', 'ic ic-sm') }} Rescue my week</a>
+                                </div>
+                                {% endif %}
+
+                                {% if not day.tasks and not day.overdue and not (day.is_today and (unscheduled or waiting)) %}
                                 <div class="empty empty-center">
                                     {{ icon('circle-check', 'ic ic-lg') }}
                                     <p>Nothing due{% if day.is_today %} today{% endif %}. Add a task above, or use the time to get ahead.</p>
@@ -275,7 +301,7 @@
             </div>
             <p class="insp-note">
                 {{ pressure.task_count }} deadline{{ '' if pressure.task_count == 1 else 's' }} · {{ pressure.work_hours }} h of work
-                vs {{ pressure.capacity_hours }} h free{% if pressure.overdue_count %} · <strong class="danger-text">{{ pressure.overdue_count }} overdue</strong>{% endif %}
+                vs {{ pressure.capacity_hours }} h free{% if pressure.overdue_count %} · {{ pressure.overdue_count }} from earlier{% endif %}
             </p>
             {% if pressure.top %}
             <ul class="due-list">
@@ -383,7 +409,7 @@
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <script src="{{ url_for('static', filename='prefs.js') }}"></script>
 <script src="{{ url_for('static', filename='toast.js') }}?v=1.0"></script>
-<script src="{{ url_for('static', filename='dashboard.js') }}?v=2.5"></script>
+<script src="{{ url_for('static', filename='dashboard.js') }}?v=2.6"></script>
 <script src="{{ url_for('static', filename='vendor/driver/driver.js.iife.js') }}"></script>
 {% if show_onboarding %}<script src="{{ url_for('static', filename='planner_nlp.js') }}?v=1.0"></script>{% endif %}
 <script src="{{ url_for('static', filename='onboarding.js') }}?v=2.0"></script>

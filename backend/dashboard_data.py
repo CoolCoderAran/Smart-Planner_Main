@@ -12,11 +12,13 @@ Keys returned
     pressure        72-hour deadline pressure summary
     velocity        7-day focus velocity (sparkline bars, trend, goal progress)
     unscheduled     active tasks with no due date (top 5)
+    waiting         late tasks that wait behind one line instead of a list of red ones (overdue.py)
 """
 from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+import overdue as late_tasks
 import trust
 from scheduling_data import STUDY_BLOCK_SOURCES, task_deadline
 from timezones import clock, clock_at, hour_label, minutes_of_day, to_local, utc_text
@@ -36,7 +38,7 @@ def _due_label(due, today, use_24h):
     when = clock(due, use_24h)
     delta = (due.date() - today).days
     if delta < 0:
-        return f"Overdue · {due.strftime('%b')} {due.day}"
+        return f"Was due {late_tasks.was_due(due.date(), today)}"
     if delta == 0:
         return f"Today · {when}"
     if delta == 1:
@@ -178,8 +180,11 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
 
     # ---- tasks -----------------------------------------------------------------
     views = [_task_view(t, tz, today, use_24h) for t in active_tasks]
-    overdue = sorted((v for v in views if v["due_at"] and v["due_at"].date() < today),
-                     key=lambda v: (v["due_at"], v["priority"]))
+    late = sorted((v for v in views if v["due_at"] and v["due_at"].date() < today), key=lambda v: (v["due_at"], v["priority"]))
+    planned = late_tasks.planned_tasks(conn, user_id, now) if late else {}
+    waiting_ids = late_tasks.split([{**v, "completed": False} for v in late], today, planned)[1]
+    waiting = [v for v in late if v["id"] in waiting_ids]
+    overdue = [v for v in late if v["id"] not in waiting_ids and planned.get(v["id"], today) == today]
     by_day = {d: [] for d in days}
     for v in views:
         if v["due_at"] and v["due_at"].date() in by_day:
@@ -256,7 +261,7 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
         "overdue_count": sum(1 for v in due_soon if v["due_at"].date() < today),
         "work_hours": round(work_needed / 60, 1),
         "capacity_hours": round(capacity / 60, 1),
-        "top": due_soon[:4],
+        "top": [v for v in due_soon if v["id"] not in waiting_ids][:4],
     }
 
     # ---- focus velocity (7 days vs the 7 before) -------------------------------
@@ -294,4 +299,5 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
         "pressure": pressure,
         "velocity": velocity,
         "unscheduled": unscheduled,
+        "waiting": waiting,
     }

@@ -8,7 +8,7 @@ setTimeout(() => { console.log("FAIL watchdog: the theme matrix hung"); process.
 
 const THEMES = ["obsidian", "modern", "glass", "midnight"];
 const VIEWPORTS = [["desktop", { width: 1440, height: 900 }, false], ["mobile", { width: 390, height: 844 }, true]];
-const PAGES = ["/dashboard", "/planner", "/calendar", "/focus", "/ai", "/analytics", "/settings", "/docs"];
+const PAGES = ["/dashboard", "/planner", "/calendar", "/focus", "/ai", "/analytics", "/settings", "/docs", "/weekly-reset"];
 const SIGNED_OUT = { "/forgot-password": "/forgot-password", "/reset-password": resetPath };
 
 (async () => {

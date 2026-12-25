@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 import achievements
 import config
 import db
+import milestones
 import planner
 import settings_store
 import terra_context
@@ -619,6 +620,7 @@ def accept_proposed_task(user_id):
         recorder.created("task", new_task_id)
         task_ids.append(new_task_id)
     revision_id = recorder.finish()
+    milestones.reach(conn, user_id, "first_task")
     conn.commit()
 
     try:

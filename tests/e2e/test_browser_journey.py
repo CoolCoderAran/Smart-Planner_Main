@@ -6,6 +6,7 @@ import uuid
 import pytest
 
 import ai
+import milestones
 import rules_api
 from support.fakes import completion, delta
 from support.node import E2E, checks_from, run_node
@@ -33,7 +34,7 @@ def test_a_student_signs_up_plans_focuses_rescues_and_reviews_progress(node, pla
                                     env=playwright_node, timeout=300)
     passed, failed = checks_from(stdout)
     assert code == 0 and not failed, "\n".join(failed) + "\n" + stderr[-1500:]
-    assert len(passed) >= 84, f"only {len(passed)} checks ran:\n{stdout[-1500:]}"
+    assert len(passed) >= 96, f"only {len(passed)} checks ran:\n{stdout[-1500:]}"
 
     uid = sql.scalar("SELECT id FROM users WHERE email = %s", email)
     assert sql.scalar("SELECT onboarding_completed FROM users WHERE id = %s", uid) is True
@@ -41,6 +42,9 @@ def test_a_student_signs_up_plans_focuses_rescues_and_reviews_progress(node, pla
     assert calc == {"priority": 1, "due_time": "17:00", "estimated_minutes": 45}
     assert sql("SELECT title, completed, is_deleted FROM planner_tasks WHERE user_id = %s AND title IN ('Old worksheet', 'Spare reading') ORDER BY title", uid) == \
         [{"title": "Old worksheet", "completed": 0, "is_deleted": 1}, {"title": "Spare reading", "completed": 1, "is_deleted": 0}]
+    assert sql.one("SELECT kind, message, route FROM user_feedback WHERE user_id = %s", uid) == {"kind": "bug", "message": "The planner is n", "route": "/dashboard"}
+    assert {r["endpoint"] for r in sql("SELECT endpoint FROM ai_request_metrics WHERE user_id = %s AND endpoint LIKE 'milestone:%%'", uid)} == {
+        "milestone:" + name for name in milestones.MILESTONES}
     assert sql.one("SELECT is_active FROM symbolic_rules WHERE user_id = %s AND name = 'no-late-math'", uid) == {"is_active": True}
     session = sql.one("SELECT status, outcome FROM focus_sessions WHERE user_id = %s ORDER BY id DESC LIMIT 1", uid)
     assert session == {"status": "completed", "outcome": "progress"}

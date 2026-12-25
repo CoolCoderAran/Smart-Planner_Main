@@ -22,6 +22,7 @@ from flask import Blueprint, current_app, jsonify, request
 import db
 import focus_drift
 import fsrs_scheduler
+import overdue
 import planner
 import planner_view
 import scheduling_data
@@ -83,7 +84,7 @@ def _due_label(task, tz, today):
         return None
     local = deadline.astimezone(tz)
     if local.date() < today:
-        return "Overdue"
+        return f"Was due {overdue.was_due(local.date(), today)}"
     head = "today" if local.date() == today else "tomorrow" if local.date() == today + timedelta(days=1) \
         else local.strftime("%a")
     return f"Due {head} {clock(local)}" if task.get("due_time") else f"Due {head}"

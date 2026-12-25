@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import config
 import db
+import milestones
 import openai_client
 import throttle
 from ai_metrics import Timer, log_request
@@ -105,13 +106,16 @@ def _count(conn, user_id):
 
 
 def _insert(conn, user_id, rule, code, source_nl, priority, is_active):
-    return conn.execute(
+    row = conn.execute(
         f"""INSERT INTO symbolic_rules (user_id, name, kind, source_nl, lisp_code, is_active, priority)
             VALUES (%s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (user_id, name) DO NOTHING
             RETURNING {_COLUMNS}""",
         (user_id, rule.name, rule.kind, source_nl, code, is_active, priority),
     ).fetchone()
+    if row:
+        milestones.reach(conn, user_id, "first_rule")
+    return row
 
 
 # ---------------------------------------------------------------------------

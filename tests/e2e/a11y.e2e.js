@@ -22,10 +22,13 @@ const PAGES = {
   "planner, two ticked": [student, "/planner", async p => { await planner(p); await p.evaluate(() => document.querySelectorAll(".pl-select").forEach((box, i) => i < 2 && box.click())); }],
   "planner, rescue plans and messages": [student, "/planner", async p => {
     await planner(p);
-    await p.locator("#plRisk button").click();
+    await p.click(".pl-rescue-btn");
     await p.waitForSelector(".pl-plan .why");
     await p.evaluate(() => { SPToast.show("Deleted “Essay”.", { undo() {}, seconds: 999 }); SPToast.error("Couldn’t add “Lab report”: Not now.", { label: "Try again", run() {}, seconds: 999 }); });
   }],
+  "planner, from earlier": [student, "/planner", async p => { await planner(p, "today"); await p.click(".pl-look"); await p.click("#plRisk summary"); await p.waitForSelector('.pl-group[data-group="waiting"] .pl-row'); }],
+  "weekly reset": [student, "/weekly-reset", p => p.waitForSelector(".rs-open li")],
+  "feedback": [student, "/weekly-reset", p => p.evaluate(() => { document.querySelector("[data-feedback-open]").click(); document.querySelector("#feedbackForm").requestSubmit(); })],
   "planner, export": [student, "/planner", async p => { await planner(p); await p.click("#plExport summary"); }],
   "calendar": [student, "/calendar"], "syllabix ai": [student, "/ai"],
   "calendar day, every kind of event": [student, "/calendar", p => everyKind(p, "day")], "calendar, every kind of event": [student, "/calendar", p => everyKind(p, "week")], "calendar month, every kind of event": [student, "/calendar", p => everyKind(p, "month")],
@@ -53,7 +56,7 @@ async function everyKind(page, view) {
   await page.waitForFunction(() => [...document.querySelectorAll(".is-today .is-done")].some(el => /local task, sample, done/.test(el.textContent)));
   await page.unroute("**/api/calendar/feed*", answer);
 }
-const CORE = ["login", "forgot password", "welcome 1", "welcome 2", "welcome 3", "dashboard", "planner", "planner, next 7 days", "planner, a task", "planner, two ticked", "planner, rescue plans and messages", "planner, export", "focus", "focus, check-in", "analytics", "calendar", "syllabix ai", "docs", "shortcuts"];
+const CORE = ["login", "forgot password", "welcome 1", "welcome 2", "welcome 3", "dashboard", "planner", "planner, next 7 days", "planner, a task", "planner, two ticked", "planner, rescue plans and messages", "planner, from earlier", "planner, export", "weekly reset", "feedback", "focus", "focus, check-in", "analytics", "calendar", "syllabix ai", "docs", "shortcuts"];
 
 /* A signed-in browser of one size for each kind of visitor, and a way to bring its page into one of the states above. */
 async function visitor(viewport, isMobile) {

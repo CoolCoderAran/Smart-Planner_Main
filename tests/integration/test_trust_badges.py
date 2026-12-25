@@ -99,7 +99,7 @@ def test_a_review_an_overdue_task_and_what_has_no_reason(student, seed, block):
     day = seed.event(student.user_id, "Holiday", due(2), due(3), is_all_day=1, source="ai", planner_task_id=exam)
     over = block(exam, 0, 9)                                                    # (it is noon for this student)
     whys = feed(student)
-    assert whys[review]["text"] == "A review before you’d forget it" and whys[catch_up]["text"] == "Overdue: time to catch up"
+    assert whys[review]["text"] == "A review before you’d forget it" and whys[catch_up]["text"] == "Time to catch up on this"
     assert whys[lecture] is None and whys[day] is None and whys[over] is None
 
 
