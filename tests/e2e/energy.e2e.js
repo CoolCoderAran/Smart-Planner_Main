@@ -32,6 +32,16 @@ setTimeout(() => { console.log("FAIL watchdog: the day hung"); process.exit(2); 
       const seen = await page.evaluate(() => {
         const box = s => document.querySelector(s).getBoundingClientRect(), cards = [...document.querySelectorAll(".metric")].map(c => c.getBoundingClientRect()), nudge = box("#energyNudge");
         const cut = [...document.querySelectorAll(".metric, .metric-label, .metric-value, .nudge")].filter(e => e.checkVisibility() && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== "inline").map(e => `${e.className} "${e.textContent.trim().replace(/\s+/g, " ")}" ${e.scrollWidth} > ${e.clientWidth}`);
+        /* the time of a card is never cut off, whatever it is, also in the wide font of a computer that doesn't get ours */
+        const pair = document.querySelector(".metric-pair"), slim = document.querySelector(".metric-pair + .slim-only"), was = [pair.innerHTML, slim.innerHTML], times = [["0 min", "2 h", 0], ["45 min", "2 h", 45], ["1 h 45 min", "2 h 30 min", 105]];
+        for (const font of ["", "DejaVu Sans"]) for (const [now, goal, minutes] of innerWidth < 360 ? times.slice(0, 2) : times) {
+          document.querySelector(".metrics").style.fontFamily = font;
+          pair.firstElementChild.innerHTML = now.replace(/ (h|min)/g, "<small> $1 </small>"); pair.lastElementChild.textContent = "of " + goal; slim.innerHTML = minutes + "<small> min</small>";
+          const line = pair.getBoundingClientRect(), time = pair.firstElementChild.getBoundingClientRect(), rest = pair.lastElementChild.getBoundingClientRect(), card = pair.closest(".metric");
+          const whole = pair.checkVisibility() ? time.right <= line.right + 1 && time.bottom <= line.bottom + 4 && (rest.top >= line.bottom - 1 || rest.right <= line.right + 1) : card.scrollWidth <= card.clientWidth + 1;
+          if (!whole || card.offsetHeight > 80) cut.push(`${now} of ${goal} ${font}`);
+        }
+        document.querySelector(".metrics").style.fontFamily = ""; [pair.innerHTML, slim.innerHTML] = was;
         const covered = [".dictation", ".metrics", ".week", ".day-panels", ".section-head"].filter(s => { const b = box(s); return b.right > nudge.left && b.left < nudge.right && b.bottom > nudge.top && b.top < nudge.bottom; });
         const main = box(".ws-main"), row = box(".metrics"), aside = Math.abs((row.left - main.left) - (main.right - row.right));
         const input = document.querySelector("#dictInput"), line = document.querySelector("#dictLine"), before = box(".dictation").height;

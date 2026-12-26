@@ -75,18 +75,28 @@
 .metric-label > span { overflow: hidden; text-overflow: ellipsis; }         /* only without our font: it fits in this one */
 .metric-value { font-size: 23px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.15; color: var(--text-primary); }
 .metric-value small { font-size: 12.5px; font-weight: 600; color: var(--text-muted); letter-spacing: 0; }
+/* The time is always whole. A goal that has no room beside it goes to a second line, which isn't shown. */
+.metric-pair { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 5px; height: 1.15em; overflow: hidden; }
 .bar { position: absolute; inset: auto 0 0; height: 3px; background: var(--bg-elevated); }
 .bar > span { display: block; height: 100%; background: var(--accent-primary); border-radius: 0 99px 99px 0; }
 .slim-only { display: none; }
-@container (max-width: 670px) { .metric-label .ic { display: none; } }
+@container (max-width: 670px) {
+    .metric-label .ic { display: none; }
+    .metric { padding-inline: 10px; }
+    .metric-value { font-size: 20px; }
+}
+@container (max-width: 610px) { .metric-value { font-size: 18px; } }
 @media (max-width: 640px) {
     .metrics { gap: 6px; }
-    .metric { align-items: center; padding: 8px 2px 9px; }
+    .metric { align-items: center; padding: 8px 1px 9px; }
     .metric-label { font-size: 11px; }
     .metric-value { font-size: 18px; }
+    .metric-value small { font-size: 11px; }
     .wide-only, .dict-line > b { display: none; }
     .slim-only { display: inline; }
 }
+@container (max-width: 370px) { .metric-value { font-size: 16px; } }
+@container (max-width: 340px) { .metric-value { font-size: 15px; } }
 
 /* ------------------------------------------------- adaptive schedule canvas */
 .section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; flex-wrap: wrap; margin-bottom: 28px; }
