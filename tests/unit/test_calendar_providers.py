@@ -571,7 +571,7 @@ def test_key_rotation_keeps_old_ciphertexts_readable(monkeypatch):
     monkeypatch.setenv("CALENDAR_ENCRYPTION_KEY", new_key)                      # old key retired
     assert secret_box.decrypt(stored) is None
     monkeypatch.setenv("CALENDAR_ENCRYPTION_KEY", "not-a-key")
-    with pytest.raises(RuntimeError):
+    with pytest.raises(secret_box.KeyNotUsable, match="without quotes: python -c"):
         secret_box.encrypt("x")
 
 

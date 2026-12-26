@@ -29,19 +29,30 @@ logger = logging.getLogger("syllabix.secret_box")
 PREFIX = "v1:"
 
 
+class KeyNotUsable(RuntimeError):
+    """The site's owner has to change CALENDAR_ENCRYPTION_KEY; app.py says so in the log, and to students only that it doesn't work."""
+
+
 def _fernet() -> MultiFernet:
     keys = []
     for key in config.calendar_encryption_keys():
         try:
             keys.append(Fernet(key.encode()))
         except (ValueError, TypeError):
-            raise RuntimeError("CALENDAR_ENCRYPTION_KEY contains an invalid Fernet key.") from None
+            raise KeyNotUsable("CALENDAR_ENCRYPTION_KEY contains an invalid Fernet key, so no calendar can be connected. Leave it empty, or put in "
+                               "exactly what this prints, without quotes: python -c 'from cryptography.fernet import Fernet; "
+                               "print(Fernet.generate_key().decode())'") from None
     if not keys:
         # Legacy key-derivation label from before the Syllabix rename. Never change it:
         # doing so makes every stored calendar credential undecryptable.
         derived = hashlib.sha256(b"smartplanner/calendar-credentials/v1|" + config.secret_key().encode()).digest()
         keys.append(Fernet(base64.urlsafe_b64encode(derived)))
     return MultiFernet(keys)
+
+
+def check() -> None:
+    """Raises KeyNotUsable if nothing could be encrypted: better before somebody logs in to Google than after."""
+    _fernet()
 
 
 def encrypt(plaintext: str | None) -> str | None:

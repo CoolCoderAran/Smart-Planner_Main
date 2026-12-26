@@ -22,6 +22,7 @@ import calendar_engine as engine
 import calendar_stats
 import config
 import db
+import secret_box
 import task_export
 import throttle
 from api import api_error, json_body, sent_fields, site_url, truthy
@@ -143,6 +144,7 @@ def _google_redirect_uri():
 def google_connect(user_id):
     if not config.google_client().configured:
         return api_error("Google Calendar can’t be connected here yet.", "GOOGLE_NOT_CONFIGURED", 503)
+    secret_box.check()
     state = secrets.token_urlsafe(24)
     session["google_oauth_state"] = state
     session["google_oauth_ts"] = int(time.time())
@@ -228,6 +230,7 @@ def _ms_redirect_uri():
 def microsoft_connect(user_id):
     if not config.microsoft_client().configured:
         return api_error("Outlook can’t be connected here yet.", "MS_NOT_CONFIGURED", 503)
+    secret_box.check()
     verifier, challenge = pkce_pair()
     state = secrets.token_urlsafe(24)
     session["ms_oauth"] = {"state": state, "verifier": verifier, "ts": int(time.time())}
