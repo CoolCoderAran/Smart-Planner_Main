@@ -102,7 +102,7 @@ def default_target(user_id):
 @require_auth
 def delete_connection(user_id, connection_id):
     conn = db.get_db()
-    if not engine.delete_connection(conn, user_id, connection_id, keep_events=truthy(request.args.get("keep_events"))):
+    if not engine.delete_connection(conn, user_id, connection_id):
         return api_error("Calendar not found.", "NOT_FOUND", 404)
     return jsonify(_connections_payload(conn, user_id))
 

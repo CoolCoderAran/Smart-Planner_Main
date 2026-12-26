@@ -27,7 +27,7 @@
     var MIN_SNAP = 15;
     var MIN_PX = 20;                                            // no event is drawn smaller
     var VIEWS = ["day", "week", "month", "agenda"];
-    var PROVIDER_NAMES = { local: "Syllabix", google: "Google Calendar", microsoft: "Outlook", apple: "iCloud", ics: ".ics", detached: "Imported" };
+    var PROVIDER_NAMES = { local: "Syllabix", google: "Google Calendar", microsoft: "Outlook", apple: "iCloud", ics: ".ics" };
 
     /* ===================================================================== utils */
     function esc(value) {
@@ -507,7 +507,7 @@
             return '<li class="p-' + esc(c.provider) + '"><span class="dot"></span><span class="grow"><strong>' + esc(c.name) + "</strong>" + (c.account ? "<br>" + esc(c.account) : "") + "</span>" +
                 (state.removing === c.id ? '<button type="button" class="btn btn-ghost btn-sm" data-keep>Keep</button><button type="button" class="btn btn-ghost btn-sm btn-danger-ghost" data-remove-now="' + c.id + '">Remove</button>'
                     : '<button type="button" class="btn btn-ghost btn-sm" data-remove="' + c.id + '" aria-label="Remove ' + esc(c.name) + '">Remove</button>') +
-                (state.removing === c.id ? '<p class="insp-note">Its events go from Syllabix.' + (c.is_file ? "" : " In " + esc(c.provider_label) + " nothing changes.") + "</p>" : "") + "</li>";
+                (state.removing === c.id ? '<p class="insp-note">' + (c.can_write ? "What came from it goes from Syllabix, what you made here stays." : "Its events go from Syllabix.") + (c.is_file ? "" : " In " + esc(c.provider_label) + " nothing changes.") + "</p>" : "") + "</li>";
         }).join("");
         el.innerHTML = '<section class="insp-section" data-stat="connect"><div class="insp-title"><h3>Calendars</h3></div>' + (mine ? '<ul class="conn-list">' + mine + "</ul>" : "") +
             '<div class="field-row"><label class="f-label" style="margin:0" for="targetSelect">New events go to</label><select id="targetSelect" class="f-select"><option value="">Syllabix only</option>' +

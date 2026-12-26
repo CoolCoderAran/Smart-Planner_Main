@@ -158,11 +158,11 @@ class TestCalendarRoutes:
             cn.commit()
             eng.push_pending(cn, w.uid)
         w.remote.calls.clear()
-        r = w.c.delete(f"/api/calendar/connections/{w.state['cid']}?keep_events=1", headers=H)
+        r = w.c.delete(f"/api/calendar/connections/{w.state['cid']}", headers=H)
         w.captured.append(r.get_data(as_text=True))
         assert r.status_code == 200 and w.remote.writes() == []                            # never deletes on the provider
         e = w.ev(g_ev)
-        assert e["is_deleted"] == 0 and e["provider"] == "detached" and e["connection_id"] is None and e["external_id"] is None
+        assert e["is_deleted"] == 0 and e["connection_id"] is None and e["sync_status"] == "local"
         with app.app_context():
             eng.push_pending(db.get_db(), w.uid)
         assert w.remote.writes() == []

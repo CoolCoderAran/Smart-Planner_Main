@@ -177,10 +177,12 @@ def revive_events(conn, user_id, event_ids):
     """An undone delete brings an event back. If the remote copy was already deleted
     (tombstone pushed), drop the stale remote identity so the outbox re-creates it on the same
     connection instead of PATCHing a 404. Otherwise the remote copy still exists and a normal update
-    reconciles it: the delete is still queued, was refused, or is never sent, because we may only read that calendar."""
+    reconciles it: the delete is still queued, was refused, or is never sent, because we may only read that calendar or
+    it isn't connected any more."""
     conn.execute(
         """UPDATE events SET external_id = NULL, etag = NULL, google_event_id = NULL, remote_modified_at = NULL
             WHERE user_id = %s AND id = ANY(%s) AND external_id <> '' AND sync_status NOT IN ('pending', 'error')
+              AND connection_id IS NOT NULL
               AND NOT EXISTS (SELECT 1 FROM calendar_connections c
                                WHERE c.id = events.connection_id AND NOT c.can_write)""",
         (user_id, event_ids))

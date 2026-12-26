@@ -169,7 +169,7 @@ def get_feed(user_id):
             e.is_all_day,
             e.planner_task_id,
             e.google_event_id,
-            e.provider,
+            CASE WHEN e.connection_id IS NULL THEN 'local' ELSE e.provider END AS provider,
             e.connection_id,
             e.sync_status,
             e.conflict_note,

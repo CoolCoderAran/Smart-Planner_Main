@@ -183,20 +183,21 @@ def set_default_target(conn, user_id, connection_id):
     return True
 
 
-def delete_connection(conn, user_id, connection_id, keep_events=False):
-    """Disconnect. This NEVER deletes anything on the provider: imported events are either
-    hidden here (default) or kept as detached local copies, and are excluded from any future push."""
+def delete_connection(conn, user_id, connection_id):
+    """Disconnect. This NEVER changes anything on the provider. What came from there goes from Syllabix. What was made here stays,
+    is sent nowhere any more, and remembers its copy there, in case the same calendar is connected again (_relink)."""
     row = conn.execute("SELECT id, provider FROM calendar_connections WHERE id = %s AND user_id = %s",
                        (connection_id, user_id)).fetchone()
     if row is None:
         return False
-    now = _now()
-    if not keep_events:
-        conn.execute("UPDATE events SET is_deleted = 1, deleted_at = %s WHERE connection_id = %s AND is_deleted = 0",
-                     (now, connection_id))
-    conn.execute("""UPDATE events SET provider = 'detached', connection_id = NULL, external_id = NULL,
-                           etag = NULL, sync_status = 'local' WHERE connection_id = %s""", (connection_id,))
+    conn.execute("DELETE FROM events WHERE connection_id = %s AND source = %s", (connection_id, row["provider"]))
+    conn.execute("""UPDATE events SET connection_id = NULL, sync_status = 'local', sync_error = NULL, conflict_note = NULL
+                     WHERE connection_id = %s""", (connection_id,))
     conn.execute("DELETE FROM calendar_connections WHERE id = %s", (connection_id,))
+    conn.execute(                   # nobody is left to send these to
+        """UPDATE events SET sync_status = 'local', sync_error = NULL
+            WHERE user_id = %s AND connection_id IS NULL AND sync_status IN ('pending', 'error')
+              AND NOT EXISTS (SELECT 1 FROM calendar_connections WHERE user_id = %s AND is_default_target)""", (user_id, user_id))
     if row["provider"] == "google":
         conn.execute("DELETE FROM google_calendar_accounts WHERE user_id = %s", (user_id,))
     conn.commit()
@@ -375,8 +376,21 @@ def apply_remote(conn, user_id, c_row, remote: RemoteEvent, now, known=None):
     return "updated"
 
 
+def _relink(conn, user_id, c_row, external_ids):
+    """This calendar was connected before, and some of its events are copies of events that were made here: they belong together
+    again. What the student has changed here since then is still to be sent."""
+    conn.execute(
+        """UPDATE events SET connection_id = %s,
+                  sync_status = CASE WHEN %s AND local_modified_at > last_synced_at THEN 'pending' ELSE 'synced' END
+            WHERE id IN (SELECT min(id) FROM events
+                          WHERE user_id = %s AND provider = %s AND connection_id IS NULL AND is_deleted = 0 AND external_id = ANY(%s)
+                          GROUP BY external_id)""",
+        (c_row["id"], c_row["can_write"], user_id, c_row["provider"], external_ids))
+
+
 def _apply_all(conn, user_id, c_row, remotes, now):
     """Apply remote events in turn; yields what became of each."""
+    _relink(conn, user_id, c_row, [remote.external_id for remote in remotes if not remote.deleted])
     known, done = _linked_events(conn, c_row["id"], [remote.external_id for remote in remotes]), set()
     for remote in remotes:      # (if one is listed twice, the second has to look at what the first left)
         yield apply_remote(conn, user_id, c_row, remote, now, None if remote.external_id in done else known)
@@ -611,16 +625,18 @@ def _push_queue(conn, user_id, only_connection_id, trigger):
 # ===========================================================================
 
 def _queue_backfill(conn, user_id, c_row):
-    """Manual Sync Now: also export existing local events (never samples) to the default target."""
+    """Manual Sync Now: also export existing local events (never samples) to the default target. An event that was in another
+    calendar before is one of them; one that was in a calendar of this kind isn't: it may have been deleted there."""
     if not c_row["is_default_target"]:
         return
     window = Window.default()
     conn.execute(
-        """UPDATE events SET sync_status = 'pending', local_modified_at = COALESCE(local_modified_at, %s)
-            WHERE user_id = %s AND NOT is_sample AND is_deleted = 0 AND provider = 'local'
+        """UPDATE events SET sync_status = 'pending', local_modified_at = COALESCE(local_modified_at, %s),
+                  provider = 'local', external_id = NULL, etag = NULL, google_event_id = NULL
+            WHERE user_id = %s AND NOT is_sample AND is_deleted = 0 AND provider <> %s
               AND connection_id IS NULL AND sync_status = 'local' AND source = ANY(%s)
               AND start_time >= %s""",
-        (_now(), user_id, list(LOCAL_ORIGIN_SOURCES), utc_text(window.start)))
+        (_now(), user_id, c_row["provider"], list(LOCAL_ORIGIN_SOURCES), utc_text(window.start)))
     conn.commit()
 
 

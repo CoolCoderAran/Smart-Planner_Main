@@ -855,7 +855,7 @@
     gcal.disconnect.addEventListener("click", async () => {
         const approved = await confirmDialog({
             title: "Disconnect Google Calendar?",
-            body: "Syllabix stops syncing. Events already imported stay in your calendar.",
+            body: "What came from Google goes from Syllabix, what you made here stays. In Google Calendar nothing changes.",
             okLabel: "Disconnect"
         });
         if (!approved) return;
