@@ -1014,6 +1014,7 @@
         if (take("outlook_connected")) alertBar("ok", "<strong>Outlook connected.</strong> Your first sync is running.", "oauth");
         toCalendars = take("calendars");            // from the settings: to where calendars are added and removed
         if (take("outlook_error")) alertBar("error", "Outlook couldn’t be connected. Please try again.", "oauth-err");
+        if (take("calendar_error")) alertBar("error", "Calendars can’t be connected here at the moment. Please try again later.", "oauth-err");
         if (changed && window.history.replaceState) window.history.replaceState({}, "", window.location.pathname + (q.toString() ? "?" + q : ""));
     })();
 

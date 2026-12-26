@@ -239,3 +239,31 @@ def test_importing_and_guessing_feed_addresses_is_limited(client, anon):
     guesses = [anon.get(f"/calendar/feed/guess-{n}.ics", environ_base={"REMOTE_ADDR": "203.0.113.9"}) for n in range(61)]
     assert {r.status_code for r in guesses[:60]} == {404} and guesses[60].status_code == 429 and guesses[60].headers["Retry-After"] == "3600"
     assert anon.get("/calendar/feed/guess.ics", environ_base={"REMOTE_ADDR": "203.0.113.10"}).status_code == 404       # somebody else
+
+
+# --------------------------------------------------------------------------- an encryption key that isn't one
+NOT_KEYS = ["5f" * 32, '"MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE="', "a-word"]            # from secrets.token_hex, a right one in quotes
+
+
+@pytest.mark.parametrize("key", NOT_KEYS)
+def test_with_a_wrong_key_nobody_is_sent_to_log_in(sign_in, monkeypatch, caplog, key):
+    """It used to be found out after the login at Google or Microsoft, with {"code": "UNEXPECTED_ERROR"} on an empty page."""
+    monkeypatch.setenv("CALENDAR_ENCRYPTION_KEY", key)
+    r = sign_in.client.raw.get(f"/api/calendar/{sign_in.name}/connect")
+    assert (r.status_code, r.headers["Location"]) == (302, "/calendar?calendar_error=1")
+    assert "CALENDAR_ENCRYPTION_KEY" in caplog.text and key not in caplog.text                   # the owner reads what to do; the value stays secret
+
+
+def test_a_key_that_went_wrong_during_the_login_leads_back_to_the_calendar(sign_in, monkeypatch):
+    there = sign_in.client.raw.get(f"/api/calendar/{sign_in.name}/connect").headers["Location"]
+    monkeypatch.setenv("CALENDAR_ENCRYPTION_KEY", "a-word")
+    r = sign_in.client.raw.get(f"/api/calendar/{sign_in.name}/callback?code=abc&state={parse_qs(urlparse(there).query)['state'][0]}")
+    assert r.headers["Location"] == "/calendar?calendar_error=1" and sign_in.connections() == []
+
+
+def test_scripts_get_a_sentence_too_and_the_log_has_it_from_the_start(client, app, monkeypatch):
+    monkeypatch.setenv("CALENDAR_ENCRYPTION_KEY", "a-word")
+    answer = client.post("/api/calendar/subscription/enable")
+    assert answer.status_code == 503 and answer.get_json()["code"] == "CALENDARS_NOT_READY" and "KEY" not in answer.get_json()["error"]
+    result = app.test_cli_runner().invoke(args=["init-db"])
+    assert result.exit_code == 0 and "WARNING: CALENDAR_ENCRYPTION_KEY" in result.output

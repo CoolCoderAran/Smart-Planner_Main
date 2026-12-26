@@ -63,6 +63,7 @@ import cognitive_api
 import energy_api
 import safe_json
 import sample_seeder
+import secret_box
 import task_export
 import terra_context
 import settings_store
@@ -119,6 +120,10 @@ def init_db_command():
         click.echo(f"The database can't be reached: {exc}", err=True)
         raise SystemExit(75) from None
     print("Syllabix PostgreSQL schema initialized.")
+    try:
+        secret_box.check()
+    except secret_box.KeyNotUsable as exc:      # no reason not to start, but the log should say it before a student finds out
+        click.echo(f"WARNING: {exc}", err=True)
     try:
         demo.cleanup_demo_users(demo.DEMO_HOURS if config.demo_enabled() else 0)
     except psycopg.Error:                       # no reason not to start
@@ -367,6 +372,14 @@ def not_found(e):
     if wants_json():
         return api_error("Not found.", "NOT_FOUND", 404)
     return _error_page(404), 404
+
+
+@app.errorhandler(secret_box.KeyNotUsable)
+def handle_calendar_key(e):
+    app.logger.error("%s", e)
+    if request.method == "GET" and request.endpoint.endswith(("_connect", "_callback")):       # a browser on its way to Google or Outlook, or back
+        return redirect(url_for("calendar_page", calendar_error="1"))
+    return api_error("Calendars can’t be connected here at the moment.", "CALENDARS_NOT_READY", 503)
 
 
 @app.errorhandler(Exception)
