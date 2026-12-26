@@ -108,7 +108,9 @@
 .week-day:last-child { border-right: 0; }
 .week-day:hover { background: var(--bg-elevated); }
 .week-day.is-selected { background: var(--bg-elevated); border-bottom-color: var(--accent-primary); }
-.wd-name { font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.wd-name { font-size: 12px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap; }
+.day-panels, .week { container-type: inline-size; }
+@container (max-width: 860px) { .is-today .wd-day { display: none; } }          /* "Today" says it all where "Fri · today" doesn't fit */
 .week-day.is-today .wd-name { color: var(--accent-text); }
 .wd-num { font-size: 26px; font-weight: 700; letter-spacing: -0.03em; line-height: 1; color: var(--text-primary); }
 .wd-load { display: block; width: 100%; height: 4px; border-radius: 99px; background: var(--bg-canvas); box-shadow: inset 0 0 0 1px var(--border-hairline); overflow: hidden; }
@@ -121,7 +123,7 @@
 .col { padding: 32px 0; min-width: 0; }
 .timeline-col { padding-right: clamp(20px, 3vw, 48px); border-right: 1px solid var(--border-hairline); }
 .tasks-col { padding-left: clamp(20px, 3vw, 48px); }
-.col-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+.col-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 24px; margin-bottom: 18px; }
 .col-head h3 { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-primary); }
 .col-sub { font-size: 13px; color: var(--text-muted); }
 .link { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; font-size: 13px; font-weight: 600; color: var(--accent-text); }
@@ -143,11 +145,10 @@
 .tl-event strong { flex: none; font-size: 13px; font-weight: 600; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl-event span { font-size: 11.5px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl-event .tl-sub { display: flex; flex: none; align-items: center; gap: 10px; }
-.tl-sub > span:first-child { flex: none; }
-.tl-event .why { flex: 0 1 auto; }
+.tl-event .why { flex: 0 999 auto; min-width: 0; }        /* gives way to the time beside it, which ends with … only if there is no room at all */
 .tl-event.is-short { flex-direction: row; align-items: center; gap: 8px; padding-block: 2px; }     /* no room for two lines */
 .tl-event.is-short strong { max-width: 100%; }
-.tl-event.is-short :is(.tl-sub, .tl-sub > span:first-child) { flex: 0 1 auto; }
+.tl-event.is-short .tl-sub { flex: 0 1 auto; }
 .tl-event.is-short .why { flex: none; }
 .tl-event.is-short .why > span { display: none; }          /* (the tooltip has it) */
 @container (max-width: 460px) { .tl-event:not(.is-short) .tl-sub > span:first-child:not(:only-child) { display: none; } }        /* the scale beside it shows the time */
@@ -284,7 +285,8 @@
 
 /* ------------------------------------------- responsive (dashboard content only) */
 @media (max-width: 899px) {
-    .week { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: minmax(124px, 1fr); overflow-x: auto; }
+    .week { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: minmax(102px, 1fr); overflow-x: auto; }     /* all seven on a tablet */
+    .week-day { padding-inline: 14px 10px; }
     .day-grid { grid-template-columns: minmax(0, 1fr); }
     .timeline-col { padding-right: 0; border-right: 0; border-bottom: 1px solid var(--border-hairline); }
     .tasks-col { padding-left: 0; }
@@ -292,6 +294,7 @@
     .dict-send { width: 100%; }
 }
 @media (max-width: 480px) {
+    .week { grid-auto-columns: 28.5%; }                         /* three and a half: there are more */
     .section-actions, .section-actions .btn { width: 100%; }
 }
 
@@ -337,7 +340,7 @@ body.ob-lock { overflow: hidden; }
     background: var(--bg-surface); border: 1px solid var(--border-hairline); border-radius: 16px; color: var(--text-secondary);
     transition: border-color 0.15s, background-color 0.15s, transform 0.15s, box-shadow 0.15s;
 }
-.ob-card:hover { border-color: var(--accent-primary); background: var(--bg-elevated); transform: translateY(-2px); box-shadow: 0 0 0 4px var(--accent-soft); }
+@media (hover: hover) { .ob-card:hover:not(.is-current) { border-color: var(--border-strong); background: var(--bg-elevated); transform: translateY(-2px); } }          /* pointing isn't choosing */
 .ob-card:active { transform: translateY(0); }
 .ob-card.is-current { border-color: var(--accent-primary); }
 .ob-card.is-busy { border-color: var(--accent-primary); }
@@ -365,7 +368,6 @@ body.ob-lock { overflow: hidden; }
 .ob-rule input { flex: none; width: 16px; height: 16px; margin-top: 2px; accent-color: var(--accent-primary); }
 .ob-rule > span { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .ob-rule strong { color: var(--text-primary); }
-.ob-rule code { margin-top: 4px; overflow-x: auto; white-space: pre; font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--accent-text); }
 .ob-nav { display: flex; gap: 10px; }
 .ob-status { min-height: 20px; margin-top: 18px; font-size: 13.5px; color: var(--text-secondary); }
 .ob-status.is-error { color: var(--danger); }
@@ -376,7 +378,8 @@ body.ob-lock { overflow: hidden; }
 @media (max-width: 700px) {
     .ob-cards, .ob-cards-2 { grid-template-columns: minmax(0, 1fr); gap: 10px; }
     .ob-card { flex-direction: row; align-items: center; gap: 14px; padding: 14px 16px; }
-    .ob-card .chip { position: static; margin-left: auto; }
+    .ob-card .chip { top: 10px; right: 10px; }
+    .ob-card:has(.chip) strong { padding-right: 56px; }          /* the name makes room for it, the sentence below goes on under it */
 }
 @media (prefers-reduced-motion: reduce) { .ob-overlay, .ob-dialog { animation: none; } }
 [data-reduce-motion="true"] .ob-overlay, [data-reduce-motion="true"] .ob-dialog { animation: none !important; }

@@ -35,7 +35,9 @@ setTimeout(() => { console.log("FAIL watchdog: the guide hung"); process.exit(2)
     await page.locator('[data-study-mode="finals_crunch"]').focus();
     await press("Tab");
     await press("Enter");
-    check("Enter on a card leads to step 2", (await focused()) === "semester", await focused());
+    const inDialog = () => page.evaluate(() => document.activeElement.matches(".ob-dialog"));
+    check("Enter on a card leads to step 2, where no card looks chosen yet", /^2 of 3$/i.test(await page.locator("#obProgress").innerText()) && await inDialog(), await focused());
+    await press("Tab");
     await press("Tab");
     await press("Enter");
     check("...and to step 3, in the task field", (await focused()) === "obTask", await focused());
@@ -51,7 +53,7 @@ setTimeout(() => { console.log("FAIL watchdog: the guide hung"); process.exit(2)
     await go("/planner");
     await page.click('.pl-view[data-view="active"]');
     check("the first task is in the planner", /Is it due\? Physics worksheet/.test(await page.locator("#plList .pl-row").first().innerText()));
-    check("...and so is the rule", await until(() => document.querySelector("#plRuleChips .pl-rule-name")?.textContent === "no-late-math"));
+    check("...and so is the rule", await until(() => document.querySelector("#plRuleChips .pl-rule-name")?.textContent === "No math after 7 PM"));
     const phone = await open(base, { width: 390, height: 844 }, { isMobile: true });
     await signIn(phone.page, "/login");
     check("another device doesn't ask again", !(await phone.page.isVisible("#onboarding")));
@@ -89,7 +91,7 @@ setTimeout(() => { console.log("FAIL watchdog: the guide hung"); process.exit(2)
     /* ---- ? is a question mark while typing ---- */
     for (const [path, field] of [["/planner", "#plInput"], ["/docs", "#docSearch"], ["/dashboard", "#dictInput"], ["/focus", "#brainDumpNotes"]]) {
       await go(path);
-      if (path === "/focus") { await page.click("#fxMore summary"); await page.click("text=Quick Notepad"); }
+      if (path === "/focus") { await page.click("#fxMore summary"); await page.click("#fxTabNotes"); }
       await page.fill(field, "");
       await page.locator(field).focus();
       await page.keyboard.type("why?");
@@ -203,12 +205,12 @@ setTimeout(() => { console.log("FAIL watchdog: the guide hung"); process.exit(2)
     await press("Control+v");
     check("planner: a finished rule is recognised", /check and save this rule/.test(await page.locator("#plChips").innerText()), await page.locator("#plChips").innerText());
     await press("Enter");
-    check("planner: ...and active at once, without AI", await until(() => /“rest-after-exams” is active/.test(document.querySelector("#plStatus").textContent)), await page.locator("#plStatus").innerText());
-    check("...in the sidebar too", await until(() => [...document.querySelectorAll("#plRuleChips .pl-rule-name")].some(n => n.textContent === "rest-after-exams")));
+    check("planner: ...and active at once, without AI", await until(() => /^“30 minutes free after an exam” counts from the next plan on\.$/.test(document.querySelector("#plStatus").textContent)), await page.locator("#plStatus").innerText());
+    check("...in the sidebar too", await until(() => [...document.querySelectorAll("#plRuleChips .pl-rule-name")].some(n => /exam/.test(n.textContent))));
     clean("docs");
     await page.fill("#plInput", '/rule (defrule oops :hard "x" (slot) (slot-hour');
     await press("Enter");
-    check("planner: a broken rule is refused with the reason, and stays in the bar", await until(() => /isn't valid/.test(document.querySelector("#plStatus").textContent)) && /oops/.test(await page.inputValue("#plInput")));
+    check("planner: a broken rule is refused with the reason, and stays in the bar", await until(() => /isn’t valid/.test(document.querySelector("#plStatus").textContent)) && /oops/.test(await page.inputValue("#plInput")));
     drain(problems);                                                            // the browser logs that 400
   } catch (err) {
     check("the guide ran to the end", false, err.stack || err);

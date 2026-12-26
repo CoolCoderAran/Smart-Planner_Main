@@ -12,8 +12,8 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.8">
-    <link rel="stylesheet" href="{{ url_for('static', filename='study.css') }}?v=2.3">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='study.css') }}">
 </head>
 <body class="ws-body focus-body">
 {% set shell_title = 'Focus Mode' %}
@@ -24,10 +24,10 @@
     
     <!-- EXECUTION COCKPIT: one task, one ring, four controls. Everything else is one click away. -->
     <main class="fx" id="focusCockpit" data-state="idle" data-kind="pomodoro"
-          data-task-id="{{ selected_task_id or '' }}" aria-label="Focus cockpit">
+          data-task-id="{{ selected_task_id or '' }}" aria-label="Focus timer">
         <section class="fx-stage timer-card">
             <div class="fx-top">
-                <span id="phaseLabel" class="phase-badge">Focus Time</span>
+                <span id="phaseLabel" class="phase-badge">Focus time</span>
                 <div class="fx-top-tools">
                     <div class="fx-pop-wrap">
                         <button type="button" class="icon-btn" id="fxSoundBtn" aria-haspopup="true" aria-expanded="false"
@@ -64,7 +64,7 @@
 
             <!-- Next Up: shown when no task is picked yet -->
             <div class="fx-queue" id="fxQueue" hidden>
-                <p class="fx-queue-h">Next up from your schedule</p>
+                <p class="fx-queue-h">Next up</p>
                 <ol class="fx-queue-list" id="fxQueueList"></ol>
                 <div class="fx-queue-more">
                     <label for="taskSelect" class="sr-only">Pick any open task</label>
@@ -99,11 +99,11 @@
                 <div class="fx-kind-opts" data-for="pomodoro">
                     <label for="modeSelect" class="sr-only">Pomodoro preset</label>
                     <select id="modeSelect" class="glass-input fx-select">
-                        <option value="pomodoro">Pomodoro (25m / 5m)</option>
-                        <option value="deepwork">Deep Work (90m / 15m)</option>
-                        <option value="quickburst">Quick Burst (15m / 3m)</option>
-                        <option value="examcrunch">Exam Crunch (50m / 10m)</option>
-                        <option value="custom">Custom</option>
+                        <option value="pomodoro">Pomodoro: 25 min, 5 min break</option>
+                        <option value="deepwork">Deep work: 90 min, 15 min break</option>
+                        <option value="quickburst">Quick burst: 15 min, 3 min break</option>
+                        <option value="examcrunch">Exam crunch: 50 min, 10 min break</option>
+                        <option value="custom">Your own times</option>
                     </select>
                     <div id="customSettings" class="custom-group" style="display:none;">
                         <label class="fx-num">Focus <input type="number" id="customFocus" value="30" min="1" max="240" class="glass-input"> min</label>
@@ -123,7 +123,7 @@
                     <svg class="ic" aria-hidden="true"><use href="#i-play"/></svg><span>Start focus</span></button>
                 <button id="btnPause" class="btn btn-ghost btn-lg" type="button" onclick="pauseTimer()" style="display: none;">
                     <svg class="ic" aria-hidden="true"><use href="#i-pause"/></svg><span>Pause</span></button>
-                <button id="fxPlus5" class="btn btn-ghost btn-lg" type="button" hidden title="Add 5 minutes">+5m</button>
+                <button id="fxPlus5" class="btn btn-ghost btn-lg" type="button" hidden title="Add 5 minutes">+5 min</button>
                 <button id="fxComplete" class="btn btn-ghost btn-lg fx-complete" type="button" hidden>
                     <svg class="ic" aria-hidden="true"><use href="#i-check"/></svg><span>Complete</span></button>
                 <button id="btnEnd" class="btn btn-ghost btn-lg fx-abandon" type="button" onclick="resetTimer()" style="display: none;">Abandon</button>
@@ -133,8 +133,8 @@
                 <svg class="ic" aria-hidden="true"><use href="#i-calendar-clock"/></svg>
                 <span class="fx-drift-msg" id="fxDriftMsg"></span>
                 <span class="fx-drift-actions">
-                    <button type="button" class="fx-chip-btn is-primary" id="fxShiftBtn">Shift</button>
-                    <button type="button" class="fx-chip-btn" id="fxExtendBtn">Extend +15m</button>
+                    <button type="button" class="fx-chip-btn is-primary" id="fxShiftBtn">Move them</button>
+                    <button type="button" class="fx-chip-btn" id="fxExtendBtn">15 min more</button>
                     <button type="button" class="fx-chip-btn" id="fxUndoBtn" hidden><svg class="ic" aria-hidden="true"><use href="#i-undo-2"/></svg>Undo</button>
                     <button type="button" class="fx-chip-x" id="fxDriftClose" aria-label="Dismiss"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button>
                 </span>
@@ -161,128 +161,45 @@
                 <h4>Notes</h4>
                 <p class="fx-notes" id="fxNotes"></p>
             </section>
-            <p class="fx-ctx-empty" id="fxCtxEmpty">Pick a task to see its subtasks, notes and why it's scheduled now.</p>
+            <p class="fx-ctx-empty" id="fxCtxEmpty">Pick a task to see its subtasks, its notes and why it’s up now.</p>
         </aside>
     </main>
 
     <details class="fx-more" id="fxMore">
-        <summary>Today's progress, history &amp; notepad</summary>
-        <section class="glass-card config-card fx-progress">
-            <div class="goal-wrapper">
-                <div class="goal-text">
-                    <span>Daily Goal Progress</span>
-                    <span id="goalProgressText">0 / 120 mins</span>
-                </div>
-                <div class="goal-bar"><div id="goalFill"></div></div>
-            </div>
-
-            <!-- STREAK DISPLAY -->
-            <div class="streak-wrapper">
-                <div class="streak-box">
-                    <span class="streak-icon"><svg class="ic" aria-hidden="true"><use href="#i-flame"/></svg></span>
-                    <div class="streak-info">
-                        <span class="streak-count" id="currentStreak">0 Days</span>
-                        <span class="streak-label">Current Streak</span>
-                    </div>
-                </div>
-                <div class="streak-box">
-                    <span class="streak-icon"><svg class="ic" aria-hidden="true"><use href="#i-trophy"/></svg></span>
-                    <div class="streak-info">
-                        <span class="streak-count" id="bestStreak">0 Days</span>
-                        <span class="streak-label">Best Streak</span>
-                    </div>
-                </div>
-            </div>
+        <summary>Today’s progress, history and notepad</summary>
+        <section class="fx-panel" aria-label="Your progress">
+            <div class="goal-text"><span>Daily goal</span><span id="goalProgressText"></span></div>
+            <div class="goal-bar"><div id="goalFill"></div></div>
+            <dl class="fx-figures">
+                <div><dt><svg class="ic" aria-hidden="true"><use href="#i-flame"/></svg> Streak</dt><dd id="currentStreak">–</dd></div>
+                <div><dt><svg class="ic" aria-hidden="true"><use href="#i-trophy"/></svg> Best streak</dt><dd id="bestStreak">–</dd></div>
+                <div><dt><svg class="ic" aria-hidden="true"><use href="#i-calendar-days"/></svg> This week</dt><dd id="weeklyMinutes">–</dd></div>
+                <div><dt><svg class="ic" aria-hidden="true"><use href="#i-circle-check"/></svg> Sessions</dt><dd id="totalSessions">–</dd></div>
+                <div><dt><svg class="ic" aria-hidden="true"><use href="#i-timer"/></svg> In total</dt><dd id="totalMinutes">–</dd></div>
+            </dl>
         </section>
 
-    <!-- STATS GRID -->
-    <section class="stats-section">
-        <div class="stats-grid">
-            <div class="glass-card stat-card">
-                <h3 id="todayMinutes">0</h3>
-                <p>Today (Mins)</p>
+        <section class="fx-panel" aria-label="Your last sessions and your notepad">
+            <div class="fx-tabs" role="tablist">
+                <button type="button" class="fx-tab" role="tab" id="fxTabHistory" data-tab="history" aria-controls="tabHistory" aria-selected="true">Last sessions</button>
+                <button type="button" class="fx-tab" role="tab" id="fxTabNotes" data-tab="notes" aria-controls="tabNotes" aria-selected="false" tabindex="-1">Notepad</button>
             </div>
-            <div class="glass-card stat-card">
-                <h3 id="weeklyMinutes">0</h3>
-                <p>This Week (Mins)</p>
+            <div id="tabHistory" role="tabpanel" aria-labelledby="fxTabHistory">
+                <ul class="fx-history" id="sessionHistory"><li class="fx-history-empty">Loading…</li></ul>
             </div>
-            <div class="glass-card stat-card">
-                <h3 id="totalSessions">0</h3>
-                <p>Completed Sessions</p>
+            <div id="tabNotes" role="tabpanel" aria-labelledby="fxTabNotes" hidden>
+                <textarea id="brainDumpNotes" class="fx-notepad" maxlength="10000" aria-label="Notepad" placeholder="Something on your mind? Write it down here and get back to work."></textarea>
+                <p class="fx-notes-state" id="notesState" role="status"></p>
             </div>
-            <div class="glass-card stat-card">
-                <h3 id="totalMinutes">0</h3>
-                <p>Total Focus Mins</p>
-            </div>
-        </div>
-    </section>
-
-    <!-- BOTTOM UTILITY SECTION -->
-    <section class="study-bottom-section">
-        <div class="glass-card bottom-tab-card">
-            <div class="tab-header">
-                <button class="tab-btn active" onclick="switchTab('history')">Session History</button>
-                <button class="tab-btn" onclick="switchTab('notes')">Quick Notepad</button>
-            </div>
-
-            <div id="tabHistory" class="tab-content active">
-                <div class="table-wrapper">
-                    <table class="session-table">
-                        <thead>
-                            <tr>
-                                <th>Task</th>
-                                <th>Mode</th>
-                                <th>Duration</th>
-                                <th>Note</th>
-                                <th>Date</th>
-                            </tr>
-                        </thead>
-                        <tbody id="sessionHistoryBody">
-                            <tr><td colspan="5" class="empty-msg">Loading history...</td></tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-
-            <div id="tabNotes" class="tab-content">
-                <textarea id="brainDumpNotes" class="glass-textarea" placeholder="Jot down quick thoughts, ideas, or distractions here... (Auto-saved)"></textarea>
-            </div>
-        </div>
-
-        <div class="glass-card ambient-card">
-            <h3>Ambient Sounds</h3>
-            <p class="ambient-sub">Select background audio for concentration</p>
-            
-            <div class="ambient-grid">
-                <button type="button" class="ambient-btn" onclick="toggleAudio(this, 'pink')">
-                    <span class="ambient-icon"><svg class="ic" aria-hidden="true"><use href="#i-radio"/></svg></span><span>Pink Noise</span>
-                </button>
-                <button type="button" class="ambient-btn" onclick="toggleAudio(this, 'brown')">
-                    <span class="ambient-icon"><svg class="ic" aria-hidden="true"><use href="#i-audio-lines"/></svg></span><span>Brown Noise</span>
-                </button>
-                <button type="button" class="ambient-btn" onclick="toggleAudio(this, 'rain')">
-                    <span class="ambient-icon"><svg class="ic" aria-hidden="true"><use href="#i-cloud-rain"/></svg></span><span>Rainstorm</span>
-                </button>
-                <button type="button" class="ambient-btn" onclick="toggleAudio(this, 'cafe')">
-                    <span class="ambient-icon"><svg class="ic" aria-hidden="true"><use href="#i-coffee"/></svg></span><span>Café</span>
-                </button>
-                <button type="button" class="ambient-btn" onclick="toggleAudio(this, 'fire')">
-                    <span class="ambient-icon"><svg class="ic" aria-hidden="true"><use href="#i-flame"/></svg></span><span>Fireplace</span>
-                </button>
-                <button type="button" class="ambient-btn" onclick="toggleAudio(this, 'beta')">
-                    <span class="ambient-icon"><svg class="ic" aria-hidden="true"><use href="#i-brain"/></svg></span><span>Beta Waves (14Hz)</span>
-                </button>
-            </div>
-        </div>
-
-        <audio id="audioPink" src="{{ url_for('static', filename='audio/pink.mp3') }}" loop preload="none"></audio>
-        <audio id="audioBrown" src="{{ url_for('static', filename='audio/brown.mp3') }}" loop preload="none"></audio>
-        <audio id="audioRain" src="{{ url_for('static', filename='audio/rain.mp3') }}" loop preload="none"></audio>
-        <audio id="audioCafe" src="{{ url_for('static', filename='audio/cafe.mp3') }}" loop preload="none"></audio>
-        <audio id="audioFire" src="{{ url_for('static', filename='audio/fire.mp3') }}" loop preload="none"></audio>
-        <audio id="audioBeta" src="{{ url_for('static', filename='audio/beta.mp3') }}" loop preload="none"></audio>
-    </section>
+        </section>
     </details>
+
+    <audio id="audioPink" src="{{ url_for('static', filename='audio/pink.mp3') }}" loop preload="none"></audio>
+    <audio id="audioBrown" src="{{ url_for('static', filename='audio/brown.mp3') }}" loop preload="none"></audio>
+    <audio id="audioRain" src="{{ url_for('static', filename='audio/rain.mp3') }}" loop preload="none"></audio>
+    <audio id="audioCafe" src="{{ url_for('static', filename='audio/cafe.mp3') }}" loop preload="none"></audio>
+    <audio id="audioFire" src="{{ url_for('static', filename='audio/fire.mp3') }}" loop preload="none"></audio>
+    <audio id="audioBeta" src="{{ url_for('static', filename='audio/beta.mp3') }}" loop preload="none"></audio>
 
 {% include 'partials/page_close.html' %}
 
@@ -311,7 +228,7 @@
                 </div>
             </div>
             <label class="fx-reflect"><span>Quick reflection <em>(optional, saved to the task notes)</em></span>
-                <input type="text" class="glass-input" id="fxReflection" maxlength="280" placeholder="One line: what clicked, what's next"></label>
+                <input type="text" class="glass-input" id="fxReflection" maxlength="280" placeholder="One line: what clicked, what’s next"></label>
             <p class="fx-modal-err" id="fxCheckinErr" role="alert"></p>
             <div class="fx-modal-actions">
                 <button type="button" class="btn btn-ghost" id="fxCheckinSkip">Skip</button>
@@ -320,6 +237,6 @@
         </form>
     </div>
 
-    <script src="{{ url_for('static', filename='study.js') }}?v=2.4"></script>
+    <script src="{{ url_for('static', filename='study.js') }}"></script>
 </body>
 </html>

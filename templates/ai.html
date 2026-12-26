@@ -12,10 +12,10 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.8">
-    <link rel="stylesheet" href="{{ url_for('static', filename='ai.css') }}?v=2.1">
-    <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='ai.css') }}">
 </head>
+{% macro icon(name, cls='ic') -%}<svg class="{{ cls }}" aria-hidden="true" focusable="false"><use href="#i-{{ name }}"/></svg>{%- endmacro %}
 <body class="ws-body ai-body" data-ai-configured="{{ 'true' if ai_configured else 'false' }}" data-timezone="{{ user_timezone }}">
 {% set shell_title = 'Syllabix AI' %}
 {% set shell_sub = 'Plan, break down and reschedule work by just asking' %}
@@ -30,60 +30,44 @@
             <!-- CHAT HEADER -->
             <header class="chat-header">
                 <div class="terra-identity">
-                    <div class="terra-avatar">
-                        <i data-lucide="sparkles"></i>
-                    </div>
+                    <div class="terra-avatar">{{ icon('sparkles') }}</div>
                     <div>
-                        <h2>Syllabix Intelligence</h2>
+                        <h2>Your planning assistant</h2>
                         <span class="terra-status" id="terraStatus">
-                            <span class="status-dot"></span> <span id="terraStatusText">Ready to assist</span>
+                            <span class="status-dot"></span> <span id="terraStatusText">Ready</span>
                         </span>
                     </div>
                 </div>
 
                 <div class="header-actions">
                     <select id="threadSelect" class="glass-input thread-select" aria-label="Conversation"></select>
-                    <button type="button" class="glass-icon-btn" onclick="newChatThread()" title="New conversation" aria-label="New conversation">
-                        <i data-lucide="message-square-plus"></i>
-                    </button>
-                    <button type="button" class="glass-icon-btn" onclick="clearChatHistory()" title="Delete this conversation" aria-label="Delete this conversation">
-                        <i data-lucide="trash-2"></i>
-                    </button>
+                    <button type="button" class="glass-icon-btn" onclick="newChatThread()" title="New conversation" aria-label="New conversation">{{ icon('message-square-plus') }}</button>
+                    <button type="button" class="glass-icon-btn is-delete" onclick="clearChatHistory()" title="Delete this conversation" aria-label="Delete this conversation">{{ icon('trash-2') }}</button>
                 </div>
             </header>
 
-            <!-- NOT-CONFIGURED BANNER -->
+            <!-- WITHOUT AN AI SERVICE (which key is missing is in the README, for the site's owner) -->
             <div class="ai-banner" id="aiNotConfigured" role="status" {% if ai_configured %}hidden{% endif %}>
-                <i data-lucide="plug-zap"></i>
+                {{ icon('plug-zap') }}
                 <div>
-                    <strong>Syllabix Intelligence isn't connected on this server.</strong>
-                    <p>Chat and syllabus import need an <code>OPENAI_API_KEY</code>. Rebalancing your schedule, undo and history still work.</p>
+                    <strong>Syllabix AI can’t answer right now.</strong>
+                    <p>Chat and reading a syllabus will be back later. Rebalance and History work as always.</p>
                 </div>
             </div>
 
             <!-- MESSAGES CONTAINER -->
-            <div class="chat-messages" id="chatMessages" aria-live="polite">
+            <div class="chat-messages" id="chatMessages" aria-live="polite"{% if conversations %} data-loading{% endif %}>
                 
-                <!-- WELCOME MESSAGE FROM TERRA -->
-                <div class="message terra-message">
-                    <div class="msg-avatar">
-                        <i data-lucide="sparkles"></i>
-                    </div>
+                <!-- THE GREETING (ai.js shows the same one in every new conversation) -->
+                <div class="message terra-message" id="welcome">
+                    <div class="msg-avatar">{{ icon('sparkles') }}</div>
                     <div class="msg-bubble">
-                        <p>Hello, <strong>{{ (user_prefs.display_name.split(' ')[0] if user_prefs.display_name else session.get('username', 'Student')) }}</strong>! I'm <strong>Syllabix AI</strong>, your scheduling assistant powered by Syllabix Intelligence.</p>
-                        <p>I can help you build study schedules, break complex assignments into manageable subtasks, organize your calendar, or optimize your daily workload. What are we planning today?</p>
-                        
-                        <!-- SUGGESTION CHIPS -->
+                        <p>Hi <strong>{{ (user_prefs.display_name.split(' ')[0] if user_prefs.display_name else session.get('username', 'there')) }}</strong>! I’m Syllabix AI. I can plan your study time, break a big assignment into steps and fit it all around your calendar.</p>
+                        <p>What are we planning?</p>
                         <div class="suggestion-chips">
-                            <button type="button" class="chip" onclick="usePrompt('Help me plan my study schedule for final exams next week.')">
-                                <svg class="ic" aria-hidden="true"><use href="#i-book-open"/></svg> Plan exam schedule
-                            </button>
-                            <button type="button" class="chip" onclick="usePrompt('Break down my term paper into subtasks with deadlines.')">
-                                <svg class="ic" aria-hidden="true"><use href="#i-notebook-pen"/></svg> Break down assignment
-                            </button>
-                            <button type="button" class="chip" onclick="usePrompt('Organize my tasks for today by priority.')">
-                                <svg class="ic" aria-hidden="true"><use href="#i-zap"/></svg> Optimize today's schedule
-                            </button>
+                            <button type="button" class="chip" onclick="usePrompt('Help me plan my study time for my next exams.')">{{ icon('book-open') }} Plan for my exams</button>
+                            <button type="button" class="chip" onclick="usePrompt('Break my biggest assignment into steps with deadlines.')">{{ icon('notebook-pen') }} Break down an assignment</button>
+                            <button type="button" class="chip" onclick="usePrompt('What should I do first today, and why?')">{{ icon('zap') }} What to do first today</button>
                         </div>
                     </div>
                 </div>
@@ -108,7 +92,8 @@
                         <textarea 
                             id="userInput" 
                             class="glass-textarea" 
-                            placeholder="Ask Syllabix to schedule, organize, or break down tasks..." 
+                            aria-label="Your message" aria-describedby="inputNote"
+                            placeholder="Ask about your week or an exam"
                             rows="1" 
                             required
                             onkeydown="handleKeyDown(event)"></textarea>
@@ -118,10 +103,9 @@
                             <svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg>
                         </button>
                         {% endif %}
-                        <button type="submit" id="sendBtn" class="send-btn" aria-label="Send Message">
-                            <i data-lucide="send"></i>
-                        </button>
+                        <button type="submit" id="sendBtn" class="send-btn" aria-label="Send message">{{ icon('send') }}</button>
                     </div>
+                    <p class="input-note" id="inputNote" hidden></p>
                 </form>
             </footer>
 
@@ -129,59 +113,53 @@
 
         <!-- RIGHT: INTELLIGENCE PANEL -->
         <aside class="glass-card proposal-card" id="proposalCard">
-            <nav class="intel-tabs" role="tablist" aria-label="Intelligence tools">
+            <nav class="intel-tabs" role="tablist" aria-label="Planning tools">
                 <button type="button" role="tab" class="intel-tab active" data-tab="proposals" aria-selected="true">
-                    <i data-lucide="calendar-check"></i> Proposals
+                    {{ icon('calendar-check') }} Proposals
                 </button>
                 <button type="button" role="tab" class="intel-tab" data-tab="rebalance" aria-selected="false">
-                    <i data-lucide="shuffle"></i> Rebalance
+                    {{ icon('shuffle') }} Rebalance
                 </button>
                 <button type="button" role="tab" class="intel-tab" data-tab="syllabus" aria-selected="false">
-                    <i data-lucide="file-text"></i> Syllabus
+                    {{ icon('file-text') }} Syllabus
                 </button>
                 <button type="button" role="tab" class="intel-tab" id="history" data-tab="history" aria-selected="false">
-                    <i data-lucide="history"></i> History
+                    {{ icon('history') }} History
                 </button>
             </nav>
 
             <!-- PROPOSALS -->
             <section class="intel-panel" data-panel="proposals" role="tabpanel">
                 <p class="proposal-intro" id="proposalIntro">
-                    When Syllabix Intelligence suggests schedule changes or new tasks, structured proposals will appear here for your review and one-click application.
+                    Tasks and study times that Syllabix AI suggests in the chat wait here. Nothing is added before you say so.
                 </p>
-                <div id="proposalContainer" class="proposal-list">
-                    <div class="empty-proposal-state">
-                        <i data-lucide="bot"></i>
-                        <p>No active proposals. Chat with Syllabix AI to generate automated task structures or calendar events.</p>
-                    </div>
-                </div>
-                <div class="proposal-actions" id="proposalActions" style="display: none;">
-                    <button type="button" class="glass-btn primary full-width" onclick="applyAllProposals()">
-                        <i data-lucide="check-circle-2"></i> Apply Proposals to Planner
-                    </button>
+                <div id="proposalContainer" class="proposal-list"></div>
+                <div class="proposal-actions" id="proposalActions" hidden>
+                    <button type="button" class="glass-btn primary full-width" id="applyAll" onclick="applyAllProposals()">{{ icon('circle-check') }} <span>Add all</span></button>
                 </div>
             </section>
 
-            <!-- REBALANCE (MCTS) -->
+            <!-- REBALANCE -->
             <section class="intel-panel" data-panel="rebalance" role="tabpanel" hidden>
                 <p class="proposal-intro">
-                    Re-plans your Syllabix study blocks around your calendar using Monte Carlo Tree Search. Your own calendar events are never moved.
+                    Finds the best times for your study blocks, around your calendar, your deadlines and your rules. Your own events are never moved.
                 </p>
                 <details class="intel-prefs">
                     <summary>Scheduling preferences</summary>
                     <form id="prefsForm" class="prefs-grid" onsubmit="savePreferences(event)">
                         <label>Work from <input class="glass-input" type="time" name="work_start" required></label>
                         <label>until <input class="glass-input" type="time" name="work_end" required></label>
-                        <label>Peak focus from <input class="glass-input" type="time" name="peak_start" required></label>
+                        <label>Peak hours from <input class="glass-input" type="time" name="peak_start" required></label>
                         <label>until <input class="glass-input" type="time" name="peak_end" required></label>
-                        <label>Buffer (min) <input class="glass-input" type="number" name="buffer_minutes" min="10" max="120" required></label>
-                        <label>Block length (min) <input class="glass-input" type="number" name="block_minutes" min="15" max="180" required></label>
-                        <label>Max per day (min) <input class="glass-input" type="number" name="max_daily_minutes" min="30" max="960" required></label>
+                        <label>Break between blocks (min) <input class="glass-input" type="number" name="buffer_minutes" min="10" max="120" required></label>
+                        <label>Length of a block (min) <input class="glass-input" type="number" name="block_minutes" min="15" max="180" required></label>
+                        <label>At most per day (min) <input class="glass-input" type="number" name="max_daily_minutes" min="30" max="960" required></label>
                         <label>Plan ahead (days) <input class="glass-input" type="number" name="horizon_days" min="1" max="60" required></label>
                         <label class="span-2">Semester start <input class="glass-input" type="date" name="semester_start_date"></label>
                         <fieldset class="span-2 weekday-picker" id="workDays">
                             <legend>Working days</legend>
                         </fieldset>
+                        <p class="intel-note span-2">Plans make your days as full as they usually are. Only if a deadline needs it do they go up to your maximum.</p>
                         <p class="intel-note span-2">Working hours are shared with Settings &rarr; Syllabix AI.</p>
                         <button type="submit" class="glass-btn span-2">Save preferences</button>
                     </form>
@@ -189,7 +167,7 @@
                     <p class="intel-note" id="velocityNote"></p>
                 </details>
                 <button type="button" id="rebalanceBtn" class="glass-btn primary full-width" onclick="runRebalance()">
-                    <i data-lucide="sparkles"></i> Optimize my schedule
+                    {{ icon('shuffle') }} Show me plans
                 </button>
                 <div id="rebalanceResult" class="intel-result" aria-live="polite"></div>
             </section>
@@ -197,17 +175,17 @@
             <!-- SYLLABUS INGEST -->
             <section class="intel-panel" data-panel="syllabus" role="tabpanel" hidden>
                 <p class="proposal-intro">
-                    Upload a syllabus PDF or paste its text. Syllabix Intelligence extracts assignments, exams, subtasks and prerequisites, resolving dates like &ldquo;due Friday&rdquo; or &ldquo;Week 3&rdquo;.
+                    Upload a syllabus as a PDF, or paste its text. Syllabix AI finds the assignments and exams in it, breaks big ones into steps and works out dates like &ldquo;due Friday&rdquo; or &ldquo;Week 3&rdquo;.
                 </p>
                 <form id="ingestForm" class="ingest-form" onsubmit="runIngest(event)">
                     <label class="file-drop">
                         <input type="file" name="file" accept="application/pdf,.pdf" id="syllabusFile">
-                        <span id="syllabusFileLabel"><i data-lucide="upload"></i> Choose a PDF (max 10 MB)</span>
+                        {{ icon('upload') }} <span id="syllabusFileLabel">Choose a PDF (up to 10 MB)</span>
                     </label>
                     <textarea class="glass-input" name="text" rows="5" placeholder="&hellip;or paste the syllabus text here"></textarea>
                     <label>Semester start (for &ldquo;Week N&rdquo;) <input class="glass-input" type="date" name="semester_start_date" id="ingestSemesterStart"></label>
                     <button type="submit" id="ingestBtn" class="glass-btn primary full-width">
-                        <i data-lucide="wand-2"></i> Extract tasks
+                        {{ icon('wand-sparkles') }} Find the tasks
                     </button>
                 </form>
                 <div id="ingestResult" class="intel-result" aria-live="polite"></div>
@@ -216,7 +194,7 @@
             <!-- HISTORY / UNDO -->
             <section class="intel-panel" data-panel="history" role="tabpanel" hidden>
                 <p class="proposal-intro">
-                    Every Syllabix AI change is recorded. Undo checks for edits you made afterwards and asks before overwriting them.
+                    Everything Syllabix has planned, moved or added for you. You can undo every change. If you’ve edited something since, Syllabix asks first.
                 </p>
                 <div id="revisionList" class="intel-result" aria-live="polite"></div>
             </section>
@@ -226,17 +204,9 @@
 
     <!-- FRONTEND LOGIC SCRIPT -->
     {% include 'partials/page_close.html' %}
-    <script src="{{ url_for('static', filename='ai.js') }}?v=2.1"></script>
-    {% if voice %}<script src="{{ url_for('static', filename='voice.js') }}?v=1.0"></script>{% endif %}
+    <script src="{{ url_for('static', filename='ai.js') }}"></script>
+    {% if voice %}<script src="{{ url_for('static', filename='voice.js') }}"></script>{% endif %}
     <script src="{{ url_for('static', filename='intelligence.js') }}"></script>
-    <script>
-        // Initial render for Lucide SVG icons
-        document.addEventListener('DOMContentLoaded', () => {
-            if (window.lucide) {
-                lucide.createIcons({ attrs: { "aria-hidden": "true" } });
-            }
-        });
-    </script>
 </body>
 </html>
 

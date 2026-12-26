@@ -2,7 +2,10 @@
 // FOCUS MODE: EXECUTION COCKPIT
 // One task, one ring, four controls. The session is mirrored in localStorage and
 // heart-beaten to the server, so a refresh or a dropped connection never loses focus time.
+// Focus time and breaks are counted by the clock, never by ticks: a page may sleep for an hour.
+// The server knows the session, so what happens to it on another device arrives here with the next heartbeat.
 // ==========================================
+const TEXT = window.SPText;
 const MODES = {
     pomodoro: { focus: 25, break: 5 },
     deepwork: { focus: 90, break: 15 },
@@ -19,8 +22,9 @@ MODES.pomodoro = {
     break: PREFS.break_mins || MODES.pomodoro.break
 };
 
-let timer = null;
 let secondsRemaining = (PREFS.default_focus_mins || 25) * 60;
+let breakSeconds = 0;                  // length of the break, and when it is over by this device's clock
+let breakEndsAt = 0;
 let isLongBreak = false;
 let currentMode = "pomodoro";          // Pomodoro preset (pomodoro / deepwork / quickburst / examcrunch / custom)
 let isBreak = false;
@@ -41,6 +45,8 @@ const FX = {
     countdownEdited: false,
     flowBreak: null,
     heartbeat: null,
+    acts: 0,                           // what was done here so far: an answer from before that is out of date
+    looked: 0,
     driftDismissed: null,
     revisionId: null,
     abandonArmed: null,
@@ -53,8 +59,9 @@ const FX = {
 const MINE = PREFS.demo ? "sp_demo_focus_" : "sp_focus_";
 const LIVE_KEY = MINE + "live";
 const PENDING_KEY = MINE + "pending";
+const BREAK_KEY = MINE + "break";
 const KIND_KEY = "sp_focus_kind";
-const HEARTBEAT_MS = 60000;
+const HEARTBEAT_MS = 30000;
 
 const csrf = document.querySelector('meta[name="csrf-token"]')?.content || "";
 const $ = id => document.getElementById(id);
@@ -63,9 +70,10 @@ const $ = id => document.getElementById(id);
  * Helper function to send POST requests with JSON payloads. A request that never reached the
  * server (offline, DNS, dropped Wi-Fi) rejects with error.network = true.
  */
-function postJSON(url, payload) {
+function postJSON(url, payload, leaving) {
     return fetch(url, {
         method: "POST",
+        keepalive: !!leaving,               // the page may be gone before the answer comes
         headers: {
             "Content-Type": "application/json",
             "X-CSRF-Token": csrf,
@@ -73,7 +81,7 @@ function postJSON(url, payload) {
         },
         body: JSON.stringify(payload)
     }).catch(err => {
-        const e = new Error("You're offline.");
+        const e = new Error("You’re offline.");
         e.network = true;
         e.cause = err;
         throw e;
@@ -106,6 +114,31 @@ async function getJSON(url) {
         throw e;
     }
     return data;
+}
+
+// ---------- time ----------
+// The server's clock counts: two devices then show the same time left, even if the clock of one of them is wrong.
+let clockSkew = 0;
+function timeIs(answer) {
+    const off = answer && answer.now ? Date.parse(answer.now) - Date.now() : NaN;
+    if (!isNaN(off)) clockSkew = Math.abs(off) < 2000 ? 0 : off;
+}
+function serverNow() { return Date.now() + clockSkew; }
+
+// The ticks come from a worker: a browser slows the timers of a page in the background down to one a minute.
+let ticker = null, timer = null;
+function startTicking() {
+    stopTicking();
+    const plain = () => { if (!timer) timer = setInterval(tickTimer, 1000); };
+    if (!window.Worker) { plain(); return; }
+    ticker = new Worker("/static/ticker.js");
+    ticker.onmessage = tickTimer;
+    ticker.onerror = plain;
+}
+function stopTicking() {
+    if (ticker) ticker.terminate();
+    clearInterval(timer);
+    ticker = timer = null;
 }
 
 // ---------- crash-safe persistence ----------
@@ -154,6 +187,7 @@ async function flushPending() {
     flushing = true;
     try {
         let list = storeGet(PENDING_KEY, []);
+        const waiting = list.length;
         while (list.length) {
             try {
                 await postJSON(list[0].url, list[0].payload);
@@ -164,7 +198,7 @@ async function flushPending() {
             list = list.slice(1);
             storeSet(PENDING_KEY, list.length ? list : null);
         }
-        if (!list.length) {
+        if (waiting && !list.length) {
             loadStats();
             loadHistory();
         }
@@ -261,9 +295,9 @@ function elapsedSeconds() {
     let paused = activeTotalPausedSeconds || 0;
     if (activePausedAt) {
         const p = Date.parse(activePausedAt);
-        if (!isNaN(p)) paused += Math.max(0, (Date.now() - p) / 1000);
+        if (!isNaN(p)) paused += Math.max(0, (serverNow() - p) / 1000);
     }
-    return Math.max(0, Math.floor((Date.now() - start) / 1000 - paused));
+    return Math.max(0, Math.floor((serverNow() - start) / 1000 - paused));
 }
 
 function setLabel(button, text) {
@@ -343,8 +377,7 @@ function loadMode() {
     isBreak = false;
     const mins = getFocusMinutes();
     secondsRemaining = (mins || 0) * 60;
-    const phaseLabel = $("phaseLabel");
-    if (phaseLabel) phaseLabel.innerText = "Focus Time";
+    $("phaseLabel").textContent = "Focus time";
     updateDisplay();
     updateButtonUI();
 }
@@ -372,49 +405,51 @@ function updateDisplay() {
     if (!display) return;
     const sub = $("fxRingSub");
     if (isBreak) {
-        const total = (isLongBreak ? (PREFS.long_break_mins || 15) : getBreakMinutes()) * 60;
-        display.innerText = fmtClock(secondsRemaining);
-        setRing(total ? 1 - secondsRemaining / total : 0);
+        display.textContent = fmtClock(secondsRemaining);
+        setRing(breakSeconds ? 1 - secondsRemaining / breakSeconds : 0);
         if (sub) sub.textContent = isLongBreak ? "long break" : "break";
         return;
     }
     const planned = sessionFocusMinutes();
     if (!planned) {                                     // Flowtime: count up
         const el = activeSessionId ? elapsedSeconds() : 0;
-        display.innerText = fmtClock(el);
+        display.textContent = fmtClock(el);
         setRing((el % 3600) / 3600);
         if (sub) sub.textContent = activeSessionId ? "flowing" : "open-ended";
         return;
     }
-    display.innerText = fmtClock(secondsRemaining);
+    display.textContent = fmtClock(secondsRemaining);
     setRing(activeSessionId ? 1 - secondsRemaining / (planned * 60) : 0);
-    if (sub) sub.textContent = activeSessionId ? `of ${planned} min` : `${planned} min`;
+    if (sub) sub.textContent = (activeSessionId ? "of " : "") + TEXT.duration(planned);
+}
+
+/** What is left of this session or break right now. An open-ended session always has something left. */
+function timeLeft() {
+    if (isBreak) return Math.max(0, Math.ceil((breakEndsAt - Date.now()) / 1000));
+    const planned = sessionFocusMinutes();
+    return planned ? Math.max(0, planned * 60 - elapsedSeconds()) : 1;
 }
 
 function tickTimer() {
-    if (!isBreak && activeStartedAt) {
-        const planned = sessionFocusMinutes();
-        secondsRemaining = planned ? Math.max(0, planned * 60 - elapsedSeconds()) : 1;
-    } else {
-        secondsRemaining--;
-    }
-
+    if (!isRunning) return;
+    secondsRemaining = timeLeft();
     updateDisplay();
+    if (secondsRemaining > 0) return;
 
-    if (secondsRemaining <= 0) {
-        clearInterval(timer);
-        isRunning = false;
-        playChime();
-        if (!isBreak) {
-            showPhaseNotification("Focus session complete", "Nice work. Time for a break.");
-            sessionFinished();
-        } else {
-            showPhaseNotification("Break's over", "Ready for the next focus session?");
-            switchPhase();
-            updateButtonUI();
-            if (PREFS.auto_start_focus) startTimer();
-        }
+    stopTicking();
+    isRunning = false;
+    playChime();
+    if (!isBreak) {
+        showPhaseNotification("Focus session complete", "Nice work. Time for a break.");
+        sessionFinished();
+        return;
     }
+    const justNow = Date.now() - breakEndsAt < 60000;
+    showPhaseNotification("Your break is over", "Ready for the next focus session?");
+    storeSet(BREAK_KEY, null);
+    switchPhase();
+    updateButtonUI();
+    if (PREFS.auto_start_focus && justNow) startTimer();        // after an hour with the lid closed nobody may be there
 }
 
 async function startTimer() {
@@ -428,6 +463,8 @@ async function startTimer() {
                 mode: serverMode(),
                 planned_minutes: planned
             });
+            timeIs(data);
+            FX.acts++;
             activeSessionId = data.session_id;
             activeStartedAt = data.started_at;
             activePlannedMinutes = data.planned_minutes ?? planned;
@@ -439,54 +476,71 @@ async function startTimer() {
             startHeartbeat();
         }
 
+        if (isBreak) {
+            breakEndsAt = Date.now() + secondsRemaining * 1000;
+            storeSet(BREAK_KEY, { ends_at: breakEndsAt, seconds: breakSeconds, long: isLongBreak });
+        }
+
         isRunning = true;
         isPaused = false;
         saveLive();
         updateButtonUI();
-
+        startTicking();
         tickTimer(); // Immediate UI update
-        clearInterval(timer);
-        timer = setInterval(tickTimer, 1000);
     } catch (error) {
-        setStatus(error.network ? "You're offline. Starting a session needs a connection." :
-            (error.message || "Failed to start timer session."), true);
+        if (error.code === "FOCUS_ALREADY_ACTIVE") {
+            await restoreActiveSession();
+            setStatus("This session was running already, in another tab or on another device.");
+            return;
+        }
+        setStatus(error.network ? "You’re offline. Starting a session needs a connection." : error.message, true);
     }
 }
 
 async function pauseTimer() {
     if (!isRunning || isBreak) return;
-    clearInterval(timer);
+    stopTicking();
+    FX.acts++;
     isRunning = false;
     isPaused = true;
-    activePausedAt = new Date().toISOString();
+    activePausedAt = new Date(serverNow()).toISOString();
     saveLive();
     updateButtonUI();
 
-    if (!activeSessionId) return;
     try {
         const data = await postOrQueue("/focus/pause", { session_id: activeSessionId });
-        if (data.paused_at) activePausedAt = data.paused_at;
+        FX.acts++;
+        if (data.paused_at && isPaused) {
+            activePausedAt = data.paused_at;
+            secondsRemaining = timeLeft();
+            updateDisplay();
+        }
         saveLive();
     } catch (error) {
-        console.error("Could not pause focus session on server:", error);
+        didNotWork(error);
     }
 }
 
+/** The server refused a pause or its end: the session has changed elsewhere in the meantime, or something is wrong there. */
+function didNotWork(error) {
+    FX.acts++;
+    sendHeartbeat(error.status >= 500 ? error.message : null);
+}
+
 async function resumeTimer() {
-    if (isRunning) return;
-    if (activeSessionId && isPaused) {
-        const pausedFor = activePausedAt ? Math.max(0, (Date.now() - Date.parse(activePausedAt)) / 1000) : 0;
-        try {
-            const data = await postOrQueue("/focus/resume", { session_id: activeSessionId });
-            activeTotalPausedSeconds = data.queued ? activeTotalPausedSeconds + Math.round(pausedFor)
-                : (data.total_paused_seconds || 0);
-        } catch (error) {
-            console.error("Could not resume focus session on server:", error);
-            activeTotalPausedSeconds += Math.round(pausedFor);
-        }
-        activePausedAt = null;
+    if (!activeSessionId || !isPaused) return;
+    const pausedFor = activePausedAt ? Math.max(0, (serverNow() - Date.parse(activePausedAt)) / 1000) : 0;
+    FX.acts++;
+    try {
+        const data = await postOrQueue("/focus/resume", { session_id: activeSessionId });
+        activeTotalPausedSeconds = data.queued ? activeTotalPausedSeconds + Math.round(pausedFor)
+            : (data.total_paused_seconds || 0);
+    } catch (error) {
+        didNotWork(error);
+        return;
     }
-    isPaused = false;
+    FX.acts++;
+    activePausedAt = null;
     startTimer();
 }
 
@@ -507,16 +561,17 @@ async function resetTimer() {
         return;
     }
     disarmAbandon();
-    clearInterval(timer);
+    stopTicking();
     isRunning = false;
     isPaused = false;
+    storeSet(BREAK_KEY, null);
 
     if (activeSessionId && !isBreak) {
         try {
             const res = await postOrQueue("/focus/abandon", { session_id: activeSessionId });
-            setStatus(res.queued ? "Abandoned offline: it will sync when you're back online." : "Session abandoned. It still teaches your energy curve.");
+            setStatus(res.queued ? "Abandoned. That’s saved as soon as you’re back online." : "Session abandoned. That’s fine, the next one counts again.");
         } catch (error) {
-            console.error("Could not abandon focus session:", error);
+            setStatus(error.message, true);
         }
     }
 
@@ -524,8 +579,7 @@ async function resetTimer() {
     isBreak = false;
     secondsRemaining = (getFocusMinutes() || 0) * 60;
 
-    const phaseLabel = $("phaseLabel");
-    if (phaseLabel) phaseLabel.innerText = "Focus Time";
+    $("phaseLabel").textContent = "Focus time";
     updateDisplay();
     updateButtonUI();
 }
@@ -544,7 +598,7 @@ function endSessionLocally() {
 
 async function sessionFinished() {
     if (!activeSessionId) return;
-    clearInterval(timer);
+    stopTicking();
     isRunning = false;
 
     const sessionId = activeSessionId;
@@ -559,14 +613,13 @@ async function sessionFinished() {
             client_active_seconds: elapsed
         });
         if (response.queued) {
-            setStatus("Saved on this device. It will sync when you're back online.");
+            setStatus("Saved on this device. It counts as soon as you’re back online.");
         } else if (response.success) {
             loadStats();
             loadHistory();
         }
     } catch (error) {
-        console.error("Failed to log focus session:", error);
-        setStatus("Could not log session: " + error.message, true);
+        setStatus("This session couldn’t be saved. " + error.message, true);
     } finally {
         FX.flowBreak = flowtime ? Math.max(5, Math.round(elapsed / 60 / 5)) : null;
         endSessionLocally();
@@ -576,7 +629,7 @@ async function sessionFinished() {
     }
     if (response && response.success && !response.already) {
         if (task) openCheckin(sessionId, task, response.minutes);
-        else setStatus(`${response.minutes} min of focus logged.`);
+        else setStatus(`${TEXT.duration(response.minutes)} of focus logged.`);
     }
 }
 
@@ -588,34 +641,50 @@ async function completeNow() {
 
 async function extendSession(minutes) {
     if (!activeSessionId || !activePlannedMinutes) return;
+    FX.acts++;
     try {
         const data = await postJSON("/focus/extend", { session_id: activeSessionId, minutes });
+        FX.acts++;
         activePlannedMinutes = data.planned_minutes;
+        secondsRemaining = timeLeft();
         saveLive();
-        tickTimer();
+        updateDisplay();
         updateButtonUI();
-        setStatus(`+${minutes} min. Now ${activePlannedMinutes} min.`);
+        setStatus(`${minutes} minutes more. This session now takes ${TEXT.duration(activePlannedMinutes)}.`);
         if (data.drift) showDrift(data.drift, true);
     } catch (error) {
-        setStatus(error.network ? "You're offline: can't extend right now." : error.message, true);
+        setStatus(error.network ? "You’re offline. More time needs a connection." : error.message, true);
     }
 }
 
 function switchPhase() {
-    const phaseLabel = $("phaseLabel");
     if (!isBreak) {
         const every = PREFS.long_break_every || 4;
         isLongBreak = nextCycleCount() % every === 0;
-        if (phaseLabel) phaseLabel.innerText = isLongBreak ? "Long Break" : "Break Time";
-        secondsRemaining = (isLongBreak ? (PREFS.long_break_mins || 15) : getBreakMinutes()) * 60;
+        secondsRemaining = breakSeconds = (isLongBreak ? (PREFS.long_break_mins || 15) : getBreakMinutes()) * 60;
         isBreak = true;
     } else {
         isBreak = false;
         isLongBreak = false;
-        if (phaseLabel) phaseLabel.innerText = "Focus Time";
         secondsRemaining = (getFocusMinutes() || 0) * 60;
     }
+    $("phaseLabel").textContent = !isBreak ? "Focus time" : isLongBreak ? "Long break" : "Break";
     updateDisplay();
+}
+
+/** A break goes on when the page is loaded again. */
+function restoreBreak() {
+    const found = storeGet(BREAK_KEY, null);
+    if (!found || activeSessionId || isBreak) return;
+    if (!(found.ends_at > Date.now())) { storeSet(BREAK_KEY, null); return; }
+    isBreak = isRunning = true;
+    isLongBreak = !!found.long;
+    breakSeconds = found.seconds;
+    breakEndsAt = found.ends_at;
+    $("phaseLabel").textContent = isLongBreak ? "Long break" : "Break";
+    updateButtonUI();
+    startTicking();
+    tickTimer();
 }
 
 function adoptSession(s, fromLocal) {
@@ -634,8 +703,10 @@ function adoptSession(s, fromLocal) {
         if (modeSelect) modeSelect.value = currentMode;
     }
     if (fromLocal && s.kind) FX.kind = s.kind;
-    const taskId = s.task_id || null;
-    if (taskId !== FX.taskId) selectTask(taskId, { keepUrl: false });
+    const taskId = s.task_id || null, wanted = FX.taskId;
+    if (taskId === wanted) return;
+    selectTask(taskId, { keepUrl: false });
+    if (wanted && !fromLocal) setStatus("You’re still in this session. Complete or abandon it before you start with another task.");
 }
 
 async function restoreActiveSession() {
@@ -644,28 +715,30 @@ async function restoreActiveSession() {
     try {
         const response = await fetch("/focus/active");
         if (response.ok) active = (await response.json()).active;
+        timeIs(active);
     } catch (_) {
         offline = true;
     }
+    if (activeSessionId) return;                            // one was started here meanwhile
     const local = storeGet(LIVE_KEY, null);
     if (offline && local && local.session_id) {
         active = local;                                    // no network: trust this device's copy
-        setStatus("Offline: your session keeps running here and will sync.");
+        setStatus("You’re offline. The session goes on here and is saved when you’re back.");
     } else if (!active && local) {
         storeSet(LIVE_KEY, null);                          // ended in another tab
     }
     if (!active) return;
     try {
         adoptSession(active, offline);
-        isBreak = false;
-        const phaseLabel = $("phaseLabel");
-        if (phaseLabel) phaseLabel.innerText = "Focus Time";
-        const planned = sessionFocusMinutes();
-        secondsRemaining = planned ? Math.max(0, planned * 60 - elapsedSeconds()) : 1;
+        if (isBreak) stopTicking();                         // a session that began on another device ends the break here
+        isBreak = isRunning = false;
+        storeSet(BREAK_KEY, null);
+        $("phaseLabel").textContent = "Focus time";
+        secondsRemaining = timeLeft();
         updateDisplay();
         startHeartbeat();
 
-        if (planned && secondsRemaining <= 0) {
+        if (secondsRemaining <= 0) {
             await sessionFinished();
         } else if (activePausedAt) {
             isRunning = false;
@@ -684,32 +757,70 @@ async function restoreActiveSession() {
 // ---------- heartbeat + drift ----------
 function startHeartbeat() {
     stopHeartbeat();
-    FX.heartbeat = setInterval(sendHeartbeat, HEARTBEAT_MS);
+    FX.heartbeat = setInterval(() => sendHeartbeat(), HEARTBEAT_MS);
     setTimeout(sendHeartbeat, 4000);
 }
 function stopHeartbeat() {
     clearInterval(FX.heartbeat);
     FX.heartbeat = null;
 }
-async function sendHeartbeat() {
+async function sendHeartbeat(problem) {
     if (!activeSessionId || isBreak) return;
     saveLive();
+    await flushPending();
+    if (storeGet(PENDING_KEY, []).length) return;          // offline: what was done here has to arrive before anything else
+    const acts = FX.acts;
     try {
         const data = await postJSON("/focus/heartbeat", { session_id: activeSessionId, active_seconds: elapsedSeconds() });
+        if (acts !== FX.acts) return;
+        follow(data.session);
+        if (typeof problem === "string") setStatus(problem, true);
         if (data.drift) showDrift(data.drift, false);
-        flushPending();
     } catch (error) {
-        if (error.code === "SESSION_NOT_ACTIVE") {        // finished from another tab or device
-            clearInterval(timer);
+        if (error.code === "SESSION_NOT_ACTIVE" && acts === FX.acts) {
+            stopTicking();
             isRunning = false;
             endSessionLocally();
             isBreak = false;
             loadMode();
-            setStatus("This session was ended elsewhere.");
+            setStatus("This session was ended in another tab or on another device.");
             loadStats();
             loadHistory();
         }
     }
+}
+
+/** What has been done to this session in another tab or on another device. */
+function follow(session) {
+    if (!session || session.id !== activeSessionId) return;
+    timeIs(session);
+    activeTotalPausedSeconds = session.total_paused_seconds;
+    activePausedAt = session.paused_at;
+    activePlannedMinutes = session.planned_minutes;
+    if (session.paused_at && isRunning) {
+        stopTicking();
+        isRunning = false;
+        isPaused = true;
+        setStatus("Paused in another tab or on another device.");
+    } else if (!session.paused_at && isPaused) {
+        isPaused = false;
+        isRunning = true;
+        startTicking();
+        setStatus("It goes on: you resumed it in another tab or on another device.");
+    }
+    secondsRemaining = timeLeft();
+    saveLive();
+    updateDisplay();
+    updateButtonUI();
+}
+
+/** Back on this page: what happened elsewhere counts at once, not only with the next heartbeat. */
+function lookAgain() {
+    if (document.hidden || Date.now() - FX.looked < 1000) return;       // (a window that comes to the front says so twice)
+    FX.looked = Date.now();
+    if (activeSessionId) sendHeartbeat();
+    else if (!isBreak) restoreActiveSession();
+    loadFocusNotes();
 }
 
 function hideDrift() {
@@ -722,7 +833,7 @@ function showDrift(drift, fromUser) {
     if (!chip || !drift) return;
     const key = drift.conflict ? drift.conflict.start : null;
     if (!drift.drift || !drift.message) {
-        if (fromUser && drift.triggered) setStatus("Nothing else scheduled collides with the extra time.");
+        if (fromUser && drift.triggered) setStatus("That still fits: nothing else on your schedule collides with it.");
         if (!FX.revisionId) hideDrift();
         return;
     }
@@ -740,20 +851,20 @@ async function shiftRestOfDay() {
     if (!activeSessionId) return;
     const btn = $("fxShiftBtn");
     btn.disabled = true;
-    $("fxDriftMsg").textContent = "Re-planning the rest of today…";
+    $("fxDriftMsg").textContent = "Planning the rest of today again…";
     try {
         const data = await postJSON("/focus/drift/shift", { session_id: activeSessionId });
         const n = (data.shifted || []).length;
         $("fxDriftMsg").textContent = n
-            ? `Shifted ${n} block${n === 1 ? "" : "s"}: ${data.shifted.map(b => b.title).slice(0, 2).join(", ")}.`
-            : "Your schedule already fits. Nothing moved.";
+            ? `Moved ${TEXT.count(n, "study block")}: ${data.shifted.map(b => b.title).slice(0, 2).join(", ")}${n > 2 ? ` and ${n - 2} more` : ""}.`
+            : "Your schedule fits as it is. Nothing moved.";
         FX.revisionId = data.revision_id || null;
         $("fxShiftBtn").hidden = true;
         $("fxExtendBtn").hidden = true;
         $("fxUndoBtn").hidden = !FX.revisionId;
         FX.driftDismissed = $("fxDrift").dataset.key || null;
     } catch (error) {
-        $("fxDriftMsg").textContent = error.network ? "You're offline: can't re-plan right now." : error.message;
+        $("fxDriftMsg").textContent = error.network ? "You’re offline. Try that again when you’re back." : error.message;
     } finally {
         btn.disabled = false;
     }
@@ -763,13 +874,13 @@ async function undoShift() {
     if (!FX.revisionId) return;
     try {
         await postJSON(`/api/intelligence/revisions/${FX.revisionId}/undo`, {});
-        $("fxDriftMsg").textContent = "Undone. Your blocks are back where they were.";
+        $("fxDriftMsg").textContent = "Your study blocks are back where they were.";
         FX.revisionId = null;
         $("fxUndoBtn").hidden = true;
     } catch (error) {
         $("fxDriftMsg").textContent = error.data && error.data.code === "REVISION_CONFLICT"
-            ? "Something changed since the shift. Undo it from the Dashboard's history."
-            : (error.message || "Couldn't undo.");
+            ? "Some of these blocks have changed since. Syllabix AI → History lets you choose what to keep."
+            : error.network ? "You’re offline. Try that again when you’re back." : error.message;
     }
 }
 
@@ -787,14 +898,12 @@ function el(tag, attrs, ...children) {
     return node;
 }
 
+/** How long it will take: the student's estimate, and what their focus sessions say about it (as in the Planner). */
 function calibrationText(task) {
     const c = task && task.calibration;
     if (!c || !c.estimate) return "";
-    if (c.opt_out) return `Est: ${c.estimate}m · using your own estimate`;
-    if (!c.basis || c.basis === "none") return `Est: ${c.estimate}m · no focus history yet`;
-    const scope = c.basis === "course" ? `#${c.scope_key}` : c.basis === "size" ? `${c.scope_key} tasks` : "your pace";
-    if (c.applied_minutes === c.estimate) return `Est: ${c.estimate}m · on pace for ${scope}`;
-    return `Est: ${c.estimate}m · Calibrated for ${scope}: ~${c.applied_minutes}m`;
+    if (c.opt_out || c.basis === "none" || c.applied_minutes === c.estimate) return `Planned for ${TEXT.duration(c.estimate)}.`;
+    return c.text;
 }
 
 function renderTaskChrome() {
@@ -829,7 +938,7 @@ function renderQueue() {
             el("span", { class: "fx-qmeta" },
                 item.subject ? el("span", { class: "fx-course", text: `#${item.subject}` }) : null,
                 el("span", { class: "fx-qlabel" + (item.source === "mcts" ? " is-mcts" : ""), text: item.label }),
-                item.estimated_minutes ? el("span", { class: "fx-qest", text: `${item.estimated_minutes}m` }) : null)))));
+                item.minutes ? el("span", { class: "fx-qest", text: TEXT.duration(item.minutes) }) : null)))));
     if (!FX.queue.length) {
         const hasTasks = $("taskSelect").options.length > 1;
         list.append(el("li", { class: "fx-qempty" }, hasTasks ? "Nothing scheduled. Pick a task below, or just press Start focus."
@@ -874,7 +983,7 @@ async function toggleSubtask(sub, box) {
         sub.completed = !!(data.task && data.task.completed);
     } catch (error) {
         box.checked = sub.completed;
-        setStatus(error.network ? "You're offline: subtask not saved." : error.message, true);
+        setStatus(error.network ? "You’re offline. That step isn’t saved yet: tick it again when you’re back." : error.message, true);
     } finally {
         box.disabled = false;
         renderSubtasks();
@@ -934,7 +1043,7 @@ function setKind(kind) {
 function openCheckin(sessionId, task, minutes) {
     const modal = $("fxCheckin");
     FX.checkin = { sessionId, task, outcome: "progress", rating: null };
-    $("fxCheckinKicker").textContent = `${minutes} min logged`;
+    $("fxCheckinKicker").textContent = `${TEXT.duration(minutes)} logged`;
     $("fxCheckinTask").textContent = task.title + (task.subject ? `  ·  #${task.subject}` : "");
     $("fxFollowup").value = "";
     $("fxFollowup").hidden = true;
@@ -980,15 +1089,12 @@ async function submitCheckin(event) {
         if (data.followup) bits.push(`Added “${data.followup.title}”.`);
         if (data.review) bits.push(`${data.review.rating[0].toUpperCase() + data.review.rating.slice(1)} · next review in ${data.review.label}.`);
         const v = data.velocity || {};
-        if (v.before && v.after && v.after.multiplier !== v.before.multiplier) {
-            const scope = v.after.basis === "course" ? `#${v.after.course}` : "your";
-            bits.push(`${scope} pace: ${v.before.multiplier.toFixed(2)}x → ${v.after.multiplier.toFixed(2)}x.`);
-        }
+        if (v.before && v.after && v.after.minutes !== v.before.minutes) bits.push(`A task like this now gets ${TEXT.duration(v.after.minutes)} in new plans, not ${TEXT.duration(v.before.minutes)}.`);
         setStatus(bits.join(" ") || "Saved.");
         if (data.task_completed) selectTask(data.followup ? data.followup.id : null);
         else loadCockpit(FX.taskId);
     } catch (error) {
-        $("fxCheckinErr").textContent = error.network ? "You're offline. Try again in a moment." : error.message;
+        $("fxCheckinErr").textContent = error.network ? "You’re offline. Try again in a moment." : error.message;
     } finally {
         save.disabled = false;
     }
@@ -1030,14 +1136,21 @@ function syncSoundUI() {
     if (use) use.setAttribute("href", playing ? "#i-volume-2" : "#i-volume-x");
 }
 
+/** "" is silence. */
 function selectSound(type) {
+    const next = type ? $("audio" + type[0].toUpperCase() + type.slice(1)) : null;
     FX.mutedAudio = null;
-    const current = activeAudio ? activeAudio.id.replace(/^audio/, "").toLowerCase() : "";
-    if (!type) {
-        if (activeAudio) toggleAudio(activeBtn, current);
-    } else if (type !== current) {
-        toggleAudio(document.querySelector(`.ambient-btn[onclick*="'${type}'"]`), type);
+    if (next === activeAudio) return;
+    if (activeAudio) {
+        activeAudio.pause();
+        activeAudio.currentTime = 0;
     }
+    activeAudio = next;
+    if (next) next.play().catch(() => {
+        if (activeAudio === next) activeAudio = null;
+        syncSoundUI();
+        setStatus("That sound doesn’t play right now. Try another one.", true);
+    });
     setTimeout(syncSoundUI, 150);
 }
 
@@ -1096,175 +1209,110 @@ function onKeydown(event) {
 // ==========================================
 // STATISTICS & HISTORY
 // ==========================================
+const MODE_NAMES = { pomodoro: "Pomodoro", deepwork: "Deep work", quickburst: "Quick burst", examcrunch: "Exam crunch",
+                     custom: "Custom timer", countdown: "Countdown", flowtime: "Flowtime" };
+
 async function loadStats() {
     try {
-        const response = await fetch("/get_study_stats");
-        if (!response.ok) return;
-        const data = await response.json();
+        const data = await getJSON("/get_study_stats");
+        const goal = PREFS.daily_goal_mins || 120;
+        $("weeklyMinutes").textContent = TEXT.duration(data.weekly_minutes);
+        $("totalSessions").textContent = TEXT.number(data.total_sessions);
+        $("totalMinutes").textContent = TEXT.duration(data.total_minutes);
+        $("currentStreak").textContent = TEXT.count(data.current_streak, "day");
+        $("bestStreak").textContent = TEXT.count(data.best_streak, "day");
+        $("goalFill").style.width = `${Math.min(100, Math.round((data.today_minutes / goal) * 100))}%`;
+        $("goalProgressText").textContent = `${TEXT.duration(data.today_minutes)} of ${TEXT.duration(goal)}`;
+    } catch (_) { /* no connection: the figures stay as they are */ }
+}
 
-        const today = data.today_minutes || 0;
-        $("todayMinutes").innerText = today;
-        $("weeklyMinutes").innerText = data.weekly_minutes || 0;
-        $("totalSessions").innerText = data.total_sessions || 0;
-        $("totalMinutes").innerText = data.total_minutes || 0;
-        $("currentStreak").innerText = `${data.current_streak || 0} Days`;
-        $("bestStreak").innerText = `${data.best_streak || 0} Days`;
+function switchTab(name) {
+    document.querySelectorAll(".fx-tab").forEach(tab => {
+        const on = tab.dataset.tab === name;
+        tab.setAttribute("aria-selected", String(on));
+        tab.tabIndex = on ? 0 : -1;
+        $(tab.getAttribute("aria-controls")).hidden = !on;
+    });
+}
 
-        const target = PREFS.daily_goal_mins || 120;
-        const pct = Math.min(100, Math.round((today / target) * 100));
+/** "2026-12-25T01:30:00+05:30", the student's own time, as "Fri, Dec 25" */
+function dayOf(iso) {
+    return TEXT.date(new Date(iso.slice(0, 10) + "T12:00:00"), { weekday: "short", month: "short", day: "numeric" });
+}
 
-        const goalFill = $("goalFill");
-        const goalProgressText = $("goalProgressText");
-        if (goalFill) goalFill.style.width = `${pct}%`;
-        if (goalProgressText) goalProgressText.innerText = `${today} / ${target} mins`;
-    } catch (error) {
-        console.error("Could not load stats.", error);
+async function loadHistory() {
+    let sessions;
+    try {
+        sessions = await getJSON("/get_recent_sessions");
+    } catch (_) {
+        return;
     }
+    const list = $("sessionHistory");
+    if (!sessions.length) {
+        list.replaceChildren(el("li", { class: "fx-history-empty", text: "Finish a session and it shows up here." }));
+        return;
+    }
+    list.replaceChildren(...sessions.map(s => el("li", {},
+        el("div", { class: "fx-history-head" },
+            el("strong", { text: s.task }),
+            el("span", { text: `${MODE_NAMES[s.mode] || "Focus"} · ${TEXT.duration(s.minutes)} · ${dayOf(s.completed_at)}` })),
+        noteOf(s.note))));
 }
 
-function switchTab(tabName) {
-    document.querySelectorAll(".tab-btn").forEach(btn => btn.classList.remove("active"));
-    document.querySelectorAll(".tab-content").forEach(content => content.classList.remove("active"));
-
-    const index = tabName === "history" ? 0 : 1;
-    document.querySelectorAll(".tab-btn")[index]?.classList.add("active");
-    $(tabName === "history" ? "tabHistory" : "tabNotes")?.classList.add("active");
+/** A short note stands there, a long one opens. */
+function noteOf(note) {
+    if (!note) return null;
+    const first = note.split("\n")[0];
+    if (first === note && note.length <= 90) return el("p", { class: "fx-history-note", text: note });
+    return el("details", { class: "fx-history-note" }, el("summary", {}, el("span", { text: first })), el("p", { text: note }));
 }
 
-let _notesSaveTimer = null;
+// ---------- notepad ----------
+const NOTES = { saved: "", timer: null };
 
 async function loadFocusNotes() {
-    const notesElem = $("brainDumpNotes");
-    if (!notesElem) return;
+    const box = $("brainDumpNotes");
     try {
-        const response = await fetch("/focus/notes");
-        if (!response.ok) return;
-        const data = await response.json();
-        notesElem.value = data.note || "";
-    } catch (error) {
-        console.error("Could not load focus notes:", error);
-    }
+        const data = await getJSON("/focus/notes");
+        if (box.value !== NOTES.saved) return;              // the student is writing: that counts
+        NOTES.saved = data.note || "";
+        if (box.value !== NOTES.saved) box.value = NOTES.saved;
+    } catch (_) { /* no connection */ }
 }
 
-async function saveFocusNotes(text) {
+async function saveFocusNotes(leaving) {
+    const box = $("brainDumpNotes"), text = box.value, state = $("notesState");
+    clearTimeout(NOTES.timer);
+    NOTES.timer = null;
+    if (text === NOTES.saved) return;
     try {
-        await postJSON("/focus/notes", { note: text });
+        await postJSON("/focus/notes", { note: text }, leaving === true);
+        NOTES.saved = text;
+        state.textContent = "Saved";
+        state.classList.remove("is-error");
     } catch (error) {
-        console.error("Could not save focus notes:", error);
+        state.textContent = error.network ? "You’re offline. This is saved as soon as you’re back." : `Not saved. ${error.message}`;
+        state.classList.add("is-error");
+        if (error.network) NOTES.timer = setTimeout(saveFocusNotes, 15000);
     }
 }
 
 function initFocusNotes() {
-    const notesElem = $("brainDumpNotes");
-    if (!notesElem) return;
-
     loadFocusNotes();
-
-    notesElem.addEventListener("input", () => {
-        clearTimeout(_notesSaveTimer);
-        _notesSaveTimer = setTimeout(() => saveFocusNotes(notesElem.value), 800);
+    $("brainDumpNotes").addEventListener("input", () => {
+        clearTimeout(NOTES.timer);
+        $("notesState").textContent = "";
+        NOTES.timer = setTimeout(saveFocusNotes, 800);
     });
 }
 
 let activeAudio = null;
-let activeBtn = null;
-
-/**
- * Toggles ambient audio playback.
- * @param {HTMLElement} btnElement - The button element passed via `this` in HTML
- * @param {string} type - Sound identifier (e.g., 'pink', 'brown', 'rain', 'cafe', 'fire', 'beta')
- */
-function toggleAudio(btnElement, type) {
-    const audioMap = {
-        pink: "audioPink",
-        brown: "audioBrown",
-        rain: "audioRain",
-        cafe: "audioCafe",
-        fire: "audioFire",
-        beta: "audioBeta"
-    };
-
-    const targetAudioId = audioMap[type] || `audio${type.charAt(0).toUpperCase() + type.slice(1)}`;
-    const audio = $(targetAudioId);
-
-    if (!audio) {
-        console.warn("Audio element not found for ID:", targetAudioId);
-        return;
-    }
-    FX.mutedAudio = null;
-
-    // Toggle OFF if clicking the currently playing sound
-    if (activeAudio === audio) {
-        audio.pause();
-        audio.currentTime = 0;
-        if (activeBtn) activeBtn.classList.remove("playing");
-        activeAudio = null;
-        activeBtn = null;
-        syncSoundUI();
-        return;
-    }
-
-    // Stop any previously playing track
-    if (activeAudio) {
-        activeAudio.pause();
-        activeAudio.currentTime = 0;
-    }
-    if (activeBtn) {
-        activeBtn.classList.remove("playing");
-    }
-
-    // Play selected track
-    audio.play().then(() => {
-        if (btnElement && btnElement instanceof HTMLElement) {
-            btnElement.classList.add("playing");
-            activeBtn = btnElement;
-        }
-        activeAudio = audio;
-        syncSoundUI();
-    }).catch(err => {
-        console.error("Playback error:", err);
-        setStatus("Couldn't play that sound.", true);
-    });
-}
-
-async function loadHistory() {
-    try {
-        const response = await fetch("/get_recent_sessions");
-        if (!response.ok) return;
-        const sessions = await response.json();
-        const tbody = $("sessionHistoryBody");
-        if (!tbody) return;
-
-        if (!sessions.length) {
-            tbody.innerHTML = '<tr><td colspan="5" class="empty-msg">Finish a session and it shows up here.</td></tr>';
-            return;
-        }
-
-        tbody.replaceChildren(...sessions.map(session => {
-            const row = document.createElement("tr");
-            [
-                session.task || "General Focus",
-                session.mode || "focus",
-                `${session.minutes} mins`,
-                session.note ? "Saved" : "None",
-                session.completed_at ? new Date(session.completed_at).toLocaleDateString() : ""
-            ].forEach(value => {
-                const cell = document.createElement("td");
-                cell.textContent = value;
-                row.appendChild(cell);
-            });
-            return row;
-        }));
-    } catch (error) {
-        console.error("Could not fetch session history.", error);
-    }
-}
 
 // Global Event Initialization
 document.addEventListener("DOMContentLoaded", () => {
     const pomodoroOption = document.querySelector('#modeSelect option[value="pomodoro"]');
     if (pomodoroOption) {
-        pomodoroOption.textContent = `Pomodoro (${MODES.pomodoro.focus}m / ${MODES.pomodoro.break}m)`;
+        pomodoroOption.textContent = `Pomodoro: ${MODES.pomodoro.focus} min, ${MODES.pomodoro.break} min break`;
     }
     $("modeSelect")?.addEventListener("change", loadMode);
     $("customFocus")?.addEventListener("input", loadMode);
@@ -1301,9 +1349,12 @@ document.addEventListener("DOMContentLoaded", () => {
     }));
     $("fxCheckinForm")?.addEventListener("submit", submitCheckin);
     $("fxCheckinSkip")?.addEventListener("click", closeCheckin);
+    document.querySelectorAll(".fx-tab").forEach(tab => tab.addEventListener("click", () => switchTab(tab.dataset.tab)));
     document.addEventListener("keydown", onKeydown);
-    window.addEventListener("online", () => { flushPending(); if (activeSessionId) sendHeartbeat(); });
-    window.addEventListener("pagehide", saveLive);
+    window.addEventListener("online", async () => { await flushPending(); lookAgain(); });
+    window.addEventListener("pagehide", () => { saveLive(); saveFocusNotes(true); });
+    document.addEventListener("visibilitychange", () => { if (document.hidden) saveFocusNotes(true); else lookAgain(); });
+    window.addEventListener("focus", lookAgain);
 
     const storedKind = storeGet(KIND_KEY, null);
     if (["pomodoro", "countdown", "flowtime"].includes(storedKind)) FX.kind = storedKind;
@@ -1314,6 +1365,6 @@ document.addEventListener("DOMContentLoaded", () => {
     loadCockpit(FX.taskId);
     loadStats();
     loadHistory();
-    flushPending().finally(restoreActiveSession);
+    flushPending().then(restoreActiveSession).then(restoreBreak);
     initFocusNotes();
 });

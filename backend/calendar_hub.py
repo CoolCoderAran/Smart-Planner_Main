@@ -11,6 +11,7 @@ Guarantees for every response in this module
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 import time
 from functools import wraps
@@ -25,7 +26,7 @@ import task_export
 import throttle
 from api import api_error, json_body, sent_fields, site_url, truthy
 from auth import pkce_pair, require_auth, same_secret
-from calendar_providers import PROVIDER_LABELS, apple, google, microsoft
+from calendar_providers import apple, google, microsoft
 from calendar_providers import ics as ics_module
 from calendar_providers.base import ProviderError, sanitize_error
 from timezones import utc_iso
@@ -79,7 +80,7 @@ def update_connection(user_id, connection_id):
     if "is_default_target" in data:
         target = connection_id if data["is_default_target"] else None
         if not engine.set_default_target(conn, user_id, target):
-            return api_error("That calendar is read-only, so new events can't be sent to it.", "NOT_WRITABLE", 400)
+            return api_error("That calendar is read-only, so new events can’t be sent to it.", "NOT_WRITABLE", 400)
     if not ok:
         return api_error("Calendar not found.", "NOT_FOUND", 404)
     return jsonify(_connections_payload(conn, user_id))
@@ -93,7 +94,7 @@ def default_target(user_id):
     if value is not None and (not isinstance(value, int) or isinstance(value, bool)):
         return api_error("Choose a calendar.", "BAD_REQUEST", 400)
     if not engine.set_default_target(conn, user_id, value):
-        return api_error("That calendar is read-only, so new events can't be sent to it.", "NOT_WRITABLE", 400)
+        return api_error("That calendar is read-only, so new events can’t be sent to it.", "NOT_WRITABLE", 400)
     return jsonify(_connections_payload(conn, user_id))
 
 
@@ -101,7 +102,7 @@ def default_target(user_id):
 @require_auth
 def delete_connection(user_id, connection_id):
     conn = db.get_db()
-    if not engine.delete_connection(conn, user_id, connection_id, keep_events=truthy(request.args.get("keep_events"))):
+    if not engine.delete_connection(conn, user_id, connection_id):
         return api_error("Calendar not found.", "NOT_FOUND", 404)
     return jsonify(_connections_payload(conn, user_id))
 
@@ -124,6 +125,8 @@ def sync_one(user_id, connection_id):
         result = engine.sync_connection(conn, user_id, connection_id)
     except LookupError:
         return api_error("Calendar not found.", "NOT_FOUND", 404)
+    if result is None:
+        return api_error("This calendar came from a file. Import a newer file to update it.", "NO_LINK", 400)
     return jsonify({"results": [result], **_connections_payload(conn, user_id)})
 
 
@@ -135,23 +138,11 @@ def _google_redirect_uri():
     return config.google_redirect_uri() or f"{site_url()}/api/calendar/google/callback"
 
 
-@calendar_hub_bp.route("/google/status", methods=["GET"])
-@require_auth
-def google_status(user_id):
-    conn = db.get_db()
-    mine = [c for c in engine.list_connections(conn, user_id) if c["provider"] == "google"]
-    first = mine[0] if mine else None
-    return jsonify({"configured": config.google_client().configured, "connected": first is not None,
-                    "last_synced_at": first["last_synced_at"] if first else None,
-                    "status": first["status"] if first else None, "can_write": first["can_write"] if first else None})
-
-
 @calendar_hub_bp.route("/google/connect", methods=["GET"])
 @require_auth
 def google_connect(user_id):
     if not config.google_client().configured:
-        return api_error("Google Calendar sync isn't set up on this server. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.",
-                         "GOOGLE_NOT_CONFIGURED", 503)
+        return api_error("Google Calendar can’t be connected here yet.", "GOOGLE_NOT_CONFIGURED", 503)
     state = secrets.token_urlsafe(24)
     session["google_oauth_state"] = state
     session["google_oauth_ts"] = int(time.time())
@@ -162,14 +153,14 @@ def google_connect(user_id):
 @require_auth
 def google_callback(user_id):
     if not config.google_client().configured:
-        return api_error("Google Calendar sync isn't set up on this server.", "GOOGLE_NOT_CONFIGURED", 503)
+        return api_error("Google Calendar can’t be connected here yet.", "GOOGLE_NOT_CONFIGURED", 503)
     if request.args.get("error"):
         return redirect(url_for("calendar_page", gcal_error=request.args["error"][:40]))
     expected = session.pop("google_oauth_state", None)
     started = session.pop("google_oauth_ts", 0)
     state = request.args.get("state", "")
     if not expected or not same_secret(state, expected) or time.time() - started > OAUTH_MAX_AGE:
-        return api_error("That Google sign-in expired. Please try connecting again.", "OAUTH_STATE_MISMATCH", 400)
+        return api_error("That took too long. Please connect Google again.", "OAUTH_STATE_MISMATCH", 400)
     code = request.args.get("code")
     if not code:
         return api_error("Missing authorization code.", "OAUTH_CODE_MISSING", 400)
@@ -236,7 +227,7 @@ def _ms_redirect_uri():
 @require_auth
 def microsoft_connect(user_id):
     if not config.microsoft_client().configured:
-        return api_error(microsoft.SETUP_HINT, "MS_NOT_CONFIGURED", 503)
+        return api_error("Outlook can’t be connected here yet.", "MS_NOT_CONFIGURED", 503)
     verifier, challenge = pkce_pair()
     state = secrets.token_urlsafe(24)
     session["ms_oauth"] = {"state": state, "verifier": verifier, "ts": int(time.time())}
@@ -247,13 +238,13 @@ def microsoft_connect(user_id):
 @require_auth
 def microsoft_callback(user_id):
     if not config.microsoft_client().configured:
-        return api_error(microsoft.SETUP_HINT, "MS_NOT_CONFIGURED", 503)
+        return api_error("Outlook can’t be connected here yet.", "MS_NOT_CONFIGURED", 503)
     pending = session.pop("ms_oauth", None)
     if request.args.get("error"):
         return redirect(url_for("calendar_page", outlook_error=request.args["error"][:40]))
     if (not pending or not same_secret(request.args.get("state"), pending["state"])
             or time.time() - pending["ts"] > OAUTH_MAX_AGE or not request.args.get("code")):
-        return api_error("That Microsoft sign-in expired. Please try connecting again.", "OAUTH_STATE_MISMATCH", 400)
+        return api_error("That took too long. Please connect Outlook again.", "OAUTH_STATE_MISMATCH", 400)
     conn = db.get_db()
     try:
         tokens = microsoft.exchange_code(request.args["code"], _ms_redirect_uri(), pending["verifier"])
@@ -282,7 +273,7 @@ def apple_connect(user_id):
     data = json_body()
     apple_id, password = str(data.get("apple_id", "")).strip(), str(data.get("app_password", "")).strip()
     if "@" not in apple_id or len(apple_id) > 254 or not (8 <= len(password) <= 64):
-        return api_error("Enter your Apple ID email and an app-specific password (it looks like xxxx-xxxx-xxxx-xxxx).",
+        return api_error("Enter the email of your Apple Account and an app-specific password (it looks like xxxx-xxxx-xxxx-xxxx).",
                          "VALIDATION_ERROR", 400)
     wait = throttle.acquire(("apple_connect", user_id, 8, 900))
     if wait:
@@ -323,20 +314,20 @@ def ics_import(user_id):
             raw = upload.read(MAX_UPLOAD + 1)
             if len(raw) > ics_module.MAX_ICS_BYTES:
                 return api_error("That file is too large (5 MB limit).", "TOO_LARGE", 413)
-            name = (upload.filename or "Imported .ics")[:120]
+            name = re.sub(r"\.(ics|ical|ifb)$", "", (upload.filename or "").strip(), flags=re.I)[:120] or "Imported calendar"
             result = engine.import_ics_text(conn, user_id, raw.decode("utf-8-sig", errors="replace"), name)
         elif str(data.get("text", "")).strip():
             text = str(data["text"])
             if len(text.encode("utf-8")) > ics_module.MAX_ICS_BYTES:
                 return api_error("That calendar text is too large (5 MB limit).", "TOO_LARGE", 413)
-            result = engine.import_ics_text(conn, user_id, text, "Pasted .ics")
+            result = engine.import_ics_text(conn, user_id, text, "Pasted calendar")
         elif str(data.get("url", "")).strip():
             url, name = str(data["url"]).strip(), str(data.get("name", "")).strip() or None
             if truthy(data.get("subscribe")):
                 with engine.syncing(user_id):
                     sync = engine.subscribe_ics_url(conn, user_id, url, name)
                 if sync["status"] != "ok":
-                    return api_error(sync["error"] or "We couldn't read that calendar link.", "ICS_FETCH_FAILED", 400)
+                    return api_error(sync["error"] or "We couldn’t read that calendar link.", "ICS_FETCH_FAILED", 400)
                 result = {"subscribed": True, "total": sync["pulled"], "created": sync["pulled"], "updated": 0,
                           "unchanged": 0, "removed": sync["deleted"], "skipped": 0}
             else:
@@ -344,7 +335,7 @@ def ics_import(user_id):
                 with engine.syncing(user_id):
                     text = ics_module.safe_fetch(url)
                 conn = db.get_db()
-                result = engine.import_ics_text(conn, user_id, text, name or "Imported link")
+                result = engine.import_ics_text(conn, user_id, text, name or "Imported calendar")
         else:
             return api_error("Upload a .ics file, paste calendar text, or enter a calendar link.", "VALIDATION_ERROR", 400)
     except ProviderError as exc:
@@ -449,19 +440,6 @@ def export_ics(user_id):
 @require_auth
 def stats(user_id):
     return jsonify(calendar_stats.compute(db.get_db(), user_id))
-
-
-@calendar_hub_bp.route("/sync-history", methods=["GET"])
-@require_auth
-def sync_history(user_id):
-    limit = min(max(request.args.get("limit", 20, type=int), 1), 100)
-    rows = db.get_db().execute("SELECT * FROM sync_history WHERE user_id = %s ORDER BY started_at DESC, id DESC LIMIT %s",
-                               (user_id, limit)).fetchall()
-    return jsonify({"history": [{
-        "provider": r["provider"], "provider_label": PROVIDER_LABELS.get(r["provider"], r["provider"]),
-        "trigger": r["trigger"], "status": r["status"], "pulled": r["pulled"], "pushed": r["pushed"],
-        "deleted": r["deleted"], "conflicts": r["conflicts"], "error": r["error"],
-        "started_at": utc_iso(r["started_at"]), "duration_ms": r["duration_ms"]} for r in rows]})
 
 
 @calendar_hub_bp.route("/events/<int:event_id>/dismiss-conflict", methods=["POST"])

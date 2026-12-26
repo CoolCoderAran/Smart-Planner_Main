@@ -1,0 +1,9 @@
+Confirm your email address
+
+A Syllabix account uses this email address. Confirm it, so that we can reach you here about your account, for example if you ever forget your password:
+
+{{ cta_url }}
+
+This link expires in 48 hours. If you don't know Syllabix, somebody has mistyped their address, and you can ignore this email.
+--
+Syllabix. Built for students.

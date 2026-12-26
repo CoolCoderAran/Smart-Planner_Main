@@ -344,6 +344,14 @@ def test_login_without_a_csrf_token_is_refused_with_an_inline_message(app):
     assert "Your form expired" in page and "auth-error" in page
 
 
+def test_logging_out_in_a_tab_that_is_signed_out_already_just_leads_to_the_login(client):
+    old = client.csrf
+    assert client.raw.post("/logout", data={"csrf_token": old}).headers["Location"] == "/login"
+    client.raw.get("/login")                                                                     # the other tab, with a new session
+    r = client.raw.post("/logout", data={"csrf_token": old}, headers={"Referer": "http://localhost/dashboard"})
+    assert r.headers["Location"] == "/login" and "expired" not in client.raw.get("/login").get_data(as_text=True)
+
+
 def test_logout_ends_the_session(app):
     c = signup(app, unique("bye"))
     assert c.get("/dashboard").status_code == 200
@@ -498,20 +506,20 @@ def test_a_new_address_has_to_be_proven_again(app, sql, mail_configured):
 
     def change(email):
         mail_configured.clear()
-        r = c.post("/api/settings", json={"changes": {"email": email}}, headers={"X-CSRF-Token": token(c)})
+        r = c.post("/api/settings", json={"changes": {"email": email}, "password": PW}, headers={"X-CSRF-Token": token(c)})
         assert r.status_code == 200 and r.get_json()["settings"]["email"] == email
         return sql.scalar("SELECT email_verified FROM users WHERE id = %s", uid)
     sql("DELETE FROM auth_throttle")
     second = unique("second")
     assert change(second) is False
-    assert [m["to"] for m in mail_configured.emails] == [[second]]
+    assert [m["to"][0].split("@")[0] for m in mail_configured.emails] == ["first", "second"]                 # the old one is told
     # A reset link proves its address, so one that went to the old address must not vouch for the new one.
     assert app.test_client().get(f"/reset-password/{old_link}").status_code == 400
-    link = link_in(mail_configured.emails[0], "verify-email")
+    link = link_in(mail_configured.emails[1], "verify-email")
     assert app.test_client().get(urllib.parse.urlparse(link).path).status_code == 200
     assert sql.scalar("SELECT email_verified FROM users WHERE id = %s", uid) is True
     assert change(second) is True and mail_configured.emails == []                         # saved again unchanged
-    assert change(unique("third")) is False and mail_configured.emails == []               # one mail a minute, as elsewhere
+    assert change(unique("third")) is False and [m["to"] for m in mail_configured.emails] == [[second]]     # one link a minute, as elsewhere
 
 
 def test_reset_requests_are_rate_limited_per_email_and_per_ip(app, sql):
@@ -594,7 +602,7 @@ def test_the_pre_hijack_guard_never_merges_an_unverified_password_account(app, g
     assert r2.headers["Location"].endswith("/login")
     assert sql.scalar("SELECT google_sub FROM users WHERE email = %s", email) is None and cv.get("/dashboard").status_code == 302
     msg = cv.get("/login").get_data(as_text=True)
-    assert "hasn&#39;t been verified yet" in msg or "hasn't been verified yet" in msg
+    assert "hasn’t been verified yet" in msg
     sql("UPDATE users SET email_verified = TRUE WHERE email = %s", email)
     _, _, _, r2 = google(email, "sub-victim")
     assert r2.headers["Location"].endswith("/dashboard") and sql.scalar("SELECT google_sub FROM users WHERE email = %s", email) == "sub-victim"
@@ -609,7 +617,7 @@ def test_putting_a_strangers_address_on_my_account_does_not_get_me_their_google_
     mine = sql.scalar("SELECT max(id) FROM users")
     sql("UPDATE users SET email_verified = TRUE WHERE id = %s", mine)
     victim = unique("stranger")
-    r = attacker.post("/api/settings", json={"changes": {"email": victim}}, headers={"X-CSRF-Token": token(attacker)})
+    r = attacker.post("/api/settings", json={"changes": {"email": victim}, "password": PW}, headers={"X-CSRF-Token": token(attacker)})
     assert r.status_code == 200
     _, _, _, r2 = google(victim, "sub-stranger")
     assert r2.headers["Location"].endswith("/login")
@@ -682,11 +690,11 @@ def test_a_sign_in_that_google_does_not_complete_ends_on_the_login_page(return_f
         return answer
     monkeypatch.setattr(appmod.requests, "post", token_endpoint)
     c, page = return_from_google()
-    assert "We couldn&#39;t complete Google sign-in. Please try again." in page and c.get("/dashboard").status_code == 302
+    assert "The login with Google didn’t work. Please try again." in page and c.get("/dashboard").status_code == 302
 
 
 def test_the_login_page_says_why_google_sign_in_did_not_happen(app, return_from_google, monkeypatch):
-    assert "Google sign-in was cancelled" in return_from_google(error="access_denied")[1]
+    assert "The login with Google was canceled." in return_from_google(error="access_denied")[1]
     monkeypatch.setattr(appmod, "GOOGLE_SIGNIN_ATTEMPTS", (1, 900))
     return_from_google()                                                                # the one attempt that is allowed
     assert "Too many attempts. Please try again in 15 minutes." in return_from_google()[1]
@@ -695,7 +703,7 @@ def test_the_login_page_says_why_google_sign_in_did_not_happen(app, return_from_
     monkeypatch.delenv("GOOGLE_CLIENT_SECRET")                                          # switched off while the student was at Google
     for path in (f"/auth/google/callback?code=abc&state={state}", "/auth/google"):
         assert c.get(path).headers["Location"].endswith("/login")
-        assert "Google sign-in isn&#39;t available right now." in c.get("/login").get_data(as_text=True), path
+        assert "You can’t log in with Google right now." in c.get("/login").get_data(as_text=True), path
 
 
 def test_somebody_who_is_signed_in_does_not_sign_in_again(app, google):
@@ -709,38 +717,25 @@ def test_a_google_account_without_a_free_username_is_not_half_created(app, googl
     monkeypatch.setattr(appmod, "_username_candidate", lambda email, suffix="": taken)
     email = unique("unlucky")
     cc, _, _, r = google(email, f"sub-{uuid.uuid4().hex}")
-    assert r.headers["Location"].endswith("/login") and "We couldn&#39;t create your account." in cc.get("/login").get_data(as_text=True)
+    assert r.headers["Location"].endswith("/login") and "We couldn’t create your account." in cc.get("/login").get_data(as_text=True)
     assert sql.one("SELECT 1 AS x FROM users WHERE email = %s", email) is None and cc.get("/dashboard").status_code == 302
 
 
 # --------------------------------------------------------------------------- newsletter
-def test_the_newsletter_endpoints(app, sql, mail_configured):
-    c = fresh(app)
-    email = unique("News").replace("news", "News")
-    r = post(c, "/api/newsletter", {"email": email})
-    assert r.status_code == 200 and r.get_json()["success"]
-    assert sql.one("SELECT 1 AS x FROM newsletter_subscribers WHERE email = %s", email.lower())
-    assert any(x["email"] == email.lower() for x in mail_configured.contacts)
-    assert c.post("/api/newsletter", json={"email": unique("j")}, headers={"X-CSRF-Token": token(c)}).status_code == 200
-    assert post(c, "/api/newsletter", {"email": "nope"}).status_code == 400
-    dup = unique("dup")
-    assert post(c, "/api/newsletter", {"email": dup}).status_code == post(c, "/api/newsletter", {"email": dup}).status_code == 200
-    assert c.post("/api/newsletter", data={"email": unique("y")}, headers={"X-Forwarded-For": "1.1.1.3"}).status_code in (302, 403)
-    sql("DELETE FROM auth_throttle")
-    for i in range(10):
-        post(c, "/api/newsletter", {"email": unique(f"n{i}")}, ip="12.12.12.12")
-    r = post(c, "/api/newsletter", {"email": unique("over")}, ip="12.12.12.12")
-    assert r.status_code == 429 and r.headers.get("Retry-After")
-
-
 def test_the_landing_page_subscribe_form_keeps_its_contract(app, sql, mail_configured):
     c = fresh(app)
     email = unique("land")
-    r = c.post("/subscribe", data={"email": email, "csrf_token": token(c)}, headers={"X-Forwarded-For": "1.1.1.4"})
-    assert r.status_code == 302 and r.headers["Location"].endswith("/#updates")
-    assert "Thanks for subscribing" in c.get("/").get_data(as_text=True)
-    assert sql.one("SELECT 1 AS x FROM newsletter_subscribers WHERE email = %s", email)
+    for typed in (email.upper(), email):                                                       # twice is as good as once
+        r = c.post("/subscribe", data={"email": typed, "csrf_token": token(c)}, headers={"X-Forwarded-For": "1.1.1.4"})
+        assert r.status_code == 302 and r.headers["Location"].endswith("/#updates")
+        assert "Thanks for subscribing" in c.get("/").get_data(as_text=True)
+    assert sql.scalar("SELECT count(*) FROM newsletter_subscribers WHERE email = %s", email) == 1
     assert any(x["email"] == email for x in mail_configured.contacts)
+    c.post("/subscribe", data={"email": "nope", "csrf_token": token(c)}, headers={"X-Forwarded-For": "1.1.1.4"})
+    assert "Please enter a valid email address." in c.get("/").get_data(as_text=True)
+    stranger = unique("forged")
+    c.post("/subscribe", data={"email": stranger}, headers={"X-Forwarded-For": "1.1.1.3"})        # without the token of the page
+    assert sql.one("SELECT 1 AS x FROM newsletter_subscribers WHERE email = %s", stranger) is None
     for i in range(10):
         c.post("/subscribe", data={"email": unique(f"l{i}"), "csrf_token": token(c)}, headers={"X-Forwarded-For": "13.13.13.13"})
         c.get("/")
@@ -757,11 +752,9 @@ def test_a_subscription_that_cannot_be_stored_is_not_confirmed(app, sql, refuses
         refuses_writes("newsletter_subscribers")
     else:
         monkeypatch.setattr(db, "get_db", no_connection)
-    r = post(c, "/api/newsletter", {"email": email})
-    assert (r.status_code, r.get_json()["code"]) == (500, "NEWSLETTER_FAILED")
     assert post(c, "/subscribe", {"email": email}, ajax=False).headers["Location"].endswith("/#updates")
     page = c.get("/").get_data(as_text=True)
-    assert "We couldn&#39;t save your subscription. Please try again." in page and "Thanks for subscribing" not in page
+    assert "We couldn’t save your subscription. Please try again." in page and "Thanks for subscribing" not in page
     assert mail_configured.contacts == mail_configured.emails == []
     assert sql.one("SELECT 1 AS x FROM newsletter_subscribers WHERE email = %s", email) is None
 

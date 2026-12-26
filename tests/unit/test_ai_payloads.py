@@ -68,6 +68,14 @@ def test_a_single_over_budget_newest_turn_is_cut_to_fit_never_dropped():
     assert len(kept) == 1 and kept[0]["role"] == "assistant" and history_tokens(kept) <= ai.HISTORY_TOKEN_BUDGET
 
 
+def test_of_a_long_older_turn_the_opening_stays_if_there_is_room_for_more_than_a_few_words():
+    pasted, answer = {"role": "user", "content": "Read chapter 4. " * 250}, {"role": "assistant", "content": "z" * 800}
+    kept = ai.trim_history([{"role": "user", "content": "old"}, pasted, answer])
+    assert roles(kept) == ["user", "assistant"] and kept[1] == answer and pasted["content"].startswith(kept[0]["content"])
+    assert ai.HISTORY_TOKEN_BUDGET - 4 <= history_tokens(kept) <= ai.HISTORY_TOKEN_BUDGET
+    assert ai.trim_history([pasted, {"role": "assistant", "content": "z" * 3700}]) == [{"role": "assistant", "content": "z" * 3700}]
+
+
 def test_the_budget_is_about_1024_tokens():
     assert ai.HISTORY_TOKEN_BUDGET == 1024 and ai.estimate_tokens("abcd" * 256) == 256
 

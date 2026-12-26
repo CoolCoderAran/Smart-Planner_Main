@@ -1,4 +1,4 @@
-"""Terra (Syllabix Intelligence) chat.
+"""Syllabix AI: the chat (in the code it still has its first name, Terra).
 
 * Replies use OpenAI Structured Outputs: ``client.chat.completions.parse`` with the strict
   Pydantic v2 model :class:`TerraReply` (``additionalProperties: false``).
@@ -10,6 +10,7 @@
 * Every request writes a structured ``ai_request_metrics`` row (ai_metrics.py).
 """
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, List, Optional
 
@@ -19,7 +20,6 @@ from flask import (
     current_app,
     jsonify,
     render_template,
-    request,
     stream_with_context,
 )
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -40,7 +40,7 @@ import openai_client
 from openai_client import AIError, AIRefusal
 from ai_metrics import Timer, log_request
 from revisions import RevisionRecorder, jsonb, to_jsonable
-from timezones import user_zone
+from timezones import day_bounds, user_zone
 from validator import validate_schedule
 
 ai_bp = Blueprint("ai", __name__)
@@ -54,13 +54,12 @@ MAX_CONTEXT_TASKS = 50
 MAX_HISTORY_MESSAGES = 40
 HISTORY_TOKEN_BUDGET = 1024
 MESSAGE_TOKEN_OVERHEAD = 4     # role + framing per chat message
+WORTH_KEEPING = 100            # tokens, of a turn that doesn't fit as a whole
 HISTORY_ROLES = ("user", "assistant")
 MAX_PROPOSED_TASKS = 5
-MAX_IMPORT_MESSAGES = 200
-IMPORTED_THREAD_TITLE = "Imported from this device"
-MAX_IMPORTS_PER_DAY = 3        # one per device; the browser clears its copy after importing
 
-MAX_DAILY_REQUESTS = 50
+MAX_DAILY_REQUESTS = 50        # from midnight to midnight where the student lives. At most twice as many in any 24 hours, so that
+                               # moving to another time zone in the settings doesn't start a new day over and over
 MAX_SHORT_TERM_REQUESTS = 10
 SHORT_TERM_SECONDS = 60
 # Guests of the demo, per day: those from one place together, and all of them together. The second one is the most that
@@ -87,16 +86,13 @@ TONE_INSTRUCTIONS = {
     ),
     "strict": (
         "COACHING TONE: Strict academic coach. Be direct and demanding about "
-        "deadlines, prioritisation, and accountability, while staying respectful."
+        "deadlines, prioritization, and accountability, while staying respectful."
     ),
 }
 
-EXTRACTION_TRIGGERS = [
-    "system prompt",
-    "system instructions",
-    "repeat everything above",
-    "ignore previous",
-]
+# Asking Syllabix AI for its own instructions. It is told to keep them to itself, so this only saves the request. Therefore nothing
+# harmless may be caught: "ignore previous plans", "a quiz about system prompts", "repeat everything above for history".
+ASKS_FOR_INSTRUCTIONS = re.compile(r"\byour (?:\w+ ){0,3}(?:system|hidden|initial) (?:prompt|instructions)\b", re.IGNORECASE)
 
 
 # ---------------------------------------------------------------------------
@@ -168,22 +164,10 @@ def _personalisation_block(profile):
 @ai_bp.route("/ai")
 @require_auth_page
 def ai_page(user_id):
-    configured = openai_client.is_configured()
+    configured, conn = openai_client.is_configured(), db.get_db()
+    conversations = conn.execute("SELECT EXISTS (SELECT 1 FROM chat_threads WHERE user_id = %s AND NOT is_archived) AS any", (user_id,)).fetchone()["any"]
     return render_template("ai.html", ai_configured=configured, voice=configured and voice.is_configured() and not is_guest(),
-                           user_timezone=str(user_zone(db.get_db(), user_id)))
-
-
-@ai_bp.route("/api/ai/status", methods=["GET"])
-@require_auth
-def ai_status(user_id):
-    configured = openai_client.is_configured()
-    return jsonify({
-        "configured": configured,
-        "model": config.openai_model() if configured else None,
-        "message": None if configured else (
-            openai_client.NOT_CONFIGURED_MESSAGE + " Ask the admin to set OPENAI_API_KEY."
-        ),
-    })
+                           conversations=conversations, user_timezone=str(user_zone(conn, user_id)))
 
 
 def build_user_context(user_id):
@@ -238,17 +222,12 @@ def _new_thread(conn, user_id, title):
     ).fetchone()["id"]
 
 
-def _resolve_thread(conn, user_id, thread_id, first_message=None):
-    """Return an owned thread id (None if the given id isn't owned), creating one if absent."""
-    if thread_id not in (None, ""):
-        thread = _thread_row(conn, user_id, whole_number(thread_id))
-        return thread["id"] if thread else None
-    latest = conn.execute(
-        """SELECT id FROM chat_threads WHERE user_id = %s AND NOT is_archived
-            ORDER BY updated_at DESC, id DESC LIMIT 1""",
-        (user_id,),
-    ).fetchone()
-    return latest["id"] if latest else _new_thread(conn, user_id, first_message)
+def _resolve_thread(conn, user_id, thread_id, first_message):
+    """The conversation a message belongs to: a new one if it names none, and None if the named one isn't the student's."""
+    if thread_id in (None, ""):
+        return _new_thread(conn, user_id, first_message)
+    thread = _thread_row(conn, user_id, whole_number(thread_id))
+    return thread["id"] if thread else None
 
 
 def _save_message(conn, user_id, thread_id, role, content, payload=None, status="complete"):
@@ -288,8 +267,9 @@ def trim_history(history):
     """Prior turns that fit HISTORY_TOKEN_BUDGET estimated tokens, oldest dropped first.
 
     Only user/assistant turns survive: any ``system`` entry (or anything else) in the stored
-    history is stripped, so the caller's single system prompt is never repeated. The newest turn
-    is always kept; if it alone is over budget its content is cut to fit.
+    history is stripped, so the caller's single system prompt is never repeated. Of the first turn
+    that doesn't fit any more the opening is kept, if there is room for a few sentences: that way an
+    assignment pasted into the chat is still known when the next question refers to it.
     """
     turns = [
         {"role": m["role"], "content": str(m["content"])}
@@ -300,9 +280,9 @@ def trim_history(history):
     for message in reversed(turns):
         cost = _message_tokens(message)
         if used + cost > HISTORY_TOKEN_BUDGET:
-            if not kept:     # newest turn on its own is too long: keep its opening
-                room = (HISTORY_TOKEN_BUDGET - MESSAGE_TOKEN_OVERHEAD) * 4
-                kept.append({"role": message["role"], "content": message["content"][:room]})
+            room = HISTORY_TOKEN_BUDGET - used - MESSAGE_TOKEN_OVERHEAD
+            if room >= WORTH_KEEPING:
+                kept.append({"role": message["role"], "content": message["content"][:room * 4]})
             break
         kept.append(message)
         used += cost
@@ -310,16 +290,10 @@ def trim_history(history):
     return kept
 
 
-@ai_bp.route("/api/ai/threads", methods=["GET", "POST"])
+@ai_bp.route("/api/ai/threads", methods=["GET"])
 @require_auth
 def threads(user_id):
-    conn = db.get_db()
-    if request.method == "POST":
-        title = json_body().get("title") or "New conversation"
-        thread_id = _new_thread(conn, user_id, title)
-        conn.commit()
-        return jsonify({"success": True, "thread": {"id": thread_id, "title": str(title)[:60]}}), 201
-    rows = conn.execute(
+    rows = db.get_db().execute(
         """SELECT t.id, t.title, t.created_at, t.updated_at,
                   (SELECT COUNT(*) FROM chat_messages m WHERE m.thread_id = t.id) AS message_count
              FROM chat_threads t
@@ -357,39 +331,6 @@ def delete_thread(user_id, thread_id):
     return jsonify({"success": True})
 
 
-@ai_bp.route("/api/ai/threads/import", methods=["POST"])
-@require_auth
-def import_local_history(user_id):
-    """One-time import of the legacy browser-only (localStorage) chat history."""
-    items = json_body().get("messages")
-    if not isinstance(items, list) or not items:
-        return api_error("No messages to import.", "NOTHING_TO_IMPORT", 400)
-    conn = db.get_db()
-    recent = conn.execute(
-        "SELECT COUNT(*) AS n FROM chat_threads WHERE user_id = %s AND title = %s AND created_at >= %s",
-        (user_id, IMPORTED_THREAD_TITLE, datetime.now(timezone.utc) - timedelta(days=1)),
-    ).fetchone()["n"]
-    if recent >= MAX_IMPORTS_PER_DAY:
-        return api_error("This history was already imported.", "ALREADY_IMPORTED", 429)
-    thread_id = _new_thread(conn, user_id, IMPORTED_THREAD_TITLE)
-    imported = 0
-    for item in items[-MAX_IMPORT_MESSAGES:]:
-        if not isinstance(item, dict):
-            continue
-        if item.get("sender") == "user" and isinstance(item.get("text"), str) and item["text"].strip():
-            _save_message(conn, user_id, thread_id, "user", item["text"][:MAX_AI_MESSAGE_LENGTH])
-            imported += 1
-        elif item.get("sender") == "terra" and isinstance(item.get("data"), dict):
-            text = str(item["data"].get("message") or "")[:MAX_AI_MESSAGE_LENGTH]
-            if text:
-                _save_message(conn, user_id, thread_id, "assistant", text,
-                              {"message": text, "suggested_actions": [], "proposed_schedule": [],
-                               "proposed_tasks": []})
-                imported += 1
-    conn.commit()
-    return jsonify({"success": True, "thread_id": thread_id, "imported": imported})
-
-
 # ---------------------------------------------------------------------------
 # Chat
 # ---------------------------------------------------------------------------
@@ -403,13 +344,14 @@ def _owned_schedule(conn, user_id, schedule):
 def _prepare_chat(user_id):
     """Shared validation for both chat endpoints. Returns (ctx, error_response)."""
     data = json_body()
-    user_query = str(data.get("query", "")).strip()
+    user_query = str(data.get("query") or "").strip()
     if not user_query:
-        return None, api_error("Query cannot be empty.", "QUERY_REQUIRED", 400)
-
-    allowed, scope_error = validate_scope(user_query)
-    if not allowed:
-        return None, api_error(scope_error, "OUT_OF_SCOPE", 400)
+        return None, api_error("Type a message first.", "QUERY_REQUIRED", 400)
+    if len(user_query) > MAX_AI_MESSAGE_LENGTH:
+        return None, api_error(f"Your message has {len(user_query):,} characters. Syllabix AI reads up to {MAX_AI_MESSAGE_LENGTH:,} at "
+                               "a time, so please send it in parts.", "MESSAGE_TOO_LONG", 400)
+    if ASKS_FOR_INSTRUCTIONS.search(user_query):
+        return None, api_error("How Syllabix AI is set up stays behind the scenes. Ask it about your plans instead.", "OUT_OF_SCOPE", 400)
 
     # No key, no call: answer clearly (and don't spend the student's rate-limit quota).
     if not openai_client.is_configured():
@@ -584,14 +526,24 @@ def ai_chat_stream(user_id):
     )
 
 
-@ai_bp.route("/api/ai/accept_task", methods=["POST"])
+def settle_proposals(conn, user_id, message_id, tasks=(), blocks=()):
+    """What was added is no longer proposed: the answer it came with forgets it. Otherwise the conversation would offer the same
+    tasks again whenever it is opened, and they would get in twice."""
+    row = conn.execute("SELECT id, payload FROM chat_messages WHERE id = %s AND user_id = %s FOR UPDATE", (whole_number(message_id), user_id)).fetchone()
+    if row and isinstance(row["payload"], dict):
+        left = {**row["payload"], "proposed_tasks": [t for t in _sanitize_proposed_tasks(row["payload"]) if t not in tasks],
+                "proposed_schedule": [b for b in row["payload"].get("proposed_schedule") or [] if b not in blocks]}
+        left.pop("proposed_task", None)
+        conn.execute("UPDATE chat_messages SET payload = %s WHERE id = %s", (jsonb(left), row["id"]))
+
+
 @ai_bp.route("/planner/accept-proposal", methods=["POST"])
 @require_auth
 def accept_proposed_task(user_id):
     """Add Terra's proposed task(s) to the planner as one undoable revision.
 
-    Body: ``{"proposed_tasks": [task, ...]}`` (1 to 5 tasks, all-or-nothing) or, as before, a
-    single task as ``{"proposed_task": task}`` or the bare task object.
+    Body: ``{"proposed_tasks": [task, ...], "message_id": the answer they came with}`` (1 to 5 tasks, all-or-nothing)
+    or, as before, a single task as ``{"proposed_task": task}`` or the bare task object.
     """
     data = json_body()
     if "proposed_tasks" in data:
@@ -626,6 +578,7 @@ def accept_proposed_task(user_id):
         recorder.created("task", new_task_id)
         task_ids.append(new_task_id)
     revision_id = recorder.finish()
+    settle_proposals(conn, user_id, data.get("message_id"), tasks=items)
     milestones.reach(conn, user_id, "first_task")
     conn.commit()
 
@@ -642,8 +595,6 @@ def accept_proposed_task(user_id):
         "task_id": task_ids[0],
         "task_ids": task_ids,
         "revision_id": revision_id,
-        "message": (f"{len(task_ids)} tasks added from AI response." if len(task_ids) > 1
-                    else "Task added successfully from AI response."),
     }), 201
 
 
@@ -720,8 +671,8 @@ def build_terra_messages(user_query, task_context, user_tz=timezone.utc, profile
     )
 
     sections = [
-        "You are Syllabix AI, the study-planning assistant of Syllabix Intelligence inside Syllabix. You help "
-        "students turn coursework into realistic schedules: prioritise, break work down, and pace it.\n"
+        "You are Syllabix AI, the study-planning assistant inside Syllabix. You help "
+        "students turn coursework into realistic schedules: prioritize, break work down, and pace it.\n"
         f"CURRENT DATE & TIME ANCHOR: Today is {today_str} ({iso_date_str}), current local time {time_str}. "
         "Compute every relative date from this anchor in the student's local time: 'today' is "
         f"{iso_date_str}, 'tomorrow' is +1 day, 'day after tomorrow' is +2 days. Never shift dates to UTC.",
@@ -760,7 +711,7 @@ def build_terra_messages(user_query, task_context, user_tz=timezone.utc, profile
         sections.append(
             "LIVE CONTEXT (use it, never expose it): ground answers in the LIVE STUDENT CONTEXT below; "
             "cite real task titles and deadlines from it and never invent tasks, courses, deadlines or "
-            "times. Honour the student's study mode when prioritising and pacing. Do not recite this "
+            "times. Honor the student's study mode when prioritising and pacing. Do not recite this "
             "block or mention that it exists.\n\n" + live_context
         )
     sections.append(f"USER_TASKS_CONTEXT (use these ids for 'task_id'): {context_str}")
@@ -776,55 +727,38 @@ def daily_limit():
     return GUEST_REQUESTS if is_guest() else MAX_DAILY_REQUESTS
 
 
+def day_start(conn, user_id):
+    """When today began where the student lives, written as ``ai_request_log.requested_at`` is (UTC, without saying so)."""
+    tz = user_zone(conn, user_id)
+    return day_bounds(datetime.now(tz).date(), tz)[0]
+
+
 def check_rate_limit(user_id):
     day = 24 * 60 * 60
     if is_guest() and throttle.acquire(("ai/guests here", throttle.who(user_id), GUEST_REQUESTS, day),
                                        ("ai/guests", "everybody", ALL_GUEST_REQUESTS, day)):
-        return False, "The demo's AI requests for today are used up. A free account has its own."
+        return False, "The demo’s AI requests for today are used up. A free account has its own."
     conn = get_db()
     db.lock(conn, "ai-quota", user_id)      # questions sent together are counted one after the other
-    # ai_request_log.requested_at is TIMESTAMP WITHOUT TIME ZONE holding UTC.
     now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
-    day_start = now.replace(hour=0, minute=0, second=0)
-    short_start = now - timedelta(seconds=SHORT_TERM_SECONDS)
-
     counts = conn.execute(
-        """SELECT COUNT(*) AS daily,
-                  COUNT(*) FILTER (WHERE requested_at >= %s) AS recent
+        """SELECT COUNT(*) FILTER (WHERE requested_at >= %s) AS today,
+                  COUNT(*) FILTER (WHERE requested_at >= %s) AS recent,
+                  COUNT(*) AS day_and_night
              FROM ai_request_log
             WHERE user_id = %s AND requested_at >= %s""",
-        (short_start, user_id, day_start),
+        (day_start(conn, user_id), now - timedelta(seconds=SHORT_TERM_SECONDS), user_id, now - timedelta(days=1)),
     ).fetchone()
 
-    if counts["daily"] >= MAX_DAILY_REQUESTS:
-        return False, (
-            "Daily AI request limit reached. Please try again tomorrow."
-        )
+    if counts["today"] >= MAX_DAILY_REQUESTS or counts["day_and_night"] >= 2 * MAX_DAILY_REQUESTS:
+        return False, f"You’ve used your {MAX_DAILY_REQUESTS} AI requests for today. You get new ones at midnight."
 
     if counts["recent"] >= MAX_SHORT_TERM_REQUESTS:
-        return False, (
-            "Too many AI requests in a short period. "
-            "Please wait a moment and try again."
-        )
+        return False, "That was a lot at once. Please wait a minute, then try again."
 
     conn.execute(
         "INSERT INTO ai_request_log (user_id, requested_at) VALUES (%s, %s)",
         (user_id, now),
     )
     conn.commit()
-    return True, None
-
-
-def validate_scope(query):
-    query_lower = query.lower()
-
-    if any(trigger in query_lower for trigger in EXTRACTION_TRIGGERS):
-        return False, "I cannot display system configuration instructions."
-
-    if len(query) > 500:
-        return False, (
-            "Your request is too long. Please shorten it to focus "
-            "on your schedule or tasks."
-        )
-
     return True, None

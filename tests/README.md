@@ -9,15 +9,17 @@ tests/
   smoke.py             a cold start of the real containers (needs Docker only; not part of pytest)
   support/             test doubles + helpers (imported, never collected)
   fixtures/            planner_nlp_cases.json (shared by the Python parser and its JavaScript twin)
-  unit/                pure logic, no database (Lisp sandbox, MCTS, DAG, telemetry, FSRS, NLP, AI payloads ...)
+  unit/                pure logic, no database (Lisp sandbox, MCTS, DAG, telemetry, FSRS, NLP, AI payloads ...), one word for
+                       one thing in every visible text (test_wording.py), what the pages load (test_static_contract.py)
   property/            Hypothesis property-based + fuzz tests (scheduler/rescue/energy invariants, parsers, Lisp, engines)
   integration/         real Flask + PostgreSQL: every API, migrations, security matrix, calendar sync, edge cases,
-                       time zones (clock changes, "Asia/Calcutta"), parts of a page that fail (test_degraded.py) and
+                       time zones (clock changes, "Asia/Calcutta"), the same answer on every page (test_pages_agree.py),
+                       legal pages against the code (test_public_pages.py), parts of a page that fail (test_degraded.py) and
                        everything that can go wrong between two calendars (calendar/test_sync_trouble.py)
   e2e/                 headless Chromium (Playwright): a student's journey, the first visit with the sample semester,
                        a day planned by energy, a password reset, the welcome steps with /docs and the ? window, theme
                        matrix, stored XSS, the guest demo (into it from the landing and the login page, its banner in
-                       every theme, out again),
+                       every theme, out again), the pages before the login at three sizes,
                        accessibility (audit.js: contrast, focus rings, touch, layout at three sizes); jsdom browser-logic suites
 ```
 
@@ -25,12 +27,12 @@ tests/
 
 ```bash
 pip install -r requirements-dev.txt          # pytest, hypothesis, pytest-cov, pytest-xdist
-npm ci && npm ci --prefix tests/e2e          # tailwind (built CSS) + jsdom/alpine/lucide for the browser tests
+npm ci && npm ci --prefix tests/e2e          # tailwind (built CSS) + jsdom for the page tests
 ```
 
 ```bash
-pytest -n 4                                  # everything, in four processes: ~3,500 tests in ~2 min
-pytest                                       # the same, one after the other: ~6 min
+pytest -n 4                                  # everything, in four processes: ~4,400 tests in ~3 min
+pytest                                       # the same, one after the other: ~9 min
 pytest -m unit                               # pure logic, seconds, no database
 pytest -m "unit or property"                 # + property tests
 pytest -m integration                        # needs PostgreSQL
@@ -59,8 +61,8 @@ function, which makes a race certain instead of likely. `start_demo()` is a visi
 Go tests anew (`python tests/support/rule_answers.py`) and make engine-go/ agree; see engine-go/README.md.
 
 **Browsers.** Playwright comes from the environment (`npm i -g playwright && npx playwright install chromium`).
-The pages load Alpine.js, Lucide and Google Fonts from CDNs; the e2e harness (tests/e2e/lib.js) serves pinned
-local copies instead and fails on any other external request, so browser runs are hermetic. A failed browser
+The pages load nothing from anybody else but their typeface (Google Fonts); the e2e harness (tests/e2e/lib.js)
+leaves that out and fails on any other external request, so browser runs are hermetic. A failed browser
 test leaves a picture of the page in `tests/e2e/.out/`; with `E2E_TRACE=1` also a recording of every step before
 it (`npx playwright show-trace tests/e2e/.out/<name>.zip`).
 

@@ -16,7 +16,7 @@ Pipeline
 
 import io
 import logging
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from enum import Enum
 from typing import List, Optional
 
@@ -27,7 +27,7 @@ import milestones
 import planner
 import relative_dates
 from task_dag import break_cycles, validate_dag
-from timezones import parse_day, plausible
+from timezones import count, parse_day, plausible
 
 log = logging.getLogger("syllabix.ingest")
 
@@ -138,7 +138,7 @@ def extract_pdf_text(data: bytes) -> str:
     if len(data) > MAX_PDF_BYTES:
         raise IngestInputError("PDF is larger than 10 MB.")
     if not data.lstrip()[:5] == b"%PDF-":
-        raise IngestInputError("That file doesn't look like a PDF.")
+        raise IngestInputError("That file doesn’t look like a PDF.")
     import pypdf
     try:
         with pypdf.apply_configuration(stream_parsing_work_maximum_count=MAX_PDF_OPERATIONS, **{
@@ -147,7 +147,7 @@ def extract_pdf_text(data: bytes) -> str:
             text = cpu_limit.run(PDF_SECONDS, _read_pdf, data)
     except Exception as exc:  # noqa: BLE001 - a damaged, locked or hostile file can fail anywhere in the library
         log.warning("Unreadable PDF: %s: %s", type(exc).__name__, exc)
-        raise IngestInputError("Couldn't read that PDF. Try pasting the text instead.") from exc
+        raise IngestInputError("Couldn’t read that PDF. Try pasting the text instead.") from exc
     if not text:
         raise IngestInputError("No selectable text found in the PDF (it may be scanned). Paste the text instead.")
     return text[:MAX_SOURCE_CHARS]
@@ -202,12 +202,20 @@ def _valid_time(value):
 
 
 def _resolve(expression, model_iso, anchor, semester_start):
-    """Deterministic resolution first; model ISO as fallback. Returns (iso, time, source)."""
-    resolved = relative_dates.resolve_relative_date(expression, anchor, semester_start) if expression else None
-    if resolved and plausible(resolved.date):
-        t = resolved.time.strftime("%H:%M") if resolved.time else None
-        return resolved.date.isoformat(), t, f"rule:{resolved.rule}"
+    """Deterministic resolution first; model ISO as fallback. Returns (iso, time, source).
+
+    "Oct 1" doesn't say which year. If the student has told us when this semester began, it is the first one from then on.
+    Otherwise the model knows best, because it has read the rest ("Fall 2026"). Without it, the first one since about the
+    beginning of a semester: a syllabus is often imported when some of its dates are over."""
+    running = semester_start is not None and (anchor - semester_start).days <= 300         # (else it is from last year)
+    earliest = min(semester_start, anchor) - timedelta(days=7) if running else anchor - timedelta(days=100)
+    resolved = relative_dates.resolve_relative_date(expression, anchor, semester_start, earliest) if expression else None
     iso = _valid_iso(model_iso)
+    if resolved and plausible(resolved.date):
+        t, found = resolved.time.strftime("%H:%M") if resolved.time else None, resolved.date.isoformat()
+        if resolved.rule == "month_day" and not running and iso and iso[5:] == found[5:] and abs((parse_day(iso) - anchor).days) <= 550:
+            return iso, t, "model"
+        return found, t, f"rule:{resolved.rule}"
     if iso:
         return iso, None, "model"
     return None, None, "none"
@@ -223,17 +231,11 @@ def normalize_extraction(extraction, anchor: date, semester_start: Optional[date
         ref = str(raw["ref"]).strip() or f"t{len(items) + 1}"
         if ref in seen_refs:
             ref = f"{ref}_{len(items) + 1}"
-            warnings.append(f"Duplicate ref renamed to {ref}.")
         seen_refs.add(ref)
 
         iso, expr_time, source = _resolve(raw.get("due_expression"), raw.get("due_date"), anchor, semester_start)
-        model_iso = _valid_iso(raw.get("due_date"))
-        if source.startswith("rule") and model_iso and model_iso != iso:
-            warnings.append(
-                f"'{raw['title']}': corrected AI date {model_iso} -> {iso} for \"{raw.get('due_expression')}\"."
-            )
         if raw.get("due_expression") and iso is None:
-            warnings.append(f"'{raw['title']}': couldn't resolve \"{raw['due_expression']}\" to a date.")
+            warnings.append(f"“{raw['title']}” gets no due date, because “{raw['due_expression']}” isn’t exact enough.")
 
         subtasks = []
         for st in raw.get("subtasks") or []:
@@ -252,6 +254,7 @@ def normalize_extraction(extraction, anchor: date, semester_start: Optional[date
             "kind": raw.get("kind") or "other",
             "due_expression": raw.get("due_expression"),
             "due_date": iso,
+            "is_over": iso is not None and iso < anchor.isoformat(),
             "due_time": _valid_time(raw.get("due_time")) or expr_time,
             "date_source": source,
             "estimated_minutes": max(10, min(3000, int(raw.get("estimated_minutes") or 60))),
@@ -262,30 +265,24 @@ def normalize_extraction(extraction, anchor: date, semester_start: Optional[date
         })
 
     refs = [it["ref"] for it in items]
+    by_ref = {it["ref"]: it for it in items}
     edges = [(it["ref"], dep) for it in items for dep in it["depends_on"]]
     kept, dropped = break_cycles(refs, edges)
     for d in dropped:
-        task, dep = d["edge"]
-        if d["reason"] == "cycle":
-            warnings.append(
-                "Removed circular dependency " + " -> ".join(d["cycle"]) + f" (dropped '{task}' depends on '{dep}')."
-            )
-        elif d["reason"] == "unknown_reference":
-            warnings.append(f"Ignored dependency on unknown item '{dep}'.")
-        else:
-            warnings.append(f"Ignored self-dependency on '{task}'.")
+        if d["reason"] == "cycle":          # (an item that waits for itself, or for one that isn't there, is no news to a student)
+            task, dep = (by_ref[ref]["title"] for ref in d["edge"])
+            warnings.append(f"“{task}” and “{dep}” were waiting for each other. Now “{task}” doesn’t wait any more.")
     kept_set = set(kept)
     for it in items:
         it["depends_on"] = [dep for dep in it["depends_on"] if (it["ref"], dep) in kept_set]
     order = validate_dag(refs, kept)  # guaranteed acyclic now
 
     # Prerequisites due after their dependents are suspicious; flag them.
-    by_ref = {it["ref"]: it for it in items}
     for it in items:
         for dep in it["depends_on"]:
             d_due, t_due = by_ref[dep]["due_date"], it["due_date"]
             if d_due and t_due and d_due > t_due:
-                warnings.append(f"'{by_ref[dep]['title']}' is due after '{it['title']}', which depends on it.")
+                warnings.append(f"“{by_ref[dep]['title']}” is due after “{it['title']}”, which builds on it. Please check the dates.")
 
     return {
         "course_name": data.get("course_name"),
@@ -314,7 +311,7 @@ def apply_ingest(conn, user_id, preview, selected_refs=None, subject=None):
     edges = [(it["ref"], d) for it in items for d in it.get("depends_on", []) if d in refs]
 
     course = (subject or preview.get("course_name") or "General").strip()[:100] or "General"
-    recorder = RevisionRecorder(conn, user_id, "ingest", f"Imported syllabus: {course}")
+    recorder = RevisionRecorder(conn, user_id, "ingest", "Imported a syllabus")
     ref_to_id = {}
     created_tasks = 0
     for it in items:
@@ -336,7 +333,9 @@ def apply_ingest(conn, user_id, preview, selected_refs=None, subject=None):
             created_tasks += 1
 
     planner.add_prerequisites(conn, user_id, [(ref_to_id[ref], ref_to_id[needed]) for ref, needed in edges])
-    summary = f"Imported {len(items)} item(s) ({created_tasks} tasks incl. subtasks) from syllabus: {course}"
+    steps = created_tasks - len(items)
+    summary = (f"Imported {count(len(items), 'task')}" + (f" with {count(steps, 'step')}" if steps else "") + " from a syllabus"
+               + (f" ({course})" if course != "General" else ""))
     revision_id = recorder.finish(summary)
     if created_tasks:
         milestones.reach(conn, user_id, "first_task")

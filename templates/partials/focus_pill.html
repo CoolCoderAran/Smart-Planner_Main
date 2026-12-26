@@ -1,0 +1,5 @@
+{# A running focus session, in the top bar of every page but Focus Mode itself: how much time is left and the way back.
+   shell.js fills it in, keeps it up to date and hides whatever has data-no-session in the meantime. #}
+<a href="/focus" class="focus-pill" id="focusPill" data-session="{{ running_session() | tojson | forceescape }}" hidden>
+    <svg class="ic" aria-hidden="true" focusable="false"><use href="#i-timer"/></svg><span id="focusPillText"></span>
+</a>

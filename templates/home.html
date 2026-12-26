@@ -1,4 +1,4 @@
-{%- from 'partials/brand.html' import mark, wordmark -%}
+{%- from 'partials/brand.html' import mark -%}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -20,56 +20,14 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='landing-home.css') }}">
 
     <!-- Order matters: our components must register before Alpine boots -->
+    <script defer src="{{ url_for('static', filename='site.js') }}"></script>
     <script defer src="{{ url_for('static', filename='landing-home.js') }}"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
-    <script defer src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+    <script defer src="{{ url_for('static', filename='vendor/alpine/alpine.min.js') }}"></script>
 </head>
 <body class="bg-ink font-sans text-mute antialiased">
 
-    <!-- ======================================================================
-         1. NAVBAR
-         ====================================================================== -->
-    <header class="sticky top-0 z-50 border-b border-hair bg-ink/70 backdrop-blur-xl"
-            x-data="{ menu: false }" @keydown.escape.window="menu = false">
-        <div class="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
-
-            <a href="/" class="flex items-center gap-2.5" aria-label="Syllabix home">
-                {{ mark(24) }}
-                {{ wordmark('text-[15px]') }}
-            </a>
-
-            <nav class="hidden items-center gap-1 md:flex" aria-label="Primary">
-                <a href="#demo" class="sp-nav-link">Interactive Demo</a>
-                <a href="#engine" class="sp-nav-link">Intelligence Engine</a>
-                <a href="#how" class="sp-nav-link">How It Works</a>
-            </nav>
-
-            <div class="flex items-center gap-1.5 sm:gap-2">
-                <a href="/login" class="sp-nav-link hidden sm:inline-flex">Log in</a>
-                <a href="/signup"
-                   class="inline-flex h-8 items-center rounded-lg bg-fg px-3.5 text-[13px] font-semibold text-ink transition-colors hover:bg-white">
-                    Start Free
-                </a>
-                <button type="button"
-                        class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-hair text-mute transition-colors hover:text-fg md:hidden"
-                        @click="menu = !menu" :aria-expanded="menu" aria-controls="mobile-menu" aria-label="Toggle menu">
-                    <span x-show="!menu"><i data-lucide="menu" class="h-4 w-4"></i></span>
-                    <span x-show="menu" x-cloak><i data-lucide="x" class="h-4 w-4"></i></span>
-                </button>
-            </div>
-        </div>
-
-        <div id="mobile-menu" x-show="menu" x-cloak x-transition.opacity.duration.150ms
-             @click.outside="menu = false"
-             class="border-t border-hair bg-ink md:hidden">
-            <nav class="mx-auto flex max-w-6xl flex-col px-4 py-2" aria-label="Mobile">
-                <a href="#demo" @click="menu = false" class="rounded-lg px-3 py-2.5 text-sm font-medium text-mute hover:bg-white/5 hover:text-fg">Interactive Demo</a>
-                <a href="#engine" @click="menu = false" class="rounded-lg px-3 py-2.5 text-sm font-medium text-mute hover:bg-white/5 hover:text-fg">Intelligence Engine</a>
-                <a href="#how" @click="menu = false" class="rounded-lg px-3 py-2.5 text-sm font-medium text-mute hover:bg-white/5 hover:text-fg">How It Works</a>
-                <a href="/login" class="rounded-lg px-3 py-2.5 text-sm font-medium text-mute hover:bg-white/5 hover:text-fg sm:hidden">Log in</a>
-            </nav>
-        </div>
-    </header>
+    {% include 'partials/icons.html' %}
+    {% include 'partials/site_header.html' %}
 
     <main>
 
@@ -80,13 +38,13 @@
             <div class="sp-glow" aria-hidden="true"></div>
             <div class="sp-grid" aria-hidden="true"></div>
 
-            <div class="relative mx-auto max-w-6xl px-4 pt-12 sm:px-6 sm:pt-16">
+            <div class="relative mx-auto max-w-[75rem] px-4 pt-12 sm:px-6 sm:pt-16">
                 <div class="mx-auto max-w-4xl text-center">
                     <h1 class="text-balance text-[2.5rem] font-bold leading-[1.05] sm:text-6xl lg:text-[4rem]">
                         Your syllabus, simulated and scheduled in seconds.
                     </h1>
                     <p class="mx-auto mt-5 max-w-xl text-base leading-relaxed text-mute sm:text-lg">
-                        Syllabix turns chaotic coursework into an adaptive, burnout-proof schedule that re-plans itself the moment your week changes.
+                        Syllabix turns chaotic coursework into an adaptive, burnout-proof schedule. When your week changes, one click plans it again.
                     </p>
 
                     <div class="mt-8 flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:items-center">
@@ -105,7 +63,7 @@
                 </div>
 
                 <!-- ---------- Interactive sandbox ---------- -->
-                <div id="demo" class="relative mt-12 scroll-mt-20 pb-6 sm:mt-16" x-data="sandbox">
+                <div id="demo" class="relative mt-12 scroll-mt-6 pb-6 sm:mt-16" x-data="sandbox">
                     <div class="sp-window overflow-hidden rounded-2xl border border-hair bg-panel"
                          :class="running && 'sp-thinking'">
 
@@ -122,16 +80,15 @@
                                 <div class="flex items-center justify-between gap-3">
                                     <h2 class="text-sm font-semibold tracking-tight">Raw Course Input</h2>
                                     <p class="flex items-center gap-1.5 text-xs text-mute">
-                                        <span x-show="!current.voice" class="inline-flex"><i data-lucide="file-text" class="h-3.5 w-3.5"></i></span>
-                                        <span x-show="current.voice" class="inline-flex"><i data-lucide="mic" class="h-3.5 w-3.5"></i></span>
+                                        <span x-show="!current.voice" class="inline-flex"><svg class="h-3.5 w-3.5" aria-hidden="true" focusable="false"><use href="#i-file-text"/></svg></span>
+                                        <span x-show="current.voice" class="inline-flex"><svg class="h-3.5 w-3.5" aria-hidden="true" focusable="false"><use href="#i-mic"/></svg></span>
                                         <span x-text="current.meta"></span>
                                     </p>
                                 </div>
 
-                                <div class="mt-3 flex flex-wrap gap-2" role="tablist" aria-label="Sample inputs">
+                                <div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="Sample inputs">
                                     <template x-for="(p, i) in presets" :key="p.id">
-                                        <button type="button" role="tab"
-                                                :aria-selected="active === i"
+                                        <button type="button" :aria-pressed="active === i"
                                                 @click="select(i)"
                                                 class="rounded-full border px-3 py-1.5 text-[13px] font-medium transition-colors"
                                                 :class="active === i
@@ -141,7 +98,7 @@
                                     </template>
                                 </div>
 
-                                <div role="tabpanel" class="mt-3 rounded-xl border border-hair bg-ink/70 p-4 sm:p-5">
+                                <div class="mt-3 rounded-xl border border-hair bg-ink/70 p-4 sm:p-5">
                                     <div x-show="current.voice" class="sp-wave is-live mb-3 h-7" aria-hidden="true">
                                         <template x-for="(w, i) in wave" :key="i">
                                             <i :style="`height:${w.h}px;animation-delay:${w.d}s`"></i>
@@ -170,7 +127,7 @@
 
                                 <button type="button" @click="simulate()" :disabled="running"
                                         class="mt-5 inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-accent px-5 text-sm font-semibold text-white shadow-[0_10px_30px_-10px_rgba(99,102,241,0.8)] transition-colors hover:bg-indigo-600 disabled:cursor-wait disabled:opacity-90 sm:w-auto sm:self-start lg:mt-auto">
-                                    <span x-show="!running" class="inline-flex"><i data-lucide="zap" class="h-4 w-4"></i></span>
+                                    <span x-show="!running" class="inline-flex"><svg class="h-4 w-4" aria-hidden="true" focusable="false"><use href="#i-zap"/></svg></span>
                                     <span x-show="running" x-cloak class="sp-spinner" aria-hidden="true"></span>
                                     <span x-text="running ? 'Reasoning' : 'Simulate & Schedule'"></span>
                                 </button>
@@ -186,17 +143,16 @@
                                 <!-- risk + workload -->
                                 <div class="mt-3 grid gap-4 rounded-xl border border-hair bg-ink/70 p-3.5 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-end sm:gap-6">
                                     <div class="min-w-0">
-                                        <p class="text-xs text-mute">Deadline Risk</p>
+                                        <p class="text-xs text-mute">Chance to finish on time</p>
                                         <p class="mt-1 flex items-baseline gap-1.5 transition-opacity" :class="running && 'opacity-40'">
                                             <span class="text-[32px] font-semibold leading-none tabular-nums tracking-tight"
                                                   :class="'sp-tone--' + tone" x-text="shownRisk + '%'"></span>
-                                            <span class="text-sm font-semibold" :class="'sp-tone--' + tone">On-Track</span>
                                         </p>
                                         <div class="mt-3 h-1 w-full overflow-hidden rounded-full bg-white/10 sm:w-44">
                                             <div class="h-full rounded-full" :class="'sp-fill--' + tone" :style="`width:${shownRisk}%`"></div>
                                         </div>
                                         <p class="mt-2 text-xs text-mute">
-                                            Same week unplanned:
+                                            The same week without a plan:
                                             <span class="tabular-nums text-zinc-300" x-text="current.unplanned + '%'"></span>
                                         </p>
                                     </div>
@@ -276,7 +232,7 @@
         <!-- ==================================================================
              3. BENTO GRID
              ================================================================== -->
-        <section id="engine" class="scroll-mt-14 px-4 py-24 sm:px-6 sm:py-32">
+        <section id="engine" class="px-4 py-24 sm:px-6 sm:py-32">
             <div class="mx-auto max-w-6xl">
                 <div class="max-w-2xl">
                     <h2 class="text-balance text-3xl font-bold leading-tight sm:text-5xl">The Autonomous Academic Engine</h2>
@@ -300,7 +256,7 @@
                                         </span>
                                     </div>
                                     <div class="flex min-w-0 items-center gap-2 rounded-lg border border-hair bg-white/[0.03] px-2.5 py-2">
-                                        <i data-lucide="mic" class="h-3.5 w-3.5 shrink-0 text-indigo-300"></i>
+                                        <svg class="h-3.5 w-3.5 shrink-0 text-indigo-300" aria-hidden="true" focusable="false"><use href="#i-mic"/></svg>
                                         <span class="sp-wave h-6 min-w-0 overflow-hidden">
                                             {% for h in [6, 12, 18, 10, 20, 14, 8, 16, 22, 12, 7, 15] %}<i style="height:{{ h }}px"></i>{% endfor %}
                                         </span>
@@ -309,7 +265,7 @@
 
                                 <div class="my-2.5 flex items-center gap-2 text-mute">
                                     <span class="h-px flex-1 bg-white/10"></span>
-                                    <i data-lucide="chevron-down" class="h-3.5 w-3.5"></i>
+                                    <svg class="h-3.5 w-3.5" aria-hidden="true" focusable="false"><use href="#i-chevron-down"/></svg>
                                     <span class="h-px flex-1 bg-white/10"></span>
                                 </div>
 
@@ -399,13 +355,13 @@
                         </div>
                     </article>
 
-                    <!-- Card 3: Syllabix Intelligence -->
+                    <!-- Card 3: Syllabix AI -->
                     <article class="flex flex-col overflow-hidden rounded-[20px] border border-hair bg-panel md:col-span-2 lg:col-span-1"
-                             x-data="{ moved: false }">
+                             x-data="{ moved: false, kept: false }">
                         <div class="flex flex-1 p-4 sm:p-5">
                             <div class="w-full rounded-xl border border-hair bg-ink/70 p-3.5">
                                 <div class="flex items-center gap-2.5">
-                                    <span class="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-indigo-600 to-violet-600 text-xs font-bold text-white" aria-hidden="true">T</span>
+                                    {{ mark(28) }}
                                     <div>
                                         <p class="text-xs font-semibold text-fg">Syllabix AI</p>
                                         <p class="text-[11px] text-mute">Tuesday, 12:10 AM</p>
@@ -432,24 +388,27 @@
                                 </div>
 
                                 <div class="mt-3 rounded-xl rounded-tl-sm border border-indigo-300/15 bg-indigo-500/10 p-3 text-xs leading-relaxed text-zinc-200">
-                                    <p x-show="!moved">
+                                    <p x-show="!moved &amp;&amp; !kept">
                                         This set runs until 1:00 and you have class at 9:00. Thursday has a free slot at 1:10 PM. Want me to move the last 30 minutes there?
                                     </p>
                                     <p x-show="moved" x-cloak>
                                         Done. You can stop at 12:30 and the rest is on your calendar for Thursday.
                                     </p>
+                                    <p x-show="kept" x-cloak>
+                                        All right, it stays tonight. If you change your mind, Thursday at 1:10 PM is still free.
+                                    </p>
                                 </div>
 
                                 <div class="mt-3 flex flex-wrap items-center gap-2">
-                                    <button type="button" x-show="!moved" @click="moved = true"
+                                    <button type="button" x-show="!moved &amp;&amp; !kept" @click="moved = true"
                                             class="inline-flex h-8 items-center rounded-lg bg-fg px-3 text-xs font-semibold text-ink transition-colors hover:bg-white">
                                         Move to Thu 1:10 PM
                                     </button>
-                                    <button type="button" x-show="!moved" @click="moved = false"
+                                    <button type="button" x-show="!moved &amp;&amp; !kept" @click="kept = true"
                                             class="inline-flex h-8 items-center rounded-lg border border-hair px-3 text-xs font-medium text-mute transition-colors hover:text-fg">
                                         Keep tonight
                                     </button>
-                                    <button type="button" x-show="moved" x-cloak @click="moved = false"
+                                    <button type="button" x-show="moved || kept" x-cloak @click="moved = kept = false"
                                             class="inline-flex h-8 items-center rounded-lg border border-hair px-3 text-xs font-medium text-mute transition-colors hover:text-fg">
                                         Undo
                                     </button>
@@ -457,7 +416,7 @@
                             </div>
                         </div>
                         <div class="border-t border-hair p-5 sm:p-6">
-                            <h3 class="text-lg font-semibold">Syllabix Intelligence Co-Pilot</h3>
+                            <h3 class="text-lg font-semibold">Syllabix AI Co-Pilot</h3>
                             <p class="mt-2 text-sm leading-relaxed text-mute">
                                 When a block runs long, AI offers a better slot, so one late night doesn&rsquo;t wreck tomorrow.
                             </p>
@@ -470,7 +429,7 @@
         <!-- ==================================================================
              HOW IT WORKS (anchor target for the nav link)
              ================================================================== -->
-        <section id="how" class="scroll-mt-14 border-t border-hair px-4 py-20 sm:px-6 sm:py-28">
+        <section id="how" class="border-t border-hair px-4 py-20 sm:px-6 sm:py-28">
             <div class="mx-auto max-w-6xl">
                 <h2 class="max-w-xl text-balance text-3xl font-bold leading-tight sm:text-4xl">From a pile of deadlines to a plan you can follow</h2>
 
@@ -488,87 +447,14 @@
                     <li>
                         <span class="flex h-8 w-8 items-center justify-center rounded-full border border-hair text-sm font-semibold text-fg">3</span>
                         <h3 class="mt-4 text-lg font-semibold">Follow it, and change it anytime</h3>
-                        <p class="mt-2 text-sm leading-relaxed text-mute">When something slips, Syllabix Intelligence re-plans around it so you aren&rsquo;t rebuilding your schedule by hand.</p>
+                        <p class="mt-2 text-sm leading-relaxed text-mute">When something slips, one click plans the week around it, so you aren&rsquo;t rebuilding your schedule by hand.</p>
                     </li>
                 </ol>
             </div>
         </section>
     </main>
 
-    <!-- ======================================================================
-         4. FOOTER + NEWSLETTER
-         ====================================================================== -->
-    <footer class="border-t border-hair px-4 pb-10 pt-16 sm:px-6 sm:pt-20">
-        <div class="mx-auto max-w-6xl">
-
-            <div class="relative overflow-hidden rounded-[20px] border border-hair bg-panel p-6 sm:p-10">
-                <div class="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full bg-indigo-500/10 blur-3xl" aria-hidden="true"></div>
-
-                <div class="relative grid gap-8 md:grid-cols-2 md:items-center">
-                    <div>
-                        <h2 class="text-balance text-2xl font-bold leading-tight sm:text-3xl">Get weekly study systems &amp; Syllabix drops</h2>
-                        <p class="mt-3 text-sm leading-relaxed text-mute">Short, free, and written for students who have too much to do.</p>
-                    </div>
-
-                    <div x-data="newsletter">
-                        {# Server-rendered flash: keeps the form working without JS and is what the inline handler reads. #}
-                        {% with messages = get_flashed_messages(category_filter=['message', 'error', 'success']) %}
-                          {% if messages %}
-                            <p id="updates" class="mb-3 rounded-lg border border-hair bg-white/[0.04] px-3 py-2 text-sm text-zinc-200" role="status">{{ messages[0] }}</p>
-                          {% endif %}
-                        {% endwith %}
-
-                        <form action="/subscribe" method="POST" novalidate
-                              x-show="state !== 'success'" @submit.prevent="submit($event)"
-                              class="flex flex-col gap-2.5 sm:flex-row">
-                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                            <label for="newsletter-email" class="sr-only">Email address</label>
-                            <input id="newsletter-email" type="email" name="email" x-model="email"
-                                   placeholder="you@school.edu" autocomplete="email" required
-                                   :aria-invalid="state === 'error'" aria-describedby="newsletter-status"
-                                   class="h-11 min-w-0 flex-1 rounded-lg border border-hair bg-ink px-3.5 text-sm text-fg placeholder:text-mute focus:border-indigo-400/60 focus:outline-none focus:ring-2 focus:ring-indigo-500/30">
-                            <button type="submit" :disabled="state === 'loading'"
-                                    class="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-fg px-5 text-sm font-semibold text-ink transition-colors hover:bg-white disabled:cursor-wait disabled:opacity-80">
-                                <span x-show="state === 'loading'" x-cloak class="sp-spinner !border-zinc-400/40 !border-t-ink" aria-hidden="true"></span>
-                                <span x-text="state === 'loading' ? 'Subscribing' : 'Subscribe'">Subscribe</span>
-                            </button>
-                        </form>
-
-                        <div x-show="state === 'success'" x-cloak class="flex items-start gap-3 rounded-xl border border-emerald-300/20 bg-emerald-300/[0.06] p-4">
-                            <span class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-400/20 text-emerald-300">
-                                <i data-lucide="check" class="h-3 w-3"></i>
-                            </span>
-                            <div>
-                                <p class="text-sm text-emerald-50" x-text="message"></p>
-                                <button type="button" @click="reset()" class="mt-1 text-xs text-emerald-200/80 underline underline-offset-2 hover:text-emerald-100">Use a different email</button>
-                            </div>
-                        </div>
-
-                        <p id="newsletter-status" role="status" aria-live="polite"
-                           x-show="state === 'error'" x-cloak x-text="message"
-                           class="mt-2.5 text-sm text-rose-300"></p>
-                    </div>
-                </div>
-            </div>
-
-            <div class="mt-12 flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
-                <a href="/" class="flex items-center gap-2.5" aria-label="Syllabix home">
-                    {{ mark(20) }}
-                    {{ wordmark('text-sm') }}
-                </a>
-
-                <nav class="flex flex-wrap gap-x-6 gap-y-2 text-sm" aria-label="Footer">
-                    <a href="/login" class="text-mute transition-colors hover:text-fg">Log in</a>
-                    <a href="/signup" class="text-mute transition-colors hover:text-fg">Sign up</a>
-                    <a href="/about" class="text-mute transition-colors hover:text-fg">About</a>
-                    <a href="/privacy" class="text-mute transition-colors hover:text-fg">Privacy</a>
-                    <a href="/terms" class="text-mute transition-colors hover:text-fg">Terms</a>
-                </nav>
-            </div>
-
-            <p class="mt-8 border-t border-hair pt-6 text-xs text-mute">&copy; 2026 Syllabix. All rights reserved.</p>
-        </div>
-    </footer>
+    {% include 'partials/site_footer.html' %}
 
 </body>
 </html>

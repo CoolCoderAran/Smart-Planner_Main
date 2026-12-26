@@ -1,0 +1,28 @@
+{% extends "auth_base.html" %}
+
+{% block title %}Put your address back{% endblock %}
+
+{% block form %}
+{# state: confirm | expired | invalid #}
+<div class="auth-badge {{ '' if state == 'confirm' else 'is-bad' }}" aria-hidden="true">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3.5 7.5l8.5 6 8.5-6"/></svg>
+</div>
+
+{% if state == 'confirm' %}
+    <h1 class="auth-title">Put your address back?</h1>
+    <p class="auth-sub">Your account goes back to <strong class="text-fg">{{ email }}</strong>, every device is logged out, and you choose a new password.</p>
+    <form action="{{ request.path }}" method="POST" class="mt-7 space-y-3">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="auth-btn auth-btn--primary">Yes, put it back</button>
+        <a href="/" class="auth-btn auth-btn--ghost">No, it was me</a>
+    </form>
+{% elif state == 'expired' %}
+    <h1 class="auth-title">This link has expired</h1>
+    <p class="auth-sub">It worked for a week. Write to us, and we’ll sort it out together.</p>
+    <div class="mt-7"><a href="/contact" class="auth-btn auth-btn--primary">Contact us</a></div>
+{% else %}
+    <h1 class="auth-title">This link isn’t valid</h1>
+    <p class="auth-sub">It is incomplete, or the account isn’t there any more. Use the whole link from the email, or write to us.</p>
+    <div class="mt-7"><a href="/contact" class="auth-btn auth-btn--primary">Contact us</a></div>
+{% endif %}
+{% endblock %}

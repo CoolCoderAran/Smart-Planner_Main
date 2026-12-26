@@ -394,7 +394,7 @@ def test_a_running_block_counts_for_the_time_that_is_left(student, seed):
     seed.event(student.user_id, "Study: Essay", utc(now - timedelta(minutes=20)), utc(now + timedelta(minutes=10, seconds=30)), source="ai",
                planner_task_id=student.tasks["Essay"])
     seed.event(student.user_id, "Study: Essay", "not a time", utc(at(21)), source="ai", planner_task_id=student.tasks["Essay"])
-    assert "Okay energy · 90 min left today" in student.page()
+    assert "Okay energy · 1 h 30 min left today" in student.page()
 
 
 def test_the_dashboard_works_without_the_level(student, times_out, caplog):

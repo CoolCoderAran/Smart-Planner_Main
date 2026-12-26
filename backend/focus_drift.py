@@ -7,7 +7,7 @@ Pure functions (no Flask, no database), unit-tested in tests/unit/test_focus_dri
   slot, or when the student extends it. If so, it finds the first thing today that the
   overrun now collides with: a study block (movable) or a calendar event (fixed).
 * :func:`plan_shift` builds the non-destructive fix: a Minimal Churn MCTS run (the same
-  optimizer profile Rescue My Week uses) with the rest of the focus session treated as busy
+  optimizer profile Rescue my week uses) with the rest of the focus session treated as busy
   time, the focus task's remaining work reduced by the time being spent on it now, and the
   student's active Lisp rules applied. It returns an optimizer option. Nothing is written
   here: the route applies it through ``rebalance.apply_option``, which goes through the
@@ -39,7 +39,7 @@ class Upcoming:
 
 
 def detect(now, projected_end, upcoming: Sequence[Upcoming], *, slot=None, planned_end=None,
-           extended=False, focus_task_id=None, tz=timezone.utc):
+           extended=False, focus_task_id=None, tz=timezone.utc, use_24h=False):
     """Has the session drifted, and into what?
 
     ``slot``: ``(start, end)`` of the MCTS study block this session belongs to, or None.
@@ -69,7 +69,7 @@ def detect(now, projected_end, upcoming: Sequence[Upcoming], *, slot=None, plann
     }
     if not triggered or conflict is None:
         return out
-    when = clock(conflict.start.astimezone(tz))
+    when = clock(conflict.start.astimezone(tz), use_24h)
     out["conflict"] = {"title": conflict.title, "start": conflict.start.isoformat(), "kind": conflict.kind,
                        "task_id": conflict.task_id, "label": f"{when} {conflict.title}"}
     out["drift"] = True
@@ -77,7 +77,7 @@ def detect(now, projected_end, upcoming: Sequence[Upcoming], *, slot=None, plann
     if conflict.kind == "block":
         out["message"] = f"Overruns your {when} {conflict.title}. Shift the rest of today?"
     elif movable_today:
-        out["message"] = f"Runs into {conflict.title} at {when}. Shift the rest of today's study blocks?"
+        out["message"] = f"Runs into {conflict.title} at {when}. Shift the rest of today’s study blocks?"
     else:
         out["message"] = f"Runs into {conflict.title} at {when}."
     return out

@@ -3,7 +3,6 @@
 are PATCHed or DELETEd remotely, never orphaned, and restores re-create or update them. Free/busy
 (transparency) is stored, updated and backfilled, and reaches the scheduler."""
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -182,24 +181,24 @@ def test_free_busy_is_stored_updated_backfilled_and_reaches_the_scheduler(make_c
         cid = calendar_engine.create_connection(conn, c.user_id, "google", f"tr-{RUN}", display_name="g",
                                                 access_token="t", can_write=True)
         row = sql.one("SELECT * FROM calendar_connections WHERE id = %s", cid)
-        now, tz = calendar_engine._now(), ZoneInfo("America/New_York")
+        now = calendar_engine._now()
         holiday = google._to_remote({"id": unique_id("hol"), "summary": "School holiday", "start": {"date": day.isoformat()},
                                      "end": {"date": (day + timedelta(days=1)).isoformat()}, "transparency": "transparent",
                                      "etag": "v1"})
-        calendar_engine.apply_remote(conn, c.user_id, row, holiday, now, tz)
+        calendar_engine.apply_remote(conn, c.user_id, row, holiday, now)
         conn.commit()
         stored = sql.one("SELECT id, transparency FROM events WHERE connection_id = %s AND external_id = %s", cid, holiday.external_id)
         assert stored["transparency"] == "transparent"
         sql("UPDATE events SET transparency = 'opaque' WHERE id = %s", stored["id"])          # synced before the column existed
-        assert calendar_engine.apply_remote(conn, c.user_id, row, holiday, now, tz) == "updated"   # same etag: backfilled
+        assert calendar_engine.apply_remote(conn, c.user_id, row, holiday, now) == "updated"   # same etag: backfilled
         conn.commit()
         assert ev(sql, stored["id"])["transparency"] == "transparent"
         busy = google._to_remote({"id": holiday.external_id, "summary": "School holiday", "start": {"date": day.isoformat()},
                                   "end": {"date": (day + timedelta(days=1)).isoformat()}, "etag": "v2"})
-        assert calendar_engine.apply_remote(conn, c.user_id, row, busy, now, tz) == "updated"
+        assert calendar_engine.apply_remote(conn, c.user_id, row, busy, now) == "updated"
         conn.commit()
         assert ev(sql, stored["id"])["transparency"] == "opaque"
-        calendar_engine.apply_remote(conn, c.user_id, row, holiday, now, tz)
+        calendar_engine.apply_remote(conn, c.user_id, row, holiday, now)
         conn.commit()
     c.post("/planner/add", json={"title": "Essay", "estimated_minutes": 600, "due_date": (day + timedelta(days=4)).isoformat()})
     plan = c.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()

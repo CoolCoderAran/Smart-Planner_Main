@@ -10,7 +10,7 @@ setTimeout(() => { console.log("FAIL watchdog: the demo checks hung"); process.e
 const THEMES = ["obsidian", "modern", "glass", "midnight"];
 const DESKTOP = { width: 1440, height: 900 }, PHONE = { width: 375, height: 812 };
 const PAGES = ["/planner", "/dashboard", "/calendar", "/ai", "/focus", "/analytics", "/weekly-reset", "/docs", "/settings"];
-const BANNER = "Demo Mode — changes reset automatically • Create a free account to save.";
+const BANNER = "Demo Mode — changes reset automatically • Create a free account for your own tasks.";
 const calm = "*, *::before, *::after { transition: none !important; animation: none !important; }";
 const none = (name, list) => check(name, list.length === 0, list.slice(0, 4).join(" | "));
 const wear = (page, theme) => page.evaluate(t => document.documentElement.setAttribute("data-theme", t), theme);
@@ -83,6 +83,7 @@ async function desktop() {
   await page.click("#themeBtn");                                                  // a guest can choose a theme, and keeps it
   await Promise.all([page.waitForResponse(r => r.url().endsWith("/api/settings") && r.ok()), page.click('[data-theme-choice="glass"]')]);
   await page.goto(base + "/calendar");
+  await page.click("#inspectorToggle");
   await page.waitForSelector("#inspConnect section");
   check("the theme a guest picks stays", await page.evaluate(() => document.documentElement.dataset.theme) === "glass");
   check("the calendar says what needs an account", /with an account of your own/.test(await page.textContent("#inspConnect")) && !(await page.isVisible("#addCalendarBtn")) && await page.locator("[data-add]").count() === 0);

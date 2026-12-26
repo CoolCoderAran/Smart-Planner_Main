@@ -12,12 +12,12 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.8">
-    <link rel="stylesheet" href="{{ url_for('static', filename='analytics.css') }}?v=2.2">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='analytics.css') }}">
 </head>
 <body class="ws-body analytics-body">
 {% set shell_title = 'Analytics' %}
-{% set shell_sub = 'Progress, velocity & mastery' %}
+{% set shell_sub = 'Your progress, your pace and your badges' %}
 {% set shell_class = 'an-ws' %}
 {% set rail_extra %}
 <section class="an-rail rail-label" aria-label="Analytics filters">
@@ -74,18 +74,18 @@
 
         <section class="an-kpis" aria-label="Key numbers">
             <article class="an-kpi" data-kpi="focus">
-                <p class="an-kpi-label"><svg class="ic" aria-hidden="true"><use href="#i-timer"/></svg>Focus hours</p>
+                <p class="an-kpi-label"><svg class="ic" aria-hidden="true"><use href="#i-timer"/></svg>Focus time</p>
                 <p class="an-kpi-value" id="kpiFocus">—</p>
                 <p class="an-kpi-sub" id="kpiFocusSub">&nbsp;</p>
             </article>
             <article class="an-kpi" data-kpi="streak">
-                <p class="an-kpi-label"><svg class="ic" aria-hidden="true"><use href="#i-flame"/></svg>Active streak</p>
+                <p class="an-kpi-label"><svg class="ic" aria-hidden="true"><use href="#i-flame"/></svg>Streak</p>
                 <p class="an-kpi-value" id="kpiStreak">—</p>
                 <p class="an-kpi-sub" id="kpiStreakSub">&nbsp;</p>
                 <span class="an-grace" id="kpiGrace" hidden><svg class="ic" aria-hidden="true"><use href="#i-shield-check"/></svg><span></span></span>
             </article>
             <article class="an-kpi" data-kpi="ontime">
-                <p class="an-kpi-label"><svg class="ic" aria-hidden="true"><use href="#i-calendar-check"/></svg>On-time completion</p>
+                <p class="an-kpi-label"><svg class="ic" aria-hidden="true"><use href="#i-calendar-check"/></svg>Done on time</p>
                 <p class="an-kpi-value" id="kpiOnTime">—</p>
                 <p class="an-kpi-sub" id="kpiOnTimeSub">&nbsp;</p>
             </article>
@@ -113,15 +113,15 @@
         <div class="an-grid2">
             <section class="an-card" aria-labelledby="anEnergyTitle">
                 <header class="an-card-head">
-                    <h2 id="anEnergyTitle">Energy &amp; peak focus</h2>
+                    <h2 id="anEnergyTitle">When you focus best</h2>
                     <p class="an-card-meta" id="anPeak">&nbsp;</p>
                 </header>
                 <div class="an-energy" id="anEnergy"></div>
             </section>
             <section class="an-card" aria-labelledby="anCalTitle">
                 <header class="an-card-head">
-                    <h2 id="anCalTitle">Courses &amp; calibration</h2>
-                    <p class="an-card-meta" id="anCalMeta">Estimate vs actual focus</p>
+                    <h2 id="anCalTitle">How long things take</h2>
+                    <p class="an-card-meta" id="anCalMeta">Your estimates and your focus time</p>
                 </header>
                 <div class="an-cal" id="anCal"></div>
                 <ul class="an-insights" id="anInsights"></ul>
@@ -130,16 +130,16 @@
 
         <section class="an-card" id="anRetention" aria-labelledby="anRetTitle" hidden>
             <header class="an-card-head">
-                <h2 id="anRetTitle">Memory retention</h2>
+                <h2 id="anRetTitle">What you still remember</h2>
                 <p class="an-card-meta" id="anRetMeta"></p>
             </header>
             <ul class="an-ret" id="anRetList"></ul>
         </section>
     </div>
 
-    <aside class="an-side" id="anSide" aria-label="Momentum and achievements">
+    <aside class="an-side" id="anSide" aria-label="Weekly goal, badges and wins">
         <button type="button" class="an-side-toggle" id="anSideToggle" aria-expanded="true" aria-controls="anSideBody">
-            <span>Goal, badges &amp; weekly wins</span><svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg>
+            <span>Goal, badges and wins</span><svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg>
         </button>
         <div class="an-side-body" id="anSideBody">
             <section class="an-card an-goal" aria-labelledby="anGoalTitle">
@@ -156,16 +156,15 @@
 
             <section class="an-card an-badges" aria-labelledby="anBadgesTitle">
                 <header class="an-side-head">
-                    <h2 id="anBadgesTitle" class="an-side-h">Mastery badges</h2>
+                    <h2 id="anBadgesTitle" class="an-side-h">Badges</h2>
                     <span class="an-badge-count" id="anBadgeCount"></span>
                 </header>
                 <div class="an-next" id="anNext" hidden></div>
                 <div class="an-badge-groups" id="anBadgeGroups"></div>
-                <p class="an-classic" id="anClassic" hidden></p>
             </section>
 
             <section class="an-card an-wins" aria-labelledby="anWinsTitle">
-                <div class="an-side-head"><h2 id="anWinsTitle" class="an-side-h">Weekly wins</h2><a class="an-link" href="/weekly-reset">Weekly Reset</a></div>
+                <div class="an-side-head"><h2 id="anWinsTitle" class="an-side-h">Wins of the last 7 days</h2><a class="an-link" href="/weekly-reset">Weekly Reset</a></div>
                 <ul class="an-wins-list" id="anWins"></ul>
             </section>
         </div>
@@ -175,6 +174,6 @@
 <div class="an-tip" id="anTip" role="tooltip" hidden></div>
 <div class="an-toast" id="anToast" role="status" aria-live="polite" hidden></div>
 {% include 'partials/page_close.html' %}
-  <script src="{{ url_for('static', filename='analytics.js') }}?v=2.3"></script>
+  <script src="{{ url_for('static', filename='analytics.js') }}"></script>
 </body>
 </html>

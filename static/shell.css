@@ -84,6 +84,19 @@ button.rail-link { width: 100%; border: 0; background: transparent; text-align: 
 .rail-account { display: flex; align-items: center; gap: 10px; padding: 10px 6px 0; min-width: 0; }
 .rail-account-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); font-weight: 600; }
 .rail-logout { margin: 0; display: flex; }
+/* A page with lists of its own here (calendars, courses, rules): they get the room that is left, and never less than a few lines. In a low
+   window the links below them are a row of icons. */
+.has-lists .rail-nav { flex: none; }
+.has-lists .rail-nav + * { flex: 1 0 var(--lists, 170px); }
+@media (max-height: 860px) {
+    .has-lists .rail-top { padding-bottom: 12px; }
+    .has-lists .rail-bottom { flex-flow: row wrap; gap: 4px; margin-top: 10px; padding-top: 10px; }
+    .has-lists .rail-bottom .rail-link { flex: 1; width: auto; justify-content: center; padding: 0; }
+    .has-lists .rail-bottom .rail-link .rail-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .has-lists .rail-bottom kbd { display: none; }
+    .has-lists .rail-account { flex: 1 0 100%; padding-top: 4px; }
+}
+@media (max-height: 860px) and (hover: hover) { .has-lists .rail-link { height: 36px; } }
 .avatar {
     width: 30px; height: 30px; flex: none; border-radius: 50%; display: grid; place-items: center;
     background: var(--accent-soft); color: var(--accent-text); font-weight: 700; font-size: 13px;
@@ -103,7 +116,9 @@ button.rail-link { width: 100%; border: 0; background: transparent; text-align: 
     .ws[data-rail="collapsed"] .rail-account-name { display: none; }
     .ws[data-rail="collapsed"] .rail-top { flex-direction: column; padding-bottom: 14px; gap: 14px; }
     .ws[data-rail="collapsed"] .rail-link { justify-content: center; padding: 0; }
-    .ws[data-rail="collapsed"] .rail-account { flex-direction: column; padding-top: 12px; }
+    .ws[data-rail="collapsed"] .rail-bottom { flex-flow: column; margin-top: auto; }
+    .ws[data-rail="collapsed"] .rail-bottom .rail-link { flex: none; }
+    .ws[data-rail="collapsed"] .rail-account { flex: none; flex-direction: column; padding-top: 12px; }
     .ws[data-rail="collapsed"] .ic-collapse { transform: rotate(180deg); }
 }
 
@@ -163,6 +178,14 @@ button.rail-link { width: 100%; border: 0; background: transparent; text-align: 
 .swatch-modern   { background: linear-gradient(135deg, #F8FAFC 50%, #4F46E5 50%) border-box; }
 .swatch-glass    { background: linear-gradient(135deg, #1E1B4B 50%, #38BDF8 50%) border-box; }
 .swatch-midnight { background: linear-gradient(135deg, #000000 50%, #06B6D4 50%) border-box; }
+
+/* a running focus session (partials/focus_pill.html) */
+.focus-pill { display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 13px; border-radius: 999px; border: 1px solid var(--accent-primary);
+              background: var(--accent-soft); color: var(--accent-text); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.focus-pill .ic { width: 16px; height: 16px; flex: none; }
+.focus-pill:hover, .focus-pill.is-over { background: var(--accent-primary); color: var(--on-accent); }
+.focus-pill[hidden], [data-no-session][hidden] { display: none; }
+@media (max-width: 480px) { .focus-pill { padding: 0 11px; gap: 6px; } .focus-pill:not([hidden]) + .theme-pill { display: none; } }        /* room for the page's name */
 
 .theme-menu {
     position: absolute; right: 0; top: calc(100% + 8px); z-index: 60; width: 248px; padding: 6px;
@@ -289,5 +312,5 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; border: 1px soli
 .why { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; font-size: 12px; font-weight: 500; line-height: 1.35; color: var(--text-secondary); }
 .why .ic { flex: none; width: 12px; height: 12px; color: var(--accent-text); }
 .why > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.why-late .ic { color: var(--danger); }
+.why-late .ic { color: var(--warning); }                    /* DESIGN_RULES 14: late is not an alarm */
 .why-rule .ic, .why-memory .ic { color: var(--success); }

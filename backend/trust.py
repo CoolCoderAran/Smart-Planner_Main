@@ -7,15 +7,16 @@ is also right for a block that the student has moved by hand.
     for_blocks(conn, user_id, tz, now, blocks)      study blocks on the calendar
     explain_option(option, tasks, cfg, ...)         the blocks of a Rebalance or Rescue proposal
     highlights(option, existing, cfg)               what such a proposal changes first
+    rules_at_work(symbolic, rules)                  what the student's rules did to such a proposal
 
-Each returns or adds ``{"kind", "icon", "text", "facts"}``: what it is mostly about, the line and everything that holds. The most telling fact comes first; a deadline that is met is always mentioned.
+The first three return or add ``{"kind", "icon", "text", "facts"}``: what it is mostly about, the line and everything that holds. The most telling fact comes first; a deadline that is met is always mentioned.
 """
 import logging
 from datetime import datetime, timezone
 
 import scheduling_data
 from lisp_engine import LispError
-from timezones import minutes_of_day, utc_text
+from timezones import minutes_of_day, moment_label, utc_text
 
 BEST_ENERGY = 0.7           # of the way from the student's weakest to their strongest hour, as in mcts_scheduler._peak_window
 RULE_WORDS = 60             # what a rule says may be long; the inspector has all of it
@@ -31,7 +32,7 @@ def _span(delta):
     return _human_span(minutes if minutes < 120 else minutes // 60 * 60)
 
 
-def _rule_words(rule):
+def rule_words(rule):
     text = " ".join((rule.doc or rule.name.replace("-", " ")).split()).rstrip(".")
     return text if len(text) <= RULE_WORDS else text[:RULE_WORDS - 1].rstrip() + "…"
 
@@ -49,7 +50,7 @@ def _in_best_hours(start, end, energy, peak):
 def reason(start, end, now, *, deadline=None, best_hours=False, review=False, rule=None, unlocks=()):
     """``rule``: (what the block has to do with it, the rule): "breaks", "wish" (a soft rule that gives points for it),
     "keeps" (a hard rule about such tasks) or "day" (a hard rule about this day)."""
-    about, words = (rule[0], _rule_words(rule[1])) if rule else (None, "")
+    about, words = (rule[0], rule_words(rule[1])) if rule else (None, "")
     facts = []
     if deadline is not None and deadline <= now:
         facts.append(("catchup", "Time to catch up on this"))
@@ -84,7 +85,7 @@ def reason(start, end, now, *, deadline=None, best_hours=False, review=False, ru
 # Study blocks on the calendar
 # ---------------------------------------------------------------------------
 
-def _telling_rule(rc, row, start, end):
+def telling_rule(rc, row, start, end):
     """The rule that says most about this block: one that it breaks, else the soft rule that likes it best, else the hard rule
     that leaves the fewest other hours of that day. A hard rule that would allow the whole day has nothing to do with it."""
     s, e = rc.to_abs(start), rc.to_abs(end)
@@ -160,7 +161,7 @@ def _for_blocks(conn, user_id, tz, now, blocks):
         out[key] = reason(
             start, end, now, deadline=scheduling_data.task_deadline(task["due_date"], task["due_time"], tz),
             best_hours=_in_best_hours(start, end, energy, peak), review=(task_id, utc_text(start)) in reviews,
-            rule=_telling_rule(rc, task, start, end) if rc.bindings else None,
+            rule=telling_rule(rc, task, start, end) if rc.bindings else None,
             unlocks=waiting.get(task_id) or waiting.get(task["parent_id"]) or ())
     return out
 
@@ -168,6 +169,18 @@ def _for_blocks(conn, user_id, tz, now, blocks):
 # ---------------------------------------------------------------------------
 # Proposals
 # ---------------------------------------------------------------------------
+
+def rules_at_work(symbolic, rules):
+    """Which rules kept study time out of how many possible times, and how many tasks that was about. The one that did most comes first.
+    ``symbolic["trace"]`` only has the rules and tasks with the most of them, so the numbers of a rule are "at least"."""
+    named, out = {b.name: b.rule for b in rules}, {}
+    for t in (symbolic or {}).get("trace", ()):
+        if t["rule"] in named:
+            row = out.setdefault(t["rule"], {"words": rule_words(named[t["rule"]]), "times": 0, "tasks": []})
+            row["times"] += t["pruned_candidates"]
+            row["tasks"].append(t["task"])
+    return sorted(out.values(), key=lambda row: -row["times"])
+
 
 def explain_option(option, tasks, cfg, rules=(), symbolic=None):
     """Add ``why`` to every block of a plan. The rules come from the scheduler's own proof: the points that soft rules gave
@@ -199,12 +212,10 @@ def explain_option(option, tasks, cfg, rules=(), symbolic=None):
     return option
 
 
-def highlights(option, existing, cfg):
+def highlights(option, existing, cfg, use_24h=False):
     """The first blocks that a plan adds or moves, or simply its first ones if everything stays where it is."""
-    from planner_view import _slot_label
     today = cfg.now.astimezone(cfg.tz).date()
     kept = {(task_id, start.astimezone(timezone.utc)) for task_id, start, _end in existing}
     blocks = sorted(option["blocks"], key=lambda b: b["start_utc"])
     changed = [b for b in blocks if (b["task_id"], datetime.fromisoformat(b["start"]).astimezone(timezone.utc)) not in kept]
-    return [{"title": b["title"], "when": _slot_label(datetime.fromisoformat(b["start"]), datetime.fromisoformat(b["end"]), today)[0],
-             "why": b["why"]} for b in (changed or blocks)[:HIGHLIGHTS]]
+    return [{"title": b["title"], "when": moment_label(datetime.fromisoformat(b["start"]), today, use_24h), "why": b["why"]} for b in (changed or blocks)[:HIGHLIGHTS]]

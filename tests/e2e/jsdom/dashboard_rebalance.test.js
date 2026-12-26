@@ -1,4 +1,4 @@
-/* Dashboard "Rebalance Week" button: the real dashboard.js in jsdom against real rendered pages and the
+/* Dashboard "Rebalance week" button: the real dashboard.js in jsdom against real rendered pages and the
  * real recorded rebalance responses.   pytest tests/e2e -k jsdom   (needs: npm ci --prefix tests/e2e)        */
 const { JSDOM, VirtualConsole } = require("jsdom");
 const fs = require("fs"), path = require("path");
@@ -33,7 +33,7 @@ function load(routes, { page = BEFORE, speech = false, mouse = true } = {}) {
   };
   if (speech) fakeSpeech(w);
   w.eval(fs.readFileSync(S + "theme-boot.js", "utf8"));
-  for (const f of ["theme.js", "prefs.js", "toast.js", "planner_nlp.js", "quick_add.js", "dashboard.js"]) w.eval(fs.readFileSync(S + f, "utf8"));
+  for (const f of ["theme.js", "prefs.js", "shell.js", "toast.js", "planner_nlp.js", "quick_add.js", "dashboard.js"]) w.eval(fs.readFileSync(S + f, "utf8"));
   return w;
 }
 const happy = {
@@ -66,8 +66,9 @@ const studyTitles = (w) => [...w.document.querySelectorAll(".tl-event strong")].
       w.__calls[1].body.proposal_id === API.preview.proposal_id && w.__calls[1].body.option === API.preview.best);
     ok("button stayed disabled for every request", w.__calls.every(c => c.disabled));
     ok("schedule refreshed with the saved study blocks", studyTitles(w).length === API.apply.created, studyTitles(w));
-    ok("success status with the apply summary", status(w).classList.contains("is-success")
-      && status(w).textContent.startsWith(API.apply.summary));
+    const said = [...w.document.querySelectorAll(".toast-text")].map(t => t.textContent);
+    ok("what it did is said once, with Undo beside it, and how to undo it later", status(w).classList.contains("is-success") && said.join() === API.apply.summary + "."
+      && status(w).textContent === "You can undo this any time under Syllabix AI → History.", [said, status(w).textContent]);
     ok("button re-enabled, not busy", !btn.disabled && !btn.hasAttribute("aria-busy") && !d.getElementById("schedule").hasAttribute("aria-busy"));
     ok("selected day kept across the refresh", d.querySelector(".week-day.is-selected").getAttribute("data-day") === picked
       && !d.getElementById("day-" + picked).hidden);
@@ -93,7 +94,7 @@ const studyTitles = (w) => [...w.document.querySelectorAll(".tl-event strong")].
     const w = load({ ...happy, "POST /api/intelligence/rebalance/apply": (j) => j({ error: "stale", code: "PLAN_STALE" }, 409) });
     const btn = w.document.getElementById("rebalanceBtn");
     btn.click(); await until(() => !btn.disabled);
-    ok("stale plan: tells the student to try again", status(w).classList.contains("is-error") && /Press Rebalance Week again/.test(status(w).textContent));
+    ok("stale plan: tells the student to try again", status(w).classList.contains("is-error") && /Press “Rebalance week” again/.test(status(w).textContent));
   }
   {
     const w = load({ ...happy, "POST /api/intelligence/rebalance": () => Promise.reject(new TypeError("Failed to fetch")) });
@@ -169,7 +170,7 @@ const studyTitles = (w) => [...w.document.querySelectorAll(".tl-event strong")].
     b.type("Lab report");
     ok("bar: a name alone changes nothing", b.line() === HINT);
     b.type("Lab report tomorrow 5pm p1 #bio 45m");
-    ok("bar: day, time, course, length and priority are said while they are typed", b.line() === "“Lab report” Tomorrow, 5 PM · Biology · 45 min · High priority", b.line());
+    ok("bar: day, time, course, length and priority are said while they are typed", b.line() === "“Lab report” Tomorrow, 5:00 PM · Biology · 45 min · High priority", b.line());
     ok("bar: ...without reading every key press out to a screen reader", !b.said());
     b.enter({ isComposing: true });
     ok("bar: Enter in the middle of a character (Chinese, Japanese, …) doesn't add it", b.input.value !== "");
@@ -185,15 +186,15 @@ const studyTitles = (w) => [...w.document.querySelectorAll(".tl-event strong")].
     ok("bar: ...unless the next one is being typed already", b.input.value === "Next one friday" && b.line() === "“Next one” Friday", b.line());
     b.type("Lab report tomorrow 5pm p1 #bio 45m");
     b.enter(); sent = await post(); courses = ["Bio-Statistics", "English"]; sent.answer({ success: true }, 201); await until(() => /^Added/.test(b.said()));
-    ok("bar: afterwards it says what was added", b.said() === "Added “Lab report” · Tomorrow, 5 PM · Biology · 45 min · High priority." && b.bar.classList.contains("is-final"), b.said());
-    ok("bar: ...and doesn't tear “5 PM” apart", w.document.getElementById("dictTranscript").textContent.includes("Tomorrow,\u00a05\u00a0PM · Biology · 45\u00a0min"));
+    ok("bar: afterwards it says what was added", b.said() === "Added “Lab report” · Tomorrow, 5:00 PM · Biology · 45 min · High priority." && b.bar.classList.contains("is-final"), b.said());
+    ok("bar: ...and doesn't tear “5:00 PM” apart", w.document.getElementById("dictTranscript").textContent.includes("Tomorrow,\u00a05:00\u00a0PM · Biology · 45\u00a0min"));
     b.type("");
     ok("bar: ...until something else is typed", b.line() === HINT && !b.said() && !b.bar.classList.contains("is-final"));
     await until(() => !w.__loading); await nextTurn(); b.type("Quiz #bio");
     ok("bar: with every change it learns what is new", b.line() === "“Quiz” Bio-Statistics", b.line());
 
     b.type('Write it up after "Run experiment" every fri 9am 1h30m #eng #lab');
-    ok("bar: prerequisites, repeats and further tags", b.line() === "“Write it up” Friday, 9 AM · English · 1 h 30 m · Every Fri · After “Run experiment” · #lab", b.line());
+    ok("bar: prerequisites, repeats and further tags", b.line() === "“Write it up” Friday, 9:00 AM · English · 1 h 30 min · Every Friday · After “Run experiment” · #lab", b.line());
     b.enter(); sent = await post();
     ok("bar: ...are sent as well", JSON.stringify([sent.body.depends_on, sent.body.recurrence, sent.body.notes, sent.body.estimated_minutes]) === '[[7],"weekly:fri","Tags: #eng #lab",90]', sent.body);
     sent.answer({ success: true }, 201);
@@ -224,7 +225,7 @@ const studyTitles = (w) => [...w.document.querySelectorAll(".tl-event strong")].
     heldPosts(w, () => barPage({})); b.enter(); await until(() => w.__posts.length);
     ok("bar: ...also for the server", w.__posts[0].body.due_date === "2027-01-08", w.__posts[0].body);
     b.type("Call mom 8am");
-    ok("bar: ...and 8 AM is still to come", b.line() === "“Call mom” Today, 8 AM", b.line());
+    ok("bar: ...and 8 AM is still to come", b.line() === "“Call mom” Today, 8:00 AM", b.line());
     const due = w.SPQuickAdd.parse("Essay tomorrow", { ...KNOWS, at: w.Date.now() + 24 * 60 * 60000 }).due_date;
     ok("bar: a clock that is put back doesn't bring yesterday back", due === "2027-01-07", due);
     w.APP_PREFS.time_format = "24h"; b.type("Call mom 11:59pm");
@@ -254,7 +255,7 @@ const studyTitles = (w) => [...w.document.querySelectorAll(".tl-event strong")].
     w.__ears.hear("Lab report…");
     ok("voice: the words are in the bar while they are spoken", b.input.value === "Lab report" && /^Listening…/.test(b.line()));
     w.__ears.hear("Lab report for tomorrow at 5:00 PM.", "Hashtag bio. 45 minutes. High priority…");
-    ok("voice: ...and are read like typed ones", b.line() === "“Lab report” Tomorrow, 5 PM · Biology · 45 min · High priority", b.line());
+    ok("voice: ...and are read like typed ones", b.line() === "“Lab report” Tomorrow, 5:00 PM · Biology · 45 min · High priority", b.line());
     w.__ears.hear("Lab report for tomorrow at 5:00 PM.", "Hashtag bio. 45 minutes. High priority.", "Add task.");
     await until(() => w.__posts.length);
     ok("voice: “add task” adds it", !on() && b.input.value === "" && JSON.stringify(w.__posts[0].body) === JSON.stringify(

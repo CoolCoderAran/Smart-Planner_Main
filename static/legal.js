@@ -1,35 +1,8 @@
 /* ==========================================================================
-   Syllabix — legal pages behaviour. Dependency-free.
-   - Mobile header menu
-   - Scroll-spy for the table of contents (desktop sidebar + mobile bar)
+   Syllabix — legal pages: the table of contents follows the text (desktop sidebar + mobile bar).
    ========================================================================== */
 (function () {
     'use strict';
-
-    /* ---- Mobile header menu ------------------------------------------------ */
-    var menuBtn = document.getElementById('lg-menu-btn');
-    var menu = document.getElementById('mobile-menu');
-
-    function setMenu(open) {
-        if (!menuBtn || !menu) return;
-        menu.hidden = !open;
-        menuBtn.setAttribute('aria-expanded', String(open));
-        var openIcon = menuBtn.querySelector('[data-icon="open"]');
-        var closeIcon = menuBtn.querySelector('[data-icon="close"]');
-        if (openIcon && closeIcon) {
-            openIcon.hidden = open;
-            closeIcon.hidden = !open;
-        }
-    }
-
-    if (menuBtn && menu) {
-        menuBtn.addEventListener('click', function () { setMenu(menu.hidden); });
-        document.addEventListener('keydown', function (e) { if (e.key === 'Escape') setMenu(false); });
-        document.addEventListener('click', function (e) {
-            if (!menu.hidden && !menu.contains(e.target) && !menuBtn.contains(e.target)) setMenu(false);
-        });
-        menu.addEventListener('click', function (e) { if (e.target.closest('a')) setMenu(false); });
-    }
 
     /* ---- Table of contents scroll-spy ------------------------------------- */
     var links = Array.prototype.slice.call(document.querySelectorAll('[data-toc-link]'));

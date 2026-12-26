@@ -18,7 +18,7 @@ function load(opts = {}) {
   const dom = new JSDOM(PAGE.replace(/data-tz="[^"]*"/, m => opts.tz ? `data-tz="${opts.tz}"` : m), { runScripts: "outside-only", url: "http://localhost/calendar" + (opts.search || ""), pretendToBeVisual: true, virtualConsole: vc });
   const w = dom.window; w.__errors = errors; w.__calls = []; w.__flags = opts.flags || {};
   w.matchMedia = (q) => ({ matches: q.includes("min-width: 1280px"), addEventListener() {}, removeEventListener() {} });
-  w.Element.prototype.scrollIntoView = function () {};
+  w.Element.prototype.scrollIntoView = function () { w.__scrolledTo = this.id; };
   w.navigator.clipboard = { writeText: async (t) => { w.__copied = t; } };
   const json = (data, status = 200) => ({ ok: status < 400, status, json: async () => data });
   w.fetch = trackRequests(w, async (url, o = {}) => {
@@ -26,17 +26,18 @@ function load(opts = {}) {
     w.__calls.push({ method, url, body: o.body, isForm: typeof o.body === "object" && o.body && o.body.constructor && o.body.constructor.name === "FormData" });
     if (method === "GET") {
       if (p === "/api/calendar/feed") return json(API.feed);
-      if (p === "/api/calendar/connections") return json(API.connections);
+      if (p === "/api/calendar/connections") return json(w.__flags.removed || API.connections);
       if (p === "/api/calendar/stats") return json(API.stats);
       if (p === "/api/calendar/subscription") return json(API.subscription);
     }
     if (p === "/api/calendar/sync") return json({ results: [{ status: "ok", pulled: 3, pushed: 1, deleted: 0, conflicts: 0 }], ...API.connections });
     if (p.startsWith("/api/calendar/connections/") && method === "PATCH") return json(API.connections);
+    if (p.startsWith("/api/calendar/connections/") && method === "DELETE") return json(w.__flags.removed = w.__flags.remaining);
     if (p === "/api/calendar/default-target") return json(API.connections);
     if (p === "/api/calendar/subscription/enable" || p === "/api/calendar/subscription/regenerate") return json({ enabled: true, url: "https://sp.example.com/calendar/feed/TOKEN" + (p.endsWith("regenerate") ? "2" : "1") + ".ics" });
     if (p === "/api/calendar/subscription/disable") return json({ enabled: false });
-    if (p === "/api/calendar/apple/connect") return w.__flags.appleFail ? json({ error: "Apple rejected the Apple ID or app-specific password." }, 401) : json({ created: 1, ...API.connections }, 201);
-    if (p === "/api/calendar/ics/import") return json({ result: { created: 2, updated: 1, unchanged: 0, skipped: 0 }, ...API.connections }, 201);
+    if (p === "/api/calendar/apple/connect") return w.__flags.appleFail ? json({ error: "Apple rejected the email or the app-specific password." }, 401) : json({ created: 1, ...API.connections }, 201);
+    if (p === "/api/calendar/ics/import") return json({ result: w.__flags.imported || { subscribed: true, total: 3, created: 3, updated: 0, unchanged: 0, skipped: 0 }, ...API.connections }, 201);
     return json({ message: "ok", success: true });
   });
   w.eval(fs.readFileSync(S + "theme-boot.js", "utf8"));
@@ -72,6 +73,8 @@ const titleOf = (el) => (el.querySelector(".ev-title, .ag-title") || el).textCon
     ok("week starts on the saved week-start day", ["2026-12-20", "2026-12-21"].includes(ws), ws);
     const lanes = C.layoutLanes([{ start: 10, end: 12 }, { start: 11, end: 13 }, { start: 12, end: 14 }, { start: 20, end: 21 }]);
     ok("overlap lanes: A/B side by side, C reuses A's lane, a lone event is full width", lanes[0].lane === 0 && lanes[1].lane === 1 && lanes[2].lane === 0 && lanes[0].lanes === 2 && lanes[2].lanes === 2 && lanes[3].lanes === 1);
+    const least = C.layoutLanes([{ start: 9, end: 9.1 }, { start: 9.2, end: 10 }, { start: 11, end: 11.2 }], 0.4);
+    ok("a very short event is drawn taller than it lasts, so what follows gets a lane beside it", least[0].lane !== least[1].lane && least[0].lanes === 2 && least[2].lanes === 1, JSON.stringify(least));
     ok("ago(): relative labels", C.ago(new Date(Date.now() - 120000).toISOString()) === "2m ago" && C.ago(new Date(Date.now() - 3 * 3600000).toISOString()) === "3h ago" && C.ago(null) === "never");
   }
 
@@ -103,7 +106,11 @@ const titleOf = (el) => (el.querySelector(".ev-title, .ag-title") || el).textCon
   /* ===== left rail ===== */
   const rows = $$(w, "#calList .cal-row").map(r => r.textContent.replace(/\s+/g, " ").trim());
   ok("rail lists Syllabix, Tasks, Sample data and each connection", ["Syllabix", "Tasks", "Sample data", "Google Calendar", "iCloud Home", "Canvas"].every(n => rows.some(r => r.includes(n))), rows);
-  ok("status badges: 'Synced 2m ago', 'Error', 'Synced 3h ago', 'Not connected'", rows.some(r => /Google Calendar\s*Synced [0-9]m ago/.test(r)) && rows.some(r => /iCloud Home\s*Error/.test(r)) && rows.some(r => r.includes("Synced 3h ago")) && rows.some(r => /Outlook\s*Not connected/.test(r)), rows);
+  ok("status badges: 'Synced 2m ago', 'Error', 'Synced 3h ago'", rows.some(r => /Google Calendar\s*Synced [0-9]m ago/.test(r)) && rows.some(r => /iCloud Home\s*Error/.test(r)) && rows.some(r => r.includes("Synced 3h ago")), rows);
+  ok("a provider that can't be connected here isn't offered", !rows.some(r => /Outlook/.test(r)), rows);
+  { const old = API.connections, providers = old.providers.map(p => p.id === "microsoft" ? { ...p, configured: true } : p); API.connections = { ...old, providers };
+    const w1 = load(); await settle(w1); API.connections = old;
+    ok("...and one that can is", $$(w1, "#calList .cal-row").some(r => /Outlook\s*Not connected/.test(r.textContent))); }
   ok("per-provider colour dots (class per provider)", ["p-google", "p-apple", "p-ics", "p-local", "p-sample"].every(c => $(w, "#calList ." + c)));
   const gSwitch = $(w, '[data-conn-visible="' + API.ids.conn_google + '"]');
   click(w, gSwitch); await settle(w);
@@ -156,40 +163,50 @@ const titleOf = (el) => (el.querySelector(".ev-title, .ag-title") || el).textCon
   click(w, $(w, "#newEventBtn")); await settle(w);
   ok("New opens a blank editor with Event/Task switch", !$(w, "#eventModal").hidden && !$(w, "#evKind").hidden && $(w, "#evTitle").value === "");
   submit(w, "#evForm"); ok("empty title is rejected inline", !$(w, "#evError").hidden && /title/i.test($(w, "#evError").textContent));
-  setVal(w, "#evTitle", "Dentist"); setVal(w, "#evDate", plus(w, 2)); setVal(w, "#evStart", "10:00"); setVal(w, "#evEnd", "09:00"); submit(w, "#evForm");
-  ok("end before start is rejected", /after the start/.test($(w, "#evError").textContent));
+  setVal(w, "#evTitle", "Dentist"); setVal(w, "#evDate", plus(w, 2)); setVal(w, "#evStart", "10:00");
+  ok("the end goes along when the start is moved", $(w, "#evEndDate").value === plus(w, 2) && $(w, "#evEnd").value === "11:00", $(w, "#evEndDate").value + " " + $(w, "#evEnd").value);
+  setVal(w, "#evEnd", "09:00");
+  ok("an end before the start is one after midnight: the end date goes along", $(w, "#evEndDate").value === plus(w, 3), $(w, "#evEndDate").value);
+  setVal(w, "#evEndDate", plus(w, 1)); submit(w, "#evForm");
+  ok("an end on an earlier day is rejected", /after the start/.test($(w, "#evError").textContent) && calls(w, "POST", "/api/calendar/events/add").length === 0, $(w, "#evError").textContent);
+  setVal(w, "#evEndDate", plus(w, 2));
   setVal(w, "#evEnd", "11:30"); setVal(w, "#evLocation", "Main St"); submit(w, "#evForm"); await settle(w);
   const add = calls(w, "POST", "/api/calendar/events/add")[0], payload = add && JSON.parse(add.body);
   ok("Save POSTs local-time ISO strings to /events/add", payload && payload.title === "Dentist" && payload.start_time === plus(w, 2) + "T10:00" && payload.end_time === plus(w, 2) + "T11:30" && payload.location === "Main St" && payload.is_all_day === false, add && add.body);
   ok("editor closes and the view reloads after saving", $(w, "#eventModal").hidden && calls(w, "GET", "/api/calendar/stats").length >= 2);
   click(w, $(w, "#newEventBtn")); await settle(w); setVal(w, "#evTitle", "Holiday"); setVal(w, "#evDate", plus(w, 3)); $(w, "#evAllDay").checked = true; $(w, "#evAllDay").dispatchEvent(new w.Event("change", { bubbles: true }));
   ok("all-day hides the time fields", $$(w, "[data-timed]").every(n => n.hidden)); submit(w, "#evForm"); await settle(w);
-  const ad = JSON.parse(calls(w, "POST", "/api/calendar/events/add")[1].body); ok("all-day payload uses plain dates", ad.is_all_day === true && ad.start_time === plus(w, 3) && ad.end_time === plus(w, 3));
+  const ad = JSON.parse(calls(w, "POST", "/api/calendar/events/add")[1].body); ok("all-day payload uses plain dates; the end is the day after the last one", ad.is_all_day === true && ad.start_time === plus(w, 3) && ad.end_time === plus(w, 4), JSON.stringify(ad));
   /* task */
   click(w, $(w, "#newEventBtn")); await settle(w); click(w, $(w, '#evKind [data-kind="task"]'));
-  ok("Task type shows task fields and hides event-only fields", !$(w, "[data-task-only]").hidden && $(w, "[data-event-only]").hidden);
+  ok("Task type shows task fields and hides event-only fields", !$(w, "[data-task-only]").hidden && $$(w, "[data-event-only]").every(n => n.hidden));
+  ok("...is called a new task with a due date and time, and starts with the student's own defaults", $(w, "#evTitleHead").textContent === "New task" && $(w, "#evDateLabel").textContent === "Due date" && $(w, "#evStartLabel").textContent === "Due time" &&
+    $(w, "#evStart").value === "23:59" && $(w, "#tkMinutes").value === "30" && $(w, "#tkPriority").value === "2", $(w, "#evStart").value);
   setVal(w, "#evTitle", "Read ch. 5"); setVal(w, "#evDate", plus(w, 1)); setVal(w, "#tkMinutes", "45"); submit(w, "#evForm"); await settle(w);
-  const tk = calls(w, "POST", "/planner/add")[0]; ok("tasks are created through the existing planner endpoint", tk && JSON.parse(tk.body).title === "Read ch. 5" && JSON.parse(tk.body).estimated_minutes === 45);
+  const tk = calls(w, "POST", "/planner/add")[0]; ok("a task is due when its form says so", JSON.parse(tk.body).due_date === plus(w, 1) && JSON.parse(tk.body).due_time === "23:59", tk.body); ok("tasks are created through the existing planner endpoint", tk && JSON.parse(tk.body).title === "Read ch. 5" && JSON.parse(tk.body).estimated_minutes === 45);
   await goto(w, today, "agenda");
   click(w, ag("Lab report")); await settle(w);
-  ok("clicking a task opens it as a task with a complete button", !$(w, "#evToggle").hidden && /Mark complete/.test($(w, "#evToggle").textContent) && $(w, "#tkSubject").value === "Chem" && $(w, "#tkPriority").value === "1");
+  ok("clicking a task opens it as a task with a complete button", !$(w, "#evToggle").hidden && /Mark done/.test($(w, "#evToggle").textContent) && $(w, "#tkSubject").value === "Chem" && $(w, "#tkPriority").value === "1");
   click(w, $(w, "#evToggle")); await settle(w); ok("complete posts to /planner/toggle", calls(w, "POST", "/planner/toggle/").length === 1);
-  /* delete needs a second click */
+  /* delete at once, with Undo */
   click(w, ag("Study group")); await settle(w); click(w, $(w, "#evDelete"));
-  ok("first Delete click only asks to confirm (nothing deleted)", /again to delete/.test($(w, "#evDelete").textContent) && calls(w, "POST", "/events/delete/").length === 0);
-  click(w, $(w, "#evDelete")); await settle(w); ok("second click deletes", calls(w, "POST", "/events/delete/").length === 1 && $(w, "#eventModal").hidden);
+  ok("Delete takes an event away at once, with Undo", !ag("Study group") && $(w, "#eventModal").hidden && $$(w, ".toast-text").some(t => t.textContent === "Deleted “Study group”."));
+  await settle(w); ok("...on the server too", calls(w, "POST", "/events/delete/" + API.ids.local).length === 1);
+  await settle(w); click(w, $$(w, ".toast:not(.leaving) .toast-action").pop()); await settle(w);
+  ok("...and Undo brings it back there as well", calls(w, "POST", "/events/restore/" + API.ids.local).length === 1);
 
   /* drag to create */
   await goto(w, today, "week");
   const col = $(w, '.wk-col[data-day="' + today + '"]'); col.getBoundingClientRect = () => ({ top: 0, left: 0, width: 100, height: 1344, right: 100, bottom: 1344 });
   col.dispatchEvent(new w.MouseEvent("mousedown", { bubbles: true, clientY: 10 * 56, button: 0 }));
   w.document.dispatchEvent(new w.MouseEvent("mousemove", { bubbles: true, clientY: 11 * 56 + 28 }));
-  ok("dragging shows a live selection ghost with the time range", !!$(w, ".wk-ghost") && /10:00 – 11:30/.test($(w, ".wk-ghost").textContent), $(w, ".wk-ghost") && $(w, ".wk-ghost").textContent);
+  ok("dragging shows a live selection ghost with the time range", !!$(w, ".wk-ghost") && /10:00 AM – 11:30 AM/.test($(w, ".wk-ghost").textContent), $(w, ".wk-ghost") && $(w, ".wk-ghost").textContent);
   w.document.dispatchEvent(new w.MouseEvent("mouseup", { bubbles: true }));
   ok("releasing opens the editor with the snapped 15-minute range", !$(w, "#eventModal").hidden && $(w, "#evDate").value === today && $(w, "#evStart").value === "10:00" && $(w, "#evEnd").value === "11:30", [$(w, "#evStart").value, $(w, "#evEnd").value]);
   key(w, "Escape");
   col.dispatchEvent(new w.MouseEvent("mousedown", { bubbles: true, clientY: 15 * 56, button: 0 })); w.document.dispatchEvent(new w.MouseEvent("mouseup", { bubbles: true }));
-  ok("a plain click on an empty slot creates a 1-hour event there", $(w, "#evStart").value === "15:00" && $(w, "#evEnd").value === "16:00"); key(w, "Escape");
+  ok("a plain click on an empty slot creates a 1-hour event there", $(w, "#evStart").value === "15:00" && $(w, "#evEnd").value === "16:00");
+  click(w, $(w, '#evKind [data-kind="task"]')); ok("...and a task from there is due at that time", $(w, "#evStart").value === "15:00", $(w, "#evStart").value); key(w, "Escape");
   await goto(w, today, "month");
   click(w, $(w, '.mo-cell[data-day="' + today + '"]')); await settle(w);
   ok("clicking a month cell starts an event at 9:00 that day", !$(w, "#eventModal").hidden && $(w, "#evDate").value === today && $(w, "#evStart").value === "09:00"); key(w, "Escape");
@@ -230,7 +247,7 @@ const titleOf = (el) => (el.querySelector(".ev-title, .ag-title") || el).textCon
   /* ===== connect dialog ===== */
   click(w, $(w, "#addCalendarBtn")); await settle(w);
   const cards = $$(w, ".cn-card"); ok("Add calendar lists all four providers", cards.length === 4);
-  const ms = cards.find(c => c.dataset.pick === "microsoft"); ok("Outlook is disabled with a clear setup hint when unconfigured", ms.disabled && /MS_CLIENT_ID/.test(ms.textContent));
+  const ms = cards.find(c => c.dataset.pick === "microsoft"); ok("Outlook can't be chosen where it isn't set up, and the reason is one for students", ms.disabled && /Not available here yet/.test(ms.textContent) && !/_ID|_SECRET|config/i.test(ms.textContent), ms.textContent);
   click(w, cards.find(c => c.dataset.pick === "apple")); ok("iCloud step explains app-specific passwords", !$(w, "#cnApple").hidden && /app-specific password/i.test($(w, "#cnApple").textContent));
   $(w, "#apPassword").setAttribute("autocomplete", "new-password"); ok("password field is type=password and not autofilled", $(w, "#apPassword").type === "password");
   w.__flags.appleFail = true; setVal(w, "#apAppleId", "me@icloud.com"); setVal(w, "#apPassword", "abcd-efgh-ijkl-mnop"); submit(w, "#appleForm"); await settle(w);
@@ -241,7 +258,13 @@ const titleOf = (el) => (el.querySelector(".ev-title, .ag-title") || el).textCon
   click(w, $(w, '#icsMode [data-mode="url"]')); ok("ICS 'Link' tab reveals URL + keep-in-sync option", !$(w, '[data-mode-panel="url"]').hidden && $(w, '[data-mode-panel="file"]').hidden && $(w, "#icsSubscribe").checked);
   setVal(w, "#icsUrl", "webcal://uni.example/feed.ics"); submit(w, "#icsForm"); await settle(w);
   const ic = calls(w, "POST", "/api/calendar/ics/import")[0]; ok("subscribing posts {url, subscribe:true}", ic && JSON.parse(ic.body).url === "webcal://uni.example/feed.ics" && JSON.parse(ic.body).subscribe === true);
-  ok("import result is summarised", /2 added, 1 updated/.test($(w, "#icsResult").textContent));
+  ok("a link says how much came in, and that it goes on", $(w, "#icsResult").textContent === "Done: 3 events added. It stays in sync by itself.", $(w, "#icsResult").textContent);
+  w.__flags.imported = { subscribed: true, total: 0, created: 0, updated: 0, unchanged: 0, skipped: 0 }; submit(w, "#icsForm"); await settle(w);
+  ok("...also if there is nothing in it yet", $(w, "#icsResult").textContent === "Nothing new in it right now. It stays in sync by itself." && $(w, "#icsError").hidden, $(w, "#icsResult").textContent);
+  click(w, $(w, '#icsMode [data-mode="text"]')); setVal(w, "#icsText", "BEGIN:VCALENDAR"); w.__flags.imported = { total: 3, created: 2, updated: 1, unchanged: 0, skipped: 1 }; submit(w, "#icsForm"); await settle(w);
+  ok("import result is summarised", $(w, "#icsResult").textContent === "Done: 2 added, 1 updated, 0 already there, 1 skipped.", $(w, "#icsResult").textContent);
+  w.__flags.imported = { total: 0, created: 0, updated: 0, unchanged: 0, skipped: 0 }; submit(w, "#icsForm"); await settle(w);
+  ok("a file without events for these years says so", $(w, "#icsResult").hidden && /no events in it/.test($(w, "#icsError").textContent), $(w, "#icsError").textContent);
   click(w, $(w, '#icsMode [data-mode="text"]')); setVal(w, "#icsText", ""); submit(w, "#icsForm"); ok("empty paste is rejected inline", /Paste the calendar text/.test($(w, "#icsError").textContent));
   const trapFirst = $$(w, "#connectModal button:not([disabled]):not([hidden]), #connectModal input:not([disabled]):not([type=hidden]), #connectModal textarea, #connectModal select"); const last = trapFirst[trapFirst.length - 1]; last.focus();
   w.document.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })); ok("Tab from the last control wraps inside the dialog (focus trap)", w.document.activeElement === trapFirst[0]);
@@ -271,6 +294,8 @@ const titleOf = (el) => (el.querySelector(".ev-title, .ag-title") || el).textCon
   ok("no script errors during the whole session", w.__errors.length === 0, w.__errors.join(";"));
 
   /* ===== OAuth return banners ===== */
+  { const w2 = load({ search: "?calendars=1" }); await settle(w2);
+    ok("“Open my calendars” in the settings leads to where they are added and removed", w2.document.getElementById("workspace").getAttribute("data-inspector") === "open" && w2.__scrolledTo === "inspConnect" && w2.location.search === "", [w2.__scrolledTo, w2.location.search]); }
   { const w2 = load({ search: "?gcal_readonly=1&gcal_connected=1" }); await settle(w2);
     ok("?gcal_readonly=1 shows the read-only warning with a Reconnect action", /read-only/.test($(w2, "#calAlerts").textContent) && /Reconnect/.test($(w2, "#calAlerts").textContent));
     ok("...and the query string is removed from the address bar", w2.location.search === ""); }
@@ -301,6 +326,50 @@ const titleOf = (el) => (el.querySelector(".ev-title, .ag-title") || el).textCon
     (await post()).answer({ error: "That day is full." }, 400); await until(() => !$(w3, "#eventModal").hidden);
     ok("reschedule refused: back on its day, and the window has what was typed", dayOf("Lab report") === String(Number(today.slice(8))) && !item("Lab report, final") && $(w3, "#evTitle").value === "Lab report, final" && $(w3, "#evDate").value === plus(w3, 3) && $(w3, "#evError").textContent === "That day is full.", dayOf("Lab report"));
     ok("tasks: no script errors", w3.__errors.length === 0, w3.__errors.join(";")); }
+
+  /* ===== events that last longer than a day, and what is due ===== */
+  { const old = API.feed, w5 = load(), at = (day, h) => new Date(w5.SPCal.zonedToMs(...day.split("-").map(Number), h, 0)).toISOString(), group = old.feed.find(e => e.title === "Study group"), base = "2026-12-28";
+    API.feed = { feed: [{ ...group, id: 9101, title: "Ski trip", start_time: at(base, 17), end_time: at("2026-12-30", 20) }, { ...group, id: 9102, title: "Night bus", start_time: at(base, 22), end_time: at("2026-12-29", 6) },
+      { ...old.feed.find(e => e.title === "Lab report"), id: 9103, due_date: base, due_time: "17:00", start_time: at(base, 16.5), end_time: at(base, 17) },
+      { ...old.feed.find(e => e.title === "Lab report"), id: 9104, title: "Essay", due_date: base, due_time: "23:59", is_all_day: 1, start_time: base, end_time: "2026-12-29" }] };
+    await goto(w5, base, "week");
+    const labels = (t) => [...new Set($$(w5, "#calView [data-id]").map(e => e.getAttribute("aria-label")).filter(l => l.startsWith(t)))];
+    ok("a trip over days says on which days it starts and ends", labels("Ski trip").join() === "Ski trip, Mon 5:00 PM to Wed 8:00 PM, Syllabix", labels("Ski trip"));
+    ok("...a night doesn't need them", labels("Night bus").join() === "Night bus, 10:00 PM to 6:00 AM, Syllabix", labels("Night bus"));
+    ok("a deadline says when it is due, not from when to when", labels("Lab report").join() === "Lab report, Due 5:00 PM, task, Syllabix" && labels("Essay").join() === "Essay, Due, task, Syllabix", labels("Lab report").concat(labels("Essay")));
+    await goto(w5, base, "agenda");
+    const times = (day) => $$(w5, ".ag-day").filter(d => d.querySelector(".num").textContent === day).flatMap(d => [...d.querySelectorAll(".ag-item")].map(i => i.querySelector(".ag-title").textContent + ": " + i.querySelector(".ag-time").textContent));
+    ok("agenda: the first day says from when, the last until when, one between is a whole day", times("28").includes("Ski trip: From 5:00 PM") && times("29").includes("Ski trip: All day") && times("30").includes("Ski trip: Until 8:00 PM"), times("28").concat(times("29"), times("30")));
+    ok("agenda: the date reads like a date", $(w5, ".ag-date .dow").textContent === "Mon, Dec", $(w5, ".ag-date .dow").textContent);
+    await goto(w5, base, "month");
+    const chips = (day) => $$(w5, `.mo-cell[data-day="${day}"] .mo-chip`).filter(c => /Ski trip/.test(c.textContent)).map(c => c.textContent);
+    ok("month: the time is only on the day it starts", chips(base).join() === "5pmSki trip" && chips("2026-12-29").join() === "Ski trip", chips(base).concat(chips("2026-12-29")));
+    ok("the side bar counts what is in view", /Syllabix2 in view/.test($(w5, "#calList").textContent.replace(/\s+/g, " ").replace("Syllabix ", "Syllabix")), $(w5, "#calList").textContent);
+    await goto(w5, "2027-02-01", "day"); ok("...and nothing else", /0 in view/.test($(w5, "#calList").textContent), $(w5, "#calList").textContent);
+    /* the form knows both days */
+    await goto(w5, base, "week"); click(w5, $$(w5, "#calView [data-id='9101']")[0]); await settle(w5);
+    ok("the form of a long event has both its days", ["evDate", "evStart", "evEndDate", "evEnd"].map(i => $(w5, "#" + i).value).join(" ") === "2026-12-28 17:00 2026-12-30 20:00", ["evDate", "evStart", "evEndDate", "evEnd"].map(i => $(w5, "#" + i).value).join(" "));
+    setVal(w5, "#evTitle", "Ski trip!"); submit(w5, "#evForm"); await settle(w5);
+    const sent = JSON.parse(calls(w5, "POST", "/api/calendar/events/update/9101")[0].body);
+    ok("...so a new name is all that changes", sent.title === "Ski trip!" && sent.start_time === "2026-12-28T17:00" && sent.end_time === "2026-12-30T20:00" && !("category" in sent), JSON.stringify(sent));
+    /* a refresh in the background leaves the keyboard where it is */
+    await goto(w5, base, "week"); const bus = $$(w5, "#calView [data-id='9102']")[0]; bus.focus(); w5.SPCal.go(0); await settle(w5);
+    ok("a refresh leaves the keyboard focus where it was", w5.document.activeElement !== bus && w5.document.activeElement.getAttribute("data-id") === "9102", w5.document.activeElement.outerHTML.slice(0, 80));
+    ok("long events: no script errors", w5.__errors.length === 0, w5.__errors.join(";")); API.feed = old; }
+
+  /* ===== a calendar can be removed again ===== */
+  { const w6 = load(); await settle(w6); const id = API.ids.conn_ics, row = () => $$(w6, ".conn-list li").find(l => /Canvas/.test(l.textContent));
+    ok("the panel lists every calendar", $$(w6, ".conn-list li").length === API.connections.connections.length && !!row());
+    click(w6, row().querySelector("[data-remove]")); await settle(w6);
+    ok("Remove says first what happens", /Its events go from Syllabix/.test(row().textContent) && calls(w6, "DELETE", "/api/calendar/connections/").length === 0 && w6.document.activeElement.hasAttribute("data-keep"), row().textContent);
+    click(w6, row().querySelector("[data-keep]")); await settle(w6);
+    ok("Keep keeps it", !/Its events go/.test(row().textContent) && calls(w6, "DELETE", "/api/calendar/connections/").length === 0 && w6.document.activeElement === row().querySelector("[data-remove]"));
+    { const google = () => $$(w6, ".conn-list li").find(l => l.matches(".p-google")); click(w6, google().querySelector("[data-remove]")); await settle(w6);
+      ok("...and of a calendar that our events are sent to, that these stay", /What came from it goes from Syllabix, what you made here stays\. In Google Calendar nothing changes\./.test(google().textContent), google().textContent);
+      click(w6, google().querySelector("[data-keep]")); await settle(w6); }
+    w6.__flags.remaining = { ...API.connections, connections: API.connections.connections.filter(c => c.id !== id) };
+    click(w6, row().querySelector("[data-remove]")); await settle(w6); click(w6, row().querySelector("[data-remove-now]")); await settle(w6);
+    ok("Remove removes it, and says so", calls(w6, "DELETE", "/api/calendar/connections/" + id).length === 1 && !row() && $$(w6, ".toast-text").some(t => t.textContent === "Removed “Canvas”."), $$(w6, ".toast-text").map(t => t.textContent)); }
 
   /* ===== why a study block is where it is ===== */
   { const w4 = load(); await settle(w4); const why = { kind: "peak", icon: "flame", text: "In your best focus hours · <3 h before it’s due", facts: ["In your best focus hours", "Unlocks “Essay”"] };

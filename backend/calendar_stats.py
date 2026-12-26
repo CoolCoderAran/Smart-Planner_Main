@@ -32,15 +32,20 @@ def _week_bounds(now_local, week_start):
     return start, start + timedelta(days=7)
 
 
-def _scheduled_hours(conn, user_id, start_dt, end_dt):
-    row = conn.execute(
-        f"""SELECT COALESCE(SUM(EXTRACT(EPOCH FROM (e.end_time::timestamp - e.start_time::timestamp))) / 3600.0, 0) AS hours,
-                   COUNT(*) AS events
+def _scheduled_hours(conn, user_id, moments):
+    """``[(hours, events)]`` for each stretch between two of these ``moments``. An event over a border counts on both sides, each time
+    with the part that lies there."""
+    edges = [utc_text(moment) for moment in moments]
+    found = {row["n"]: (float(row["hours"]), row["events"]) for row in conn.execute(
+        f"""SELECT part.n, COUNT(*) AS events,
+                   SUM(EXTRACT(EPOCH FROM (LEAST(e.end_time, part.till)::timestamp - GREATEST(e.start_time, part.since)::timestamp))) / 3600.0 AS hours
               {FROM_VISIBLE}
+              JOIN unnest(%s::text[], %s::text[]) WITH ORDINALITY AS part(since, till, n)
+                ON e.start_time < part.till AND (e.end_time > part.since OR e.start_time >= part.since)
              WHERE e.user_id = %s AND e.is_deleted = 0 AND e.is_all_day = 0 AND {VISIBLE}
-               AND e.start_time >= %s AND e.start_time < %s""",
-        (user_id, utc_text(start_dt), utc_text(end_dt))).fetchone()
-    return float(row["hours"]), int(row["events"])
+             GROUP BY part.n""",
+        (edges[:-1], edges[1:], user_id)).fetchall()}
+    return [found.get(n, (0.0, 0)) for n in range(1, len(edges))]
 
 
 def _pairs(events):
@@ -75,21 +80,13 @@ def compute(conn, user_id, now=None):
     # ---- scheduled hours: this week vs last -----------------------------------------------------
     this_start, this_end = _week_bounds(now, week_start)
     last_start = this_start - timedelta(days=7)
-    this_hours, this_events = _scheduled_hours(conn, user_id, this_start, this_end)
-    last_hours, last_events = _scheduled_hours(conn, user_id, last_start, this_start)
+    (last_hours, last_events), (this_hours, this_events) = _scheduled_hours(conn, user_id, (last_start, this_start, this_end))
     delta = None if last_hours == 0 else round((this_hours - last_hours) / last_hours * 100)
 
     # ---- busiest day, counted between local midnights: PostgreSQL may not know the name of the student's zone ----
-    midnights = [this_start + timedelta(days=i) for i in range(7)]
-    busiest = conn.execute(
-        f"""SELECT width_bucket(e.start_time, %s::text[]) - 1 AS day,
-                   SUM(EXTRACT(EPOCH FROM (e.end_time::timestamp - e.start_time::timestamp))) / 3600.0 AS hours
-              {FROM_VISIBLE}
-             WHERE e.user_id = %s AND e.is_deleted = 0 AND e.is_all_day = 0 AND {VISIBLE}
-               AND e.start_time >= %s AND e.start_time < %s
-             GROUP BY 1 ORDER BY hours DESC, day LIMIT 1""",
-        ([utc_text(m) for m in midnights], user_id, utc_text(this_start), utc_text(this_end))).fetchone()
-    busiest_day = midnights[busiest["day"]] if busiest else None
+    midnights = [this_start + timedelta(days=i) for i in range(8)]
+    by_day = _scheduled_hours(conn, user_id, midnights)
+    busiest = max(range(7), key=lambda day: by_day[day][0]) if any(events for _hours_, events in by_day) else None
 
     # ---- overlapping (conflicting) events this week -----------------------------------------------------
     overlaps = _overlaps(conn, user_id, this_start, this_end)
@@ -102,13 +99,15 @@ def compute(conn, user_id, now=None):
         day_start = datetime.combine(day, datetime.min.time(), tzinfo=tz)
         rows = conn.execute(
             f"""SELECT e.start_time, e.end_time {FROM_VISIBLE}
-                 WHERE e.user_id = %s AND e.is_deleted = 0 AND e.is_all_day = 0 AND {VISIBLE}
+                 WHERE e.user_id = %s AND e.is_deleted = 0 AND e.is_all_day = 0 AND e.transparency <> 'transparent' AND {VISIBLE}
                    AND e.start_time < %s AND e.end_time > %s ORDER BY e.start_time""",
             (user_id, utc_text(day_start + timedelta(days=1)), utc_text(day_start))).fetchall()
         busy = []
         for r in rows:
             s, e = to_local(r["start_time"], tz), to_local(r["end_time"], tz)
-            busy.append((max((s - day_start).total_seconds() / 60, work_start), min((e - day_start).total_seconds() / 60, work_end)))
+            s, e = max((s - day_start).total_seconds() / 60, work_start), min((e - day_start).total_seconds() / 60, work_end)
+            if s < e:                           # it takes some of the working hours (a deadline from another calendar takes no time)
+                busy.append((s, e))
         cursor_min = max(work_start, (now - day_start).total_seconds() / 60 if offset == 0 else work_start)
         for s, e in sorted(busy):
             if s - cursor_min >= MIN_FOCUS_WINDOW_MIN:
@@ -116,16 +115,15 @@ def compute(conn, user_id, now=None):
             cursor_min = max(cursor_min, e)
         if work_end - cursor_min >= MIN_FOCUS_WINDOW_MIN:
             windows.append((day, cursor_min, work_end))
-    focus = [{"date": d.isoformat(), "weekday": d.strftime("%a"), "start": clock_at(a, use_24h),
-              "end": clock_at(b, use_24h), "minutes": int(b - a)} for d, a, b in windows]
-    focus_longest = sorted(focus, key=lambda w: -w["minutes"])[:MAX_WINDOWS]
-    focus_longest.sort(key=lambda w: (w["date"], w["start"]))
+    focus = [{"date": d.isoformat(), "weekday": d.strftime("%a"), "start": clock_at(a, use_24h), "end": clock_at(b, use_24h),
+              "start_min": int(a), "minutes": int(b - a)} for d, a, b in windows]
+    focus_longest = sorted(sorted(focus, key=lambda w: -w["minutes"])[:MAX_WINDOWS], key=lambda w: (w["date"], w["start_min"]))
 
     # ---- next 72 hours --------------------------------------------------------------------------------------
-    h72, ev72 = _scheduled_hours(conn, user_id, now, now + timedelta(hours=72))
+    h72, ev72 = _scheduled_hours(conn, user_id, (now, now + timedelta(hours=72)))[0]
     try:
         tasks = dashboard_data.fetch_active_tasks(conn, user_id)
-        workspace = dashboard_data.build(conn, user_id, tz, now, prefs, tasks, show_events=True)
+        workspace = dashboard_data.build(conn, user_id, tz, now, prefs, tasks)
         pressure = {k: workspace["pressure"][k] for k in ("level", "label", "pct", "task_count", "work_hours", "capacity_hours")}
     except Exception:  # noqa: BLE001 - stats must still render without the task model
         conn.rollback()
@@ -150,8 +148,8 @@ def compute(conn, user_id, now=None):
             "start": this_start.date().isoformat(), "scheduled_hours": round(this_hours, 1), "events": this_events,
             "last_week_hours": round(last_hours, 1), "last_week_events": last_events, "delta_pct": delta,
         },
-        "busiest_day": ({"date": busiest_day.date().isoformat(), "weekday": busiest_day.strftime("%A"),
-                         "hours": round(float(busiest["hours"]), 1)} if busiest else None),
+        "busiest_day": ({"date": midnights[busiest].date().isoformat(), "weekday": midnights[busiest].strftime("%A"),
+                         "hours": round(by_day[busiest][0], 1)} if busiest is not None else None),
         "overlap_conflicts": int(overlaps),
         "focus_windows": focus_longest,
         "focus_free_hours": _hours(sum(w["minutes"] for w in focus)),

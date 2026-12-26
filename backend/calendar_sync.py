@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 
 from flask import Blueprint, jsonify, request
 
@@ -8,15 +8,30 @@ from validator import validate_schedule
 import calendar_engine
 import planner
 import trust
-from revisions import RevisionRecorder
+from revisions import RevisionRecorder, revive_events
 import db
-from scheduling_data import STUDY_BLOCK_SOURCES
-from timezones import parse_utc, plausible, user_zone, utc_iso, utc_text
+from scheduling_data import STUDY_BLOCK_SOURCES, task_deadline
+from timezones import count, parse_utc, plausible, user_zone, utc_iso, utc_text
 
 
 calendar_bp = Blueprint("calendar", __name__, url_prefix="/api/calendar")
 MAX_DESCRIPTION_LENGTH = 5000
 CLOCKS_CHANGE = "End time must be after start time: the clocks are set forward in between."
+
+
+DEADLINE_MARK = timedelta(minutes=30)       # how tall a deadline is among the hours of a day: it ends when the task is due
+
+
+def _deadline_mark(due):
+    """Where the calendar shows that a task is due: ``(start, end, is_all_day)`` in the student's time. Any time that day (11:59 PM,
+    which is also what no time means) is a line at the top of the day, like in the .ics export. A time of its own is a mark that ends
+    then. Neither is ever on another day than the one the task is due on."""
+    midnight = datetime.combine(due.date(), time.min, tzinfo=due.tzinfo)
+    if (due.hour, due.minute) == (23, 59):
+        return midnight, midnight + timedelta(days=1), True
+    if due == midnight:
+        return due, due + DEADLINE_MARK, False
+    return max(midnight, due - DEADLINE_MARK), due, False
 
 
 def _feed_time(value, is_all_day):
@@ -154,13 +169,14 @@ def get_feed(user_id):
             e.is_all_day,
             e.planner_task_id,
             e.google_event_id,
-            e.provider,
+            CASE WHEN e.connection_id IS NULL THEN 'local' ELSE e.provider END AS provider,
             e.connection_id,
             e.sync_status,
             e.conflict_note,
             e.sync_error,
             e.is_sample,
             e.source = ANY(%s) AS is_study_block,
+            e.source = 'google' AS from_google,
             (c.id IS NOT NULL AND (c.provider = 'ics' OR NOT c.can_write)) AS read_only,
             'event' AS entity_type
         FROM events e
@@ -189,11 +205,8 @@ def get_feed(user_id):
             event["is_all_day"],
         )
 
-    linked_task_ids = {
-        row["planner_task_id"]
-        for row in events
-        if row["planner_task_id"]
-    }
+    # Until migration 0012 every event from Google was a task as well. Those that are left are on the calendar as the event.
+    mirrored_task_ids = {event["planner_task_id"] for event in events if event.pop("from_google")}
 
     cursor.execute(
         """
@@ -216,33 +229,14 @@ def get_feed(user_id):
 
     raw_tasks = cursor.fetchall()
     projected_tasks = []
+    since, till = (bound + " 00:00:00" if len(bound) == 10 else bound for bound in (start_bound, end_bound))
 
     for task in raw_tasks:
-        if task["id"] in linked_task_ids:
+        due = task_deadline(task["due_date"], task["due_time"], user_tz)
+        if task["id"] in mirrored_task_ids or due is None or not plausible(due):
             continue
-
-        due_date = task["due_date"]
-        due_time = task["due_time"] or "23:59"
-
-        # Task due dates/times are stored in the user's local time; convert
-        # them to UTC so they compare correctly with the UTC range bounds.
-        try:
-            start_local = datetime.strptime(
-                f"{due_date} {due_time}",
-                "%Y-%m-%d %H:%M",
-            ).replace(tzinfo=user_tz)
-            end_local = start_local + timedelta(
-                minutes=task["estimated_minutes"] or 30
-            )
-            start_iso = utc_text(start_local)
-            end_iso = utc_text(end_local)
-        except (ValueError, OverflowError):
-            continue
-
-        if not (
-            start_iso < end_bound
-            and end_iso > start_bound
-        ):
+        start, end, any_time = _deadline_mark(due)
+        if not (utc_text(start) < till and utc_text(end) > since):
             continue
 
         projected_tasks.append({
@@ -255,14 +249,14 @@ def get_feed(user_id):
             ),
             "location": "",
             "category": task["category"] or "Task",
-            "start_time": utc_iso(start_local),
-            "end_time": utc_iso(end_local),
-            "is_all_day": 0,
+            "start_time": start.date().isoformat() if any_time else utc_iso(start),
+            "end_time": end.date().isoformat() if any_time else utc_iso(end),
+            "is_all_day": int(any_time),
             "completed": task["completed"],
             "priority": task["priority"],
             "estimated_minutes": task["estimated_minutes"],
             "subject": task["category"] if task["category"] != "Task" else "",
-            "due_date": due_date,
+            "due_date": task["due_date"],
             "due_time": task["due_time"],
             "entity_type": "task",
         })
@@ -389,7 +383,7 @@ def update_calendar_event(user_id, event_id):
 
     cursor.execute(
         """
-        SELECT e.id, (c.id IS NOT NULL AND (c.provider = 'ics' OR NOT c.can_write)) AS read_only
+        SELECT e.id, e.description, e.location, e.category, (c.id IS NOT NULL AND (c.provider = 'ics' OR NOT c.can_write)) AS read_only
         FROM events e
         LEFT JOIN calendar_connections c ON c.id = e.connection_id
         WHERE e.id = %s
@@ -408,11 +402,15 @@ def update_calendar_event(user_id, event_id):
         )
     if existing["read_only"]:
         return api_error(
-            "This event comes from a read-only calendar, so it can't be edited here. "
+            "This event comes from a read-only calendar, so it can’t be edited here. "
             "You can hide it by deleting it.",
             "EVENT_READ_ONLY",
             403,
         )
+
+    for kept in ("description", "location", "category"):          # what the form doesn't have stays as it is
+        if kept not in payload:
+            data[kept] = existing[kept]
 
     cursor.execute(
         """
@@ -492,9 +490,28 @@ def delete_calendar_event(user_id, event_id):
     }), 200
 
 
+@calendar_bp.route("/events/restore/<int:event_id>", methods=["POST"])
+@require_auth
+def restore_calendar_event(user_id, event_id):
+    """Undo for a deleted event. One that was deleted in the other calendar as well is created there again."""
+    conn = db.get_db()
+    row = conn.execute("SELECT 1 FROM events WHERE id = %s AND user_id = %s AND is_deleted = 1 FOR UPDATE", (event_id, user_id)).fetchone()
+    if row is None:
+        return api_error("There is nothing to undo.", "NOTHING_TO_UNDO", 409)
+    revive_events(conn, user_id, [event_id])
+    conn.execute("UPDATE events SET is_deleted = 0, updated_at = CURRENT_TIMESTAMP WHERE id = %s AND user_id = %s", (event_id, user_id))
+    queued = calendar_engine.after_local_change(conn, user_id, event_id, "update")
+    conn.commit()
+    if queued:
+        calendar_engine.schedule_push(user_id)
+    return jsonify({"message": "Event restored"})
+
+
 @calendar_bp.route("/apply-schedule", methods=["POST"])
 @require_auth
 def apply_schedule(user_id):
+    import ai  # local import: ai.py depends on modules that use this one
+
     payload = json_body()
     blocks = payload.get("blocks")
 
@@ -527,7 +544,7 @@ def apply_schedule(user_id):
         if block["end"] <= block["start"]:
             return api_error(CLOCKS_CHANGE, "VALIDATION_ERROR", 400)
     db.lock_user_schedule(conn, user_id)
-    recorder = RevisionRecorder(conn, user_id, "chat_apply", f"Syllabix AI added {len(sanitized)} study block(s)")
+    recorder = RevisionRecorder(conn, user_id, "chat_apply", f"Syllabix AI added {count(len(sanitized), 'study block')}")
     owned = planner.owned_ids(conn, user_id, {block["task_id"] for block in sanitized} - {None})
     created_ids = [row["id"] for row in db.each(
         conn,
@@ -540,15 +557,13 @@ def apply_schedule(user_id):
         recorder.created("event", new_id)
     queued = calendar_engine.after_local_change(conn, user_id, created_ids, "create")
     revision_id = recorder.finish()
+    ai.settle_proposals(conn, user_id, payload.get("message_id"), blocks=blocks)
     conn.commit()
     if queued:
         calendar_engine.schedule_push(user_id)
 
     return jsonify({
-        "message": (
-            f"Applied {len(created_ids)} "
-            "schedule block(s) to your Calendar."
-        ),
+        "message": f"{count(len(created_ids), 'study block')} added to your calendar.",
         "event_ids": created_ids,
         "revision_id": revision_id,
     }), 201

@@ -54,7 +54,7 @@ def scheduler_config(now, tz=NEW_YORK, **kw):
 
 def crunch_week(now):
     """An over-full week: a 300-minute prerequisite with two tight dependents, a lecture-heavy
-    Monday and a lab Tuesday (the Rescue My Week scenario)."""
+    Monday and a lab Tuesday (the Rescue my week scenario)."""
     import mcts_scheduler as m
     tasks = [m.TaskSpec(1, "Data cleaning", 300, deadline=now + timedelta(days=2), priority=1, course="Stats"),
              m.TaskSpec(2, "Results section", 240, deadline=now + timedelta(days=3), priority=1, depends_on=(1,)),

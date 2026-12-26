@@ -1,8 +1,7 @@
 /* Shared Playwright harness for the e2e scripts (run by tests/e2e/test_*.py against a live server).
  *
- * Hermetic: the pages load Alpine.js, Lucide and Google Fonts from CDNs; those requests are served
- * from pinned local copies (tests/e2e/package.json) and every other external request is blocked
- * and reported, so a run never depends on the network.
+ * Hermetic: all scripts come from our own server. The typeface (Google Fonts) is left out, and every other
+ * request to somebody else is blocked and reported, so a run never depends on the network.
  *
  * Output protocol (parsed by tests/support/node.py): one "PASS name" / "FAIL name  [detail]" line per
  * check; exit code 1 if anything failed.
@@ -11,11 +10,6 @@
  * step before it: npx playwright show-trace tests/e2e/.out/<name>.zip */
 const path = require("path");
 const { chromium } = require("playwright");
-
-const LOCAL = [
-  [/cdn\.jsdelivr\.net\/npm\/alpinejs@[\d.]+\/dist\/cdn\.min\.js/, require.resolve("alpinejs/dist/cdn.min.js"), "application/javascript"],
-  [/unpkg\.com\/lucide@[\d.]+\/dist\/umd\/lucide\.min\.js/, require.resolve("lucide/dist/umd/lucide.min.js"), "application/javascript"],
-];
 
 let pass = 0, fail = 0;
 function check(name, ok, detail) {
@@ -32,8 +26,6 @@ async function open(base, viewport, { isMobile = false, javaScriptEnabled = true
   await context.route(/^https?:\/\//, async route => {
     const url = route.request().url();
     if (url.startsWith(base)) return route.continue();
-    const local = LOCAL.find(([re]) => re.test(url));
-    if (local) return route.fulfill({ path: local[1], contentType: local[2] });
     if (/fonts\.(googleapis|gstatic)\.com/.test(url)) return route.fulfill({ status: 200, contentType: "text/css", body: "" });
     problems.push("unexpected external request: " + url);
     return route.abort();

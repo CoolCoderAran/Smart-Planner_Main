@@ -82,7 +82,7 @@ def test_every_ai_feature_shares_the_daily_quota(client, use_ai, sql, surface):
         (datetime.now(timezone.utc) + timedelta(minutes=10)).replace(tzinfo=None), ai.MAX_DAILY_REQUESTS)
     fake = use_ai(completion(refusal="never asked"))
     r = client.post(SURFACES[surface][0], json=SURFACES[surface][1])
-    assert r.status_code == 429 and r.get_json()["code"] == "RATE_LIMITED" and "Daily AI request limit" in r.get_json()["error"]
+    assert r.status_code == 429 and r.get_json()["code"] == "RATE_LIMITED" and "used your 50 AI requests" in r.get_json()["error"]
     assert fake.calls == []
 
 

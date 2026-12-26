@@ -1,10 +1,13 @@
 from datetime import datetime, timedelta, timezone
+from itertools import chain
 import re
 from flask import Blueprint, current_app, jsonify, render_template, request, redirect
+from itsdangerous import BadData, URLSafeSerializer
 from psycopg import sql
 
 import achievements
 import milestones
+import planner_nlp
 import settings_store
 from api import api_error, json_body, truthy, wants_json, whole_number
 from auth import require_auth
@@ -16,6 +19,12 @@ MAX_BATCH_TASKS = 100
 MAX_UNDO_TASKS = 5_000          # a batch with everything below it
 MAX_SUBTASK_LEVELS = 20
 MAX_TITLE_LENGTH = 255
+MAX_NOTES_LENGTH = 20_000       # every check-in after a focus session may add a line
+RECURRENCE_RE = re.compile(r"^(daily|weekly:(mon|tue|wed|thu|fri|sat|sun)(,(mon|tue|wed|thu|fri|sat|sun)){0,6})$")
+EDITABLE = ("title", "subject", "priority", "estimated_minutes", "due_date", "due_time", "notes", "recurrence")
+# What a step has in common with its task, until the student gives it something of its own.
+TOGETHER = (("due_date", "due_time"), ("priority",), ("subject",))
+GO_ALONG = tuple(chain(*TOGETHER))
 
 
 def _user_today_date(user_id):
@@ -33,98 +42,51 @@ def _check_achievements_safely(user_id):
         )
 
 
-def parse_natural_language_input(title_str, user_id):
-    """
-    Parses Todoist-style shortcuts inside task titles:
-    - Priority: p1 (High), p2 (Medium), p3 (Low)
-    - Relative dates: 'today', 'tomorrow'
-    """
-    priority = 2
-    due_date = None
-    due_time = None
-
-    prio_match = re.search(r'\b[pP]([1-3])\b', title_str)
-    if prio_match:
-        priority = int(prio_match.group(1))
-        title_str = re.sub(r'\b[pP][1-3]\b', '', title_str)
-
-    for word, days in (("today", 0), ("tomorrow", 1)):
-        rest = re.sub(rf"\b{word}\b(?!['’]s\b)", "", title_str, flags=re.IGNORECASE)       # not in "today's lecture"
-        if rest != title_str:
-            title_str = rest
-            due_date = (_user_today_date(user_id) + timedelta(days=days)).isoformat()
-            due_time = "23:59"
-            break
-
-    clean_title = re.sub(r'\s+', ' ', title_str).strip()
-    return clean_title, priority, due_date, due_time
-
-
 def validate_task_input(data, user_id):
-    raw_title = str(data.get("title", "")).strip()
-    if not raw_title:
+    """The columns of a task out of the fields of a form, or what is wrong with them. The title stays as it is: words such as
+    "tomorrow" and "p1" are only read by the bars for new tasks, which show what they have understood (planner_nlp)."""
+    title = " ".join(str(data.get("title") or "").split())
+    if not title:
         return None, "Task title cannot be empty or whitespace."
-
-    clean_title, parsed_prio, parsed_date, parsed_time = parse_natural_language_input(
-        raw_title, user_id=user_id
-    )
-    if not clean_title:
-        return None, "Task title cannot be empty after shortcuts are removed."
-
-    if len(clean_title) > MAX_TITLE_LENGTH:
+    if len(title) > MAX_TITLE_LENGTH:
         return None, f"Task title exceeds maximum length of {MAX_TITLE_LENGTH} characters."
+    defaults = settings_store.get_task_defaults(user_id)
 
-    task_defaults = settings_store.get_task_defaults(user_id)
-    subject = (
-        str(data.get("subject") or task_defaults["default_subject"]).strip()[:100]
-        or task_defaults["default_subject"]
-    )
-
-    # An explicit p1/p2/p3 shortcut typed in the title wins over the form default.
-    priority_map = {"1": 1, "2": 2, "3": 3}
-    if re.search(r'\b[pP][1-3]\b', raw_title):
-        priority = parsed_prio
-    else:
-        fallback_priority = parsed_prio if "priority" in data else task_defaults["default_priority"]
-        priority = priority_map.get(str(data.get("priority", fallback_priority)), fallback_priority)
-
-    estimated_minutes = whole_number(data.get("estimated_minutes", task_defaults["default_task_minutes"]))
+    estimated_minutes = whole_number(data.get("estimated_minutes", defaults["default_task_minutes"]))
     if estimated_minutes is None:
         return None, "Estimated duration must be a valid integer."
-    if estimated_minutes <= 0 or estimated_minutes > 1440:
+    if not 0 < estimated_minutes <= 1440:
         return None, "Estimated minutes must be between 1 and 1440."
 
-    raw_date = str(data.get("due_date") or parsed_date or "").strip()
-    if not raw_date:
-        due_date = None
-    else:
+    recurrence = data.get("recurrence") or None
+    if recurrence is not None and not RECURRENCE_RE.match(str(recurrence)):
+        return None, "Recurrence must look like daily or weekly:mon,wed."
+
+    due_date = str(data.get("due_date") or "").strip() or None
+    if due_date:
         try:
-            due_date = parse_day(raw_date).isoformat()
+            due_date = parse_day(due_date).isoformat()
         except ValueError:
             return None, "Invalid due date format. Expected YYYY-MM-DD."
+    elif recurrence:
+        due_date = planner_nlp.next_occurrence(recurrence, _user_today_date(user_id)).isoformat()
 
-    raw_time = str(data.get("due_time") or parsed_time or (task_defaults["default_due_time"] if due_date else "")).strip()
-    if not raw_time:
-        due_time = None
-    else:
+    due_time = str(data.get("due_time") or (defaults["default_due_time"] if due_date else "")).strip() or None
+    if due_time:
         try:
-            due_time = datetime.strptime(raw_time, "%H:%M").strftime("%H:%M")
+            due_time = datetime.strptime(due_time, "%H:%M").strftime("%H:%M")
         except ValueError:
             return None, "Invalid due time format. Expected HH:MM."
 
     return {
-        "title": clean_title,
-        "subject": subject,
-        "priority": priority,
+        "title": title,
+        "subject": str(data.get("subject") or "").strip()[:100] or defaults["default_subject"],
+        "priority": {"1": 1, "2": 2, "3": 3}.get(str(data.get("priority")), defaults["default_priority"]),
         "estimated_minutes": estimated_minutes,
         "due_date": due_date,
         "due_time": due_time,
-        # None means "leave existing notes untouched" (e.g. calendar drag-and-drop).
-        "notes": (
-            str(data.get("notes") or "").strip()[:5000]
-            if "notes" in data
-            else None
-        ),
+        "notes": str(data.get("notes") or "").strip()[:MAX_NOTES_LENGTH],
+        "recurrence": recurrence,
     }, None
 
 
@@ -215,7 +177,49 @@ def _delete(conn, user_id, task_ids):
 def _undo(action, task_ids, created_ids=()):
     """What /planner/undo needs to take this back: exactly the tasks that it changed. A subtask that had been ticked or
     deleted before is not among them, so it stays that way."""
-    return {"action": action, "task_ids": sorted(task_ids), "created_ids": sorted(filter(None, created_ids))}
+    return {"action": action, "task_ids": sorted(task_ids), "created_ids": sorted(created_ids)}
+
+
+def change_tasks(conn, user_id, task_ids, changes):
+    """Set these columns of these tasks. The steps below them that are due at the same time, have the same priority or belong to
+    the same course as their task go along with it. Returns ``{task id: {column: what it was}}`` of all that have changed."""
+    before = {}
+    for columns in (*TOGETHER, tuple(name for name in changes if name not in GO_ALONG)):
+        new = {name: changes[name] for name in columns if name in changes}
+        if not new:
+            continue
+        sets = [sql.SQL("{} = {}").format(sql.Identifier(name), sql.Placeholder(name)) for name in new]
+        if new.get("due_date") and "due_time" not in new:               # a day without a time is over at midnight
+            sets.append(sql.SQL("due_time = COALESCE(due_time, '23:59')"))
+        names, along = (columns if columns in TOGETHER else tuple(new)), sql.SQL("FALSE")
+        if columns in TOGETHER:
+            along = sql.SQL(" AND ").join(sql.SQL("t.{0} IS NOT DISTINCT FROM f.{0}").format(sql.Identifier(name)) for name in columns)
+            if columns != ("subject",):                                 # (what is done keeps its date, but not a wrong course)
+                along += sql.SQL(" AND t.completed = 0")
+        rows = conn.execute(
+            sql.SQL("""WITH RECURSIVE f AS (
+                           SELECT id, due_date, due_time, priority, subject FROM planner_tasks
+                            WHERE user_id = %(user)s AND is_deleted = 0 AND id = ANY(%(ids)s)
+                           UNION
+                           SELECT t.id, t.due_date, t.due_time, t.priority, t.subject FROM planner_tasks t JOIN f ON t.parent_id = f.id
+                            WHERE t.user_id = %(user)s AND t.is_deleted = 0 AND {along})
+                       SELECT id, {names} FROM planner_tasks WHERE id IN (SELECT id FROM f) AND is_deleted = 0 FOR UPDATE""").format(
+                along=along, names=sql.SQL(", ").join(map(sql.Identifier, names))),
+            {"user": user_id, "ids": list(task_ids)}).fetchall()
+        for row in rows:
+            before.setdefault(row["id"], {}).update((name, row[name]) for name in names)
+        conn.execute(sql.SQL("UPDATE planner_tasks SET {}, updated_at = CURRENT_TIMESTAMP WHERE id = ANY(%(ids)s)").format(sql.SQL(", ").join(sets)),
+                     {**new, "ids": [row["id"] for row in rows]})
+    return before
+
+
+def undo_changes(user_id, before):
+    """The same for changed columns. It is signed, so it can only put back what really was there."""
+    return {"action": "edit", "before": _signed().dumps([user_id, sorted(before.items())])} if before else None
+
+
+def _signed():
+    return URLSafeSerializer(current_app.secret_key, salt="planner-undo")
 
 
 def _task_response(conn, task_id, user_id):
@@ -280,7 +284,7 @@ def add_task(user_id):
         return api_error(error, "VALIDATION_ERROR", 400)
 
     conn = get_db()
-    task_id = insert_task(conn, user_id, **{**validated, "notes": validated["notes"] or ""})
+    task_id = insert_task(conn, user_id, **validated)
     milestones.reach(conn, user_id, "first_task")
     conn.commit()
 
@@ -298,32 +302,20 @@ def update_task(user_id, task_id):
     if row is None:
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
 
-    validated, error = validate_task_input(payload, user_id=user_id)
+    # What isn't sent stays as it is: another tab or the phone may have changed it in the meantime.
+    sent = {name for name in EDITABLE if name in payload}
+    if sent & {"due_date", "recurrence"}:                   # (these may bring a time or a date with them)
+        sent |= {"due_date", "due_time"}
+    kept = {name: row[name] for name in EDITABLE if row[name] and (name in sent or name not in ("due_date", "due_time"))}
+    validated, error = validate_task_input({**kept, **payload}, user_id=user_id)
     if error:
         return api_error(error, "VALIDATION_ERROR", 400)
-
-    changed = conn.execute(
-        """UPDATE planner_tasks
-           SET title = %s, subject = %s, due_date = %s, due_time = %s,
-               estimated_minutes = %s, priority = %s, notes = COALESCE(%s, notes),
-               updated_at = CURRENT_TIMESTAMP
-           WHERE id = %s AND user_id = %s AND is_deleted = 0""",
-        (
-            validated["title"],
-            validated["subject"],
-            validated["due_date"],
-            validated["due_time"],
-            validated["estimated_minutes"],
-            validated["priority"],
-            validated["notes"],
-            task_id,
-            user_id,
-        ),
-    ).rowcount
+    changes = {name: validated[name] for name in EDITABLE if name in sent and validated[name] != row[name]}
+    before = change_tasks(conn, user_id, [task_id], changes)
     conn.commit()
-    if not changed:         # deleted in another tab since we looked
+    if changes and not before:         # deleted in another tab since we looked
         return api_error("Task not found.", "TASK_NOT_FOUND", 404)
-    return jsonify({"success": True, "task": _task_response(conn, task_id, user_id)})
+    return jsonify({"success": True, "task": _task_response(conn, task_id, user_id), "undo": undo_changes(user_id, before)})
 
 
 @planner_bp.route("/toggle/<int:task_id>", methods=["POST"])
@@ -338,7 +330,7 @@ def toggle_task(user_id, task_id):
     wanted = json_body().get("completed")
     done = not row["completed"] if wanted is None else truthy(wanted)
     changed = set_completed(conn, user_id, [task_id], done)
-    undo = _undo("complete", changed, [_spawn_next_occurrence(conn, user_id, row)]) if done and not row["completed"] else None
+    undo = _undo("complete", changed, _spawn_next_occurrence(conn, user_id, row)) if done and not row["completed"] else None
 
     conn.commit()
     _check_achievements_safely(user_id)
@@ -350,29 +342,45 @@ def toggle_task(user_id, task_id):
 
 
 def _spawn_next_occurrence(conn, user_id, row):
-    """Completing a recurring top-level task ("every mon/wed") creates its next occurrence once. Returns the id of the new
-    task, if there is one."""
+    """Completing a recurring top-level task ("every mon/wed") creates its next occurrence once, with the same steps, to be
+    done again. Returns the ids of the new tasks."""
     recurrence = row["recurrence"]
     if not recurrence or row["parent_id"] is not None:
-        return None
-    import planner_nlp
+        return []
     today = _user_today_date(user_id)
     try:
         base = parse_day(str(row["due_date"])[:10])
     except ValueError:                      # none, or one saved before dates were checked
         base = today
-    next_date = planner_nlp.next_occurrence(recurrence, max(base, today) + timedelta(days=1)).isoformat()
+    next_date = planner_nlp.next_occurrence(recurrence, max(base, today) + timedelta(days=1))
     exists = conn.execute(
         """SELECT 1 FROM planner_tasks WHERE user_id = %s AND title = %s AND recurrence = %s AND due_date = %s
               AND is_deleted = 0 AND completed = 0 AND parent_id IS NULL""",
-        (user_id, row["title"], recurrence, next_date),
+        (user_id, row["title"], recurrence, next_date.isoformat()),
     ).fetchone()
     if exists:
-        return None
-    return insert_task(
-        conn, user_id, title=row["title"], subject=row["subject"], due_date=next_date,
+        return []
+
+    def later(due_date):
+        try:
+            return (parse_day(str(due_date)[:10]) + (next_date - base)).isoformat()
+        except ValueError:
+            return None
+    new = {row["id"]: insert_task(
+        conn, user_id, title=row["title"], subject=row["subject"], due_date=next_date.isoformat(),
         due_time=row["due_time"] or "23:59", estimated_minutes=row["estimated_minutes"], priority=row["priority"],
-        notes=row["notes"] or "", recurrence=recurrence, sort_order=row.get("sort_order"))
+        notes=row["notes"] or "", recurrence=recurrence, sort_order=row["sort_order"])}
+    steps = conn.execute("SELECT * FROM planner_tasks WHERE id = ANY(%s) AND id <> %s ORDER BY id",
+                         (_family(conn, user_id, [row["id"]]), row["id"])).fetchall()
+    for step in steps:                      # (a step is always younger than what it belongs to)
+        new[step["id"]] = insert_task(
+            conn, user_id, parent_id=new[step["parent_id"]], title=step["title"], subject=step["subject"], due_date=later(step["due_date"]),
+            due_time=step["due_time"], estimated_minutes=step["estimated_minutes"], priority=step["priority"], notes=step["notes"] or "",
+            sort_order=step["sort_order"])
+    add_prerequisites(conn, user_id, [(new[edge["task_id"]], new[edge["depends_on_task_id"]]) for edge in conn.execute(
+        "SELECT task_id, depends_on_task_id FROM task_dependencies WHERE user_id = %s AND task_id = ANY(%s) AND depends_on_task_id = ANY(%s)",
+        (user_id, list(new), list(new))).fetchall()])
+    return list(new.values())
 
 
 @planner_bp.route("/delete/<int:task_id>", methods=["POST", "DELETE"])
@@ -418,9 +426,11 @@ def restore_archived(user_id, task_id):
 @planner_bp.route("/undo", methods=["POST"])
 @require_auth
 def undo_action(user_id):
-    """Take back a delete or a tick. The body is the ``undo`` that the action was answered with (see _undo)."""
+    """Take back a delete, a tick or a change. The body is the ``undo`` that the action was answered with (see _undo)."""
     payload = json_body()
     action = payload.get("action")
+    if action == "edit":
+        return _undo_edit(user_id, payload.get("before"))
     lists = [payload.get("task_ids"), payload.get("created_ids") or []]
     if action not in ("complete", "delete") or not all(
             isinstance(ids, list) and len(ids) <= MAX_UNDO_TASKS and None not in map(whole_number, ids) for ids in lists) or not lists[0]:
@@ -447,6 +457,26 @@ def undo_action(user_id):
     return jsonify({"success": True, "restored": restored})
 
 
+def _undo_edit(user_id, before):
+    try:
+        whose, tasks = _signed().loads(before)
+    except (BadData, TypeError, ValueError):
+        whose = None
+    if whose != user_id:
+        return api_error("There is nothing to undo.", "INVALID_UNDO", 400)
+    conn, restored = get_db(), 0
+    for task_id, columns in tasks:
+        restored += conn.execute(
+            sql.SQL("UPDATE planner_tasks SET {}, updated_at = CURRENT_TIMESTAMP WHERE id = {} AND user_id = {} AND is_deleted = 0").format(
+                sql.SQL(", ").join(sql.SQL("{} = {}").format(sql.Identifier(name), sql.Placeholder(name)) for name in columns),
+                sql.Placeholder("task"), sql.Placeholder("user")),
+            {**columns, "task": task_id, "user": user_id}).rowcount
+    if not restored:
+        return api_error("This can’t be undone any more: the task is gone.", "TASK_NOT_FOUND", 404)
+    conn.commit()
+    return jsonify({"success": True, "restored": restored})
+
+
 def _level(conn, user_id, task_id):
     """0 for a task of its own, 1 for its subtask, and so on (counted no further than the limit)."""
     return conn.execute(
@@ -468,9 +498,11 @@ def add_subtask(user_id):
     if parent_id is None:
         return api_error("A valid parent task ID is required.", "INVALID_PARENT_ID", 400)
 
-    title = str(payload.get("title", "")).strip()
+    title = " ".join(str(payload.get("title") or "").split())
     if not title:
         return api_error("Subtask title is required.", "TITLE_REQUIRED", 400)
+    if len(title) > MAX_TITLE_LENGTH:
+        return api_error(f"Subtask title exceeds maximum length of {MAX_TITLE_LENGTH} characters.", "TITLE_TOO_LONG", 400)
 
     conn = get_db()
     parent = owned_task(conn, user_id, parent_id)
@@ -479,22 +511,7 @@ def add_subtask(user_id):
     if _level(conn, user_id, parent_id) >= MAX_SUBTASK_LEVELS:
         return api_error(f"Subtasks can be nested {MAX_SUBTASK_LEVELS} levels deep.", "TOO_DEEP", 400)
 
-    clean_title, priority, due_date, due_time = parse_natural_language_input(
-        title, user_id=user_id
-    )
-    if not clean_title:
-        return api_error("Subtask title cannot be empty after shortcuts are removed.", "TITLE_REQUIRED", 400)
-    if len(clean_title) > MAX_TITLE_LENGTH:
-        return api_error(
-            f"Subtask title exceeds maximum length of {MAX_TITLE_LENGTH} characters.",
-            "TITLE_TOO_LONG",
-            400,
-        )
-
-    task_id = insert_task(
-        conn, user_id, parent_id=parent_id, title=clean_title, subject=parent["subject"],
-        due_date=due_date or parent["due_date"], due_time=due_time or parent["due_time"],
-        estimated_minutes=15, priority=priority)
+    task_id = insert_task(conn, user_id, parent_id=parent_id, title=title, estimated_minutes=15, **{name: parent[name] for name in GO_ALONG})
     conn.commit()
     return jsonify({"success": True, "task": _task_response(conn, task_id, user_id)}), 201
 
@@ -532,14 +549,11 @@ def batch_tasks(user_id):
     undo = None
     if action == "complete":
         changed = set_completed(conn, user_id, task_ids)
-        undo = _undo(action, changed, [_spawn_next_occurrence(conn, user_id, row) for row in owned_rows if not row["completed"]])
+        undo = _undo(action, changed, chain(*(_spawn_next_occurrence(conn, user_id, row) for row in owned_rows if not row["completed"])))
     elif action == "delete":
         undo = _undo(action, _delete(conn, user_id, task_ids))
     else:       # shift_today
-        conn.execute(
-            "UPDATE planner_tasks SET due_date = %s, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s AND id = ANY(%s)",
-            (_user_today_date(user_id).isoformat(), user_id, task_ids),
-        )
+        undo = undo_changes(user_id, change_tasks(conn, user_id, task_ids, {"due_date": _user_today_date(user_id).isoformat()}))
 
     conn.commit()
     _check_achievements_safely(user_id)

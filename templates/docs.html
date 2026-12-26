@@ -12,8 +12,8 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.8">
-    <link rel="stylesheet" href="{{ url_for('static', filename='docs.css') }}?v=1.1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='docs.css') }}">
 </head>
 <body class="ws-body">
 {% set shell_title = 'Quick start' %}
@@ -66,11 +66,11 @@
 
     <section class="doc-section" id="thinking" aria-labelledby="thinkingTitle">
         <h2 id="thinkingTitle">How Syllabix thinks</h2>
-        <p class="doc-lead">A two-minute read. No maths.</p>
+        <p class="doc-lead">A two-minute read. No math.</p>
         <div class="doc-prose">
             <article data-doc data-keywords="mcts monte carlo tree search schedule plan">
                 <h3>It plays your week out before you live it</h3>
-                <p><strong>Rebalance Week</strong> cuts your open tasks into study blocks and tries out hundreds of ways to place them around your calendar. Good starts are explored further, bad ones are dropped. That is Monte Carlo Tree Search (MCTS), the idea behind strong Go programs. Every try gets a score: deadlines met, first things first, hard work in your best hours, no overloaded day, few changes. The dashboard button applies the best plan at once; <a href="/ai">Syllabix AI</a> → Rebalance lets you compare plans first. Your own events never move, and History undoes any plan.</p>
+                <p><strong>Rebalance week</strong> cuts your open tasks into study blocks and tries out hundreds of ways to place them around your calendar. Good starts are explored further, bad ones are dropped. That is Monte Carlo Tree Search (MCTS), the idea behind strong Go programs. Every try gets a score: deadlines met, first things first, hard work in your best hours, no overloaded day, few changes. The dashboard button applies the best plan at once; <a href="/ai">Syllabix AI</a> → Rebalance lets you compare plans first. Your own events never move, and History undoes any plan.</p>
             </article>
             <article data-doc data-keywords="lisp defrule hard soft sandbox">
                 <h3>Your rules come first</h3>
@@ -86,15 +86,19 @@
             </article>
             <article data-doc data-keywords="weekly reset review week archive overdue late rescue">
                 <h3>Falling behind is normal</h3>
-                <p>Late tasks don’t turn red. After a few days they wait behind one line in the Planner, and <strong>Rescue my week</strong> finds time for them. Once a week the dashboard offers the <a href="/weekly-reset">Weekly Reset</a>: a minute to see what you got done and to move or archive what is still open. Skip it whenever you like.</p>
+                <p>Late tasks don’t turn red. After a few days they wait behind one line in the Planner, and <strong>Rescue my week</strong> finds time for them. Once a week the dashboard offers the <a href="/weekly-reset">Weekly Reset</a>: a minute to see what you got done and to move or archive what is still open. Skip it whenever you like. And one missed day a week never ends your streak.</p>
             </article>
             <article data-doc data-keywords="calibration velocity estimate energy focus">
                 <h3>It learns your pace</h3>
-                <p>Your focus sessions show how long things really take you, course by course, and at what time of day you focus best. If your 45-minute problem sets keep taking an hour, Syllabix plans for that.</p>
+                <p>Your focus sessions show how long things really take you, course by course, and at what time of day you focus best. If your 45-minute problem sets keep taking an hour, Syllabix plans for that. A plan makes your days about as full as they usually are, and fuller only if a deadline needs it.</p>
+            </article>
+            <article data-doc data-keywords="focus timer session break phone laptop device pause pomodoro">
+                <h3>One timer, wherever you are</h3>
+                <p>Start a session in <a href="/focus">Focus Mode</a> on your laptop and pause it on your phone: it is the same session. While it runs, every page shows how much time is left. Sessions and breaks go by the clock, so nothing gets lost when you close the lid.</p>
             </article>
             <article data-doc data-keywords="fsrs spaced repetition memory retention exam review flashcards">
                 <h3>It reviews just before you forget</h3>
-                <p>Open an exam or a set of flashcards in the Planner and switch on <strong>Memory</strong>. After each review you say how well you remembered. A forgetting model called FSRS turns that into the day your recall would drop below 90%, and Rebalance Week books a short review right before it.</p>
+                <p>Open an exam or a set of flashcards in the Planner and switch on <strong>Plan short reviews before I forget it</strong>. After each review you say how well you remembered. A forgetting model called FSRS turns that into the day your recall would drop below 90%, and <strong>Rebalance week</strong> books a short review right before it.</p>
             </article>
         </div>
     </section>
@@ -103,7 +107,7 @@
         <h2 id="dataTitle">Your data, in and out</h2>
         <h3 class="doc-sub">Export</h3>
         <ul class="doc-list">
-            <li data-doc data-keywords="export backup download"><strong>Everything</strong><span>Tasks, focus sessions, events and badges as <a href="/settings/export?format=csv" download>CSV</a> or <a href="/settings/export?format=json" download>JSON</a> (JSON adds your settings). Also under <a href="/settings#data">Settings → Your data</a>. Your rules aren’t in these files.</span></li>
+            <li data-doc data-keywords="export backup download"><strong>Everything</strong><span>Tasks, focus sessions, events, badges, rules, reviews, your chats with Syllabix AI and your notepad as <a href="/settings/export?format=csv" download>CSV</a> or <a href="/settings/export?format=json" download>JSON</a> (JSON adds your settings). Also under <a href="/settings#data">Settings → Your data</a>.</span></li>
             <li data-doc data-keywords="export tasks spreadsheet excel sheets csv json"><strong>Just your tasks</strong><span>One table as <a href="/planner/export?format=csv" download>CSV</a> or <a href="/planner/export?format=json" download>JSON</a>, also under Planner → Export.</span></li>
             <li data-doc data-keywords="export ics download subscribe google outlook apple deadlines"><strong>Calendar</strong><span>Your own Syllabix events, study blocks and open deadlines as <a href="/calendar/export.ics" download>.ics</a>, or a private link to your events that other calendars can follow: <a href="/calendar">Calendar</a> → Stats &amp; sync.</span></li>
             <li data-doc data-keywords="export statistics report"><strong>Study summary</strong><span><a href="/analytics">Analytics</a> → Export summary, for the range you’re looking at.</span></li>
@@ -124,6 +128,6 @@
 </main>
 
 {% include 'partials/page_close.html' %}
-<script src="{{ url_for('static', filename='docs.js') }}?v=1.0"></script>
+<script src="{{ url_for('static', filename='docs.js') }}"></script>
 </body>
 </html>

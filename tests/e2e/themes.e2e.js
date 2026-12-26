@@ -43,6 +43,10 @@ async function squarish(page) {
       await page.fill("#email", email);
       await page.fill("#password", password);
       await Promise.all([page.waitForURL(/\/dashboard$/, { timeout: 20000 }), page.press("#password", "Enter")]);
+      await page.goto(base + "/settings#data");
+      const top = () => page.evaluate(() => Math.round(document.querySelector("#data").getBoundingClientRect().top));
+      const first = await top();
+      check(`${label}: a link to a section of Settings opens there at once, below the bar`, first > 60 && first < 160 && Math.abs(first - await top()) < 3, first);
       drain(problems);
       for (const theme of THEMES) {
         await page.goto(base + "/dashboard");
@@ -60,6 +64,10 @@ async function squarish(page) {
           check(`${name}: no horizontal overflow`, over <= 1, `${over}px wider than the viewport`);
           const p = drain(problems);
           check(`${name}: zero console errors`, p.length === 0, p.join(" | "));
+          if (path === "/focus") {
+            const cut = await page.evaluate(() => [...document.querySelectorAll(".fx-qlabel")].filter(e => e.scrollWidth > e.clientWidth).map(e => e.textContent));
+            check(`${name}: when a task is up can be read to the end`, await page.locator(".fx-qlabel").count() > 2 && !cut.length, cut.join(" | "));
+          }
           if (path === "/dashboard") { const odd = await squarish(page); check(`${theme} ${label}: the dots in the theme picker are round`, !odd.length, odd.join(", ")); }
         }
       }

@@ -17,7 +17,8 @@ READS_AS = {
     "Problem set every mon/wed 8pm #calc 1h": dict(title="Problem set", recurrence="weekly:mon,wed", due_time="20:00", estimated_minutes=60),
     "Write up results after “Run experiment” 1h30": dict(title="Write up results", depends_on=[{"title": "Run experiment", "id": 7}], estimated_minutes=90),
     "Study guide wed of week 3 #history": dict(title="Study guide", due_date="2027-01-27", subject="History"),
-    "Email my advisor !!": dict(title="Email my advisor", priority=2),
+    "Study group thu 3-4pm": dict(title="Study group", due_date="2027-01-07", due_time="15:00", estimated_minutes=60),
+    "Review “The Day After Tomorrow” by friday !": dict(title="Review “The Day After Tomorrow”", due_date="2027-01-08", priority=1),
 }
 
 

@@ -1,15 +1,18 @@
 """Cognitive Engine over HTTP + PostgreSQL: the telemetry profile (per-course multipliers, outlier
 resistance, energy curve persisted) feeding the optimizer and the one-click override; FSRS memory
 units, reviews, review blocks injected into rebalance and the focus-completion prompt; the cached
-risk forecast; and Rescue My Week (three Pareto plans, prerequisite-safe, applied atomically
+risk forecast; and Rescue my week (three Pareto plans, prerequisite-safe, applied atomically
 through the revision log, undoable, stale-safe, private, rate-limited)."""
+import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
 import cognitive_api
 import crisis_recovery
+import db
 import revisions
+import telemetry_engine
 
 NOW = datetime.now(timezone.utc)
 
@@ -45,15 +48,16 @@ def calibrated(client, sql):
     return client
 
 
-def test_the_profile_learns_per_course_multipliers_and_resists_an_outlier(calibrated, sql):
-    prof = calibrated.get("/api/telemetry/profile").get_json()
-    courses = {x["course"]: x for x in prof["courses"]}
-    assert courses["calc"]["multiplier"] > 1.2 > 1.0 > courses["history"]["multiplier"]
-    assert courses["calc"]["multiplier"] < 1.7                           # one forgotten 10-hour timer doesn't wreck it
-    cal = next(x for x in prof["calibrations"] if x["task_id"] == calibrated.open_calc)
+def test_the_profile_learns_per_course_multipliers_and_resists_an_outlier(calibrated, app, sql):
+    with app.app_context():
+        profile = telemetry_engine.get_profile(db.get_db(), calibrated.user_id)
+        db.get_db().commit()
+    assert profile.course["calc"].multiplier > 1.2 > 1.0 > profile.course["history"].multiplier
+    assert profile.course["calc"].multiplier < 1.7                       # one forgotten 10-hour timer doesn't wreck it
+    cal = calibrated.get(f"/planner/task/{calibrated.open_calc}/details").get_json()["calibration"]
     assert cal["basis"] == "course" and cal["minutes"] > 70
-    assert cal["text"].startswith("Est 60m -> Adjusted ") and "#calc sessions" in cal["text"]
-    assert len(prof["energy_curve"]) == 24 and prof["energy_curve"][9]["samples"] >= 6
+    assert re.fullmatch(r"You usually need 1 h \d+ min for this, not 1 h \(\d+ focus sessions in Calc\)\.", cal["text"]), cal["text"]
+    assert profile.energy_samples[9] >= 6
     scopes = {(r["scope_type"], r["scope_key"]) for r in
               sql("SELECT scope_type, scope_key FROM user_velocity_profiles WHERE user_id = %s", calibrated.user_id)}
     assert {("global", "*"), ("course", "calc"), ("course", "history")} <= scopes
@@ -61,8 +65,7 @@ def test_the_profile_learns_per_course_multipliers_and_resists_an_outlier(calibr
 
 
 def test_rebalance_plans_the_calibrated_duration_until_the_student_overrides_it(calibrated, make_client):
-    cal = next(x for x in calibrated.get("/api/telemetry/profile").get_json()["calibrations"]
-               if x["task_id"] == calibrated.open_calc)
+    cal = calibrated.get(f"/planner/task/{calibrated.open_calc}/details").get_json()["calibration"]
     plan = calibrated.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
     planned = sum(b["minutes"] for b in plan["options"][0]["blocks"] if b["task_id"] == calibrated.open_calc)
     assert planned >= cal["minutes"] - 5
@@ -130,7 +133,7 @@ def test_nothing_is_reviewed_once_the_exam_is_over_or_the_task_is_done(bio, sql)
         task = bio.post("/planner/add", json={"title": title, "estimated_minutes": 30, **fields}).get_json()["task"]["id"]
         bio.post("/api/fsrs/units", json={"task_id": task, "enabled": True})
         return task
-    ahead, _over, done = add("Chem final", due_date=soon(9)), add("Physics final", due_date=soon(-1)), add("Spanish vocab")
+    ahead, _, done = add("Chem final", due_date=soon(9)), add("Physics final", due_date=soon(-1)), add("Spanish vocab")
     sql("UPDATE planner_tasks SET completed = 1 WHERE id = %s", done)
     plan = bio.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
     assert [b["task_id"] for b in plan["options"][0]["blocks"] if b.get("kind") == "review"] == [ahead] and plan["reviews"] == 1
@@ -187,7 +190,7 @@ def test_an_empty_account_is_on_track(client):
     assert client.get("/api/risk/summary").get_json()["summary"]["rescue_recommended"] is False
 
 
-# --------------------------------------------------------------------------- Rescue My Week
+# --------------------------------------------------------------------------- Rescue my week
 @pytest.fixture
 def crunch(client, seed):
     a = client.post("/planner/add", json={"title": "Data cleaning", "subject": "Stats", "priority": 1, "estimated_minutes": 240,

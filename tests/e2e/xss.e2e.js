@@ -47,7 +47,9 @@ setTimeout(() => { console.log("FAIL watchdog: the XSS sweep hung"); process.exi
       await inert(`calendar ${view} view`, "#calView");
     }
     await inert("calendar list and alerts", "#calList, #calAlerts");
+    await page.click("#inspectorToggle");
     await inert("calendar sync history", "#inspSync");
+    await page.click("#inspectorToggle");
     await page.click('.cal-views [data-view="agenda"]');
     for (const kind of ["event", "task"]) {
       await page.locator(`#calView [data-kind="${kind}"]`).first().dispatchEvent("click");

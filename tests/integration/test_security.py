@@ -25,7 +25,7 @@ import pytest
 import safe_json
 from support.fakes import completion
 
-PUBLIC = {"home", "about", "login", "signup", "forgot_password", "reset_password", "verify_email", "terms", "privacy",
+PUBLIC = {"home", "about", "login", "signup", "forgot_password", "reset_password", "restore_address", "verify_email", "terms", "privacy",
           "contact", "favicon", "static", "google_signin", "google_signin_callback", "subscribe", "unsubscribe",
           "api_newsletter", "calendar_feed.private_feed", "logout", "health.healthz", "start_demo", "exit_demo"}
 CSRF_EXEMPT = {"unsubscribe"}                    # RFC 8058 one-click: the signed token in the URL is the credential
@@ -66,6 +66,7 @@ def test_every_protected_page_and_api_rejects_anonymous_readers(anon, method, ur
             assert not url.startswith("/api/") and r.headers["Location"].endswith("/login")
         else:
             assert r.get_json()["code"] in ("AUTH_REQUIRED", "UNAUTHENTICATED")
+            assert r.headers.get("X-Page-Outdated") == "1" or r.get_json()["code"] == "UNAUTHENTICATED"        # toast.js offers to reload
         assert b"<html" not in r.data or b"/login" in r.data
 
 
@@ -84,6 +85,7 @@ def test_every_protected_write_rejects_anonymous_callers_even_with_a_valid_csrf_
 def test_every_state_changing_route_requires_the_csrf_token(client, method, url, endpoint):
     r = client.raw.open(url, method=method, json={}, headers={"X-Requested-With": "XMLHttpRequest"})
     assert r.status_code == 403 and r.get_json()["code"] == "CSRF_FAILED"
+    assert r.headers["X-Page-Outdated"] == "1" and r.get_json()["error"] == "This page is out of date. Reload it, then try again."
     wrong = client.raw.open(url, method=method, json={}, headers={"X-Requested-With": "XMLHttpRequest", "X-CSRF-Token": "nope"})
     assert wrong.status_code == 403
 
@@ -192,9 +194,8 @@ PAYLOADS = ["' OR '1'='1", "1; DROP TABLE users; --", "1' UNION SELECT password_
             "%' OR 1=1 --", "\\'; SELECT pg_sleep(5); --", "../../etc/passwd", "1e309", "-1", "😀", "x" * 3000]
 QUERIES = ["/api/analytics/summary?range={p}&course={p}", "/api/analytics/export?format=csv&range={p}&course={p}",
            "/api/calendar/feed?start={p}&end={p}", "/focus/cockpit?task_id={p}", "/focus/drift?session_id={p}&extended={p}",
-           "/api/risk/summary?compact={p}&refresh={p}", "/api/calendar/sync-history?limit={p}",
-           "/api/intelligence/revisions?direction={p}", "/planner?json={p}", "/settings/export?format={p}",
-           "/api/telemetry/profile?task_id={p}"]
+           "/api/risk/summary?compact={p}&refresh={p}",
+           "/api/intelligence/revisions?direction={p}", "/planner?json={p}", "/settings/export?format={p}"]
 
 
 @pytest.fixture
@@ -309,6 +310,7 @@ def test_an_odd_oauth_state_is_simply_wrong(client, app, monkeypatch, url):
 def owned(make_client, seed, sql, use_ai):
     """User A with one of everything; returns (client A, ids, snapshot())."""
     from support.calendar_fakes import vcal, vevent
+    from support.clock import days_ahead
     import ai
     a = make_client()
     uid = a.user_id
@@ -322,7 +324,8 @@ def owned(make_client, seed, sql, use_ai):
     revision = a.post("/planner/accept-proposal", json={"title": "A's AI task"}).get_json()["revision_id"]
     event = a.post("/api/calendar/events/add", json={"title": "A's event", "start_time": "2030-01-05T10:00",
                                                      "end_time": "2030-01-05T11:00"}).get_json()["event_id"]
-    a.post("/api/calendar/ics/import", json={"text": vcal(vevent("a@x", "A's feed event", "20300106T100000Z", "20300106T110000Z"))})
+    soon = [days_ahead(6, clock).translate({45: "", 58: "", 32: "T"}) + "Z" for clock in ("10:00", "11:00")]
+    a.post("/api/calendar/ics/import", json={"text": vcal(vevent("a@x", "A's feed event", *soon))})
     connection = sql.scalar("SELECT id FROM calendar_connections WHERE user_id = %s", uid)
     writable = sql.insert("calendar_connections", user_id=uid, provider="google", display_name="A's Google", can_write=True)
     rescue = sql.insert("rescue_proposals", user_id=uid, payload=json.dumps({"plans": []}))
@@ -343,25 +346,23 @@ ATTACKS = [
     ("GET", "/planner/task/{task}/details", None), ("POST", "/planner/update/{task}", {"title": "pwned"}),
     ("POST", "/planner/toggle/{task}", None), ("POST", "/planner/delete/{task}", None), ("DELETE", "/planner/delete/{sub}", None),
     ("POST", "/planner/subtask/add", {"parent_id": "{task}", "title": "pwned"}),
-    ("POST", "/planner/recurrence/{task}", {"recurrence": "daily"}), ("POST", "/planner/reorder", {"ordered_ids": ["{task}"]}),
+    ("POST", "/planner/reorder", {"ordered_ids": ["{task}"]}),
     ("POST", "/planner/batch", {"action": "delete", "task_ids": ["{task}"]}), ("POST", "/planner/undo", {"action": "delete", "task_ids": ["{task}"]}),
     ("POST", "/planner/restore/{task}", {}),
     ("POST", "/planner/quick-add", {"title": "pwned", "depends_on": ["{task}"]}),
     ("GET", "/api/intelligence/tasks/{task}/dependencies", None),
-    ("GET", "/api/telemetry/profile?task_id={task}", None),
     ("POST", "/api/intelligence/tasks/{task}/dependencies", {"depends_on": []}),
     ("POST", "/api/telemetry/override", {"task_id": "{task}", "use_my_estimate": True}),
     ("POST", "/api/fsrs/review", {"task_id": "{task}", "rating": "good"}), ("POST", "/api/fsrs/units", {"task_id": "{task}", "enabled": False}),
     ("GET", "/api/rules/{rule}", None), ("POST", "/api/rules/{rule}", {"is_active": False}), ("DELETE", "/api/rules/{rule}", None),
     ("PATCH", "/api/rules/{rule}", {"priority": 9}), ("POST", "/api/rules/{rule}/delete", None),
-    ("POST", "/api/rules/dry-run", {"rule_id": "{rule}"}),
     ("POST", "/focus/start", {"task_id": "{task}", "planned_minutes": 25}), ("POST", "/focus/resume", {"session_id": "{session}"}),
     ("POST", "/focus/checkin", {"session_id": "{session}", "outcome": "done", "rating": "easy"}),
     ("POST", "/focus/pause", {"session_id": "{session}"}), ("POST", "/focus/complete", {"session_id": "{session}"}),
     ("POST", "/focus/abandon", {"session_id": "{session}"}), ("POST", "/focus/heartbeat", {"session_id": "{session}"}),
     ("POST", "/focus/extend", {"session_id": "{session}", "minutes": 15}), ("GET", "/focus/drift?session_id={session}", None),
-    ("POST", "/focus/drift/shift", {"session_id": "{session}"}), ("GET", "/focus/session/{session}/note", None),
-    ("POST", "/focus/session/{session}/note", {"note": "pwned"}), ("GET", "/focus/cockpit?task_id={task}", None),
+    ("POST", "/focus/drift/shift", {"session_id": "{session}"}),
+    ("GET", "/focus/cockpit?task_id={task}", None),
     ("GET", "/api/ai/threads/{thread}/messages", None), ("POST", "/api/ai/threads/{thread}/delete", None),
     ("DELETE", "/api/ai/threads/{thread}", None), ("POST", "/api/ai/chat", {"query": "hi", "thread_id": "{thread}"}),
     ("GET", "/api/intelligence/revisions/{revision}/check", None), ("POST", "/api/intelligence/revisions/{revision}/undo", {}),
@@ -420,7 +421,7 @@ def test_nobody_else_can_ever_read_or_change_my_data(owned, stranger, method, pa
 def test_listings_only_ever_show_my_own_rows(owned, stranger):
     b = stranger
     for url in ("/planner", "/planner/view", "/api/rules", "/api/fsrs/units", "/api/ai/threads", "/api/intelligence/revisions",
-                "/api/calendar/connections", "/api/calendar/sync-history", "/planner/insights/rules", "/api/analytics/summary",
+                "/api/calendar/connections", "/api/calendar/stats", "/planner/insights/rules", "/api/analytics/summary",
                 "/api/achievements", "/focus/active", "/get_recent_sessions", "/settings/export", "/planner/export"):
         text = b.get(url).get_data(as_text=True)
         assert "A's essay" not in text and "A's event" not in text and "a-rule" not in text and "A's feed event" not in text, url
@@ -443,7 +444,7 @@ def test_the_answer_never_tells_whether_another_students_id_exists(owned, strang
 
 def test_my_schedule_is_planned_from_my_data_only(make_client, seed):
     """Alice's week is packed, has her own tasks and a rule that forbids everything. None of it
-    reaches Bob's rebalance, rescue plans, risk forecast or rule preview."""
+    reaches Bob's rebalance, rescue plans or risk forecast."""
     alice, bob = make_client(), make_client()
     day = datetime.now(timezone.utc).date()
     for offset in range(8):
@@ -455,13 +456,12 @@ def test_my_schedule_is_planned_from_my_data_only(make_client, seed):
 
     plan = bob.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
     rescue = bob.post("/api/rescue/propose", json={}).get_json()
-    preview = bob.post("/api/rules/dry-run", json={"lisp_code": "(defrule ok :hard (task) t)"}).get_json()
     risk = bob.get("/api/risk/summary").get_json()
-    assert plan["task_count"] == 1 and plan["options"][0]["blocks"] and preview["baseline"]["blocks"]
+    assert plan["task_count"] == 1 and plan["options"][0]["blocks"] and plan["rules_at_work"] == []
     for option in plan["options"] + [p["option"] for p in rescue["plans"]]:
         assert {b["task_id"] for b in option["blocks"]} == {mine} and option["unscheduled"] == []
     assert {d["task_id"] for d in risk["deadlines"]} == {mine}
-    for answer in (plan, rescue, preview, risk):
+    for answer in (plan, rescue, risk):
         assert "ALICE" not in json.dumps(answer) and "alice-says-no" not in json.dumps(answer)
 
 

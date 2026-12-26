@@ -10,6 +10,7 @@
 * :func:`get_client` is the single construction point, so tests monkeypatch it.
 """
 
+import logging
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -22,7 +23,11 @@ from pydantic_core import from_json
 import config
 import engine_client
 
-NOT_CONFIGURED_MESSAGE = "Syllabix AI isn't available right now because the AI service isn't set up on this server."
+log = logging.getLogger("syllabix.openai")
+
+# What students read when they can do nothing about it. What the site's owner can do about it goes to the log.
+NOT_CONFIGURED_MESSAGE = "Syllabix AI isn’t available right now."
+UNAVAILABLE = "Syllabix AI isn’t available right now. Please try again later."
 
 
 class AIError(Exception):
@@ -42,7 +47,7 @@ class AIError(Exception):
 class AIRefusal(Exception):
     def __init__(self, refusal, usage=None):
         super().__init__(refusal)
-        self.refusal = refusal or "Syllabix AI can't help with that request."
+        self.refusal = refusal or "Syllabix AI can’t help with that request."
         self.usage = usage or {}
 
 
@@ -82,24 +87,28 @@ def map_exception(exc):
     if isinstance(exc, (openai.APITimeoutError, httpx2.TimeoutException)):
         return AIError("AI_TIMEOUT", "Syllabix AI took too long to respond. Please try again.", 504, True)
     if isinstance(exc, openai.AuthenticationError):
-        return AIError("AI_AUTH", "The server's OpenAI API key was rejected. Ask the admin to update it.", 503)
+        log.error("OpenAI rejected the key in OPENAI_API_KEY.")
+        return AIError("AI_AUTH", UNAVAILABLE, 503)
     if isinstance(exc, openai.PermissionDeniedError):
-        return AIError("AI_FORBIDDEN", "This server's OpenAI account can't use the configured model.", 503)
+        log.error("The OpenAI account may not use OPENAI_MODEL=%s.", config.openai_model())
+        return AIError("AI_FORBIDDEN", UNAVAILABLE, 503)
     if isinstance(exc, openai.NotFoundError):
-        return AIError("AI_MODEL_NOT_FOUND", f"The configured model '{config.openai_model()}' is unavailable.", 503)
+        log.error("OpenAI doesn't have OPENAI_MODEL=%s.", config.openai_model())
+        return AIError("AI_MODEL_NOT_FOUND", UNAVAILABLE, 503)
     if isinstance(exc, openai.RateLimitError):
         return AIError("AI_RATE_LIMITED", "Syllabix AI is busy right now. Please try again in a minute.", 429, True)
     if isinstance(exc, openai.LengthFinishReasonError):
-        return AIError("AI_TRUNCATED", "Syllabix AI's answer was too long. Try a shorter or more specific request.", 502, True)
+        return AIError("AI_TRUNCATED", "The answer got too long. Please ask for less at a time.", 502, True)
     if isinstance(exc, openai.ContentFilterFinishReasonError):
         return AIError("AI_CONTENT_FILTERED", "That request was blocked by the content filter.", 400)
     if isinstance(exc, (openai.APIConnectionError, httpx2.TransportError)):
-        return AIError("AI_UNREACHABLE", "Couldn't reach the AI service. Check the server's connection.", 502, True)
+        return AIError("AI_UNREACHABLE", "Syllabix AI can’t be reached right now. Please try again.", 502, True)
     if isinstance(exc, openai.BadRequestError):
-        return AIError("AI_BAD_REQUEST", "The AI service rejected the request.", 502)
+        log.error("OpenAI rejected a request: %s", exc.code)
+        return AIError("AI_BAD_REQUEST", "Syllabix AI couldn’t work with that. Please try other words.", 502)
     if isinstance(exc, openai.APIError):
-        return AIError("AI_ERROR", "The AI service returned an error. Please try again.", 502, True)
-    return AIError("AI_ERROR", "Syllabix AI could not process that request. Please try again.", 502, True)
+        return AIError("AI_ERROR", "Something went wrong at Syllabix AI. Please try again.", 502, True)
+    return AIError("AI_ERROR", "Something went wrong at Syllabix AI. Please try again.", 502, True)
 
 
 def parse_structured(messages, response_format, *, client=None, **kwargs):

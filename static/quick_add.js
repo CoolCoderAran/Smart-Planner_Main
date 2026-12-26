@@ -14,6 +14,8 @@
     "use strict";
 
     var FIELDS = ["subject", "priority", "due_date", "due_time", "estimated_minutes", "recurrence"], DAY = 86400000;
+    var TEXT = window.SPText;                                   // prefs.js: the same words for times and lengths on every page
+    var DAY_NAMES = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" };
 
     /* ------------------------------------------------------------------ in words */
     function toDate(iso) { var p = iso.split("-").map(Number); return new Date(Date.UTC(p[0], p[1] - 1, p[2], 12)); }
@@ -23,29 +25,17 @@
         if (diff === 0) return "Today";
         if (diff === 1) return "Tomorrow";
         if (diff === -1) return "Yesterday";
-        if (diff > 1 && diff < 7) return d.toLocaleDateString(undefined, { weekday: long ? "long" : "short", timeZone: "UTC" });
-        return d.toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC",
-            year: d.getUTCFullYear() !== toDate(today).getUTCFullYear() ? "numeric" : undefined });
+        if (diff > 1 && diff < 7) return TEXT.date(d, { weekday: long ? "long" : "short", timeZone: "UTC" });
+        return TEXT.date(d, { month: "short", day: "numeric", timeZone: "UTC", year: Math.abs(diff) > 300 ? "numeric" : undefined });     // (as in timezones.day_label)
     }
-    function time(hhmm) {
-        if (!hhmm) return "";
-        var p = hhmm.split(":").map(Number);
-        if ((window.APP_PREFS || {}).time_format === "24h") return hhmm.slice(0, 5);
-        var h = p[0] % 12 || 12;
-        return h + (p[1] ? ":" + String(p[1]).padStart(2, "0") : "") + (p[0] < 12 ? " AM" : " PM");
-    }
-    function minutes(m) {
-        m = Math.round(m || 0);
-        if (m < 60) return m + " min";
-        var h = Math.floor(m / 60), r = m % 60;
-        return h + " h" + (r ? " " + r + " m" : "");
-    }
+    function time(hhmm) { return hhmm ? TEXT.clock(Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5))) : ""; }
     function repeats(rec) {
         if (!rec) return "";
-        if (rec === "daily") return "Every day";
-        var days = rec.replace("weekly:", "").split(",");
+        var days = rec.replace(/^weekly:?/, "").split(",").filter(Boolean);
+        if (rec === "daily" || days.length === 7) return "Every day";
+        if (!days.length) return "Every week";
         if (days.join(",") === "mon,tue,wed,thu,fri") return "Every weekday";
-        return "Every " + days.map(function (d) { return d.charAt(0).toUpperCase() + d.slice(1); }).join(", ");
+        return "Every " + (days.length === 1 ? DAY_NAMES[days[0]] : days.map(function (d) { return DAY_NAMES[d].slice(0, 3); }).join(", "));
     }
 
     /* ------------------------------------------------------------------ from the text to the request */
@@ -163,6 +153,6 @@
         return { supported: !!Recognition, on: function () { return on; }, toggle: toggle, stop: stop, drop: drop };
     }
 
-    window.SPQuickAdd = { parse: parse, body: body, missing: missing, day: day, time: time, minutes: minutes, repeats: repeats,
+    window.SPQuickAdd = { parse: parse, body: body, missing: missing, day: day, time: time, minutes: TEXT.duration, repeats: repeats,
                           daysBetween: daysBetween, toDate: toDate, dictation: dictation };
 })();

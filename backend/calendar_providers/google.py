@@ -128,18 +128,18 @@ class GoogleProvider(OAuthProvider):
             return resp
         reason, message = self._error_detail(resp)
         if code == 401:
-            raise ProviderError("Google rejected the saved sign-in. Please reconnect your calendar.", "reauth",
+            raise ProviderError("Google doesn’t accept the saved login any more. Please reconnect your calendar.", "reauth",
                                 needs_reauth=True, status=401)
         if code == 403 and reason not in RATE_LIMIT_REASONS:
             raise ProviderError(
-                "Google didn't grant permission to edit your calendar. Reconnect and keep the "
+                "Google didn’t grant permission to edit your calendar. Reconnect and keep the "
                 "“View and edit events” permission ticked.", "scope", needs_reauth=True, status=403)
         if code in (404, 410):          # the caller knows whether 410 means "stale sync token"
             raise RemoteGone(status=code)
         if code in (409, 412):
             raise RemoteConflict(status=code)
         if code == 429 or code >= 500 or (code == 403 and reason in RATE_LIMIT_REASONS):
-            raise ProviderError("Google is busy right now. We'll retry shortly.", "rate_limited", retryable=True, status=code)
+            raise ProviderError("Google is busy right now. We’ll retry shortly.", "rate_limited", retryable=True, status=code)
         raise ProviderError(f"Google rejected the request: {sanitize_error(message or reason or code, conn.access_token)}",
                             "bad_request", status=code)
 

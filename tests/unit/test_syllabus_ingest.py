@@ -3,6 +3,7 @@ Structured Outputs payload (deterministic dates beat a wrong AI date, cycles are
 references dropped, warnings explain), the model call's anchor and refusals, and PDF text
 extraction."""
 import random
+import re
 from datetime import date
 
 import pytest
@@ -62,10 +63,32 @@ def test_the_result_is_a_dag_with_the_cycle_broken_and_unknown_refs_dropped(prev
     assert "t9" not in it["t5"]["depends_on"]
 
 
-def test_warnings_name_the_correction_the_cycle_and_the_unknown_item(preview):
+def test_warnings_are_about_the_coursework_and_not_about_our_own_bookkeeping(preview):
     text = " ".join(preview["warnings"])
-    assert "corrected AI date 2026-01-17 -> 2026-01-16" in text
-    assert "circular dependency" in text and "unknown item 't9'" in text
+    assert re.search(r"“.+” and “.+” were waiting for each other\. Now “.+” doesn’t wait any more\.", text)
+    assert not re.search(r"\bt\d\b|->|AI date|ref|depend", text), text
+
+
+def coursework(anchor, semester=None, **dates):
+    extraction = {**REALISTIC, "notes": [], "items": [
+        {**REALISTIC["items"][0], "ref": words, "title": words, "due_expression": words.replace("_", " "), "due_date": iso, "depends_on": [], "subtasks": []}
+        for words, iso in dates.items()]}
+    out = syllabus_ingest.normalize_extraction(syllabus_ingest.SyllabusExtraction.model_validate(extraction), anchor, semester)
+    return {it["ref"]: it["due_date"] for it in out["items"]}, [it["ref"] for it in out["items"] if it["is_over"]]
+
+
+def test_a_syllabus_read_during_the_semester_keeps_its_dates_in_this_year():
+    """“Oct 1”, read on October 20, used to become October 1 of next year, against the AI, which had it right."""
+    october, right = date(2026, 10, 20), {"Oct_1": "2026-10-01", "Dec_10": "2026-12-10"}
+    assert coursework(october, **right) == (right, ["Oct_1"])
+    assert coursework(october, Oct_1=None, Dec_10=None) == (right, ["Oct_1"])                           # if the AI has no date
+    assert coursework(october, date(2026, 8, 31), Oct_1="2027-10-01", Dec_10="2025-12-10") == (right, ["Oct_1"])      # we know when it began
+    assert coursework(october, date(2025, 9, 1), **right) == (right, ["Oct_1"])                         # last year's semester start says nothing
+    assert coursework(date(2026, 9, 10), May_20="2027-05-20", Sep_1="2026-09-01") == ({"May_20": "2027-05-20", "Sep_1": "2026-09-01"}, ["Sep_1"])
+    assert coursework(date(2026, 12, 15), Sep_1="2026-09-01", Aug_30=None)[0] == {"Sep_1": "2026-09-01", "Aug_30": "2027-08-30"}     # the AI knows best
+    assert coursework(date(2026, 12, 25), date(2027, 1, 11), Jan_15="2027-01-15", May_4=None, Dec_30=None)[0] == {
+        "Jan_15": "2027-01-15", "May_4": "2027-05-04", "Dec_30": "2026-12-30"}                          # before the semester begins
+    assert coursework(october, Oct_1="1926-10-01")[0] == {"Oct_1": "2026-10-01"}                        # an AI in the wrong century isn't believed
 
 
 def test_the_model_call_carries_the_date_anchor(parsed, monkeypatch):
@@ -108,7 +131,7 @@ SHOW = b"BT /F1 12 Tf (aaaaaaaa) Tj ET\n"
 ])
 def test_a_small_hostile_pdf_is_refused_soon(data, seconds, why, monkeypatch, caplog):
     monkeypatch.setattr(syllabus_ingest, "PDF_SECONDS", seconds)
-    with pytest.raises(syllabus_ingest.IngestInputError, match="Couldn't read that PDF"):
+    with pytest.raises(syllabus_ingest.IngestInputError, match="Couldn’t read that PDF"):
         syllabus_ingest.extract_pdf_text(data)
     assert f"Unreadable PDF: {why}" in caplog.text
 
@@ -153,13 +176,13 @@ def test_a_date_or_time_that_does_not_exist_is_left_out():
                                   {"due_expression": "when the leaves fall", "due_date": "2026-02-20", "due_time": "9:05"})
     assert (a["due_date"], a["due_time"], a["date_source"]) == (None, None, "none")
     assert (b["due_date"], b["due_time"], b["date_source"]) == ("2026-02-20", "09:05", "model")     # better than nothing
-    assert warnings == ["'Item 1': couldn't resolve \"as announced in class\" to a date."]
+    assert warnings == ["“Item 1” gets no due date, because “as announced in class” isn’t exact enough."]
 
 
 def test_two_items_with_one_name_and_an_item_that_waits_for_itself():
     items, warnings = normalized({"ref": "hw"}, {"ref": "hw"}, {"ref": "exam", "depends_on": ["hw", "exam"]}, {"ref": "  "})
     assert [(it["ref"], it["depends_on"]) for it in items] == [("hw", []), ("hw_2", []), ("exam", ["hw"]), ("t4", [])]
-    assert "Duplicate ref renamed to hw_2." in warnings and "Ignored self-dependency on 'exam'." in warnings
+    assert warnings == []
 
 
 def test_a_step_is_never_due_after_the_item_it_belongs_to():

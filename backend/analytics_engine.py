@@ -1,15 +1,13 @@
 """Progress, Velocity & Mastery Hub: the numbers behind the Analytics page.
 
-Pure functions over plain data (unit-tested in tests/test_analytics_engine.py) plus one loader,
+Pure functions over plain data (unit-tested in tests/unit/test_analytics_engine.py) plus one loader,
 :func:`build_summary`, that reads PostgreSQL and assembles the page's JSON.
 
 Definitions (shown to students, so kept simple and honest):
 
 * **Focus hours**: credited minutes of completed focus sessions in the range, vs the
   previous range of the same length.
-* **Streak**: consecutive study days (a day with a completed session). One missed day is
-  bridged by a *grace day* at most once every ``GRACE_WINDOW_DAYS`` (7), so one rough day
-  doesn't wipe weeks of effort. Grace days don't count as study days.
+* **Streak**: consecutive study days, with one missed day forgiven a week (streaks.py, for every page).
 * **On-time rate**: top-level tasks completed in the range that had a due date, finished
   at or before it.
 * **Estimate accuracy**: for top-level tasks completed in the range with an estimate and
@@ -27,9 +25,9 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
-from timezones import hour_label, parse_utc, to_local, user_zone
+from streaks import grace_streak
+from timezones import count, duration, hour_label, parse_utc, to_local, user_zone, week_start
 
-GRACE_WINDOW_DAYS = 7
 HEATMAP_WEEKS = 12
 RANGES = ("7d", "30d", "term", "all")
 MIN_ENERGY_SESSIONS = 3
@@ -125,58 +123,6 @@ def pct_delta(current, previous):
 
 
 # ---------------------------------------------------------------------------
-# Streak with grace days
-# ---------------------------------------------------------------------------
-
-def grace_streak(study_dates, today, window=GRACE_WINDOW_DAYS):
-    """Current and best streaks where one missed day is bridged at most once per ``window``
-    days. Returns counts of *study* days plus the grace state for the hero card."""
-    days = sorted(set(study_dates))
-    if not days:
-        return {"current": 0, "best": 0, "status": "none", "grace_used": [], "grace_available": True,
-                "next_grace": None, "last_study_day": None}
-
-    def can_use(grace, missed):
-        return all((missed - g).days >= window for g in grace)
-
-    runs, run = [], None
-    for d in days:
-        if run is None:
-            run = {"start": d, "end": d, "count": 1, "grace": []}
-            continue
-        gap = (d - run["end"]).days - 1
-        missed = run["end"] + timedelta(days=1)
-        if gap == 0:
-            run.update(end=d, count=run["count"] + 1)
-        elif gap == 1 and can_use(run["grace"], missed):
-            run["grace"].append(missed)
-            run.update(end=d, count=run["count"] + 1)
-        else:
-            runs.append(run)
-            run = {"start": d, "end": d, "count": 1, "grace": []}
-    runs.append(run)
-    last = runs[-1]
-    since = (today - last["end"]).days
-    grace = list(last["grace"])
-    if since <= 0:
-        current, status = last["count"], "active"          # studied today
-    elif since == 1:
-        current, status = last["count"], "pending"         # study today to extend it
-    elif since == 2 and can_use(grace, today - timedelta(days=1)):
-        current, status = last["count"], "grace"           # yesterday is covered; study today
-        grace.append(today - timedelta(days=1))
-    else:
-        current, status, grace = 0, "broken", []
-    best = max(max(r["count"] for r in runs), current)
-    recent = [g for g in grace if (today - g).days < window]
-    next_grace = (max(recent) + timedelta(days=window)) if recent else None
-    return {"current": current, "best": best, "status": status,
-            "grace_used": [g.isoformat() for g in grace if (today - g).days < 28],
-            "grace_available": not recent, "next_grace": next_grace.isoformat() if next_grace else None,
-            "last_study_day": last["end"].isoformat()}
-
-
-# ---------------------------------------------------------------------------
 # KPIs
 # ---------------------------------------------------------------------------
 
@@ -248,7 +194,7 @@ def heatmap(focus_by_day, tasks_by_day, today, weeks=HEATMAP_WEEKS, week_starts_
                       "level": min(4, level), "future": d > today})
     active = [d for d in days if d <= today and focus_by_day.get(d, 0) > 0]
     return {"start": start.isoformat(), "weeks": weeks, "week_starts_monday": week_starts_monday, "cells": cells,
-            "active_days": len(active), "total_minutes": int(round(sum(focus_by_day.get(d, 0) for d in active))),
+            "active_days": len(active), "longest_streak": grace_streak(active, today)["best"], "total_minutes": int(round(sum(focus_by_day.get(d, 0) for d in active))),
             "empty": not active}
 
 
@@ -256,14 +202,13 @@ def heatmap(focus_by_day, tasks_by_day, today, weeks=HEATMAP_WEEKS, week_starts_
 # Energy & peak window
 # ---------------------------------------------------------------------------
 
-def window_label(start, end):
-    s, e = hour_label(start), hour_label(end)
-    if s[-2:] == e[-2:]:
-        return f"{s[:-3]}–{e}"
-    return f"{s}–{e}"
+def window_label(start, end, use_24h=False):
+    """``4–6 PM``, ``11 AM–1 PM`` or ``16:00–18:00``"""
+    s, e = hour_label(start, use_24h), hour_label(end, use_24h)
+    return f"{s[:-3]}–{e}" if s[-2:] == e[-2:] and not use_24h else f"{s}–{e}"
 
 
-def energy(sessions, now=None):
+def energy(sessions, now=None, use_24h=False):
     """24 hourly bars: focus minutes started in that hour, plus the efficiency score from the
     telemetry engine (completion and pause rate). ``peak`` is the best 2-hour window."""
     import telemetry_engine
@@ -276,7 +221,7 @@ def energy(sessions, now=None):
     for s in sessions:
         if s.completed:
             minutes[s.started.hour] += s.minutes
-    hours = [{"hour": h, "label": hour_label(h), "minutes": int(round(minutes[h])),
+    hours = [{"hour": h, "label": hour_label(h, use_24h), "minutes": int(round(minutes[h])),
               "efficiency": profile.energy[h] if profile.energy_samples[h] else None,
               "sessions": profile.energy_samples[h]} for h in range(24)]
     ready = len(samples) >= MIN_ENERGY_SESSIONS
@@ -292,7 +237,7 @@ def energy(sessions, now=None):
         else:
             a = max(scored, key=lambda x: (x["efficiency"], x["minutes"], -x["hour"]))
             s, e, eff = a["hour"], a["hour"] + 1, a["efficiency"]
-        peak = {"start": s, "end": e, "label": window_label(s, e), "efficiency": round(eff, 2)}
+        peak = {"start": s, "end": e, "label": window_label(s, e, use_24h), "efficiency": round(eff, 2)}
     return {"hours": hours, "peak": peak, "ready": ready, "sessions": len(samples)}
 
 
@@ -300,19 +245,16 @@ def energy(sessions, now=None):
 # Courses & calibration
 # ---------------------------------------------------------------------------
 
-def _x(m):
-    return f"{m:.2f}".rstrip("0").rstrip(".") + "×"
-
-
 def course_insight(name, multiplier, samples):
-    tag = f"#{name}"
+    """What Syllabix has learned about a course and does about it. The figures of the days shown stand above it: a second one, of all
+    the work so far, would look like a mistake."""
     if multiplier is None or samples < 2:
         return None
     if multiplier >= 1.1:
-        return f"{tag} takes ~{_x(multiplier)} your estimate. MCTS already sizes its blocks to match."
+        return f"#{name} usually takes you longer than you think. New plans leave more time for it."
     if multiplier <= 0.9:
-        return f"{tag} runs ~{_x(multiplier)} your estimate. You're quicker than you think."
-    return f"{tag} lands right on your estimates."
+        return f"#{name} usually takes you less time than you think. New plans count on that."
+    return f"#{name} takes about as long as you think."
 
 
 def course_breakdown(tasks, sessions, in_window, names, learned):
@@ -376,33 +318,28 @@ def retention(units, now):
                 x["retention"] is not None for x in out) else None}
 
 
-def human_minutes(m):
-    m = int(round(m))
-    if m < 60:
-        return f"{m} min"
-    h, r = divmod(m, 60)
-    return f"{h}h {r:02d}m" if r else f"{h}h"
-
-
-def goal_pacing(done_minutes, target_minutes, today, week_start):
-    elapsed = (today - week_start).days + 1               # days so far, including today
-    left_days = max(1, 7 - elapsed + 1)
-    done, target = int(round(done_minutes)), max(1, int(target_minutes))
+def goal_pacing(done_minutes, daily_minutes, today, first, work_days=range(7), since=None):
+    """The goal of the week: the daily goal on every study day of it. ``since``: the student's first day; the days before it ask for
+    nothing."""
+    week = [first + timedelta(days=i) for i in range(7)]
+    days = [d for d in week if d.weekday() in work_days and (since is None or d >= since)] or [today]
+    daily, done = max(1, int(daily_minutes)), int(round(done_minutes))
+    target = daily * len(days)
     pct = min(100, round(done / target * 100))
-    expected = target * (elapsed - 0.5) / 7               # today counts as half done
+    expected = daily * (sum(d < today for d in days) + (0.5 if today in days else 0))      # today counts as half done
     if done >= target:
-        status, text = "reached", f"Weekly goal reached{f' with {human_minutes(done - target)} to spare' if done > target else ''}. Anything more is a bonus."
+        status, text = "reached", f"Weekly goal reached{f' with {duration(done - target)} to spare' if done > target else ''}. Anything more is a bonus."
     else:
         left = target - done
-        per_day = left / left_days
+        per_day = left / max(1, sum(d >= today for d in days))
         status = "on_pace" if done >= expected * 0.9 else "behind"
         lead = "On pace: " if status == "on_pace" else ""
-        text = f"{lead}{human_minutes(left)} left to hit your weekly goal, about {human_minutes(per_day)} a day."
+        text = f"{lead}{duration(left)} to go, " + (f"about {duration(per_day)} a day." if per_day <= 2 * daily else "and every session counts.")
     return {"done_minutes": done, "target_minutes": target, "percent": pct, "status": status, "text": text,
-            "week_start": week_start.isoformat()}
+            "week_start": first.isoformat()}
 
 
-def weekly_wins(sessions, tasks, today, streak, reviews_this_week=0, peak=None):
+def weekly_wins(sessions, tasks, today, streak, reviews=0, peak=None):
     """2-3 encouraging, data-backed takeaways from the last 7 days (or starter prompts)."""
     start = today - timedelta(days=6)
 
@@ -415,10 +352,10 @@ def weekly_wins(sessions, tasks, today, streak, reviews_this_week=0, peak=None):
     wins = []
     if by_day:
         best_day, m = max(by_day.items(), key=lambda kv: (kv[1], kv[0]))
-        wins.append(f"Your best focus day was {DAY_NAMES[best_day.weekday()]} ({human_minutes(m)}).")
+        wins.append(f"Your best focus day was {DAY_NAMES[best_day.weekday()]} ({duration(m)}).")
     cleared = [t for t in tasks if t.completed_at and t.due and in_week(t.completed_at.date()) and t.completed_at > t.due]
     if cleared:
-        wins.append(f"You cleared {len(cleared)} overdue task{'s' if len(cleared) != 1 else ''} this week.")
+        wins.append(f"You finished {count(len(cleared), 'task')} that had been waiting.")
     early = [t for t in tasks if t.completed_at and t.due and in_week(t.completed_at.date()) and t.completed_at <= t.due]
     if len(early) >= 2:
         wins.append(f"{len(early)} tasks finished on or before their deadline.")
@@ -428,14 +365,14 @@ def weekly_wins(sessions, tasks, today, streak, reviews_this_week=0, peak=None):
         wins.append(f"{flow} session{'s' if flow != 1 else ''} of 25+ minutes with zero pauses.")
     if streak.get("current", 0) >= 3:
         wins.append(f"{streak['current']}-day streak and counting.")
-    if reviews_this_week:
-        wins.append(f"You kept {reviews_this_week} memory unit{'s' if reviews_this_week != 1 else ''} fresh with reviews.")
+    if reviews:
+        wins.append(f"You kept {count(reviews, 'exam')} fresh in your memory with reviews.")
     if peak and len(wins) < 3:
         wins.append(f"You do your clearest work around {peak['label']}.")
     if wins:
         return {"items": wins[:3], "starter": False}
     return {"starter": True, "items": [
-        "Finish one focus session to light up your first square on the heatmap.",
+        "Finish one focus session, and your first study day lights up here.",
         "Give a task an estimate: Syllabix learns your real pace from there.",
         "Even 15 minutes counts toward your streak.",
     ]}
@@ -527,7 +464,7 @@ def prepare(conn, user_id, range_key="7d", course=None, now=None):
     semester = date.fromisoformat(prefs["semester_start_date"]) if prefs["semester_start_date"] else None
     rng = resolve_range(range_key, today, semester, first_day)
     return {"tz": tz, "now": now, "today": today, "sessions": sessions, "tasks": tasks, "all_sessions": all_sessions,
-            "all_tasks": all_tasks, "names": names, "courses": courses, "course": course, "rng": rng,
+            "all_tasks": all_tasks, "first_day": first_day, "names": names, "courses": courses, "course": course, "rng": rng,
             "profile": profile, "prefs": prefs}
 
 
@@ -551,14 +488,13 @@ def build_summary(conn, user_id, range_key="7d", course=None, now=None):
             tasks_by_day[t.completed_at.date()] += 1
 
     settings = settings_store.get_settings(conn, user_id) or {}
-    monday = settings.get("week_start", "sunday") == "monday"
-    week_start = today - timedelta(days=(today.weekday() - (0 if monday else 6)) % 7)
-    work_days = [d for d in str(prefs.get("work_days") or "").split(",") if d.strip()] or list("0123456")
-    target = int(settings.get("daily_goal_mins") or 120) * len(work_days)
-    week_minutes = sum(s.minutes for s in all_sessions if s.completed and week_start <= s.ended.date() <= today)
+    first = week_start(today, settings.get("week_start"))
+    work_days = [int(d) for d in str(prefs.get("work_days") or "").split(",") if d.strip()] or range(7)
+    week_minutes = sum(s.minutes for s in all_sessions if s.completed and first <= s.ended.date() <= today)
 
     learned = {k: (seg.multiplier, seg.sample_count) for k, seg in profile.course.items()}
-    energy_data = energy([s for s in sessions if rng.contains(s.ended.date())], now=now.astimezone(timezone.utc))
+    energy_data = energy([s for s in sessions if rng.contains(s.ended.date())], now=now.astimezone(timezone.utc),
+                         use_24h=settings.get("time_format") == "24h")
 
     units = []
     for row in fsrs_scheduler.list_states(conn, user_id):
@@ -583,11 +519,11 @@ def build_summary(conn, user_id, range_key="7d", course=None, now=None):
         "course": course,
         "courses": courses,
         "kpis": k,
-        "heatmap": heatmap(focus_by_day, tasks_by_day, today, week_starts_monday=monday),
+        "heatmap": heatmap(focus_by_day, tasks_by_day, today, week_starts_monday=first.weekday() == 0),
         "energy": energy_data,
         "calibration": course_breakdown(tasks, sessions, rng.contains, names, learned),
         "retention": retention(units, now),
-        "goal": goal_pacing(week_minutes, target, today, week_start),
+        "goal": goal_pacing(week_minutes, settings.get("daily_goal_mins") or 120, today, first, work_days, ctx["first_day"] or today),
         "wins": weekly_wins(sessions, tasks, today, streak, reviews_week, energy_data["peak"]),
         "new_account": not all_sessions and not all_tasks,
         "timezone": str(tz),

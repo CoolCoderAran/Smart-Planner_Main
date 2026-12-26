@@ -15,7 +15,7 @@ Pull requests will not be merged at this time.
 While code contributions are paused, feedback and issue reports are still welcome! If you encounter a bug, notice unexpected behavior, or have ideas for future enhancements, please open an issue on GitHub.
 
 ### 1. Reporting Bugs
-If you find a bug, please [open a new issue](https://github.com/<your-username>/syllabix/issues) with the following details:
+If you find a bug, please [open a new issue](https://github.com/CoolCoderAran/Smart-Planner_Main/issues) with the following details:
 - **Description**: A clear summary of what happened.
 - **Steps to Reproduce**: Detailed steps showing how to trigger the issue.
 - **Expected Behavior**: What should have happened instead.

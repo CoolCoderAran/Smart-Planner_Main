@@ -20,14 +20,14 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
-
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.8">
-    <link rel="stylesheet" href="{{ url_for('static', filename='settings.css') }}?v=3.5">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='settings.css') }}">
 </head>
 
 {# ---------- reusable control macros ---------- #}
+
+{% macro icon(name, cls='ic') -%}<svg class="{{ cls }}" aria-hidden="true" focusable="false"><use href="#i-{{ name }}"/></svg>{%- endmacro %}
 
 {# own_account: what a guest of the demo doesn't have (backend/demo.py). settings.css hides it, settings.js takes it out. #}
 {% macro row(id, label, desc, keywords='', own_account=false) -%}
@@ -88,7 +88,7 @@
 
 <body class="ws-body settings-page{% if user_prefs.demo %} is-demo{% endif %}">
 {% set shell_title = 'Settings' %}
-{% set shell_sub = 'Account, appearance and integrations' %}
+{% set shell_sub = 'Account, appearance and calendars' %}
 {% include 'partials/page_open.html' %}
 
     <div class="settings-shell">
@@ -96,24 +96,24 @@
         <!-- ================= SECTION RAIL ================= -->
         <aside class="settings-rail">
             <div class="sets-title">
-                <p>{% if user_prefs.demo %}You’re in the <strong>demo</strong>{% else %}Signed in as <strong>{{ settings_data.email or settings_data.username }}</strong>{% endif %}</p>
+                <p>{% if user_prefs.demo %}You’re in the <strong>demo</strong>{% else %}Logged in as <strong id="loggedInAs">{{ settings_data.email or settings_data.username }}</strong>{% endif %}</p>
             </div>
 
             <div class="settings-search">
-                <i data-lucide="search" aria-hidden="true"></i>
+                {{ icon("search") }}
                 <input id="settingsSearch" type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off">
                 <kbd aria-hidden="true">/</kbd>
             </div>
 
             <nav class="sets-nav" id="railNav" aria-label="Settings sections">
-                <a href="#profile" data-nav="profile"><i data-lucide="user-round" aria-hidden="true"></i><span>Profile</span><b class="dirty-dot" hidden></b></a>
-                <a href="#appearance" data-nav="appearance"><i data-lucide="palette" aria-hidden="true"></i><span>Appearance</span><b class="dirty-dot" hidden></b></a>
-                <a href="#focus" data-nav="focus"><i data-lucide="timer" aria-hidden="true"></i><span>Focus timer</span><b class="dirty-dot" hidden></b></a>
-                <a href="#planner" data-nav="planner"><i data-lucide="list-checks" aria-hidden="true"></i><span>Planner defaults</span><b class="dirty-dot" hidden></b></a>
-                <a href="#ai" data-nav="ai"><i data-lucide="sparkles" aria-hidden="true"></i><span>Syllabix AI</span><b class="dirty-dot" hidden></b></a>
-                <a href="#integrations" data-nav="integrations" data-own-account><i data-lucide="plug-zap" aria-hidden="true"></i><span>Integrations</span></a>
-                <a href="#security" data-nav="security" data-own-account><i data-lucide="shield-check" aria-hidden="true"></i><span>Security</span></a>
-                <a href="#data" data-nav="data"><i data-lucide="database" aria-hidden="true"></i><span>Your data</span></a>
+                <a href="#profile" data-nav="profile">{{ icon("user-round") }}<span>Profile</span><b class="dirty-dot" hidden></b></a>
+                <a href="#appearance" data-nav="appearance">{{ icon("palette") }}<span>Appearance</span><b class="dirty-dot" hidden></b></a>
+                <a href="#focus" data-nav="focus">{{ icon("timer") }}<span>Focus timer</span><b class="dirty-dot" hidden></b></a>
+                <a href="#planner" data-nav="planner">{{ icon("list-checks") }}<span>Planner defaults</span><b class="dirty-dot" hidden></b></a>
+                <a href="#ai" data-nav="ai">{{ icon("sparkles") }}<span>Syllabix AI</span><b class="dirty-dot" hidden></b></a>
+                <a href="#integrations" data-nav="integrations" data-own-account>{{ icon("plug-zap") }}<span>Calendars</span></a>
+                <a href="#security" data-nav="security" data-own-account>{{ icon("shield-check") }}<span>Security</span></a>
+                <a href="#data" data-nav="data">{{ icon("database") }}<span>Your data</span></a>
             </nav>
         </aside>
 
@@ -130,15 +130,20 @@
                         {{ text('display_name', maxlength=100, placeholder=settings_data.username, autocomplete='nickname') }}
                     {% endcall %}
 
-                    {% call row('username', 'Username', 'Your sign-in name. It can’t be changed.', 'login account', own_account=true) %}
+                    {% call row('username', 'Username', 'Your unique name in Syllabix. It can’t be changed.', 'login account', own_account=true) %}
                         <output class="static-value" id="f-username">{{ settings_data.username }}</output>
                     {% endcall %}
 
                     {% call row('email', 'Email', 'Used for account recovery and the newsletter, never shared.', 'e-mail address contact', own_account=true) %}
+                        {% if has_password %}
                         {{ text('email', type='email', maxlength=254, autocomplete='email') }}
+                        {% else %}
+                        <output class="static-value" id="f-email">{{ settings_data.email }}</output>
+                        <p class="hint">To change it, set a password first, with <a href="/forgot-password">Forgot password</a>. You log in with Google, so this account has none yet.</p>
+                        {% endif %}
                     {% endcall %}
 
-                    {% call row('timezone', 'Timezone', 'Decides when “today” starts, when tasks are due and how streaks roll over.', 'time zone clock region location utc') %}
+                    {% call row('timezone', 'Time zone', 'Decides when “today” starts, when tasks are due and how streaks roll over.', 'time zone clock region location utc') %}
                         <div class="field-with-action">
                             <input type="text" id="f-timezone" class="field" list="timezoneList" data-setting="timezone" data-kind="text"
                                    autocomplete="off" spellcheck="false" aria-describedby="d-timezone tzPreview">
@@ -166,7 +171,7 @@
                             </button>
                             <button type="button" role="radio" aria-checked="false" data-value="modern" class="theme-tile">
                                 <span class="tile-art tile-modern" aria-hidden="true"><i></i><i></i><i></i></span>
-                                <span class="tile-name">Modern light</span>
+                                <span class="tile-name">Modern Light</span>
                             </button>
                             <button type="button" role="radio" aria-checked="false" data-value="glass" class="theme-tile">
                                 <span class="tile-art tile-glass" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -174,12 +179,12 @@
                             </button>
                             <button type="button" role="radio" aria-checked="false" data-value="midnight" class="theme-tile">
                                 <span class="tile-art tile-midnight" aria-hidden="true"><i></i><i></i><i></i></span>
-                                <span class="tile-name">Midnight cyber</span>
+                                <span class="tile-name">Midnight Cyber</span>
                             </button>
                         </div>
                     {% endcall %}
 
-                    {% call row('interface_size', 'Interface size', 'Scales text and controls in every page. Pick larger if small text is hard to read.', 'zoom font text size accessibility bigger smaller') %}
+                    {% call row('interface_size', 'Interface size', 'Scales text and controls on every page. Pick larger if small text is hard to read.', 'zoom font text size accessibility bigger smaller') %}
                         {{ segmented('interface_size', [('small', 'Compact'), ('default', 'Default'), ('large', 'Large')]) }}
                     {% endcall %}
 
@@ -269,7 +274,7 @@
 
             <!-- ---------- PLANNER DEFAULTS ---------- -->
             <section class="s-section" id="planner" data-section="planner" aria-labelledby="h-planner">
-                {{ sectionHead('planner', 'Planner defaults', 'What a new task looks like before you change anything. Quick-add and Syllabix AI-proposed tasks use these too.', true) }}
+                {{ sectionHead('planner', 'Planner defaults', 'What a new task looks like before you change anything. Tasks from the bar and from Syllabix AI use these too.', true) }}
                 <div class="s-rows">
                     {% call row('default_priority', 'Priority', 'Used when you don’t pick one or type p1, p2 or p3.', 'urgent important high medium low') %}
                         {{ segmented('default_priority', [('1', 'High'), ('2', 'Medium'), ('3', 'Low')], cast='int') }}
@@ -283,7 +288,7 @@
                         <input type="time" id="f-default_due_time" class="field field-time" data-setting="default_due_time" data-kind="text" aria-describedby="d-default_due_time">
                     {% endcall %}
 
-                    {% call row('default_subject', 'Subject', 'Tasks without a subject are filed under this name.', 'course class category') %}
+                    {% call row('default_subject', 'Course', 'Tasks without a course are filed under this name.', 'subject class category') %}
                         {{ text('default_subject', maxlength=40) }}
                     {% endcall %}
                 </div>
@@ -294,7 +299,7 @@
             <section class="s-section" id="ai" data-section="ai" aria-labelledby="h-ai">
                 {{ sectionHead('ai', 'Syllabix AI', 'Shape how Syllabix AI talks to you and when it schedules your work.', true) }}
                 <div class="s-rows">
-                    {% call row('ai_tone', 'Coaching style', 'How firm the assistant is about deadlines and accountability.', 'persona tone strict supportive gentle coach') %}
+                    {% call row('ai_tone', 'Coaching style', 'How firm Syllabix AI is about deadlines.', 'persona tone strict supportive gentle coach') %}
                         {{ segmented('ai_tone', [('supportive', 'Supportive'), ('balanced', 'Balanced'), ('strict', 'Strict')]) }}
                     {% endcall %}
 
@@ -302,7 +307,7 @@
                         {{ segmented('ai_detail', [('concise', 'Concise'), ('balanced', 'Balanced'), ('detailed', 'Detailed')]) }}
                     {% endcall %}
 
-                    {% call row('work_start', 'Study window', 'The assistant only proposes study blocks inside these hours (your local time).', 'hours schedule availability work start finish end') %}
+                    {% call row('work_start', 'Study window', 'Study blocks are only planned inside these hours (your local time).', 'hours schedule availability work start finish end') %}
                         <div class="time-pair">
                             <input type="time" id="f-work_start" class="field field-time" data-setting="work_start" data-kind="text" aria-label="Start of study window">
                             <span aria-hidden="true">to</span>
@@ -314,11 +319,11 @@
 
                     {% call row('ai_about', 'About you', 'Anything that helps it plan better: your courses, exam dates, when you’re most alert. It is sent with your requests.', 'background context profile exams grade school') %}
                         <textarea id="f-ai_about" class="field" data-setting="ai_about" data-kind="text" rows="5" maxlength="500"
-                                  placeholder="e.g. Year 11, sitting AP Chemistry in May. I focus best before noon." aria-describedby="d-ai_about aboutCount"></textarea>
+                                  placeholder="e.g. 11th grade, AP Chemistry exam in May. I focus best before noon." aria-describedby="d-ai_about aboutCount"></textarea>
                         <p class="hint" id="aboutCount" aria-live="polite"></p>
                     {% endcall %}
 
-                    {% call row('ai_usage', 'Usage today', 'Requests to the assistant are limited each day to keep the service available.', 'limit quota requests rate') %}
+                    {% call row('ai_usage', 'Usage today', 'The number of messages a day is limited, so that Syllabix AI is there for everybody.', 'limit quota requests rate') %}
                         <div class="meter" role="progressbar" aria-labelledby="l-ai_usage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="aiMeter">
                             <span id="aiMeterFill"></span>
                         </div>
@@ -334,7 +339,7 @@
 
             <!-- ---------- INTEGRATIONS ---------- -->
             <section class="s-section" id="integrations" data-section="integrations" aria-labelledby="h-integrations" data-own-account>
-                {{ sectionHead('integrations', 'Integrations', 'Connect Syllabix to the tools you already use.') }}
+                {{ sectionHead('integrations', 'Calendars', 'The other calendars that Syllabix works with.') }}
                 <div class="s-rows">
                     {% call row('google', 'Google Calendar', 'Pull your Google events into the calendar and push events you create here back to Google.', 'sync gcal connect account') %}
                         <div class="status-line">
@@ -347,6 +352,11 @@
                             <button type="button" class="sbtn sbtn-quiet" id="gcalDisconnect" hidden>Disconnect</button>
                         </div>
                     {% endcall %}
+
+                    {% call row('calendars', 'Other calendars', 'Outlook, iCloud, and links or files from your school (.ics). You add and remove them on the calendar page.', 'sync outlook microsoft apple icloud ics canvas feed subscribe connect') %}
+                        <ul class="calendar-lines" id="otherCalendars"><li class="hint">Checking…</li></ul>
+                        <a class="sbtn sbtn-secondary" href="/calendar?calendars=1">Open my calendars</a>
+                    {% endcall %}
                 </div>
             </section>
 
@@ -354,11 +364,11 @@
             <section class="s-section" id="security" data-section="security" aria-labelledby="h-security" data-own-account>
                 {{ sectionHead('security', 'Security', 'Keep your account yours.') }}
                 <div class="s-rows">
-                    {% call row('password', 'Change password', 'You’ll stay signed in here. Every other device is signed out.', 'credentials passphrase secret') %}
+                    {% call row('password', 'Change password', 'You stay logged in here. Every other device is logged out.', 'credentials passphrase secret') %}
                         {% if not has_password %}
-                        <p class="mini-label">You signed in with Google, so this account has no password yet. To add one, use <a href="/forgot-password">Forgot password</a> on the login page. It works through an emailed link.</p>
+                        <p class="mini-label">You log in with Google, so this account has no password yet. To set one, use <a href="/forgot-password">Forgot password</a>. It works through a link in an email.</p>
                         {% endif %}
-                        <form id="passwordForm" class="stack" autocomplete="off" novalidate>
+                        <form id="passwordForm" class="stack" autocomplete="off" novalidate{% if not has_password %} hidden{% endif %}>
                             <input type="text" name="username" value="{{ settings_data.username }}" autocomplete="username" hidden>
                             <div class="stack-item">
                                 <label class="mini-label" for="pw-current">Current password</label>
@@ -389,14 +399,14 @@
                         </form>
                     {% endcall %}
 
-                    {% call row('revoke', 'Other devices', 'Sign out everywhere else, for example if you used a shared computer.', 'sessions logout log out devices browsers') %}
-                        <button type="button" class="sbtn sbtn-secondary" id="revokeSessions">Sign out other devices</button>
+                    {% call row('revoke', 'Other devices', 'Log out everywhere else, for example if you used a shared computer.', 'sessions logout sign out devices browsers') %}
+                        <button type="button" class="sbtn sbtn-secondary" id="revokeSessions">Log out other devices</button>
                     {% endcall %}
 
                     {% call row('signout', 'This device', 'End your session on this browser.', 'logout log out sign out') %}
                         <form action="/logout" method="POST" class="inline-form">
                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                            <button type="submit" class="sbtn sbtn-secondary">Sign out</button>
+                            <button type="submit" class="sbtn sbtn-secondary">Log out</button>
                         </form>
                     {% endcall %}
                 </div>
@@ -412,7 +422,7 @@
                     <div><dt>Focus sessions</dt><dd data-usage="focus_sessions">—</dd></div>
                     <div><dt>Focus minutes</dt><dd data-usage="focus_minutes">—</dd></div>
                     <div><dt>Calendar events</dt><dd data-usage="events">—</dd></div>
-                    <div><dt>Achievements</dt><dd data-usage="achievements">—</dd></div>
+                    <div><dt>Badges</dt><dd data-usage="achievements">—</dd></div>
                 </dl>
 
                 <div class="s-rows">
@@ -441,9 +451,9 @@
                                 data-title="Clear focus history?" data-body="Every finished or abandoned focus session will be deleted, so your streaks and analytics start from zero. A session in progress is kept.">Clear focus history</button>
                     {% endcall %}
 
-                    {% call row('clear_badges', 'Achievements', 'Reset your badges. They’ll be earned again the next time you hit the milestones.', 'badges reset trophies') %}
+                    {% call row('clear_badges', 'Badges', 'Start over with your badges. You can earn every one of them again.', 'achievements reset trophies') %}
                         <button type="button" class="sbtn sbtn-danger-quiet" data-clear="achievements"
-                                data-title="Reset achievements?" data-body="All unlocked badges will be removed. You can earn them again as you keep studying.">Reset achievements</button>
+                                data-title="Reset badges?" data-body="All your badges will be removed. You can earn them again as you keep studying.">Reset badges</button>
                     {% endcall %}
                 </div>
 
@@ -479,6 +489,23 @@
         </form>
     </dialog>
 
+    <dialog id="addressDialog" class="dialog" aria-labelledby="addressTitle">
+        <form class="dialog-body" id="addressForm" autocomplete="off" novalidate>
+            <h3 id="addressTitle">Change your email address?</h3>
+            <p>Emails about your account will go to <strong id="addressNew"></strong>, also when you forget your password. Enter your password, so that we know it’s you.</p>
+            <div class="stack-item">
+                <input type="text" name="username" value="{{ settings_data.username }}" autocomplete="username" hidden>
+                <label class="mini-label" for="address-password">Your password</label>
+                <input type="password" id="address-password" class="field" autocomplete="current-password" required>
+                <p class="field-error" data-error-for="email_password" role="alert" hidden></p>
+            </div>
+            <div class="dialog-actions">
+                <button type="button" class="sbtn sbtn-quiet" id="addressCancel">Cancel</button>
+                <button type="submit" class="sbtn sbtn-primary" id="addressSubmit">Change address</button>
+            </div>
+        </form>
+    </dialog>
+
     <dialog id="deleteDialog" class="dialog" aria-labelledby="deleteTitle">
         <form class="dialog-body" id="deleteForm" autocomplete="off" novalidate>
             <h3 id="deleteTitle">Delete your account?</h3>
@@ -502,7 +529,7 @@
 
 {% include 'partials/page_close.html' %}
     <script type="application/json" id="settings-data">{{ {"settings": settings_data} | tojson }}</script>
-    <script src="{{ url_for('static', filename='settings.js') }}?v=2.6"></script>
+    <script src="{{ url_for('static', filename='settings.js') }}"></script>
 </body>
 </html>
 

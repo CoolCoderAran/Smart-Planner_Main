@@ -8,7 +8,6 @@ import pytest
 from psycopg.rows import dict_row
 
 import ai_metrics
-import calendar_engine
 import db
 import milestones
 import planner
@@ -71,7 +70,7 @@ def test_a_refused_answer_is_no_milestone(make_client, reached):
 
 
 @pytest.mark.parametrize("url, body", [("/planner/add", {"title": "Essay"}), ("/planner/quick-add", {"title": "Essay"}),
-                                       ("/api/ai/accept_task", {"proposed_tasks": [{"title": "Essay"}]})])
+                                       ("/planner/accept-proposal", {"proposed_tasks": [{"title": "Essay"}]})])
 def test_every_way_to_add_a_task_counts(client, reached, url, body):
     assert client.post(url, json=body).status_code == 201
     assert reached(client) == {"first_task": "ok"}
@@ -80,8 +79,6 @@ def test_every_way_to_add_a_task_counts(client, reached, url, body):
 def test_what_the_student_did_not_add_does_not_count(client, app, reached, sql):
     with app.app_context():
         conn = db.get_db()
-        calendar_engine._create_google_task(conn, client.user_id, type("Remote", (), {"title": "From Google", "description": "", "is_all_day": True, "start_time": "2030-01-01"}),
-                                            timezone.utc)
         sample_seeder.seed_sample_week(client.user_id, "balanced", conn=conn)
         weekly = planner.insert_task(conn, client.user_id, title="Weekly", recurrence="daily")
         conn.commit()

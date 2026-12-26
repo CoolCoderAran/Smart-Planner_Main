@@ -1,6 +1,9 @@
 """One part of a page fails, the rest still works. The failures are real: PostgreSQL cancels the query (fixture
 ``times_out``) or refuses the write (``refuses_writes``), so the transaction is aborted, and each test also shows that
 the request goes on from a clean one. Where the failed part is all there is, the answer is a clean error."""
+import html
+import json
+import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -12,13 +15,12 @@ from support.samples import RULES
 
 NOW, HERE = datetime.now(timezone.utc), noon_zone()
 
-WEEK_EVENTS = "SELECT id, title, start_time, end_time, is_all_day, category"       # dashboard_data.build
+WEEK_EVENTS = "SELECT e.id, e.title, e.start_time, e.end_time, e.is_all_day, e.category"       # dashboard_data.build
 PREFERENCES = "SELECT username, email, display_name, default_focus_mins"            # settings_store.get_settings
 RULE_QUERY = "WHERE user_id = %s AND is_active ORDER BY priority DESC"              # rules_api.active_rules
 VELOCITY = "FROM user_velocity_profiles"                                            # telemetry_engine.get_profile
 VISIBLE_EVENTS = "e.is_all_day, e.source, e.transparency"                           # scheduling_data.VISIBLE_EVENT_SQL
-BADGES = "SELECT id, requirement_type, requirement_value FROM achievements"
-MASTERY = "duration_minutes, pause_count, total_paused_seconds, calibrated_minutes"  # achievements.collect_mastery_stats
+BADGES = "duration_minutes, pause_count, total_paused_seconds, calibrated_minutes"   # achievements.collect_mastery_stats
 
 
 def utc(moment):
@@ -55,6 +57,16 @@ def test_the_dashboard_without_its_schedule(student, sql, times_out, caplog):
     assert r.status_code == 200 and "Could not build dashboard workspace data" in caplog.text
     assert "Essay" in page and "Start with Essay" in page                                  # next task and suggestion are still there
     assert 'data-required="true"' in page and "/resend-verification" in page               # and so is what comes later: the welcome steps, the banner
+
+
+def test_a_page_without_knowing_about_the_running_session(student, session, times_out, caplog):
+    def pill():
+        page = student.raw.get("/planner")
+        return page.status_code, html.unescape(re.search(r'id="focusPill" data-session="([^"]*)"', page.get_data(as_text=True))[1])
+    status, shown = pill()
+    assert status == 200 and json.loads(shown)["id"] == session
+    times_out("s.pause_count, s.extended_minutes, s.est_minutes")
+    assert pill() == (200, "null") and "Could not look for a running focus session" in caplog.text
 
 
 def test_the_dashboard_without_knowing_whether_the_address_is_verified(student, times_out):
@@ -100,31 +112,24 @@ def test_the_details_of_a_task_without_pace_and_memory(student, times_out, caplo
     assert body["memory"] is None and body["blocks"][0]["title"] == "Essay" and "Cognitive details failed" in caplog.text
 
 
-@pytest.mark.parametrize("query, message", [(BADGES, "Achievement evaluation failed after planner action"), (MASTERY, "Mastery evaluation failed")])
-def test_ticking_a_task_off_without_the_badges(student, sql, times_out, caplog, query, message):
-    times_out(query)
+def test_ticking_a_task_off_without_the_badges(student, sql, times_out, caplog):
+    times_out(BADGES)
     r = student.post(f"/planner/toggle/{student.essay}")
-    assert r.status_code == 200 and message in caplog.text
+    assert r.status_code == 200 and "Achievement evaluation failed after planner action" in caplog.text
     assert sql.scalar("SELECT completed FROM planner_tasks WHERE id = %s", student.essay) == 1
-
-
-def test_the_ordinary_badges_do_not_depend_on_the_mastery_badges(student, sql, session, times_out):
-    times_out(MASTERY)
-    student.post("/focus/complete", json={"session_id": session})
-    assert sql.scalar("SELECT COUNT(*) FROM user_achievements WHERE user_id = %s", student.user_id) > 0
 
 
 # --------------------------------------------------------------------------- focus
 def test_the_focus_cockpit_without_its_rules(student, times_out, caplog):
-    add_rule(student, "anything_goes")
+    student.post("/api/rules", json={"lisp_code": '(defrule any-time :soft "Any time is fine." (task) 5)'})
 
     def why():
         r = student.get(f"/focus/cockpit?task_id={student.essay}")
         assert r.status_code == 200
         return r.get_json()["task"]["why"]
-    assert "Respects anything-goes" in why()["chips"]
+    assert "Your wish: Any time is fine" in why()["chips"]
     times_out(RULE_QUERY)
-    assert why()["chips"][0].startswith("Scheduled block until") and "Respects anything-goes" not in why()["chips"]
+    assert why()["chips"][0].startswith("Scheduled block until") and not any("wish" in chip for chip in why()["chips"])
     assert why()["detail"] and "Rule context failed for the focus cockpit" in caplog.text
 
 
@@ -147,7 +152,8 @@ def test_a_heartbeat_and_an_extension_count_even_if_the_calendar_cannot_be_read(
     assert caplog.text.count("Drift check failed") == 2
 
 
-def test_a_finished_session_earns_its_badge_even_if_the_pace_cannot_be_updated(student, sql, session, times_out):
+def test_a_finished_session_earns_its_badge_even_if_the_pace_cannot_be_updated(student, seed, sql, session, times_out):
+    seed.focus_session(student.user_id, duration_minutes=60, started_at=utc(NOW - timedelta(hours=3)), completed_at=utc(NOW - timedelta(hours=2)))
     student.post("/focus/complete", json={"session_id": session})
     sql("DELETE FROM user_achievements WHERE user_id = %s", student.user_id)                # as if they had failed then
     times_out(VELOCITY, after=1)                                                            # the first one reads the pace before the check-in
@@ -189,7 +195,7 @@ def test_a_pace_that_cannot_be_saved_is_still_used(student, seed, sql, refuses_w
                            started_at=utc(ended - timedelta(minutes=90)), completed_at=utc(ended))
     sql("UPDATE planner_tasks SET completed = 1, completed_at = %s WHERE id = %s", utc(NOW), student.essay)
     refuses_writes("user_velocity_profiles")
-    r = student.get("/api/telemetry/profile")
+    r = student.get("/api/analytics/summary")
     assert r.status_code == 200 and "Could not persist the velocity profile" in caplog.text
     assert sql("SELECT 1 FROM user_velocity_profiles WHERE user_id = %s", student.user_id) == []
 
@@ -203,7 +209,7 @@ def test_calendar_statistics_without_the_deadline_pressure(student, times_out):
 
 # --------------------------------------------------------------------------- nothing left to show: a clean error
 @pytest.mark.parametrize("url, query, code", [
-    ("/api/analytics/summary", VELOCITY, "ANALYTICS_ERROR"), ("/api/achievements", MASTERY, "ACHIEVEMENTS_ERROR"),
+    ("/api/analytics/summary", VELOCITY, "ANALYTICS_ERROR"), ("/api/achievements", BADGES, "ACHIEVEMENTS_ERROR"),
 ])
 def test_a_page_that_is_all_numbers_says_that_it_cannot_load_them(student, monkeypatch, times_out, url, query, code):
     with monkeypatch.context():

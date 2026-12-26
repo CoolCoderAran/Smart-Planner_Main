@@ -1,9 +1,8 @@
-"""Syllabix Intelligence v2 HTTP API.
+"""Planning: preferences, rebalance, syllabus import and the history (HTTP API).
 
 All routes are JSON, authenticated, user-scoped and CSRF-protected (POSTs go through
 app.protect_state_changes).
 
-    GET  /api/intelligence/status
     GET  /api/intelligence/preferences          POST same (partial update)
     GET  /api/intelligence/calendars            POST /calendars/<id>  {is_hidden}
     GET  /api/intelligence/tasks/<id>/dependencies
@@ -33,8 +32,8 @@ import db
 import energy_api
 from api import api_error, json_body, sent_fields, truthy, whole_number
 from auth import is_guest, require_auth
-import mcts_scheduler
 import openai_client
+import pace
 import planner
 import rebalance
 import revisions
@@ -117,25 +116,8 @@ def _consume(conn, user_id, proposal_id, kind):
 
 
 # ---------------------------------------------------------------------------
-# Status + preferences + calendars
+# Preferences + calendars
 # ---------------------------------------------------------------------------
-
-@intelligence_bp.route("/status", methods=["GET"])
-@require_auth
-def status(user_id):
-    configured = openai_client.is_configured()
-    return jsonify({
-        "ai_configured": configured,
-        "model": config.openai_model() if configured else None,
-        "scheduler": {
-            "engine": "mcts-uct",
-            "profiles": list(mcts_scheduler.PROFILES),
-            "iterations": [scheduling_data.MIN_ITERATIONS, scheduling_data.MAX_ITERATIONS],
-            "time_budget_ms": [scheduling_data.MIN_BUDGET_MS, scheduling_data.MAX_BUDGET_MS],
-        },
-        "pdf_ingest": True,
-    })
-
 
 @intelligence_bp.route("/preferences", methods=["GET", "POST"])
 @require_auth
@@ -205,7 +187,7 @@ def task_dependencies(user_id, task_id):
     except (TypeError, ValueError):
         return api_error("depends_on must contain task ids.", "VALIDATION_ERROR", 400)
     if task_id in wanted:
-        return api_error("A task can't depend on itself.", "CYCLE_DETECTED", 400)
+        return api_error("A task can’t depend on itself.", "CYCLE_DETECTED", 400)
 
     all_ids = {r["id"] for r in conn.execute(
         "SELECT id FROM planner_tasks WHERE user_id = %s AND is_deleted = 0", (user_id,)
@@ -262,15 +244,15 @@ def rebalance_preview(user_id):
         return api_error(rate_error, "RATE_LIMITED", 429)
     (tasks, events, existing, cfg, meta), held = energy_api.hold(conn, user_id, inputs, rules)
     try:
-        result = mcts_scheduler.optimize(tasks, events, cfg, existing_blocks=existing, rules=rules)
+        result, used = pace.plan(tasks, events, cfg, existing, rules, meta["sustainable_daily_minutes"])
     except Exception:  # noqa: BLE001
         current_app.logger.exception("MCTS rebalance failed")
         log_request(user_id, "rebalance", "error", error_code="SCHEDULER_ERROR", latency_ms=timer.ms)
         return api_error("The scheduler hit an unexpected problem.", "SCHEDULER_ERROR", 500)
 
     for option in result.options:
-        trust.explain_option(option, tasks, cfg, rules, result.symbolic)
-    energy_api.add_today(result.options, held, cfg)
+        trust.explain_option(option, tasks, used, rules, result.symbolic)
+    energy_api.add_today(result.options, held, used)
     payload = result.to_dict()
     import fsrs_scheduler
     fsrs_scheduler.remap_review_ids(payload, meta.get("review_map"))
@@ -281,7 +263,9 @@ def rebalance_preview(user_id):
         "timezone": meta["timezone"],
         "generated_at": now.isoformat(timespec="seconds"),
         "task_count": len(tasks),
+        "rules_at_work": trust.rules_at_work(result.symbolic, rules),
         "existing_block_count": len(existing),
+        "pace": pace.words(cfg, used, meta["sustainable_daily_minutes"]),
     })
     proposal_id = _store_proposal(conn, user_id, "rebalance", {**payload, **seen})
     conn.commit()
@@ -331,10 +315,7 @@ def ingest_preview(user_id):
     import ai  # local import keeps blueprint modules independent at import time
 
     if not openai_client.is_configured():
-        return api_error(
-            "Syllabus import needs Syllabix AI, and the AI service isn't set up on this server (OPENAI_API_KEY).",
-            "AI_NOT_CONFIGURED", 503, ai_configured=False,
-        )
+        return api_error("Reading a syllabus needs Syllabix AI, which isn’t available right now.", "AI_NOT_CONFIGURED", 503, ai_configured=False)
     conn = db.get_db()
     data = sent_fields()
     text = str(data.get("text") or "").strip()
@@ -351,7 +332,8 @@ def ingest_preview(user_id):
     except syllabus_ingest.IngestInputError as exc:
         return api_error(str(exc), "INVALID_PDF", 400)
     if len(text) < 20:
-        return api_error("Paste the syllabus text or upload a PDF.", "SOURCE_REQUIRED", 400)
+        return api_error("That’s very short for a syllabus. Paste all of its text, or upload the PDF." if text
+                         else "Paste the text of your syllabus, or upload the PDF.", "SOURCE_REQUIRED", 400)
 
     prefs = scheduling_data.get_prefs(conn, user_id)
     semester_raw = data.get("semester_start_date") or prefs.get("semester_start_date")
@@ -405,16 +387,7 @@ def ingest_apply(user_id):
     refs = data.get("refs")
     if refs is not None and not isinstance(refs, list):
         return api_error("refs must be a list.", "VALIDATION_ERROR", 400)
-    selected = None if refs is None else {str(r) for r in refs}
-    if selected is not None:
-        # Keep the DAG closed: pull in prerequisites of selected items.
-        by_ref = {it["ref"]: it for it in preview["items"]}
-        stack = list(selected)
-        while stack:
-            for dep in by_ref.get(stack.pop(), {}).get("depends_on", []):
-                if dep not in selected:
-                    selected.add(dep)
-                    stack.append(dep)
+    selected = None if refs is None else {str(r) for r in refs}            # only what was ticked, whatever else it may build on
     db.lock_user_schedule(conn, user_id)
     if not _consume(conn, user_id, data["proposal_id"], "ingest"):
         return _already_applied("ingest")

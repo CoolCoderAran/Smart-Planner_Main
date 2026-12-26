@@ -1,4 +1,4 @@
-"""Accessibility and small screens in a real headless browser (tests/e2e/a11y.e2e.js): layout at three sizes, contrast and
+"""Accessibility and small screens in a real headless browser (tests/e2e/a11y.e2e.js): layout at four sizes, contrast and
 focus rings in all four themes, everything by touch, everything by keyboard. The pages have a sample semester in them."""
 import os
 import uuid
@@ -42,7 +42,7 @@ def students(app, sql, seed, login):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("mode, checks", [("viewports", 84), ("themes", 256), ("touch", 76), ("keyboard", 48)])
+@pytest.mark.parametrize("mode, checks", [("viewports", 118), ("themes", 256), ("touch", 76), ("keyboard", 48)])
 def test_every_key_page(node, playwright_node, live_server, sql, students, mode, checks):
     sql("DELETE FROM auth_throttle")
     code, stdout, stderr = run_node(node, os.path.join(E2E, "a11y.e2e.js"), [mode, live_server, *students, PASSWORD], env=playwright_node, timeout=330)

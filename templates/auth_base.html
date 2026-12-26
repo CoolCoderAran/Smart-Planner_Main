@@ -22,7 +22,7 @@
 
     <!-- Order matters: our components must register before Alpine boots -->
     <script defer src="{{ url_for('static', filename='auth.js') }}"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
+    <script defer src="{{ url_for('static', filename='vendor/alpine/alpine.min.js') }}"></script>
 </head>
 <body class="bg-ink font-sans text-mute antialiased">
 
@@ -67,7 +67,7 @@
         <div class="auth-canvas-glow"></div>
 
         <div class="relative z-10 mx-auto flex w-full max-w-[640px] flex-col justify-center px-10 py-12 xl:px-14">
-            <p class="text-xs font-medium text-mute">Syllabix Intelligence</p>
+            <p class="text-xs font-medium text-mute">A week with Syllabix</p>
             <h2 class="mt-3 text-balance text-3xl font-bold leading-[1.1] xl:text-[2.5rem]">
                 One messy assignment list. One conflict-free week.
             </h2>
@@ -113,7 +113,7 @@ calc frq set before thurs</pre>
             <dl class="sc-stats" :class="step === 3 && 'is-in'">
                 <div class="sc-stat"><dt>Conflicts</dt><dd class="ok">0</dd></div>
                 <div class="sc-stat"><dt>Study time</dt><dd x-text="scheduledHours.toFixed(1) + ' h'">8.5 h</dd></div>
-                <div class="sc-stat"><dt>Deadline risk</dt><dd class="ok">97% on-track</dd></div>
+                <div class="sc-stat"><dt>On time</dt><dd class="ok">97% likely</dd></div>
             </dl>
 
             <p class="mt-5 text-xs text-mute">Sample preview. Your plan is built from your own tasks and calendar.</p>
@@ -123,7 +123,3 @@ calc frq set before thurs</pre>
 
 </body>
 </html>
-
-
-
-

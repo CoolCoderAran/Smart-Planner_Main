@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Sequence
 
-from timezones import parse_utc
+from timezones import duration, parse_utc
 
 PRIOR_K = 3.0
 HALF_LIFE_DAYS = 45.0
@@ -206,16 +206,16 @@ def calibrate(profile: Profile, estimate, subject=""):
     multiplier = round(_clamp(math.exp(mu), *MULTIPLIER_BOUNDS), 3)
     minutes = max(5, int(round(estimate * multiplier)))
     if c and c.sample_count:
-        basis, samples, label = "course", c.sample_count, f"#{ckey}"
+        basis, samples, where = "course", c.sample_count, f" in {str(subject).strip()}"
     elif s and s.sample_count:
-        basis, samples, label = "size", s.sample_count, f"{skey} tasks"
+        basis, samples, where = "size", s.sample_count, " with tasks of this length"
     elif g.sample_count:
-        basis, samples, label = "global", g.sample_count, "tasks"
+        basis, samples, where = "global", g.sample_count, ""
     else:
         return {"minutes": estimate, "multiplier": 1.0, "basis": "none", "samples": 0,
-                "text": "No focus history yet: using your estimate."}
-    text = (f"Est {estimate}m -> Adjusted {minutes}m based on your last {samples} {label} "
-            f"session{'s' if samples != 1 else ''} ({multiplier:.2f}x)")
+                "text": "After a few focus sessions, this shows how long it really takes you."}
+    text = ("Your estimate fits" if minutes == estimate else f"You usually need {duration(minutes)} for this, not {duration(estimate)}") + \
+        f" ({samples} focus session{'s' if samples != 1 else ''}{where})."
     return {"minutes": minutes, "multiplier": multiplier, "basis": basis, "scope_key": ckey if basis == "course" else skey,
             "samples": samples, "text": text}
 
@@ -250,22 +250,6 @@ def to_rule_profile(profile: Profile):
     from lisp_engine import UserProfile
     return UserProfile(profile.global_.log_mean, {k: v.log_mean for k, v in profile.course.items()},
                        {k: v.log_mean for k, v in profile.size.items()}, profile.energy)
-
-
-def profile_to_dict(profile: Profile):
-    """JSON for the API: chart-ready arrays for Analytics and the Dashboard panel."""
-    def seg(s):
-        return {"multiplier": round(s.multiplier, 3), "samples": s.sample_count, "spread": s.log_std}
-    return {
-        "global": seg(profile.global_),
-        "courses": sorted(({"course": k, **seg(v)} for k, v in profile.course.items()),
-                          key=lambda x: (-x["samples"], x["course"])),
-        "sizes": [{"size": k, **seg(profile.size[k])} for k, _ in SIZE_BUCKETS if k in profile.size],
-        "energy_curve": [{"hour": h, "efficiency": profile.energy[h], "samples": profile.energy_samples[h]} for h in range(24)],
-        "energy_ready": profile.relative_energy() is not None,
-        "best_hours": sorted(range(24), key=lambda h: (-profile.energy[h], h))[:3] if profile.energy_sessions else [],
-        "sustainable_daily_minutes": profile.sustainable_daily_minutes,
-    }
 
 
 # ---------------------------------------------------------------------------

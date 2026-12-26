@@ -54,6 +54,14 @@ def test_unresolvable_phrases_return_none(expr, semester):
     assert resolve_relative_date(expr, ANCHOR, semester) is None
 
 
+def test_a_semester_that_starts_later_does_not_push_a_date_into_the_year_after():
+    christmas = date(2026, 12, 25)
+    assert resolve_relative_date("Dec 30", christmas, date(2027, 1, 11)).date == date(2026, 12, 30)
+    assert resolve_relative_date("Dec 20", christmas).date == date(2026, 12, 20)                       # written down a few days late
+    assert resolve_relative_date("Oct 1", christmas).date == date(2027, 10, 1)
+    assert resolve_relative_date("Oct 1", christmas, earliest=date(2026, 8, 24)).date == date(2026, 10, 1)
+
+
 def test_leap_days_resolve_only_in_leap_years():
     assert resolve_relative_date("Feb 29", date(2028, 1, 10), None).date == date(2028, 2, 29)
     assert resolve_relative_date("2028-02-29", ANCHOR, None).date == date(2028, 2, 29)

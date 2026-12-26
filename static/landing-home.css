@@ -21,6 +21,7 @@
 html {
     background: var(--ink);
     scroll-behavior: smooth;
+    scroll-padding-top: 57px;           /* the bar on top covers that much, also of what the keyboard has reached */
     -webkit-text-size-adjust: 100%;
 }
 

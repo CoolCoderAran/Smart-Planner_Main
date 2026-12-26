@@ -63,9 +63,9 @@ setTimeout(() => { console.log("FAIL watchdog: the first visit hung"); process.e
     check("the planner says calmly that the week is full", /This week is fuller than it fits/.test(calm) && /Rescue my week/.test(calm) && !/at risk|overdue/i.test(calm), calm);
     await page.click("#plRisk summary");
     const risk = await page.locator("#plRisk").innerText();
-    check("...and has the reasons for whoever asks", /\d deadlines at risk/.test(risk) && /\d bottlenecks/.test(risk) && /Research paper/.test(risk) && /Return library book: was due Yesterday/.test(risk), risk);
+    check("...and has the reasons for whoever asks", /\d deadlines at risk/.test(risk) && /\d bottlenecks/.test(risk) && /Research paper/.test(risk) && /“Return library book” was due yesterday/.test(risk), risk);
     await some("#plRuleChips .pl-rulerow", 3);
-    check("three rules are active", (await texts("#plRuleChips .pl-rule-name")).sort().join() === "friday-evenings-off,no-late-calculus,p1-in-my-best-hours" &&
+    check("three rules are active", (await texts("#plRuleChips .pl-rule-name")).sort().join() === "Keep Friday evenings free,No Calculus after 8 PM,The most important work goes where I focus best" &&
           (await page.locator('#plRuleChips .pl-switch[aria-checked="true"]').count()) === 3);
     await page.click('.pl-view[data-view="blocked"]');
     const waiting = await texts("#plList .pl-row");
@@ -90,7 +90,7 @@ setTimeout(() => { console.log("FAIL watchdog: the first visit hung"); process.e
           /2[78] days/.test(await page.locator("#kpiStreak").innerText()) && /4–6 PM/.test(await page.locator("#anPeak").innerText()),
           (await texts("#kpiFocus, #kpiStreak, #anPeak")).join(" / "));
     const pace = (await texts("#anCal .an-cal-row")).map(t => t.replace(/\s+/g, " "));
-    check("...the pace of five courses", pace.length === 5 && pace.every(t => /\d×.* est .* actual/.test(t)), pace.join(" / "));
+    check("...the pace of five courses", pace.length === 5 && pace.every(t => /\d×.* planned .* needed/.test(t)), pace.join(" / "));
     check("...three exams with their retention", (await texts("#anRetList .an-ret-val")).every(t => /^\d\d%$/.test(t)));
     await go("/calendar");
     check("the calendar has the week in it", (await page.locator("text=AP Chemistry (class)").count()) + (await page.locator("text=Library study block").count()) >= 2);

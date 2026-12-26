@@ -78,8 +78,8 @@ class TestDashboard:
         assert "nordic" not in html.lower()
         assert re.findall(r'data-theme-choice="(\w+)"', html) == ["obsidian", "modern", "glass", "midnight"]
         assert 'id="dictMic"' in html and 'data-slot="transcript"' in html
-        assert 'data-action="rebalance-week"' in html and "Rebalance Week" in html
-        assert all(x in html for x in ("Deadline pressure · 72h", 'data-slot="focus-velocity"', 'data-slot="pacing"', "Next up"))
+        assert 'data-action="rebalance-week"' in html and "Rebalance week" in html
+        assert all(x in html for x in ("Deadline pressure · 3 days", 'data-slot="focus-velocity"', 'data-slot="pacing"', "Next up"))
         assert re.findall(r'data-level="(\w+)"', html) == ["low", "okay", "high"] and "wearable" not in html.lower()
         assert html.count('<div class="metric">') == 5 and "New task" not in html          # tasks go into the bar below
         assert html.count('role="tab"') == 7 and html.count('role="tabpanel"') == 7
@@ -129,7 +129,7 @@ class TestDashboard:
         r = c.post(f"/planner/toggle/{ids['today']}", headers={"X-CSRF-Token": tok(), "Referer": "http://localhost/dashboard"})
         assert r.status_code == 302 and r.headers["Location"].endswith("/dashboard")
         assert sql.scalar("SELECT completed FROM planner_tasks WHERE id = %s", ids["today"]) == 1
-        r = c.post("/planner/add", json={"title": "Quick add via bar p1 tomorrow"}, headers={"X-CSRF-Token": tok()})
+        r = c.post("/planner/quick-add", json={"title": "Quick add via bar", "priority": 1}, headers={"X-CSRF-Token": tok()})
         assert r.status_code == 201 and r.get_json()["task"]["priority"] == 1
         r = c.post("/focus/start", json={"task_id": ids["t2"], "mode": "pomodoro", "duration_minutes": 25},
                    headers={"X-CSRF-Token": tok()})
@@ -157,7 +157,7 @@ class TestDashboard:
 
     def test_the_unverified_banner_shows_until_verified(self, dash, sql):
         html = dash.c.get("/dashboard").get_data(as_text=True)
-        assert 'id="spvb"' in html and "Resend verification email" in html
+        assert 'id="spvb"' in html and "Send it again" in html
         assert 'id="spvb-x"' in html and 'data-endpoint="/resend-verification"' in html
         sql("UPDATE users SET email_verified = TRUE WHERE id = %s", dash.uid)
         assert 'id="spvb"' not in dash.c.get("/dashboard").get_data(as_text=True)
@@ -202,9 +202,98 @@ def test_events_with_odd_times_do_not_break_the_week(workspace):
         ("Party", "2027-01-05 03:00:00", "2027-01-05 07:00:00", 0), ("Unreadable", "2027-01-04 soon", "2027-01-04 17:00:00", 0),
         ("Unreadable day", "2027-01-0x", "2027-01-05", 1), ("Holiday", "2027-01-04", "2027-01-05", 1), ("No end", "2027-01-05", "2027-01-05", 1),
     ])["week"][:3]
-    assert {e["title"]: (e["start_label"], e["end_label"]) for e in monday["events"]} == {
-        "Ends before it starts": ("10:00 AM", "10:30 AM"), "No end": ("12:00 PM", "12:30 PM"), "Party": ("10:00 PM", "12:00 AM")}
-    assert [[e["title"] for e in day["all_day"]] for day in (monday, tuesday, wednesday)] == [["Holiday"], ["No end"], []]
+    assert {e["title"]: e["when"] for e in monday["events"]} == {
+        "Ends before it starts": "10:00 AM – 10:30 AM", "No end": "12:00 PM – 12:30 PM", "Party": "10:00 PM – 2:00 AM"}
+    assert [[(e["title"], e["note"]) for e in day["all_day"]] for day in (monday, tuesday, wednesday)] == [
+        [("Holiday", None)], [("No end", None), ("Party", "until 2:00 AM")], []]
+
+
+def test_an_event_over_several_days_is_on_every_one_of_them(workspace):
+    """Regression: a trip from Monday to Wednesday was on Monday alone. On Tuesday the dashboard said "Nothing on the calendar" and
+    counted the whole day as free."""
+    trip = workspace(60, [("Ski trip", "2027-01-04 22:00:00", "2027-01-07 01:00:00", 0)])                # Monday 5 PM to Wednesday 8 PM
+    monday, tuesday, wednesday, thursday = trip["week"][:4]
+    assert [e["when"] for e in monday["events"]] == ["5:00 PM – Wed 8:00 PM"] and monday["events"][0]["end_min"] == 24 * 60
+    assert (tuesday["events"], [e["title"] for e in tuesday["all_day"]]) == ([], ["Ski trip"])
+    assert [(e["when"], e["top"]) for e in wednesday["events"]] == [("until 8:00 PM", 0)] and thursday["event_count"] == 0
+    assert [day["event_count"] for day in (monday, tuesday, wednesday)] == [1, 1, 1]
+    assert [day["load_pct"] for day in (tuesday, wednesday)] == [0, 50]                       # an hour of work, two hours are left on Wednesday
+    assert trip["pressure"]["capacity_hours"] == 9 + 0 + 2                                    # Monday until 5 PM, and Wednesday evening
+
+
+def test_a_night_is_drawn_where_it_ends(workspace):
+    saturday, sunday = workspace(events=[("Night shift", "2027-01-05 03:00:00", "2027-01-05 15:00:00", 0)])["week"][:2]           # 10 PM to 10 AM
+    assert [(e["when"], e["height"]) for e in saturday["events"]] == [("10:00 PM – 10:00 AM", 118)]
+    assert [(e["when"], e["top"], e["height"]) for e in sunday["events"]] == [("until 10:00 AM", 0, 118)]          # from 8 AM, where the day begins
+    assert sunday["timeline"]["hours"][0]["label"] == "8 AM"
+
+
+def test_only_the_day_with_an_early_event_begins_early(workspace):
+    """Regression: one event at 12:30 AM on any of the seven days made every day begin at midnight, with eight empty hours."""
+    monday, tuesday, wednesday = workspace(events=[("Early swim", "2027-01-05 05:30:00", "2027-01-05 06:30:00", 0),
+                                                   ("Concert", "2027-01-07 02:00:00", "2027-01-07 04:30:00", 0)])["week"][:3]
+    assert [day["timeline"]["hours"][0]["label"] for day in (monday, tuesday, wednesday)] == ["8 AM", "12 AM", "8 AM"]
+    assert [day["timeline"]["hours"][-1]["label"] for day in (monday, tuesday, wednesday)] == ["9 PM", "9 PM", "11 PM"]
+    assert monday["timeline"]["now_px"] == 0 and tuesday["timeline"]["now_px"] is None
+
+
+def test_very_short_events_do_not_lie_on_top_of_each_other(workspace):
+    """Regression: each is drawn 26 pixels high, however short it is, so five of ten minutes covered each other."""
+    calls = [(f"Call {n}", f"2027-01-04 15:{n}0:00", f"2027-01-04 15:{n}9:00", 0) for n in range(5)]
+    events = workspace(events=calls)["week"][0]["events"]
+    boxes = [(e["left_pct"], e["left_pct"] + e["width_pct"], e["top"], e["top"] + e["height"]) for e in events]
+    for n, (left, right, top, bottom) in enumerate(boxes):
+        for other_left, other_right, other_top, other_bottom in boxes[n + 1:]:
+            assert right <= other_left + .1 or other_right <= left + .1 or bottom <= other_top or other_bottom <= top
+
+
+def test_time_that_two_events_share_is_taken_once_and_free_ones_take_none(workspace, sql):
+    events = [("Lab", "2027-01-04 15:00:00", "2027-01-04 17:00:00", 0), ("Lab talk", "2027-01-04 16:00:00", "2027-01-04 18:00:00", 0),
+              ("Before work", "2027-01-04 11:00:00", "2027-01-04 12:00:00", 0), ("Due", "2027-01-04 20:00:00", "2027-01-04 20:00:00", 0)]
+    assert workspace(30, events)["pressure"]["capacity_hours"] == 42 - 3
+    event = {"start_min": 600, "end_min": 660, "busy": False}
+    assert dashboard_data.busy_minutes([event], 0, 1440) == 0 and dashboard_data.busy_minutes([{**event, "busy": True}], 0, 1440) == 60
+
+
+def test_seventy_two_hours_end_on_the_fourth_day(app, make_client):
+    """Regression: from noon on, the hours of the fourth morning were missing, although what is due then counted."""
+    c = make_client("America/New_York")
+    with app.test_request_context("/"):
+        conn = db.get_db()
+        settings = settings_store.get_settings(conn, c.user_id)
+        free = [dashboard_data.build(conn, c.user_id, TZ, MONDAY.replace(hour=hour), settings, [])["pressure"]["capacity_hours"] for hour in (8, 12, 22)]
+    assert free == [42, 42, 42]
+
+
+def test_a_calendar_that_is_switched_off_is_off_here_too(make_client, seed, sql):
+    """Regression: the calendar page left it out, the dashboard went on counting it."""
+    c = make_client("America/New_York")
+    school = sql.insert("calendar_connections", user_id=c.user_id, provider="ics", external_calendar_id="k", display_name="School")
+    noon = datetime.now(TZ).replace(hour=12, minute=0)
+    seed.event(c.user_id, "Chemistry", noon.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
+               (noon + timedelta(hours=1)).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"), connection_id=school, provider="ics", source="ics")
+
+    def shown():
+        page = c.raw.get("/dashboard").get_data(as_text=True)
+        return "Chemistry" in page, c.get("/api/calendar/stats").get_json()["next_72h"]["pressure"]["capacity_hours"]
+    before = shown()
+    sql("UPDATE calendar_connections SET is_visible = FALSE WHERE id = %s", school)
+    after = shown()
+    assert before[0] and not after[0] and after[1] >= before[1]
+
+
+def test_hiding_events_changes_what_is_shown_but_not_the_numbers(make_client, seed):
+    """Regression: with "Dashboard: schedule" off, what is on the calendar counted as free time."""
+    c = make_client("America/New_York")
+    tomorrow = (datetime.now(TZ) + timedelta(days=1)).replace(hour=9, minute=0)
+    seed.event(c.user_id, "Field trip", *(moment.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S") for moment in (tomorrow, tomorrow + timedelta(hours=8))))
+
+    def page():
+        text = " ".join(c.raw.get("/dashboard").get_data(as_text=True).split())
+        return "Field trip" in text, re.search(r"[\d hmin]+ of work, [\d hmin]+ free", text)[0]
+    shown, numbers = page()
+    c.post("/api/settings", json={"changes": {"dashboard_show_events": False}})
+    assert shown and page() == (False, numbers)
 
 
 def test_the_suggestion_for_a_day_with_events_but_no_tasks(make_client, seed):

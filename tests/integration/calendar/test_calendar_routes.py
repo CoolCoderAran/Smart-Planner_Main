@@ -80,7 +80,7 @@ class TestCalendarRoutes:
     @pytest.mark.parametrize("method, url", [
         ("POST", "/api/calendar/sync"), ("POST", "/api/calendar/default-target"), ("POST", "/api/calendar/apple/connect"),
         ("POST", "/api/calendar/ics/import"), ("POST", "/api/calendar/subscription/enable"),
-        ("POST", "/api/calendar/subscription/regenerate"), ("POST", "/api/calendar/events/add"),
+        ("POST", "/api/calendar/subscription/regenerate"), ("POST", "/api/calendar/events/add"), ("POST", "/api/calendar/events/restore/1"),
         ("DELETE", "/api/calendar/connections/1"), ("PATCH", "/api/calendar/connections/1")])
     def test_every_write_endpoint_refuses_a_request_without_the_csrf_token(self, w, method, url):
         assert w.c.open(url, method=method, json={}).status_code == 403
@@ -158,11 +158,11 @@ class TestCalendarRoutes:
             cn.commit()
             eng.push_pending(cn, w.uid)
         w.remote.calls.clear()
-        r = w.c.delete(f"/api/calendar/connections/{w.state['cid']}?keep_events=1", headers=H)
+        r = w.c.delete(f"/api/calendar/connections/{w.state['cid']}", headers=H)
         w.captured.append(r.get_data(as_text=True))
         assert r.status_code == 200 and w.remote.writes() == []                            # never deletes on the provider
         e = w.ev(g_ev)
-        assert e["is_deleted"] == 0 and e["provider"] == "detached" and e["connection_id"] is None and e["external_id"] is None
+        assert e["is_deleted"] == 0 and e["connection_id"] is None and e["sync_status"] == "local"
         with app.app_context():
             eng.push_pending(db.get_db(), w.uid)
         assert w.remote.writes() == []
@@ -196,7 +196,7 @@ class TestCalendarRoutes:
         body = w.jget("/api/calendar/connections").get_json()
         assert [p["id"] for p in body["providers"]] == ["google", "microsoft", "apple", "ics"]
         ms = next(p for p in body["providers"] if p["id"] == "microsoft")
-        assert ms["configured"] is False and "MS_CLIENT_ID" in ms["setup_hint"]
+        assert ms["configured"] is False and ms["setup_hint"] == "Not available here yet."
         r = w.jpost(f"/api/calendar/connections/{ro}", {"visible": False})
         assert r.status_code == 200 and sql.scalar("SELECT is_visible FROM calendar_connections WHERE id = %s", ro) is False
         r = w.jpost(f"/api/calendar/connections/{ro}", {"is_default_target": True})
@@ -252,6 +252,10 @@ class TestCalendarRoutes:
                      content_type="multipart/form-data")
         w.captured.append(r.get_data(as_text=True))
         assert r.status_code == 201 and r.get_json()["result"]["created"] == 1
+        term = next(c for c in r.get_json()["connections"] if c["name"] == "term")                   # (the file doesn't say, so it is called like the file)
+        assert term["is_file"] and term["status"] == "connected"
+        r = w.jpost(f"/api/calendar/connections/{term['id']}/sync", {})
+        assert (r.status_code, r.get_json()["code"]) == (400, "NO_LINK")
         r = w.c.post("/api/calendar/ics/import", data={"file": (io.BytesIO(file.encode()), "term.ics")}, headers=H,
                      content_type="multipart/form-data")
         assert r.get_json()["result"]["created"] == 0 and r.get_json()["result"]["unchanged"] == 1
@@ -318,7 +322,7 @@ class TestCalendarRoutes:
             "WHERE id = %s", w.uid)
         sql("UPDATE calendar_connections SET is_visible = FALSE WHERE user_id = %s", w.uid)
         assert w.jget("/api/calendar/stats").get_json()["week"]["scheduled_hours"] == 5.0      # local events unaffected
-        history = w.jget("/api/calendar/sync-history").get_json()["history"]
+        history = w.jget("/api/calendar/stats").get_json()["sync"]["history"]
         assert isinstance(history, list) and all("error" in x for x in history)
 
     def test_no_secret_in_any_response_body(self, w):
@@ -348,3 +352,39 @@ def test_overlaps_of_the_week_match_a_check_of_every_pair(app, make_user, sql):
             assert calendar_stats._overlaps(db.get_db(), user_id, week, after) == expected, events
         total += expected
     assert total > 50
+
+
+def test_an_event_over_midnight_counts_on_both_sides(app, make_user, sql):
+    """Regression: a trip of 51 hours made "Busiest: Monday with 51 h", and one that began last week didn't count in this one."""
+    uid, monday = make_user("America/New_York"), datetime(2030, 6, 3, 12, tzinfo=ZoneInfo("America/New_York"))
+    sql("UPDATE users SET preferences = '{\"week_start\": \"monday\"}' WHERE id = %s", uid)
+
+    def event(title, *moments, **columns):
+        start, end = (utc_text(datetime(2030, 6, *moment, tzinfo=ZoneInfo("America/New_York"))) for moment in moments)
+        sql.insert("events", user_id=uid, title=title, start_time=start, end_time=end, is_all_day=0, **columns)
+    event("Weekend away", (1, 12), (3, 6))                      # 36 h last week, 6 h this week
+    event("Camp", (4, 17), (6, 20))                             # Tuesday 7 h, Wednesday 24 h, Thursday 20 h
+    with app.app_context():
+        stats = calendar_stats.compute(db.get_db(), uid, monday)
+    assert (stats["week"]["scheduled_hours"], stats["week"]["last_week_hours"], stats["week"]["events"], stats["week"]["last_week_events"]) == (57.0, 36.0, 2, 1)
+    assert (stats["busiest_day"]["weekday"], stats["busiest_day"]["hours"]) == ("Wednesday", 24.0)
+
+
+def test_free_windows_are_in_order_and_inside_the_day(app, make_user, sql):
+    """Regressions: they were sorted by the text of the time (10 AM before 8 AM), and an event after the working hours made one of
+    them reach until 11:59 PM."""
+    uid, monday = make_user("America/New_York"), datetime(2030, 6, 3, 7, tzinfo=ZoneInfo("America/New_York"))
+    for title, start, end, transparency in (("Class", (3, 9), (3, 10), "opaque"), ("Essay due", (3, 23, 59), (3, 23, 59), "opaque"), ("Night train", (3, 23), (4, 7), "opaque"),
+                                            ("Office hours", (4, 12), (4, 14), "transparent"), ("Lab", (4, 13), (4, 14), "opaque")):
+        first, last = (utc_text(datetime(2030, 6, *moment, tzinfo=ZoneInfo("America/New_York"))) for moment in (start, end))
+        sql.insert("events", user_id=uid, title=title, start_time=first, end_time=last, is_all_day=0, transparency=transparency)
+    with app.app_context():
+        stats = calendar_stats.compute(db.get_db(), uid, monday)
+    assert [(w["weekday"], w["start"], w["end"], w["start_min"], w["minutes"]) for w in stats["focus_windows"]] == [
+        ("Mon", "8:00 AM", "9:00 AM", 480, 60), ("Mon", "10:00 AM", "10:00 PM", 600, 720), ("Tue", "8:00 AM", "1:00 PM", 480, 300),
+        ("Tue", "2:00 PM", "10:00 PM", 840, 480), ("Wed", "8:00 AM", "10:00 PM", 480, 840)]
+
+
+def test_a_calendar_without_events_has_no_busiest_day(app, make_user):
+    with app.app_context():
+        assert calendar_stats.compute(db.get_db(), make_user())["busiest_day"] is None

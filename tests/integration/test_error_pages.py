@@ -28,13 +28,13 @@ def test_an_address_that_does_not_exist(anon, client):
 
 
 def test_a_page_that_is_used_the_wrong_way(anon, client):
-    assert title(anon.get("/logout")) == (405, "That didn&#39;t work")
+    assert title(anon.get("/logout")) == (405, "That didn’t work")
     r = client.get("/planner/add")
     assert (r.status_code, r.get_json()["code"]) == (405, "METHOD_NOT_ALLOWED")
 
 
 def test_a_form_with_something_that_no_database_can_store(anon):
-    assert title(form(anon, "/login", email="ada\0", password="x")) == (400, "That didn&#39;t work")
+    assert title(form(anon, "/login", email="ada\0", password="x")) == (400, "That didn’t work")
 
 
 def test_a_form_that_is_far_too_big(anon):

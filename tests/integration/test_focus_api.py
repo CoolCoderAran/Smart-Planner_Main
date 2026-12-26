@@ -22,10 +22,10 @@ def utc(dt):
     return dt.strftime("%Y-%m-%d %H:%M:%S")
 
 
-def test_the_page_renders_the_cockpit_and_keeps_the_legacy_hooks(client):
+def test_the_page_renders_the_cockpit(client):
     page = client.raw.get("/focus").get_data(as_text=True)
     for i in ("focusCockpit", "timerDisplay", "btnPrimary", "btnPause", "btnEnd", "modeSelect", "taskSelect", "fxComplete",
-              "fxPlus5", "fxDrift", "fxCtx", "fxCheckin", "todayMinutes", "sessionHistoryBody", "brainDumpNotes", "audioRain"):
+              "fxPlus5", "fxDrift", "fxCtx", "fxCheckin", "goalProgressText", "sessionHistory", "brainDumpNotes", "audioRain"):
         assert f'id="{i}"' in page, i
     assert client.raw.get("/study").status_code == 200
 
@@ -178,7 +178,7 @@ def test_a_session_finished_during_a_break_counts_the_work_and_remembers_the_bre
     sql("UPDATE focus_sessions SET started_at = %s, paused_at = %s, total_paused_seconds = 300, pause_count = 2 WHERE id = %s",
         utc(now - timedelta(minutes=60)), utc(now - timedelta(minutes=20)), sid)
     beat = client.post("/focus/heartbeat", json={"session_id": sid}).get_json()
-    assert beat["paused"] and 35 * 60 <= beat["server_elapsed_seconds"] < 36 * 60
+    assert beat["session"]["paused_at"] and 35 * 60 <= beat["server_elapsed_seconds"] < 36 * 60
     assert client.post("/focus/complete", json={"session_id": sid}).get_json()["minutes"] == 35
     row = sql.one("SELECT status, paused_at, total_paused_seconds FROM focus_sessions WHERE id = %s", sid)
     assert (row["status"], row["paused_at"]) == ("completed", None) and 1500 <= row["total_paused_seconds"] < 1560
@@ -225,7 +225,7 @@ def test_recent_sessions_show_the_students_own_time(make_client, seed):
     seed.focus_session(make_client().user_id, duration_minutes=99, completed_at="2027-01-05 18:00:00")               # somebody else's
     first, second = c.get("/get_recent_sessions").get_json()
     assert (first["task"], first["minutes"], first["note"], first["completed_at"]) == ("Essay", 25, "Good start", "2027-01-05T01:30:00+05:30")
-    assert (second["task"], second["minutes"], second["note"]) == ("General Focus", 50, "")
+    assert (second["task"], second["minutes"], second["note"]) == ("General focus", 50, "")
 
 
 def test_general_focus_check_in(client):
@@ -279,7 +279,7 @@ def test_the_cockpit_says_why_this_task_and_why_now(make_client, seed):
     c.post("/api/rules", json={"lisp_code": '(defrule english-first :soft (task) (if (string-equal (task-course task) "English") 30 0))'})
     c.post("/api/rules", json={"lisp_code": '(defrule no-math :soft (task) (if (string-equal (task-course task) "Math") 30 0))'})
     ctx = c.get(f"/focus/cockpit?task_id={late}").get_json()
-    assert ctx["task"]["why"]["chips"] == ["Peak focus window", "Was due yesterday", "Rule english-first"]
+    assert ctx["task"]["why"]["chips"] == ["Peak focus window", "Was due yesterday", "Your wish: english first"]
     assert ctx["queue"][0]["label"] == "Was due yesterday"
 
 
@@ -468,26 +468,11 @@ def test_a_note_that_is_too_long_does_not_end_the_session(client, sql):
     assert sql.scalar("SELECT status FROM focus_sessions WHERE id = %s", sid) == "active"
 
 
-@pytest.mark.parametrize("path", ["/focus/notes", "/focus/session/{sid}/note"])
-def test_notes_over_10k_characters_are_refused_and_change_nothing(client, sql, path):
-    sid = client.post("/focus/start", json={"planned_minutes": 25}).get_json()["session_id"]
-    url = path.format(sid=sid)
-    client.post(url, json={"note": "keep me"})
-    r = client.post(url, json={"note": "y" * 10_001})
+def test_a_notepad_over_10k_characters_is_refused_and_changes_nothing(client):
+    client.post("/focus/notes", json={"note": "keep me"})
+    r = client.post("/focus/notes", json={"note": "y" * 10_001})
     assert (r.status_code, r.get_json()["code"]) == (400, "NOTE_TOO_LONG")
-    assert client.get(url).get_json()["note"] == "keep me"
-
-
-def test_a_session_note_is_saved_read_back_and_never_reachable_by_another_student(client, make_client, sql):
-    sid = client.post("/focus/start", json={"planned_minutes": 25}).get_json()["session_id"]
-    assert client.get(f"/focus/session/{sid}/note").get_json() == {"session_id": sid, "note": ""}
-    assert client.post(f"/focus/session/{sid}/note", json={"note": "Stuck on Q4"}).status_code == 200
-    assert client.get(f"/focus/session/{sid}/note").get_json()["note"] == "Stuck on Q4"
-    other = make_client()
-    for method in ("get", "post"):
-        r = getattr(other, method)(f"/focus/session/{sid}/note", **({"json": {"note": "pwned"}} if method == "post" else {}))
-        assert (r.status_code, r.get_json()["code"]) == (404, "SESSION_NOT_FOUND")
-    assert sql.scalar("SELECT note FROM focus_sessions WHERE id = %s", sid) == "Stuck on Q4"
+    assert client.get("/focus/notes").get_json()["note"] == "keep me"
 
 
 # --------------------------------------------------------------------------- two tabs at the same moment

@@ -1,0 +1,12 @@
+{% extends "email/base.html" %}
+{% from "email/_macros.html" import button %}
+{% block title %}Confirm your email address{% endblock %}
+{% block preheader %}One click, and “Forgot password” can reach you here.{% endblock %}
+{% block heading %}Is this you?{% endblock %}
+{% block body %}
+<p style="margin:0 0 22px;">A Syllabix account uses this email address. Confirm it, so that we can reach you here about your account, for example if you ever forget your password.</p>
+{{ button(cta_url, 'Confirm this address') }}
+<p style="margin:0 0 6px;font-size:13px;">Or paste this link into your browser:</p>
+<p style="margin:0 0 22px;font-size:12px;word-break:break-all;"><a href="{{ cta_url }}" style="color:#C7D2FE;">{{ cta_url }}</a></p>
+<p style="margin:0;font-size:12px;color:#71717A;">This link expires in 48 hours. If you don&rsquo;t know Syllabix, somebody has mistyped their address, and you can ignore this email.</p>
+{% endblock %}

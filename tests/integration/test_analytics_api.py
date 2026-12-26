@@ -42,7 +42,8 @@ def test_a_brand_new_account_gets_a_complete_empty_state(client):
     assert s["heatmap"]["empty"] and len(s["heatmap"]["cells"]) == 84
     assert not s["energy"]["ready"] and s["calibration"]["empty"] and s["retention"]["empty"]
     assert s["wins"]["starter"] and len(s["wins"]["items"]) == 3
-    assert s["goal"]["target_minutes"] == 840 and s["goal"]["percent"] == 0           # Settings: 2h x 7 days
+    days_left = 7 - (datetime.now(timezone.utc).weekday() + 1) % 7                    # of the week, which begins on Sunday
+    assert s["goal"]["target_minutes"] == 120 * days_left and s["goal"]["percent"] == 0
     a = client.get("/api/achievements").get_json()
     assert a["unlocked"] == 0 and a["total"] == 12 and not a["new"] and a["next"]["id"] == "mastery_flow_master"
 
@@ -139,13 +140,14 @@ def test_badges_unlock_from_telemetry_persist_and_the_toast_shows_once(history, 
 
 
 def test_early_and_late_are_early_and_late_where_the_student_lives(make_client, seed, sql):
-    def earned(zone, finished):
+    def earned(zone, started):
         c = make_client(zone)
-        seed.focus_session(c.user_id, duration_minutes=25, started_at=f"2027-01-05 {finished}", completed_at=f"2027-01-05 {finished}")
+        for day in (5, 12, 19):
+            seed.focus_session(c.user_id, duration_minutes=25, started_at=f"2027-01-{day:02d} {started}", completed_at=f"2027-01-{day:02d} {started}", pause_count=1)
         c.post("/planner/toggle/%d" % seed.task(c.user_id, "Tick"))                       # any finished work evaluates the badges
-        return {r["achievement_id"] for r in sql("SELECT achievement_id FROM user_achievements WHERE user_id = %s", c.user_id)} & {"early_1", "night_1"}
-    assert earned("America/New_York", "12:59:00") == {"early_1"} and earned("America/New_York", "13:00:00") == set()      # 7:59 and 8 AM
-    assert earned("Asia/Kolkata", "16:30:00") == {"night_1"} and earned("UTC", "16:30:00") == set()                       # 10 PM in India
+        return {r["achievement_id"].removeprefix("mastery_") for r in sql("SELECT achievement_id FROM user_achievements WHERE user_id = %s", c.user_id)}
+    assert earned("America/New_York", "12:59:00") == {"early_bird"} and earned("America/New_York", "13:00:00") == set()   # 7:59 and 8 AM
+    assert earned("Asia/Kolkata", "16:30:00") == {"night_owl"} and earned("UTC", "16:30:00") == set()                     # 10 PM in India
 
 
 def test_neuro_symbolic_badges_and_unlocks_that_survive_a_broken_streak(history, sql):
@@ -250,10 +252,7 @@ def test_the_download_of_a_course_with_accents_has_a_header_every_server_can_sen
     assert "квантовая-физика" in unquote(header)
 
 
-def test_the_legacy_api_is_unchanged_and_the_page_renders_the_hub(history, anon):
-    legacy = history.get("/api/analytics").get_json()
-    assert legacy["success"] and "summary" in legacy["data"]
-    assert not any(x["id"].startswith("mastery_") for x in legacy["data"]["achievements"])
+def test_the_page_renders_the_hub(history, anon):
     page = history.raw.get("/analytics").get_data(as_text=True)
     assert all(f'id="{i}"' in page for i in ("anHub", "anHeat", "anEnergy", "anCal", "anGoalBar", "anBadgeGroups", "anWins",
                                             "anExportCsv"))
@@ -286,7 +285,7 @@ def test_saving_the_profile_and_the_badges_takes_a_handful_of_statements(client,
     sql("DELETE FROM user_velocity_profiles WHERE user_id = %s", client.user_id)
     sql("DELETE FROM user_achievements WHERE user_id = %s", client.user_id)
     statements.clear()
-    client.get("/api/telemetry/profile")
+    client.get("/api/analytics/summary")
     client.post("/planner/add", json={"title": "One more"})
     written = [s for s in statements if "INSERT INTO user_" in s]
     assert len(written) <= 4, written

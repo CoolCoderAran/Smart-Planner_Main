@@ -8,7 +8,7 @@ const [mode, base, student, newcomer, tired, password] = process.argv.slice(2);
 setTimeout(() => { console.log("FAIL watchdog: the accessibility checks hung"); process.exit(2); }, 300000).unref();         // the themes take a minute on GitHub
 
 const THEMES = ["obsidian", "modern", "glass", "midnight"];
-const PHONE = { width: 375, height: 812 }, TABLET = { width: 768, height: 1024 }, DESKTOP = { width: 1440, height: 900 };
+const PHONE = { width: 375, height: 812 }, TABLET = { width: 768, height: 1024 }, DESKTOP = { width: 1440, height: 900 }, LAPTOP = { width: 1366, height: 640 };      // what a small one has left inside the browser
 const calm = "*, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }";        // judge what stays, not a frame on the way
 const steps = n => async p => { await p.click('[data-study-mode="balanced"]'); if (n > 2) await p.click('[data-sample="none"]'); };
 const view = name => p => p.click(`.pl-view[data-view="${name}"]`);
@@ -55,7 +55,8 @@ async function everyKind(page, view) {
       const start = today + day * 864e5 + (out.length % 22 + 1) * 36e5;
       const why = [["late", "triangle-alert"], ["rule", "shield-check"], ["memory", "brain"], ["peak", "flame"]][out.length % 4];
       out.push({ id: out.length + 1, entity_type, is_sample, provider, completed, why: entity_type === "task" ? null : { kind: why[0], icon: why[1], text: "In your best focus hours · 3 days before it’s due", facts: ["…"] }, title: `${provider} ${entity_type}${is_sample ? ", sample" : ""}${completed ? ", done" : ""}`,
-        start_time: new Date(start).toISOString(), end_time: new Date(start + 3e6).toISOString() });
+        start_time: new Date(start).toISOString(), end_time: new Date(start + 3e6).toISOString(),
+        due_date: SPCal.keyOf(start), due_time: new Date((start - SPCal.dayStartMs(SPCal.keyOf(start)) + 3e6)).toISOString().slice(11, 16) });
     }
     return out;
   });
@@ -98,13 +99,36 @@ const none = (name, list) => check(name, list.length === 0, list.slice(0, 5).joi
 
 /* ---- nothing sticks out, is cut off or lies under something, at any size ---- */
 async function viewports() {
-  await Promise.all([["phone", PHONE, true], ["tablet", TABLET, true], ["desktop", DESKTOP, false]].map(async ([size, viewport, isMobile]) => {
+  await Promise.all([["phone", PHONE, true], ["tablet", TABLET, true], ["desktop", DESKTOP, false], ["laptop", LAPTOP, false]].map(async ([size, viewport, isMobile]) => {
     const { visit, close } = await visitor(viewport, isMobile);
     for (const name of CORE) {
       const page = await visit(name);
       let found = await page.evaluate(() => AUDIT.layout());
       if (/^planner, (a task|export|rescue)/.test(name)) found = found.filter(f => !/lies under/.test(f));         // the drawer, the menu and the messages are meant to lie on top
       none(`${size}: ${name} fits`, found);
+    }
+    if (size === "laptop") for (const [name, list, least] of [["planner", ".pl-rail", 200], ["calendar", ".cal-list", 100], ["analytics", ".an-courses", 50]]) {
+      const { room, over } = await (await visit(name)).evaluate(list => {
+        const parts = [...document.querySelector("#rail").children].map(e => e.getBoundingClientRect()), inner = document.querySelector(list);
+        return { room: inner.clientHeight, over: parts.slice(1).filter((r, i) => r.top < parts[i].bottom - 1).length };
+      }, list);
+      check(`laptop: what ${name} has in the side bar gets some room`, room >= least && !over, `${room}px, ${over} parts overlap`);
+    }
+    if (size === "desktop") {
+      const page = await visit("settings");
+      for (const width of [1180, 1100, 1024, 980]) {
+        await page.setViewportSize({ width, height: 768 });
+        await settled(page);
+        none(`${width} pixels wide: the settings have room for their words, beside the control or above it`, await page.locator(".s-row").evaluateAll(rows => rows.flatMap(row => {
+          const [text, control] = [".s-row-text", ".s-row-control"].map(part => row.querySelector(part).getBoundingClientRect());
+          return text.width >= 250 && (text.right <= control.left + 1 || text.bottom <= control.top + 1) ? [] : [`${row.dataset.row}: ${Math.round(text.width)}px`];
+        })));
+      }
+      await page.setViewportSize(viewport);
+    }
+    if (size === "phone") {
+      const [left, right] = await (await visit("calendar")).evaluate(() => { const r = document.querySelector(".wk-col.is-today").getBoundingClientRect(); return [r.left, r.right]; });
+      check("phone: the calendar's week opens where today can be seen", left >= 0 && right <= viewport.width, `${left} to ${right}`);
     }
     await close(size);
   }));
@@ -148,13 +172,15 @@ async function touch() {
     let page = await visit("planner");
     check(`${size}: this browser can't hover`, await page.evaluate(() => matchMedia("(hover: none)").matches));
     const row = page.locator(".pl-row").nth(1), title = await row.locator(".pl-title").innerText();
+    check(`${size}: one round check per task, no second box beside it`, !(await row.locator(".pl-tick").isVisible()) && await row.locator(".pl-check").isVisible());
+    await page.locator("#plSelect").tap();
     await row.locator(".pl-tick").tap();
     check(`${size}: a tap ticks a task for the batch bar, and nothing else`, await page.isVisible("#batchBar") && (await page.locator("#selectedCount").innerText()) === "1 task selected" &&
           (await page.getAttribute("#workspace", "data-inspector")) === "closed");
     const bar = await page.locator("#batchBar").boundingBox();
     check(`${size}: ...which leaves most of the screen to the list`, bar.height < 110 && bar.y >= 0 && bar.y + bar.height <= viewport.height, JSON.stringify(bar));
-    await row.locator(".pl-tick").tap();
-    check(`${size}: ...and another tap takes it back`, !(await page.isVisible("#batchBar")));
+    await page.locator("#batchCancel").tap();
+    check(`${size}: ...and “Cancel” takes it back`, !(await page.isVisible("#batchBar")) && !(await row.locator(".pl-tick").isVisible()));
     const risk = await page.locator("#plRisk").evaluate(e => ({ text: e.querySelector(".pl-risk-main").getBoundingClientRect().width / e.clientWidth, button: e.querySelector("button").getBoundingClientRect().height }));
     check(`${size}: the risk notice uses the width it has`, risk.text > 0.6 && risk.button >= 28, JSON.stringify(risk));
     const full = font => page.locator(".pl-row").evaluateAll((rows, font) => rows.filter(r => { const t = r.querySelector(".pl-title"); t.style.fontFamily = font; const fits = t.scrollWidth <= t.clientWidth + 1 && t.scrollHeight <= t.clientHeight + 3; t.style.fontFamily = ""; return fits; }).length / rows.length, font);
@@ -164,7 +190,7 @@ async function touch() {
     check(`${size}: a tap on the title opens the task, which can be deleted there`, (await page.locator("#inspector .pl-insp-title").inputValue()) === title && await page.isVisible("#inspector .pl-delete"));
     await page.locator("#inspectorClose").tap();
     await Promise.all([page.waitForURL(/\/focus\?task_id=\d+/), row.locator(".pl-focus").tap()]);
-    check(`${size}: Start Focus is one tap away`, true);
+    check(`${size}: Start focus is one tap away`, true);
 
     page = await visit("analytics");
     await page.locator("#railOpen").tap();
@@ -202,7 +228,7 @@ async function keyboard() {
     await page.keyboard.press("Space");
     check("...Space ticks it", (await page.locator("#selectedCount").innerText()) === "1 task selected");
     await page.keyboard.press("Space");
-    for (const [stop, selector] of [["the check mark", ".pl-check"], ["the rules", ".pl-rulechip"], ["Start Focus", ".pl-focus"], ["Details", "[data-action=open]"], ["Delete", "[data-action=delete]"]]) {
+    for (const [stop, selector] of [["the check mark", ".pl-check"], ["the rules", ".pl-rulechip"], ["Start focus", ".pl-focus"], ["Details", "[data-action=open]"], ["Delete", "[data-action=delete]"]]) {
       await page.keyboard.press("Tab");
       check(`...then ${stop}, in sight`, await at(selector).evaluate(e => { const r = e.getBoundingClientRect(); return e === document.activeElement && r.width >= 22 && +getComputedStyle(e.parentElement).opacity === 1; }), await now(page));
     }

@@ -7,7 +7,7 @@
     POST /api/fsrs/units                    {task_id, enabled, desired_retention?}
     POST /api/fsrs/review                   {task_id, rating: again|hard|good|easy|1-4}
     GET  /api/risk/summary                  14-day forecast (?compact=1 for the Dashboard panel)
-    POST /api/rescue/propose                three Rescue plans (Minimal Churn / Protected / Sprint)
+    POST /api/rescue/propose                three Rescue plans (crisis_recovery.py)
     POST /api/rescue/apply                  {proposal_id, plan}  -> revision log (undoable)
 """
 from __future__ import annotations
@@ -28,6 +28,7 @@ import rebalance
 import revisions
 import rules_api
 import scheduling_data
+import settings_store
 import telemetry_engine
 import throttle
 from ai_metrics import Timer, log_request
@@ -57,26 +58,6 @@ def calibration_for(profile, row):
 # ---------------------------------------------------------------------------
 # Telemetry
 # ---------------------------------------------------------------------------
-
-@cognitive_bp.route("/telemetry/profile", methods=["GET"])
-@require_auth
-def telemetry_profile(user_id):
-    conn = db.get_db()
-    tz = user_zone(conn, user_id)
-    profile = telemetry_engine.get_profile(conn, user_id, tz=tz, refresh=request.args.get("refresh") == "1")
-    conn.commit()
-    out = telemetry_engine.profile_to_dict(profile)
-    task_id = request.args.get("task_id")
-    rows = [planner.owned_task(conn, user_id, whole_number(task_id))] if task_id else conn.execute(
-        """SELECT id, title, subject, estimated_minutes, calibration_opt_out, completed FROM planner_tasks
-            WHERE user_id = %s AND is_deleted = 0 AND completed = 0 ORDER BY id DESC LIMIT 200""",
-        (user_id,),
-    ).fetchall()
-    if task_id and rows[0] is None:
-        return api_error("Task not found.", "TASK_NOT_FOUND", 404)
-    out["calibrations"] = [{"task_id": r["id"], "title": r["title"], **calibration_for(profile, r)} for r in rows]
-    return jsonify(out)
-
 
 @cognitive_bp.route("/telemetry/override", methods=["POST"])
 @require_auth
@@ -139,7 +120,7 @@ def fsrs_review(user_id):
     days = unit["interval_days"]
     when = f"{round(days * 24)} h" if days < 1 else f"{days:.0f} day{'s' if round(days) != 1 else ''}"
     return jsonify({"success": True, "unit": unit,
-                    "message": f"Next review in {when}: Rebalance Week will place it before retention drops "
+                    "message": f"Next review in {when}: “Rebalance week” places it before retention drops "
                                f"below {round(unit['desired_retention'] * 100)}%."})
 
 
@@ -198,7 +179,7 @@ def risk_summary(user_id):
     except Exception:  # noqa: BLE001
         conn.rollback()
         current_app.logger.exception("Risk forecast failed")
-        return api_error("Couldn't compute the risk forecast.", "RISK_ERROR", 500)
+        return api_error("Couldn’t compute the risk forecast.", "RISK_ERROR", 500)
     if not payload.get("cached"):
         log_request(user_id, "risk_summary", "ok", latency_ms=timer.ms)
     return jsonify(crisis_recovery.compact(payload) if request.args.get("compact") == "1" else payload)
@@ -226,7 +207,8 @@ def rescue_propose(user_id):
     risk = risk_summary_for(conn, user_id)
     try:
         plans = crisis_recovery.propose(tasks, events, cfg, existing=existing, rules=bindings,
-                                        sustainable_minutes=meta.get("sustainable_daily_minutes"))
+                                        sustainable_minutes=meta.get("sustainable_daily_minutes"),
+                                        use_24h=settings_store.uses_24h(conn, user_id))
     except Exception:  # noqa: BLE001
         current_app.logger.exception("Rescue planning failed")
         return api_error("The scheduler hit an unexpected problem.", "SCHEDULER_ERROR", 500)
@@ -256,7 +238,7 @@ def rescue_apply(user_id):
     if not intelligence._consume(conn, user_id, data["proposal_id"], "rescue"):
         return intelligence._already_applied("rescue")
     try:
-        summary = rebalance.apply_option(conn, user_id, dict(plan["option"], label=plan["label"]),
+        summary = rebalance.apply_option(conn, user_id, dict(plan["option"], label=plan["name"]),
                                          fingerprint=payload.get("blocks_fingerprint"),
                                          fingerprint_since=payload.get("blocks_since"),
                                          kind="rescue", verb="Rescued")

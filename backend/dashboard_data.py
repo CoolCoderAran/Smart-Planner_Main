@@ -4,11 +4,11 @@ Everything here is *read-only* and derived from the existing tables
 (planner_tasks, events, focus_sessions); no schema changes. The view layer gets
 plain dicts and does no arithmetic of its own.
 
-    build(conn, user_id, tz, now, settings, active_tasks, show_events) -> dict
+    build(conn, user_id, tz, now, settings, active_tasks) -> dict
 
 Keys returned
-    week            7 day dicts (today first) with tasks, events, all-day events
-    timeline        {hours: [...], height_px, now_px}   shared by every day panel
+    week            7 day dicts (today first) with tasks, events, whole-day events, and the hours that the timeline
+                    of that day shows: {hours: [...], height_px, now_px}
     pressure        72-hour deadline pressure summary
     velocity        7-day focus velocity (sparkline bars, trend, goal progress)
     unscheduled     active tasks with no due date (top 5)
@@ -21,10 +21,12 @@ from datetime import datetime, timedelta
 import overdue as late_tasks
 import trust
 from scheduling_data import STUDY_BLOCK_SOURCES, task_deadline
-from timezones import clock, clock_at, hour_label, minutes_of_day, to_local, utc_text
+from timezones import clock, day_label, hour_label, minutes_of_day, to_local, utc_text
 
 HOUR_PX = 60            # height of one timeline hour
 MIN_EVENT_PX = 26       # keep very short events clickable/legible
+MIN_EVENT_MIN = MIN_EVENT_PX + 2        # ... and what they take up like that, in minutes
+DAY_MIN = 24 * 60
 PRIORITY_LABELS = {1: "high", 2: "medium", 3: "low"}
 
 
@@ -35,15 +37,9 @@ PRIORITY_LABELS = {1: "high", 2: "medium", 3: "low"}
 def _due_label(due, today, use_24h):
     if due is None:
         return "No date"
-    when = clock(due, use_24h)
-    delta = (due.date() - today).days
-    if delta < 0:
+    if due.date() < today:
         return f"Was due {late_tasks.was_due(due.date(), today)}"
-    if delta == 0:
-        return f"Today · {when}"
-    if delta == 1:
-        return f"Tomorrow · {when}"
-    return f"{due.strftime('%a')} · {when}"
+    return f"{day_label(due.date(), today)} · {clock(due, use_24h)}"
 
 
 def _task_view(task, tz, today, use_24h):
@@ -62,19 +58,23 @@ def _task_view(task, tz, today, use_24h):
 
 
 def _assign_lanes(events):
-    """Side-by-side layout for overlapping events (each has start_min/end_min)."""
+    """Side-by-side layout for events that overlap on the screen (each has start_min/end_min). A very short one is drawn taller than
+    it is, so the next one may have to move aside although it starts later."""
     cluster, cluster_end = [], -1
+
+    def drawn_until(ev):
+        return max(ev["end_min"], ev["start_min"] + MIN_EVENT_MIN)
 
     def flush(items):
         lanes = []
         for ev in items:
             for i, lane_end in enumerate(lanes):
                 if lane_end <= ev["start_min"]:
-                    ev["lane"], lanes[i] = i, ev["end_min"]
+                    ev["lane"], lanes[i] = i, drawn_until(ev)
                     break
             else:
                 ev["lane"] = len(lanes)
-                lanes.append(ev["end_min"])
+                lanes.append(drawn_until(ev))
         for ev in items:
             ev["lanes"] = len(lanes)
 
@@ -83,9 +83,92 @@ def _assign_lanes(events):
             flush(cluster)
             cluster, cluster_end = [], -1
         cluster.append(ev)
-        cluster_end = max(cluster_end, ev["end_min"])
+        cluster_end = max(cluster_end, drawn_until(ev))
     if cluster:
         flush(cluster)
+
+
+def busy_minutes(events, lo, hi):
+    """How many of the minutes from ``lo`` to ``hi`` these events take. What overlaps isn't counted twice."""
+    total = 0
+    for start, end in sorted((max(e["start_min"], lo), min(e["end_min"], hi)) for e in events if e["busy"]):
+        if end > max(start, lo):
+            total += end - max(start, lo)
+            lo = end
+    return total
+
+
+# ---------------------------------------------------------------------------
+# events, day by day
+# ---------------------------------------------------------------------------
+
+def _events_by_day(conn, user_id, tz, now, days, use_24h):
+    """``({day: events with their minutes on that day}, {day: what takes the whole of it})``. An event that goes on after midnight is
+    on every day it touches. Calendars that the student has switched off are left out, as on the calendar page."""
+    timed, whole = {d: [] for d in days}, {d: [] for d in days}
+    begins = [datetime.combine(d, datetime.min.time(), tzinfo=tz) for d in (*days, days[-1] + timedelta(days=1))]
+    first, after = utc_text(begins[0]), utc_text(begins[-1])
+    rows = conn.execute(
+        """SELECT e.id, e.title, e.start_time, e.end_time, e.is_all_day, e.category, e.transparency <> 'transparent' AS busy,
+                  CASE WHEN e.source = ANY(%s) THEN e.planner_task_id END AS task_id
+             FROM events e LEFT JOIN calendar_connections c ON c.id = e.connection_id
+            WHERE e.user_id = %s AND e.is_deleted = 0 AND (c.id IS NULL OR c.is_visible)
+              AND ((e.is_all_day = 0 AND e.start_time < %s AND (e.end_time > %s OR e.start_time >= %s))
+                   OR (e.is_all_day = 1 AND e.start_time < %s AND e.end_time > %s))
+            ORDER BY e.start_time, e.id""",
+        (list(STUDY_BLOCK_SOURCES), user_id, after, first, first, begins[-1].date().isoformat(), days[0].isoformat()),
+    ).fetchall()
+    whys = trust.for_blocks(conn, user_id, tz, now, [
+        (row["id"], row["task_id"], to_local(row["start_time"], tz), to_local(row["end_time"], tz))
+        for row in rows if row["task_id"] and not row["is_all_day"]])
+    for row in rows:
+        if row["is_all_day"]:
+            try:
+                start, end = (datetime.strptime(str(row[k])[:10], "%Y-%m-%d").date() for k in ("start_time", "end_time"))
+            except ValueError:
+                continue
+            for d in days:
+                if start <= d < max(end, start + timedelta(days=1)):
+                    whole[d].append({"id": row["id"], "title": row["title"], "note": None, "busy": False})
+            continue
+        start = to_local(row["start_time"], tz)
+        end = to_local(row["end_time"], tz) or start
+        if start is None:
+            continue
+        takes_time = end > start                # a deadline from another calendar doesn't: it ends when it starts
+        end = end if takes_time else start + timedelta(minutes=30)
+        for d, midnight, midnight_after in zip(days, begins, begins[1:]):
+            if not (start < midnight_after and end > midnight):
+                continue
+            goes_on, went_on = end > midnight_after, start < midnight
+            if goes_on and went_on:
+                whole[d].append({"id": row["id"], "title": row["title"], "note": None, "busy": row["busy"]})
+                continue
+            until = clock(end, use_24h)
+            if goes_on and (end - midnight_after >= timedelta(hours=12)):
+                until = f"{end:%a} {until}"
+            timed[d].append({
+                "id": row["id"], "title": row["title"], "category": row["category"], "why": whys.get(row["id"]),
+                "start_min": 0 if went_on else start.hour * 60 + start.minute,
+                "end_min": DAY_MIN if goes_on or end == midnight_after else end.hour * 60 + end.minute,
+                "went_on": went_on, "busy": row["busy"] and takes_time,
+                "when": f"until {until}" if went_on else f"{clock(start, use_24h)} – {until}",
+            })
+    return timed, whole
+
+
+def _timeline(events, work_start, work_end, now_min, use_24h):
+    """The hours that a day shows: the working hours, wider if something begins earlier or ends later that day."""
+    first = min([work_start] + [e["start_min"] for e in events if not e["went_on"]]) // 60
+    last = -(-max([work_end] + [e["end_min"] for e in events]) // 60)          # ceil to the hour
+    last = min(24, max(last, first + 6))
+    first = max(0, min(first, last - 6))
+    return {
+        "first_min": first * 60,
+        "hours": [{"label": hour_label(h, use_24h), "top": (h - first) * HOUR_PX} for h in range(first, last)],
+        "height_px": (last - first) * HOUR_PX,
+        "now_px": (now_min - first * 60) / 60 * HOUR_PX if now_min is not None and first * 60 <= now_min <= last * 60 else None,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -108,75 +191,19 @@ def fetch_active_tasks(conn, user_id):
 # main entry point
 # ---------------------------------------------------------------------------
 
-def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
+def build(conn, user_id, tz, now, settings, active_tasks):
     use_24h = settings["time_format"] == "24h"
     work_start, work_end = minutes_of_day(settings["work_start"]), minutes_of_day(settings["work_end"])
-    workday_min = work_end - work_start
 
     today = now.date()
     days = [today + timedelta(days=i) for i in range(7)]
-    window_start = datetime.combine(days[0], datetime.min.time(), tzinfo=tz)
-    window_end = datetime.combine(days[-1] + timedelta(days=1), datetime.min.time(), tzinfo=tz)
-
-    # ---- events for the whole window, one query -------------------------------
-    timed, all_day = {d: [] for d in days}, {d: [] for d in days}
-    if show_events:
-        rows = conn.execute(
-            """SELECT id, title, start_time, end_time, is_all_day, category,
-                      CASE WHEN source = ANY(%s) THEN planner_task_id END AS task_id
-                 FROM events
-                WHERE user_id = %s AND is_deleted = 0
-                  AND ((is_all_day = 0 AND start_time >= %s AND start_time < %s)
-                       OR (is_all_day = 1 AND start_time < %s AND end_time > %s))
-                ORDER BY start_time ASC""",
-            (list(STUDY_BLOCK_SOURCES), user_id, utc_text(window_start), utc_text(window_end),
-             window_end.strftime("%Y-%m-%d"), days[0].isoformat()),
-        ).fetchall()
-        whys = trust.for_blocks(conn, user_id, tz, now, [
-            (row["id"], row["task_id"], to_local(row["start_time"], tz), to_local(row["end_time"], tz))
-            for row in rows if row["task_id"] and not row["is_all_day"]])
-        for row in rows:
-            if row["is_all_day"]:
-                try:
-                    first = datetime.strptime(str(row["start_time"])[:10], "%Y-%m-%d").date()
-                    last = datetime.strptime(str(row["end_time"])[:10], "%Y-%m-%d").date()
-                except ValueError:
-                    continue
-                for d in days:
-                    if first <= d < max(last, first + timedelta(days=1)):
-                        all_day[d].append({"id": row["id"], "title": row["title"]})
-                continue
-            start = to_local(row["start_time"], tz)
-            end = to_local(row["end_time"], tz) or start
-            if start is None or start.date() not in timed:
-                continue
-            end_min = (end.hour * 60 + end.minute) if end.date() == start.date() else 24 * 60
-            start_min = start.hour * 60 + start.minute
-            if end_min <= start_min:
-                end_min = min(start_min + 30, 24 * 60)
-            timed[start.date()].append({
-                "id": row["id"], "title": row["title"], "category": row["category"],
-                "start_min": start_min, "end_min": end_min, "why": whys.get(row["id"]),
-            })
-
-    # ---- timeline range: working hours, widened so no event is clipped ---------
-    starts = [e["start_min"] for evs in timed.values() for e in evs]
-    ends = [e["end_min"] for evs in timed.values() for e in evs]
-    range_start = min([work_start] + starts) // 60
-    range_end = -(-max([work_end] + ends) // 60)          # ceil to the hour
-    range_end = min(24, max(range_end, range_start + 6))
-    range_start = max(0, min(range_start, range_end - 6))
-    height_px = (range_end - range_start) * HOUR_PX
     now_min = now.hour * 60 + now.minute
-    now_px = ((now_min - range_start * 60) / 60 * HOUR_PX
-              if range_start * 60 <= now_min <= range_end * 60 else None)
-    timeline = {
-        "hours": [{"label": hour_label(h, use_24h), "top": (h - range_start) * HOUR_PX}
-                  for h in range(range_start, range_end)],
-        "height_px": height_px,
-        "now_px": now_px,
-        "hour_px": HOUR_PX,
-    }
+    timed, whole = _events_by_day(conn, user_id, tz, now, days, use_24h)
+
+    def free_minutes(day, lo, hi):
+        """Working time from ``lo`` to ``hi`` that no event takes."""
+        lo, hi = max(lo, work_start), min(hi, work_end)
+        return 0 if hi <= lo or any(e["busy"] for e in whole[day]) else hi - lo - busy_minutes(timed[day], lo, hi)
 
     # ---- tasks -----------------------------------------------------------------
     views = [_task_view(t, tz, today, use_24h) for t in active_tasks]
@@ -194,27 +221,29 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
 
     week = []
     for i, d in enumerate(days):
-        evs = timed[d]
+        timeline = _timeline(timed[d], work_start, work_end, now_min if i == 0 else None, use_24h)
+        first_min = timeline["first_min"]
+        # What went on since yesterday and is over before the first hour shown stands above the hours.
+        early = [e for e in timed[d] if e["went_on"] and e["end_min"] <= first_min]
+        evs = [e for e in timed[d] if e not in early]
         _assign_lanes(evs)
         event_views = []
         for e in evs:
-            top = (e["start_min"] - range_start * 60) / 60 * HOUR_PX
-            height = max((e["end_min"] - e["start_min"]) / 60 * HOUR_PX - 2, MIN_EVENT_PX)
+            start_min = max(e["start_min"], first_min)
             event_views.append({
-                "id": e["id"], "title": e["title"], "category": e["category"],
-                "start_min": e["start_min"], "end_min": e["end_min"], "why": e["why"],
-                "start_label": clock_at(e["start_min"], use_24h),
-                "end_label": clock_at(e["end_min"], use_24h),
-                "top": round(top, 1), "height": round(height, 1),
+                "id": e["id"], "title": e["title"], "category": e["category"], "when": e["when"], "why": e["why"],
+                "start_min": e["start_min"], "end_min": e["end_min"],
+                "top": round((start_min - first_min) / 60 * HOUR_PX, 1),
+                "height": round(max((e["end_min"] - start_min) / 60 * HOUR_PX - 2, MIN_EVENT_PX), 1),
                 "left_pct": round(e["lane"] / e["lanes"] * 100, 2),
                 "width_pct": round(100 / e["lanes"], 2),
             })
+        above = [*whole[d], *({"id": e["id"], "title": e["title"], "note": e["when"]} for e in early)]
         tasks = sorted(by_day[d], key=lambda v: (v["due_at"], v["priority"]))
         est = sum(v["estimated_minutes"] for v in tasks)
         if i == 0:
             est += sum(v["estimated_minutes"] for v in overdue)
-        event_min = sum(e["end_min"] - e["start_min"] for e in evs)
-        capacity = max(workday_min - event_min, 0)
+        capacity = free_minutes(d, 0, DAY_MIN)
         week.append({
             "date": d.isoformat(),
             "weekday": d.strftime("%a"),
@@ -224,9 +253,10 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
             "tasks": tasks,
             "overdue": overdue if i == 0 else [],
             "events": event_views,
-            "all_day": all_day[d],
+            "all_day": above,
+            "timeline": timeline,
             "task_count": len(tasks) + (len(overdue) if i == 0 else 0),
-            "event_count": len(evs) + len(all_day[d]),
+            "event_count": len(evs) + len(above),
             "est_minutes": est,
             "load_pct": min(round(est / capacity * 100), 100) if capacity else (100 if est else 0),
         })
@@ -236,14 +266,8 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
     due_soon = sorted((v for v in views if v["due_at"] and v["due_at"] <= horizon),
                       key=lambda v: (v["due_at"], v["priority"]))
     work_needed = sum(v["estimated_minutes"] for v in due_soon)
-    capacity = 0
-    for i in range(3):
-        d = today + timedelta(days=i)
-        lo = max(work_start, now_min) if i == 0 else work_start
-        capacity += max(work_end - lo, 0)
-        capacity -= sum(max(min(e["end_min"], work_end) - max(e["start_min"], lo), 0)
-                        for e in timed.get(d, []))
-    capacity = max(capacity, 0)
+    # From now to the same time three days later: the rest of today, two days, and the first part of the fourth.
+    capacity = sum(free_minutes(days[i], now_min if i == 0 else 0, now_min if i == 3 else DAY_MIN) for i in range(4))
     ratio = work_needed / capacity if capacity else (2.0 if work_needed else 0.0)
     pct = round(ratio * 100)
     if ratio < 0.35:
@@ -259,8 +283,8 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
         "pct": pct, "bar_pct": min(pct, 100),
         "task_count": len(due_soon),
         "overdue_count": sum(1 for v in due_soon if v["due_at"].date() < today),
-        "work_hours": round(work_needed / 60, 1),
-        "capacity_hours": round(capacity / 60, 1),
+        "work_minutes": work_needed, "work_hours": round(work_needed / 60, 1),
+        "capacity_minutes": capacity, "capacity_hours": round(capacity / 60, 1),
         "top": [v for v in due_soon if v["id"] not in waiting_ids][:4],
     }
 
@@ -295,7 +319,6 @@ def build(conn, user_id, tz, now, settings, active_tasks, show_events=True):
 
     return {
         "week": week,
-        "timeline": timeline,
         "pressure": pressure,
         "velocity": velocity,
         "unscheduled": unscheduled,

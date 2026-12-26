@@ -166,7 +166,7 @@ def quota_error(what: str, user_id: int, per_minute: int, per_day: int):
         return None
     if wait < 120:
         return f"Too many {what} in a short period. Please wait a moment and try again."
-    return f"You've asked for a lot of {what} today. Try again tomorrow."
+    return f"You’ve asked for a lot of {what} today. Try again tomorrow."
 
 
 def retry_message(seconds: int, why: str = "Too many attempts") -> str:

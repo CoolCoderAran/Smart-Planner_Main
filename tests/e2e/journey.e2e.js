@@ -1,7 +1,7 @@
 /* The whole student journey in headless Chromium against a live Syllabix (tests/e2e/test_browser_journey.py):
  * sign up -> onboarding -> Planner NLP quick-add + /rule -> view tabs -> course filter + Lisp toggle ->
- * slide-over inspector (row click, Esc, click outside) -> hover Start Focus -> Focus session + FSRS check-in
- * -> Rescue My Week -> Syllabix AI and "Clear chat history" -> Analytics (heatmap, energy chart, badges), with zero
+ * slide-over inspector (row click, Esc, click outside) -> hover Start focus -> Focus session + FSRS check-in
+ * -> Rescue my week -> Syllabix AI and "Clear chat history" -> Analytics (heatmap, energy chart, badges), with zero
  * console errors throughout.
  *   node tests/e2e/journey.e2e.js <base-url> <email> <password>                                          */
 const { open, check, drain, api, finish } = require("./lib");
@@ -53,18 +53,20 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
       check(`"${title}" is listed with a clean title`, await rowFor(title).waitFor({ timeout: 15000 }).then(() => true, () => false));
     }
 
-    /* ---- /rule -> compiled Lisp, saved, toggled in the context rail ---- */
+    /* ---- /rule -> a rule, saved, switched off and on in the side bar ---- */
     await page.fill("#plInput", "/rule no math after 7pm");
     await page.press("#plInput", "Enter");
     await page.waitForSelector("#plRuleBox .pl-rulecard", { timeout: 10000 });
-    check("/rule compiles the sentence into a Lisp rule card", /defrule no-late-math/.test(await page.locator("#plRuleBox").innerText()));
+    check("/rule turns the sentence into a rule, in words", /No math after 7 PM/.test(await page.locator("#plRuleBox").innerText()) && !/defrule/.test(await page.locator("#plRuleBox").innerText()));
+    await page.click("#plRuleBox .pl-code summary");
+    check("...the code is there for those who want it", /defrule no-late-math/.test(await page.locator("#plRuleBox").innerText()));
     await page.click("#plRuleBox .pl-rulecard button.btn-primary");
     await page.waitForSelector("#plRuleChips .pl-rulerow", { timeout: 10000 });
     const sw = page.locator("#plRuleChips .pl-switch").first();
-    check("the saved rule appears in the rail, switched on", (await sw.getAttribute("aria-checked")) === "true");
+    check("the saved rule appears in the side bar, switched on", (await sw.getAttribute("aria-checked")) === "true" && /^No math after 7 PM/.test(await page.locator("#plRuleChips .pl-rule-name").innerText()));
     await sw.click();
     await page.waitForFunction(() => document.querySelector("#plRuleChips .pl-switch")?.getAttribute("aria-checked") === "false");
-    check("the Lisp toggle turns the rule off", (await page.locator("#plRuleChips .pl-switch").first().getAttribute("aria-checked")) === "false");
+    check("its switch turns the rule off", (await page.locator("#plRuleChips .pl-switch").first().getAttribute("aria-checked")) === "false");
     await page.locator("#plRuleChips .pl-switch").first().click();
     await page.waitForFunction(() => document.querySelector("#plRuleChips .pl-switch")?.getAttribute("aria-checked") === "true");
     check("...and back on", true);
@@ -143,10 +145,10 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     clean("slow connection");
 
     /* ---- several tasks at once ---- */
-    check("the planner shows today's date", /^\w+day, \w+ \d{1,2}, \d{4}$/.test(await page.locator("#current-date").innerText()));
+    check("the planner shows today's date", /^\w+day, \w+ \d{1,2}$/.test(await page.locator("#current-date").innerText()));
     check("two tasks for the batch bar", await quickAdd("Old worksheet in 5 days 20m p3") === 201 && await quickAdd("Spare reading in 5 days 20m p3") === 201);
     const bar = page.locator("#batchBar"), selected = () => page.locator("#selectedCount").innerText();
-    // Rows show their tick box and "Start Focus" only under the mouse. A notice that arrives late moves the rows: then point again.
+    // Rows show their tick box and "Start focus" only under the mouse. A notice that arrives late moves the rows: then point again.
     const pointAndUse = async (title, selector, action) => {
       for (const end = Date.now() + 20000; ;) {
         await rowFor(title).hover();
@@ -154,9 +156,9 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
       }
     };
     const tick = title => pointAndUse(title, ".pl-select", "check");
-    let said = null, reply = "accept";
+    let asked = 0;
     page.removeAllListeners("dialog");
-    page.on("dialog", dialog => { said = dialog.message(); return dialog[reply](); });
+    page.on("dialog", dialog => { asked++; return dialog.accept(); });
     const press = label => bar.getByRole("button", { name: label }).click();
     const pressAndSave = async label => check(`“${label}” is saved`, (await Promise.all([page.waitForResponse("**/planner/batch"), press(label)]))[0].status() === 200);
     const undo = async () => check("...and undone on the server", (await Promise.all([page.waitForResponse("**/planner/undo"), page.locator(".toast-action", { hasText: "Undo" }).last().click()]))[0].status() === 200);
@@ -177,29 +179,31 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     await tick("Spare reading");
 
     await page.route("**/planner/batch", route => route.fulfill({ status: 409, contentType: "application/json", body: '{"error": "Try that again."}' }));
-    await press("Shift to Today");
+    await press("Move to today");
     await page.locator(".toast.error").waitFor();
     check("a refusal is shown and the selection stays", (await page.locator(".toast.error").innerText()) === "Couldn’t move 2 tasks: Try that again." && (await selected()) === "2 tasks selected" &&
           !/Today/.test(await rowFor("Old worksheet").innerText()), await page.locator(".toast.error").innerText());
     await page.unroute("**/planner/batch");
     drain(problems);                                                            // the browser logs the 409 I made up
 
-    await pressAndSave("Shift to Today");
-    check("shift to today moves both", /Today/.test(await rowFor("Old worksheet").innerText()) && /Today/.test(await rowFor("Spare reading").innerText()));
-    await tick("Old worksheet");
-    reply = "dismiss";
-    await press("Delete Selected");
-    check("deleting asks first", said === "Delete all selected tasks?" && await rowFor("Old worksheet").isVisible(), said);
-    reply = "accept";
-    await pressAndSave("Delete Selected");
-    check("...and then deletes only what was ticked", (await rowFor("Old worksheet").count()) === 0 && await rowFor("Spare reading").isVisible());
+    const today = async () => /Today/.test(await rowFor("Old worksheet").innerText()) && /Today/.test(await rowFor("Spare reading").innerText());
+    await pressAndSave("Move to today");
+    check("“Move to today” moves both", await today());
     await undo();
-    check("a deleted task comes back", await rowFor("Old worksheet").isVisible() && !(await page.locator(".toast:not(.leaving) .toast-action").count()));
+    check("...and undo moves them back", !(await today()));
+    await tick("Old worksheet");
+    await tick("Spare reading");
+    await pressAndSave("Move to today");
+    await tick("Old worksheet");
+    await pressAndSave("Delete");
+    check("deletes only what was ticked, without a question", (await rowFor("Old worksheet").count()) === 0 && await rowFor("Spare reading").isVisible() && asked === 0, asked);
+    await undo();
+    check("a deleted task comes back", await rowFor("Old worksheet").isVisible() && !(await page.locator(".toast:not(.leaving)", { hasText: "Deleted" }).count()));
     await Promise.all([page.waitForResponse("**/planner/delete/*"), pointAndUse("Old worksheet", '[data-action="delete"]', "click")]);
     check("one task is deleted without a question", (await rowFor("Old worksheet").count()) === 0);
     await tick("Spare reading");
-    await pressAndSave("Mark Completed");
-    check("mark completed takes the task off the list", (await rowFor("Spare reading").count()) === 0);
+    await pressAndSave("Mark done");
+    check("“Mark done” takes the task off the list", (await rowFor("Spare reading").count()) === 0);
     await undo();
     check("...and undo puts it back", await rowFor("Spare reading").isVisible());
     await Promise.all([page.waitForResponse("**/planner/toggle/*"), rowFor("Spare reading").locator(".pl-check").click()]);
@@ -210,9 +214,9 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     await page.click('.pl-view[data-view="active"]');
     clean("several tasks at once");
 
-    /* ---- hover Start Focus -> Focus session + FSRS check-in ---- */
+    /* ---- hover Start focus -> Focus session + FSRS check-in ---- */
     await Promise.all([page.waitForURL(/\/focus\?task_id=\d+/), pointAndUse("Bio quiz flashcards", ".pl-focus", "click")]);
-    check("hovering a row reveals Start Focus", true);                          // while it is collapsed, a click doesn't get through
+    check("hovering a row reveals Start focus", true);                          // while it is collapsed, a click doesn't get through
     await page.waitForFunction(() => /Bio quiz flashcards/.test(document.querySelector("#fxTitle")?.textContent || ""), null, { timeout: 10000 });
     check("Focus opens on that task", true);
     const started = page.waitForResponse(r => r.url().endsWith("/focus/start") && r.request().method() === "POST");
@@ -233,11 +237,11 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     await page.waitForSelector("#fxCheckin", { state: "hidden", timeout: 10000 });
     clean("focus + FSRS");
 
-    /* ---- Rescue My Week ---- */
+    /* ---- Rescue my week ---- */
     await page.goto(base + "/planner");
     const rescueBtn = page.locator("#plRisk button", { hasText: "Rescue my week" });
     await rescueBtn.waitFor({ timeout: 15000 });
-    check("an overloaded week offers Rescue My Week", await rescueBtn.isVisible());
+    check("an overloaded week offers “Rescue my week”", await rescueBtn.isVisible());
     const rescue = async () => {
       await rescueBtn.click();
       await page.waitForSelector("#plRescue .pl-plan", { timeout: 20000 });
@@ -277,7 +281,7 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
       await page.goto(base + path);
       await page.fill(bar, wish);
       const read = await page.innerText(line);
-      check(`${path}: the bar says what it understands`, ["Lab report", "Tomorrow", "5\u00a0PM", "Bio", "45\u00a0min"].every(x => read.replace(/ /g, "\u00a0").includes(x.replace(/ /g, "\u00a0"))), read);
+      check(`${path}: the bar says what it understands`, ["Lab report", "Tomorrow", "5:00\u00a0PM", "Bio", "45\u00a0min"].every(x => read.replace(/ /g, "\u00a0").includes(x.replace(/ /g, "\u00a0"))), read);
       const [answer] = await Promise.all([page.waitForResponse(r => r.url().endsWith("/planner/quick-add") && r.request().method() === "POST"), page.press(bar, "Enter")]);
       const { title, subject, priority, due_date, due_time, estimated_minutes, recurrence, notes } = (await answer.json()).task;
       made[path] = JSON.stringify({ title, subject, priority, due_date, due_time, estimated_minutes, recurrence, notes });
@@ -325,8 +329,7 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     clean("feedback");
 
     /* ---- Syllabix AI: a suggestion clicked twice ---- */
-    await page.route("**/api/ai/status", route => route.fulfill({ contentType: "application/json", body: '{"configured": true}' }));
-    await Promise.all([page.waitForResponse("**/api/ai/status"), page.goto(base + "/ai")]);
+    await page.goto(base + "/ai");
     posts = await slowly("**/api/ai/chat/stream", () => page.locator(".chip").first().dblclick(),
                          { contentType: "text/event-stream", body: 'event: final\ndata: {"message": "Here is your plan."}\n\n' });
     await page.getByText("Here is your plan.").first().waitFor();
@@ -336,17 +339,17 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     clean("AI chat");
     await page.goto(base + "/ai#history");
     await page.locator('[data-panel="history"]').getByText("Rescued").first().waitFor();
-    check("“Open History” in a message leads to what can be undone", await page.locator('[data-panel="history"]').isVisible());
+    check("“Open history” in a message leads to what can be undone", await page.locator('[data-panel="history"]').isVisible());
     clean("history");
 
     /* ---- Settings: "Clear chat history", while the assistant is open in another tab ---- */
     const chats = async () => (await api(page, "GET", "/api/ai/threads")).data.threads.length;
     const leftovers = () => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("terra_chat_history_")).length);
     const clear = async answer => { await page.click('[data-clear="chat-history"]'); await page.click(answer); };
-    await api(page, "POST", "/api/ai/threads/import", { messages: [{ sender: "user", text: "When is my exam?" }, { sender: "terra", data: { message: "On Friday." } }] });
+    await api(page, "POST", "/api/ai/chat", { query: "When is my exam?" });
     const tab = await page.context().newPage();
     await tab.goto(base + "/ai");
-    await tab.getByText("On Friday.").waitFor();
+    await tab.locator("#chatMessages").getByText("When is my exam?").waitFor();
     await page.goto(base + "/settings");
     await page.evaluate(async () => {                    // where conversations were kept before the server had them
       const { settings } = await (await fetch("/api/settings")).json();
@@ -368,8 +371,8 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     await page.goto(base + "/ai");
     const menu = page.locator("#threadSelect option"), shown = page.locator("#chatMessages .message");
     await menu.first().waitFor({ state: "attached" });
-    check("...and the assistant starts empty", (await menu.allInnerTexts()).join() === "New conversation" && (await shown.count()) === 1 && /planning today/.test(await shown.innerText()));
-    await api(page, "POST", "/api/ai/threads", { title: "Begun on the phone" });
+    check("...and the assistant starts empty", (await menu.allInnerTexts()).join() === "New conversation" && (await shown.count()) === 1 && /What are we planning/.test(await shown.innerText()));
+    await api(page, "POST", "/api/ai/chat", { query: "Begun on the phone" });
     await tab.fill("#userInput", "What should I do first?");
     await tab.press("#userInput", "Enter");
     await tab.waitForFunction(() => /What should I do first/.test(document.querySelector("#threadSelect").selectedOptions[0].textContent));

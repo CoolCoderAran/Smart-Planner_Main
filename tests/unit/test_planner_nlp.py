@@ -6,9 +6,10 @@ exactly the same thing in the browser and on the server.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -43,12 +44,16 @@ def test_fixture(case):
 def test_dates_agree_with_relative_dates(case):
     """Every date span means exactly what the syllabus importer's resolver says it means."""
     ctx = dict(CTX, **case.get("context", {}))
-    sem = date.fromisoformat(ctx["semester_start"]) if ctx.get("semester_start") else None
     for span in run(case["text"], case.get("context"))["spans"]:
-        if span["kind"] != "date" or span["text"].lower().strip() in ("eow", "eom"):
+        if span["kind"] != "date" or re.search(r"\b(eow|eom|this|\d+(st|nd|rd|th)|weekend)$", span["text"], re.IGNORECASE):       # only the bar knows these
             continue
+        sem = date.fromisoformat(ctx["semester_start"]) if "week" in span["text"] else None         # (a syllabus may be older than today, a new task isn't)
         resolved = resolve_relative_date(span["text"], date.fromisoformat(ctx["today"]), sem)
-        assert resolved is not None and resolved.date.isoformat() == span["value"], span
+        assert resolved is not None, span
+        if resolved.date.isoformat() == ctx["today"] and span["value"] != ctx["today"]:                  # "wed 3pm", on a Wednesday evening
+            assert case["expect"]["due_time"] < "18:00" and span["value"] == (resolved.date + timedelta(days=7)).isoformat(), span
+        else:
+            assert resolved.date.isoformat() == span["value"], span
 
 
 def test_javascript_twin_agrees_on_every_fixture():
@@ -105,7 +110,7 @@ def test_duration_spellings(text, minutes):
 
 
 @pytest.mark.parametrize("text, priority", [
-    ("Essay p1", 1), ("Essay P2", 2), ("Essay p3", 3), ("Essay !", 1), ("Essay !!!", 3), ("Essay high priority", 1),
+    ("Essay p1", 1), ("Essay P2", 2), ("Essay p3", 3), ("Essay !", 1), ("Essay !!!", 1), ("Essay high priority", 1),
     ("Essay low priority", 3), ("urgent Essay", 1), ("Essay p4", None), ("Essay p0", None)])
 def test_priority_spellings(text, priority):
     assert run(text)["priority"] == priority
@@ -117,6 +122,16 @@ def test_rule_mode_keeps_the_sentence_for_the_rule_compiler(text, rule):
     out = run(text)
     assert out["mode"] == "rule" and out["rule_text"] == rule
     assert out["due_date"] is None and out["priority"] is None     # nothing is parsed out of a rule
+
+
+def test_a_part_of_the_day_is_shown_once():
+    kinds = [[(s["kind"], s["text"].strip(), s["value"]) for s in run(text)["spans"]] for text in ("Essay monday morning", "Essay monday morning at 8")]
+    assert kinds == [[("date", "monday", "2027-01-11"), ("time", "morning", "09:00")], [("date", "monday", "2027-01-11"), ("time", "at 8", "08:00")]]
+
+
+def test_from_three_to_four_is_one_piece():
+    out = run("Meet Wed. 3-4pm")
+    assert [(s["kind"], s["text"], s["value"]) for s in out["spans"]] == [("date", "Wed.", "2027-01-13"), ("range", "3-4pm", "15:00-16:00")]
 
 
 def test_tags_resolve_to_known_courses_and_keep_unknown_tags():

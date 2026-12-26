@@ -13,9 +13,9 @@
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='landing-tailwind.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.8">
-    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}?v=4.2">
-    <link rel="stylesheet" href="{{ url_for('static', filename='calendar.css') }}?v=3.3">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='calendar.css') }}">
 </head>
 <body class="ws-body cal-body">
 {% include 'partials/icons.html' %}
@@ -25,7 +25,8 @@
 
 <div id="workspace" class="ws min-h-screen w-full" data-rail="expanded" data-inspector="closed"
      data-tz="{{ tz_name }}" data-today="{{ today_date }}" data-week-start="{{ user_prefs.week_start }}"
-     data-time-format="{{ user_prefs.time_format }}" data-gcal="{{ 'true' if gcal_configured else 'false' }}"
+     data-time-format="{{ user_prefs.time_format }}" data-inspector-key="sp_cal_inspector"
+     data-task-minutes="{{ user_prefs.default_task_minutes }}" data-task-priority="{{ user_prefs.default_priority }}" data-task-due="{{ user_prefs.default_due_time }}"
      data-demo="{{ 'true' if user_prefs.demo else 'false' }}">
 
     <!-- ============================================================ RAIL -->
@@ -52,12 +53,13 @@
 
         <header class="ws-topbar cal-topbar">
             <button type="button" class="icon-btn only-compact" id="railOpen" aria-label="Open navigation" aria-controls="rail">{{ icon('menu') }}</button>
+            <h1 class="cal-title">Calendar</h1>
 
             <div class="cal-nav" role="group" aria-label="Date navigation">
                 <button type="button" class="icon-btn" id="calPrev" aria-label="Previous">{{ icon('chevron-left') }}</button>
                 <button type="button" class="btn btn-ghost btn-sm" id="calToday" title="Today (T)">Today</button>
                 <button type="button" class="icon-btn" id="calNext" aria-label="Next">{{ icon('chevron-right') }}</button>
-                <h1 class="cal-range" id="calRange" aria-live="polite">Calendar</h1>
+                <p class="cal-range" id="calRange" aria-live="polite"></p>
             </div>
 
             <div class="cal-views" role="tablist" aria-label="Calendar view">
@@ -68,10 +70,11 @@
             </div>
 
             <div class="topbar-actions">
+                {% include 'partials/focus_pill.html' %}
                 {% include 'partials/theme_pill.html' %}
                 <a class="icon-btn hide-phone" href="/calendar/export.ics" download aria-label="Download your calendar (.ics)" title="Download as .ics: your events, study blocks and deadlines">{{ icon('download') }}</a>
                 <button type="button" class="btn btn-primary" id="newEventBtn" aria-label="New event" title="New event (N)">{{ icon('plus') }} <span class="hide-compact">New</span></button>
-                <button type="button" class="icon-btn" id="inspectorToggle" aria-label="Toggle stats panel" aria-expanded="false" aria-controls="inspector" title="Calendar stats">
+                <button type="button" class="icon-btn" id="inspectorToggle" aria-label="Toggle calendar stats" aria-expanded="false" aria-controls="inspector" title="Calendar stats">
                     {{ icon('panel-right-open') }}
                 </button>
             </div>
@@ -110,12 +113,15 @@
         <form id="evForm" novalidate>
             <label class="f-label" for="evTitle">Title</label>
             <input id="evTitle" class="f-input" maxlength="255" autocomplete="off" required>
-            <div class="f-row">
-                <div><label class="f-label" for="evDate">Date</label><input id="evDate" type="date" class="f-input" required></div>
-                <div data-timed><label class="f-label" for="evStart">Start</label><input id="evStart" type="time" class="f-input"></div>
-                <div data-timed><label class="f-label" for="evEnd">End</label><input id="evEnd" type="time" class="f-input"></div>
+            <div class="f-row f-when">
+                <div><label class="f-label" for="evDate" id="evDateLabel">Start date</label><input id="evDate" type="date" class="f-input" required></div>
+                <div data-timed><label class="f-label" for="evStart" id="evStartLabel">Start time</label><input id="evStart" type="time" class="f-input"></div>
             </div>
-            <label class="f-check" data-event-only><input id="evAllDay" type="checkbox"> <span>All-day</span></label>
+            <div class="f-row f-when" data-event-only>
+                <div><label class="f-label" for="evEndDate">End date</label><input id="evEndDate" type="date" class="f-input" required></div>
+                <div data-timed><label class="f-label" for="evEnd">End time</label><input id="evEnd" type="time" class="f-input"></div>
+            </div>
+            <label class="f-check" data-event-only><input id="evAllDay" type="checkbox"> <span>All day</span></label>
             <div data-event-only>
                 <label class="f-label" for="evLocation">Location</label>
                 <input id="evLocation" class="f-input" maxlength="255" autocomplete="off">
@@ -124,8 +130,8 @@
             </div>
             <div data-task-only hidden>
                 <div class="f-row">
-                    <div><label class="f-label" for="tkSubject">Course / subject</label><input id="tkSubject" class="f-input" maxlength="100"></div>
-                    <div><label class="f-label" for="tkMinutes">Estimate (min)</label><input id="tkMinutes" type="number" min="1" max="1440" class="f-input" value="30"></div>
+                    <div><label class="f-label" for="tkSubject">Course</label><input id="tkSubject" class="f-input" maxlength="100"></div>
+                    <div><label class="f-label" for="tkMinutes">Minutes of work</label><input id="tkMinutes" type="number" min="1" max="1440" class="f-input" value="30"></div>
                     <div><label class="f-label" for="tkPriority">Priority</label>
                         <select id="tkPriority" class="f-input"><option value="1">High</option><option value="2" selected>Medium</option><option value="3">Low</option></select></div>
                 </div>
@@ -135,7 +141,7 @@
             <p class="cal-meta" id="evWhy" hidden></p>
             <div class="cal-dialog-foot">
                 <button type="button" class="btn btn-ghost btn-danger-ghost" id="evDelete" hidden>{{ icon('trash-2', 'ic ic-sm') }} Delete</button>
-                <button type="button" class="btn btn-ghost" id="evToggle" hidden>{{ icon('check', 'ic ic-sm') }} <span>Mark complete</span></button>
+                <button type="button" class="btn btn-ghost" id="evToggle" hidden>{{ icon('check', 'ic ic-sm') }} <span>Mark done</span></button>
                 <span class="grow"></span>
                 <button type="button" class="btn btn-ghost" data-close>Cancel</button>
                 <button type="submit" class="btn btn-primary" id="evSave">Save</button>
@@ -155,9 +161,9 @@
         <div id="cnApple" hidden>
             <button type="button" class="link link-btn" data-back>{{ icon('chevron-left', 'ic ic-sm') }} All calendars</button>
             <h3 class="cn-sub">Apple iCloud</h3>
-            <p class="cal-note">Use an <strong>app-specific password</strong>, not your Apple ID password. Create one at appleid.apple.com → Sign-In and Security → App-Specific Passwords. It’s encrypted and never shown again.</p>
+            <p class="cal-note">Use an <strong>app-specific password</strong>, not the password of your Apple Account. Create one at account.apple.com → Sign-In and Security → App-Specific Passwords. It’s encrypted and never shown again.</p>
             <form id="appleForm" novalidate autocomplete="off">
-                <label class="f-label" for="apAppleId">Apple ID</label>
+                <label class="f-label" for="apAppleId">Email of your Apple Account</label>
                 <input id="apAppleId" class="f-input" type="email" autocomplete="off" required>
                 <label class="f-label" for="apPassword">App-specific password</label>
                 <input id="apPassword" class="f-input" type="password" autocomplete="new-password" placeholder="xxxx-xxxx-xxxx-xxxx" required>
@@ -195,9 +201,9 @@
 <script type="application/json" id="app-prefs">{{ user_prefs | tojson }}</script>
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <script src="{{ url_for('static', filename='prefs.js') }}"></script>
-<script src="{{ url_for('static', filename='shell.js') }}?v=1.1"></script>
-<script src="{{ url_for('static', filename='toast.js') }}?v=1.0"></script>
-<script src="{{ url_for('static', filename='calendar.js') }}?v=3.3"></script>
+<script src="{{ url_for('static', filename='shell.js') }}"></script>
+<script src="{{ url_for('static', filename='toast.js') }}"></script>
+<script src="{{ url_for('static', filename='calendar.js') }}"></script>
 </body>
 </html>
 

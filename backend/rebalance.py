@@ -110,7 +110,8 @@ def apply_option(conn, user_id, option, *, fingerprint=None, fingerprint_since=N
         changes += zip_longest(old, new)
     created, removed = sum(o is None for o, _b in changes), sum(b is None for _o, b in changes)
     moved = len(changes) - created - removed
-    summary = f"{verb} ({option.get('label', 'plan')}): {created} new, {moved} moved, {removed} removed, {kept} kept"
+    facts = [f"{n} {word}" for n, word in ((created, "new"), (moved, "moved"), (removed, "removed"), (kept, "unchanged")) if n]
+    summary = f"{verb} ({option.get('label', 'plan')}): {', '.join(facts) if changes else 'everything stays where it is'}"
     return {"created": created, "moved": moved, "removed": removed, "kept": kept, "summary": summary,
             **write_changes(conn, user_id, changes, kind, summary)}
 
@@ -176,7 +177,7 @@ def add_blocks(conn, user_id, blocks):
            VALUES (%s, %s, %s, %s, '', 'AI Schedule', %s, %s, 0, %s, 'opaque',
                    EXISTS (SELECT 1 FROM planner_tasks WHERE id = %s AND is_sample))
            RETURNING id""",
-        [(user_id, int(b["task_id"]), _title(b), "Scheduled by Syllabix Intelligence",
+        [(user_id, int(b["task_id"]), _title(b), "Planned by Syllabix",
           b["start_utc"], b["end_utc"], NEW_BLOCK_SOURCE, int(b["task_id"])) for b in blocks])]
 
 

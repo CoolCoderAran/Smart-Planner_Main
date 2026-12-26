@@ -119,7 +119,7 @@ def test_an_event_that_is_listed_twice_ends_up_the_way_the_last_entry_says(app, 
     with app.app_context():
         conn, uid = db.get_db(), make_user()
         connection = conn.execute("SELECT * FROM calendar_connections WHERE id = %s", (eng.create_connection(conn, uid, "ics", "k"),)).fetchone()
-        outcomes = list(eng._apply_all(conn, uid, connection, listed, eng._now(), timezone.utc))
+        outcomes = list(eng._apply_all(conn, uid, connection, listed, eng._now()))
         assert outcomes == ["created", "updated", "unchanged", "deleted", "unchanged"]
         row = conn.execute("SELECT title, is_deleted FROM events WHERE user_id = %s", (uid,)).fetchone()
         assert (row["title"], row["is_deleted"]) == ("Final", 1)
@@ -134,7 +134,7 @@ def test_a_live_subscription_is_fetched_refreshed_and_kept_safe(s, app, sql, mon
         c = db.get_db()
         res = eng.subscribe_ics_url(c, s.uid, "webcal://university.example/feeds/abc123.ics", "University")
         c.commit()
-    sub = sql.one("SELECT * FROM calendar_connections WHERE user_id = %s AND provider = 'ics' AND external_calendar_id <> 'upload'",
+    sub = sql.one("SELECT * FROM calendar_connections WHERE user_id = %s AND provider = 'ics' AND source_url_enc IS NOT NULL",
                   s.uid)
     assert res["status"] == "ok" and res["pulled"] == 2 and sub["status"] == "connected"
     assert "university.example" not in str(sub) and secret_box.decrypt(sub["source_url_enc"]).startswith("https://university.example")
@@ -192,3 +192,70 @@ def test_the_private_feed_holds_local_events_only_behind_a_hashed_token(s, app, 
         assert eng.user_for_feed_token(c, tok1 + "x") is None and eng.user_for_feed_token(c, "") is None
         tok2 = eng.rotate_feed_token(c, s.uid)
         assert tok2 != tok1 and eng.user_for_feed_token(c, tok1) is None and eng.user_for_feed_token(c, tok2) == s.uid
+
+
+# --------------------------------------------------------------------------- uploaded files are calendars of their own
+def _calendar(name, *events):
+    text = vcal(*events)
+    return text.replace("BEGIN:VCALENDAR\r\n", f"BEGIN:VCALENDAR\r\nX-WR-CALNAME:{name}\r\n", 1) if name else text
+
+
+@pytest.fixture
+def upload(provider_env, app, make_user, sql):
+    """``upload(text, name)`` for one student -> the result; ``.calendars()`` what they have now."""
+    uid = make_user("America/New_York")
+
+    def run(text, name="Imported calendar"):
+        with app.app_context():
+            return eng.import_ics_text(db.get_db(), uid, text, name)
+    run.uid = uid
+    run.calendars = lambda: sql("""SELECT c.display_name AS name, c.status, COUNT(e.id) AS events FROM calendar_connections c
+                                     LEFT JOIN events e ON e.connection_id = c.id WHERE c.user_id = %s GROUP BY c.id ORDER BY c.id""", uid)
+    return run
+
+
+def test_every_file_is_a_calendar_of_its_own(upload):
+    """Regression: a timetable, work shifts and Canvas ended up as one calendar with the name of the last file."""
+    lesson = vevent("a1", "Chemistry", f"{SOON}T140000Z", f"{SOON}T150000Z")
+    upload(_calendar("School timetable", lesson))
+    upload(_calendar("", vevent("b1", "Cafe shift", f"{SOON}T210000Z", f"{SOON}T230000Z")), "work")
+    assert upload.calendars() == [{"name": "School timetable", "status": "connected", "events": 1}, {"name": "work", "status": "connected", "events": 1}]
+    more = upload(_calendar("School timetable", lesson.replace("Chemistry", "Chemistry B"), vevent("a2", "Biology", f"{SOON}T160000Z", f"{SOON}T170000Z")))
+    assert (more["updated"], more["created"]) == (1, 1)                                 # a newer export of the first one
+    assert [c["events"] for c in upload.calendars()] == [2, 1]
+
+
+def test_a_file_without_events_makes_no_calendar(upload):
+    result = upload(vcal())
+    assert (result["total"], result["connection_id"]) == (0, None) and upload.calendars() == []
+
+
+def test_there_is_a_limit_for_files_too(upload, monkeypatch):
+    monkeypatch.setattr(eng, "MAX_UPLOADS", 1)
+    first = _calendar("One", vevent("a1", "Chemistry", f"{SOON}T140000Z", f"{SOON}T150000Z"))
+    upload(first)
+    with pytest.raises(base.ProviderError, match="up to 1 imported calendars"):
+        upload(_calendar("Two", vevent("b1", "Shift", f"{SOON}T140000Z", f"{SOON}T150000Z")))
+    assert upload(first)["unchanged"] == 1                                              # the same one again is no new calendar
+
+
+def test_a_file_never_turns_into_an_error_by_itself(upload, app, sql):
+    """Regression: the next visit tried to refresh it, found no link and said "Error" and "Retry"."""
+    upload(_calendar("Canvas", vevent("a1", "Essay", f"{SOON}T140000Z", f"{SOON}T150000Z")))
+    with app.app_context():
+        conn = db.get_db()
+        eng._last_auto.clear()
+        assert eng.opportunistic_sync(conn, upload.uid) == [] and eng.sync_all(conn, upload.uid) == []
+        (calendar,) = eng.list_connections(conn, upload.uid)
+        assert eng.sync_connection(conn, upload.uid, calendar["id"]) is None
+    assert (calendar["status"], calendar["is_file"], calendar["last_error"]) == ("connected", True, None) and calendar["last_synced_at"]
+    assert sql("SELECT 1 FROM sync_history WHERE user_id = %s", upload.uid) == []
+
+
+@pytest.mark.parametrize("line, name", [
+    ("X-WR-CALNAME:Fall term", "Fall term"), ("X-WR-CALNAME;VALUE=TEXT:Biology\\, lab \\; fun", "Biology, lab ; fun"),
+    ("x-wr-calname:A name that goes\r\n  on here", "A name that goes on here"), ("X-WR-CALNAME:Two\\nlines", "Two lines"),
+    ("X-WR-CALNAME:", ""), ("PRODID:-//x", ""), ("BEGIN:VEVENT\r\nX-WR-CALNAME:Not the calendar's\r\nEND:VEVENT", ""),
+])
+def test_a_calendar_is_called_what_its_file_says(line, name):
+    assert icsmod.calendar_name(f"BEGIN:VCALENDAR\r\nVERSION:2.0\r\n{line}\r\nEND:VCALENDAR\r\n") == name

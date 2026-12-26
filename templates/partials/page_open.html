@@ -16,6 +16,7 @@
             </div>
             <div class="topbar-actions">
                 {% if shell_actions %}{{ shell_actions }}{% endif %}
+                {% if active_page != 'focus' %}{% include 'partials/focus_pill.html' %}{% endif %}
                 {% include 'partials/theme_pill.html' %}
             </div>
         </header>

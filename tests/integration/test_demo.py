@@ -21,11 +21,11 @@ import throttle
 from support.fakes import completion
 from support.mailbox import MailServer
 
-BANNER = "Demo Mode — changes reset automatically • Create a free account to save."
+BANNER = "Demo Mode — changes reset automatically • Create a free account for your own tasks."
 PAGES = ["/dashboard", "/planner", "/calendar", "/ai", "/focus", "/analytics", "/weekly-reset", "/docs", "/settings"]
 # Every address that is closed to guests. A new one belongs into demo.OPEN if it only touches the account that asks, else here.
 CLOSED = {
-    "resend_verification", "subscribe", "api_newsletter",                                                                   # mail
+    "resend_verification", "subscribe",                                                                   # mail
     "settings_api.change_password", "settings_api.revoke_other_sessions", "settings_api.delete_account",                    # the account
     "calendar_hub.google_connect", "calendar_hub.google_callback", "calendar_hub.google_disconnect", "calendar_hub.google_sync",
     "calendar_hub.microsoft_connect", "calendar_hub.microsoft_callback", "calendar_hub.apple_connect", "calendar_hub.ics_import",
@@ -33,7 +33,6 @@ CLOSED = {
     "calendar_hub.default_target", "calendar_hub.dismiss_conflict",                                                         # other services
     "calendar_hub.subscription_enable", "calendar_hub.subscription_regenerate", "calendar_hub.subscription_disable",        # a link for anybody
     "voice.listen",                                                            # costs money, and it is somebody's voice
-    "ai.import_local_history",                                                 # chats a student has left in this browser long ago
 }
 
 
@@ -91,7 +90,7 @@ def student(make_client, sql):
         "event_id": a.post("/api/calendar/events/add", json={"title": "PRIVATE event", "start_time": "2030-01-05T10:00",
                                                              "end_time": "2030-01-05T11:00"}).get_json()["event_id"],
         "revision_id": a.post("/planner/accept-proposal", json={"title": "PRIVATE from the chat"}).get_json()["revision_id"],
-        "thread_id": a.post("/api/ai/threads", json={"title": "PRIVATE talk"}).get_json()["thread"]["id"],
+        "thread_id": sql.scalar("INSERT INTO chat_threads (user_id, title) VALUES (%s, 'PRIVATE talk') RETURNING id", a.user_id),
         "connection_id": sql.insert("calendar_connections", user_id=a.user_id, provider="google", display_name="PRIVATE calendar", can_write=True),
         "proposal_id": sql.insert("ai_proposals", user_id=a.user_id, kind="rebalance", payload=json.dumps({"options": []})),
     }
@@ -140,8 +139,8 @@ def test_the_banner_is_on_every_page_for_guests_and_for_nobody_else(guest, clien
 
 def test_guests_are_not_shown_what_they_cannot_use(guest, client):
     theirs, mine = guest.raw.get("/settings").get_data(as_text=True), client.raw.get("/settings").get_data(as_text=True)
-    assert "is-demo" in theirs and "Signed in as" not in theirs and "@demo.invalid</strong>" not in theirs
-    assert "settings-page is-demo" not in mine and "Signed in as" in mine
+    assert "is-demo" in theirs and "Logged in as" not in theirs and "@demo.invalid</strong>" not in theirs
+    assert "settings-page is-demo" not in mine and "Logged in as" in mine
     hidden = re.findall(r'(?:data-row|id)="([a-z_]+)"[^>]*data-own-account', theirs)
     assert set(hidden) == {"username", "email", "member_since", "integrations", "security"}
     assert 'data-demo="true"' in guest.raw.get("/calendar").get_data(as_text=True)
@@ -335,7 +334,7 @@ def test_a_guest_cannot_make_the_site_write_to_anybody(guest, client, sql, post_
         for changes in {"email": email}, {"email": email, "theme": "glass"}:
             r = guest.post("/api/settings", json={"changes": changes})
             assert r.status_code == 400 and r.get_json()["fields"] == {"email": "The demo has no email address. Create a free account to use yours."}
-        for path in "/api/newsletter", "/subscribe", "/resend-verification":
+        for path in "/subscribe", "/resend-verification":
             assert guest.post(path, json={"email": email}).status_code == 403
     assert post_office.commands == [] and resend_fake.contacts == []
     assert sql.one("SELECT email LIKE '%%@demo.invalid' AS same, preferences FROM users WHERE id = %s", guest.user_id) == {"same": True, "preferences": {}}
@@ -440,9 +439,10 @@ def test_a_new_demo_brings_no_new_allowance(start_demo, sql):
     assert again.post("/api/feedback", json={"message": "Hello again"}).status_code == 429
     assert elsewhere.post("/api/feedback", json={"message": "Hello from elsewhere"}).status_code == 201
 
-    broken = {"lisp_code": "(defrule ok :hard (task) t)"}
-    tries = [guest.post("/api/rules/dry-run", json=broken).status_code for guest in [wrote] * 3 + [again] * 4]
-    assert tries == [200] * 6 + [429]
+    allowed = intelligence.REBALANCE_PER_MINUTE
+    tries = [guest.post("/api/intelligence/rebalance", json={"time_budget_ms": 250, "horizon_days": 2}).status_code
+             for guest in [wrote] * 3 + [again] * (allowed - 2)]
+    assert tries == [200] * allowed + [429]
 
 
 def test_what_a_guest_writes_to_us_outlives_the_demo(guest, sql):
@@ -466,7 +466,7 @@ def test_guests_have_a_small_share_of_the_ai_budget(start_demo, client, cheap_ai
     def ask(who):
         r = who.post("/api/ai/chat", json={"query": "Plan my week"})
         return r.status_code if r.status_code == 200 else r.get_json()["error"]
-    used_up = "The demo's AI requests for today are used up. A free account has its own."
+    used_up = "The demo’s AI requests for today are used up. A free account has its own."
     one, two, elsewhere = start_demo("203.0.113.12"), start_demo("203.0.113.12"), start_demo("203.0.113.13")
     assert [ask(one), ask(two), ask(two), ask(one)] == [200, 200, used_up, used_up]             # one place, however many demos
     assert [ask(elsewhere), ask(elsewhere)] == [200, used_up]                                   # and that is all for everybody
@@ -488,7 +488,7 @@ def test_guests_cannot_keep_the_server_busy_with_files(guest, client, cheap_ai, 
 # --------------------------------------------------------------------------- leaving
 def test_exit_deletes_everything_and_ends_the_session(guest, client, start_demo, everything, sql):
     guest.post("/planner/add", json={"title": "Mine"})
-    guest.post("/api/ai/threads", json={"title": "Talk"})
+    sql("INSERT INTO chat_threads (user_id, title) VALUES (%s, 'Talk')", guest.user_id)
     other = start_demo()
     student, another = everything(client.user_id), everything(other.user_id)
     r = guest.raw.post("/demo/exit", data={"csrf_token": guest.csrf})

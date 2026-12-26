@@ -1,4 +1,4 @@
-"""Predictive risk engine + Rescue My Week (backend/crisis_recovery.py): breach probabilities,
+"""Predictive risk engine + Rescue my week (backend/crisis_recovery.py): breach probabilities,
 forecasts, DAG bottlenecks, the three Pareto plans and their invariants. (The solver hooks it
 relies on, release times and energy curves, live in test_mcts_scheduler.py.)"""
 import copy
@@ -43,19 +43,22 @@ def test_relaxed_week_is_on_track():
     assert f["summary"]["headline"].startswith("On track") and not f["summary"]["rescue_recommended"]
 
 
-def test_overloaded_week_flags_deadlines_spikes_and_pace():
+def test_overloaded_week_flags_deadlines_and_pace():
     tasks = [m.TaskSpec(i, f"Problem set {i}", 400, deadline=NOW + timedelta(days=2), priority=1) for i in (1, 2)]
     f = cr.forecast(tasks, [], cfg(), sustainable_minutes=120)
     assert f["summary"]["high"] == 2 and all(d["probability"] >= 0.6 for d in f["deadlines"])
-    assert f["summary"]["spike_days"] >= 1 and all(x["ratio"] > 1.3 for x in f["load"] if x["spike"])
-    assert f["required_daily_pace"]["alert"] and f["required_daily_pace"]["minutes"] > 1.3 * 120
+    assert f["required_daily_pace"]["alert"] and f["required_daily_pace"]["minutes"] > 240
+    assert f["summary"]["spike_days"] == 0                                   # the scheduler itself never fills a day beyond the limit
 
 
 def test_planned_blocks_drive_the_load_view():
-    planned = {(NOW + timedelta(days=1)).date().isoformat(): 300}
-    f = cr.forecast([m.TaskSpec(1, "Essay", 60, deadline=NOW + timedelta(days=5))], [], cfg(), 180, planned_by_day=planned)
+    """A day is too full above the student's own daily limit (240 minutes here), not already above their usual pace: Syllabix
+    used to call the days overloaded that it had just planned itself."""
+    planned = {(NOW + timedelta(days=n)).date().isoformat(): minutes for n, minutes in ((1, 241), (2, 240), (3, 200))}
+    f = cr.forecast([m.TaskSpec(1, "Essay", 60, deadline=NOW + timedelta(days=5))], [], cfg(), 100, planned_by_day=planned)
     spike = [x for x in f["load"] if x["spike"]]
     assert [x["date"] for x in spike] == [(NOW + timedelta(days=1)).date().isoformat()]
+    assert f["summary"]["headline"] == "1 day over your limit" and f["summary"]["rescue_recommended"]
 
 
 def test_dag_bottleneck_detection():
@@ -102,6 +105,14 @@ def test_three_plans_side_by_side(plans):
     assert [p["key"] for p in result] == ["minimal_churn", "protected", "sprint"]
     assert all({"missed_minutes", "moved_blocks", "peak_daily_minutes"} <= set(p["metrics"]) for p in result)
     assert any(p["pareto_optimal"] for p in result)
+
+
+def test_the_plans_have_names_and_sentences_for_students(plans):
+    *_x, result = plans
+    assert [p["name"] for p in result] == ["Fewest changes", "Lighter days", "Deadlines first"]
+    assert result[1]["note"] == "At most 2 h 30 min of study a day, with breaks of 25 minutes."
+    assert [p["wishes_left_out"] for p in result] == [[], [], ["history evening"]] and "wishes" in result[2]["note"]
+    assert "wishes" not in cr.propose(*crunch(), cfg())[2]["note"]                            # without any there is nothing to leave out
 
 
 def test_plans_are_valid_and_prerequisite_safe(plans):

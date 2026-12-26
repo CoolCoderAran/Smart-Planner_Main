@@ -37,7 +37,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 load_dotenv()
 
 # These modules define Blueprints and do not import app.py.
-import achievements
 import ai
 import ai_metrics
 import calendar_hub
@@ -66,14 +65,15 @@ import sample_seeder
 import task_export
 import terra_context
 import settings_store
+import static_files
 import streaks
 import throttle
 import voice
 import weekly_reset
-from timezones import clock, day_bounds, user_zone, zone
+from timezones import clock, day_bounds, duration, user_zone, zone
 
 from api import api_error, json_body, sent_fields, site_url, truthy, wants_json
-from auth import (get_authenticated_user_id, has_account, is_guest, pkce_pair, require_auth, require_auth_page, same_secret,
+from auth import (get_authenticated_user_id, has_account, is_guest, outdated, pkce_pair, require_auth_page, same_secret,
                   sign_out)
 from validator import email_is_plausible
 
@@ -86,6 +86,7 @@ app = Flask(
     static_folder=BASE_DIR / "static",
 )
 
+static_files.register(app)
 logging.getLogger("werkzeug").addFilter(password_reset.hide_links)      # the development server logs every address
 
 app.debug = config.debug()          # Flask would take FLASK_DEBUG at its word
@@ -106,7 +107,7 @@ ai_metrics.init_app(app)
 
 @app.cli.command("init-db")
 def init_db_command():
-    """Create the PostgreSQL schema and seed canonical achievements. Exit code 75: the database can't be reached now.
+    """Create the PostgreSQL schema. Exit code 75: the database can't be reached now.
 
     start.sh runs this before the server, so it is also the moment to delete old demo accounts (all, if the demo is off)."""
     try:
@@ -218,7 +219,7 @@ _NAV_SECTIONS = (
 @app.context_processor
 def inject_user_prefs():
     """Expose the signed-in user's display preferences to every template."""
-    return {"user_prefs": settings_store.request_prefs()}
+    return {"user_prefs": settings_store.request_prefs(), "this_year": datetime.now(timezone.utc).year}
 
 
 @app.template_filter("clock")
@@ -233,6 +234,22 @@ def clock_filter(value):
         except ValueError:
             return value
     return clock(value, use_24h)
+
+
+app.add_template_filter(duration, "duration")          # 45 min, 1 h 15 min
+
+
+@app.context_processor
+def inject_running_session():
+    """``running_session()``: the focus session that is going on, for the top bar of every signed-in page."""
+    def running_session():
+        try:
+            return focus.running(db.get_db(), get_authenticated_user_id())
+        except Exception:
+            db.get_db().rollback()
+            app.logger.exception("Could not look for a running focus session")
+            return None
+    return {"running_session": running_session}
 
 
 @app.context_processor
@@ -282,7 +299,9 @@ def protect_state_changes():
 
     if not same_secret(supplied, expected):
         if wants_json():
-            return api_error("CSRF validation failed.", "CSRF_FAILED", 403)
+            return outdated("This page is out of date. Reload it, then try again.", "CSRF_FAILED", 403)
+        if request.endpoint == "logout" and get_authenticated_user_id() is None:
+            return redirect(url_for("login"))                       # signed out in another tab: that was all they wanted
         if request.endpoint == "start_demo" and get_authenticated_user_id() is not None:
             return redirect(url_for("planner.planner_index"))       # an old page, from the back button: the demo is running already
         flash("Your form expired. Please try again.")
@@ -325,13 +344,13 @@ def add_security_headers(response):
 # ---------------------------------------------------------------------------
 
 _ERROR_COPY = {
-    400: ("That didn't work", "Something in this request isn't valid. Head back and try again."),
-    404: ("Page not found", "That page doesn't exist or has moved. Check the address, or head back and pick up where you left off."),
-    403: ("Access denied", "You don't have permission to open this page."),
-    405: ("That didn't work", "This page can't be used that way. Head back and try again."),
-    429: ("Slow down a little", "You're making requests faster than we can keep up with. Wait a moment and try again."),
-    500: ("Something went wrong", "That one's on us. Your work is safe. Try again in a moment, and tell us if it keeps happening."),
-    503: ("Back in a moment", "We can't reach our database right now. Your work is safe. Try again in a few seconds."),
+    400: ("That didn’t work", "Something in this request isn’t valid. Head back and try again."),
+    404: ("Page not found", "That page doesn’t exist or has moved. Check the address, or head back and pick up where you left off."),
+    403: ("Access denied", "You don’t have permission to open this page."),
+    405: ("That didn’t work", "This page can’t be used that way. Head back and try again."),
+    429: ("Slow down a little", "You’re making requests faster than we can keep up with. Wait a moment and try again."),
+    500: ("Something went wrong", "That one’s on us. Your work is safe. Try again in a moment, and tell us if it keeps happening."),
+    503: ("Back in a moment", "We can’t reach our database right now. Your work is safe. Try again in a few seconds."),
 }
 
 
@@ -362,7 +381,7 @@ def handle_unexpected_error(e):
         # A value PostgreSQL can't hold: a number or a date out of range, a NUL character in a form or an address.
         app.logger.warning("Refused a value that can't be stored", exc_info=True)
         if wants_json():
-            return api_error("One of the values isn't valid.", "INVALID_VALUE", 400)
+            return api_error("One of the values isn’t valid.", "INVALID_VALUE", 400)
         return _error_page(400), 400
 
     if db.unreachable(e):
@@ -615,7 +634,7 @@ def signup():
 
     if user_id is None:
         return _auth_failure("signup.html",
-                             "We couldn't create your account. Please try again.",
+                             "We couldn’t create your account. Please try again.",
                              "SIGNUP_FAILED", 500, **ctx)
 
     _start_session(user_id, username, 0)
@@ -722,7 +741,7 @@ def google_signin():
     if has_account():
         return redirect(url_for("dashboard"))
     if not config.google_client().configured:
-        return _google_fail("Google sign-in isn't available right now. Please use your email and password.")
+        return _google_fail("You can’t log in with Google right now. Please use your email and password.")
 
     state = secrets.token_urlsafe(24)
     nonce = secrets.token_urlsafe(24)
@@ -822,16 +841,16 @@ def google_signin_callback():
     pending = session.pop("google_signin", None)
 
     if request.args.get("error"):
-        return _google_fail("Google sign-in was cancelled. You can try again or use your email and password.")
+        return _google_fail("The login with Google was canceled. You can try again or use your email and password.")
 
     state = request.args.get("state", "")
     code = request.args.get("code", "")
     if (not pending or not code
             or not same_secret(state, pending.get("state"))
             or time.time() - pending.get("ts", 0) > GOOGLE_FLOW_MAX_AGE):
-        return _google_fail("That Google sign-in link expired. Please try again.")
+        return _google_fail("That took too long. Please try again.")
     if not config.google_client().configured:
-        return _google_fail("Google sign-in isn't available right now. Please use your email and password.")
+        return _google_fail("You can’t log in with Google right now. Please use your email and password.")
 
     wait = throttle.acquire(("google_ip", throttle.client_ip(), *GOOGLE_SIGNIN_ATTEMPTS))
     if wait:
@@ -839,12 +858,12 @@ def google_signin_callback():
 
     claims = _google_claims(code, pending)
     if claims is None:
-        return _google_fail("We couldn't complete Google sign-in. Please try again.")
+        return _google_fail("The login with Google didn’t work. Please try again.")
 
     email = str(claims.get("email", "")).strip().lower()
     email_verified = claims.get("email_verified") in (True, "true")
     if not email or not email_verified or not email_is_plausible(email):
-        return _google_fail("Google didn't confirm that email address, so we can't use it to sign you in.")
+        return _google_fail("Google didn’t confirm that email address, so we can’t log you in with it.")
     sub = str(claims["sub"])
 
     conn = db.get_db()
@@ -870,7 +889,7 @@ def google_signin_callback():
                     # Account pre-hijacking guard: someone may have registered this
                     # address with a password they chose. Never merge silently.
                     return _google_fail(
-                        "An account for this email already exists but hasn't been verified yet. "
+                        "An account for this email already exists but hasn’t been verified yet. "
                         "Open the verification email we sent (or log in and choose “Resend "
                         "verification email”), then you can continue with Google."
                     )
@@ -894,7 +913,7 @@ def google_signin_callback():
             break
 
     if user_id is None:
-        return _google_fail("We couldn't create your account. Please try again.")
+        return _google_fail("We couldn’t create your account. Please try again.")
 
     _start_session(user_id, username, session_version)
     return redirect(url_for("dashboard"))
@@ -963,10 +982,10 @@ def resend_verification():
         response.headers["Retry-After"] = str(wait)
         return response
 
-    sent = email_service.send_welcome_and_verification_email(row["email"])
+    sent = email_service.send_verification_email(row["email"])
     if wants_json():
         if not sent:
-            return api_error("Email isn't available right now. Please try again later.",
+            return api_error("Email isn’t available right now. Please try again later.",
                              "EMAIL_UNAVAILABLE", 503)
         return jsonify({"success": True, "message": "Verification email sent. Check your inbox."})
     return _verify_page("sent" if sent else "send_failed")
@@ -974,24 +993,50 @@ def resend_verification():
 
 @app.context_processor
 def inject_email_state():
-    """Lets any template (e.g. the dashboard) call ``email_unverified()``.
+    """Lets any template (e.g. the dashboard) call ``email_unverified()``: the address that waits to be confirmed, or "".
 
     Lazy on purpose: the query only runs where a template actually calls it.
     """
     def email_unverified():
         user_id = get_authenticated_user_id()
         if user_id is None or is_guest():
-            return False
+            return ""
         try:
             row = db.get_db().execute(
                 "SELECT email, email_verified FROM users WHERE id = %s", (user_id,)
             ).fetchone()
         except Exception:
             db.get_db().rollback()
-            return False
-        return bool(row and row["email"] and not row["email_verified"])
+            return ""
+        return row["email"] or "" if row and not row["email_verified"] else ""
 
     return {"email_unverified": email_unverified}
+
+
+@app.route("/restore-address/<token>", methods=["GET", "POST"])
+def restore_address(token):
+    """“This wasn't me”, from the notice that an account has a new address (email_service.send_address_changed_email). It went to
+    the old one, which had been confirmed. Puts that back, signs out every device and leads on to a new password."""
+    status, was = email_service.read_restore_token(token)
+    if status != "ok":
+        return make_response(render_template("restore_address.html", state=status), 410 if status == "expired" else 400)
+    if request.method == "GET":             # mail scanners follow links, and that must not change anything
+        return render_template("restore_address.html", state="confirm", email=was["email"])
+
+    conn = db.get_db()
+    try:
+        found = conn.execute(
+            """UPDATE users SET email = %s, email_verified = TRUE, session_version = COALESCE(session_version, 0) + 1
+                WHERE id = %s RETURNING id""", (was["email"], was["id"])).fetchone()
+    except pg_errors.UniqueViolation:       # by now the address belongs to another account
+        found = None
+    if found is None:
+        conn.rollback()
+        return make_response(render_template("restore_address.html", state="invalid"), 400)
+    password_reset.withdraw(conn, was["id"])            # links that went to the other address
+    way_in = password_reset.issue(conn, was["email"])
+    conn.commit()
+    return redirect(url_for("reset_password", token=way_in))
 
 
 # ---------------------------------------------------------------------------
@@ -1003,7 +1048,7 @@ FORGOT_EMAIL_ATTEMPTS = (3, 60 * 60)    # reset requests per email address
 RESET_IP_ATTEMPTS = (10, 60 * 60)       # password submissions per client IP
 RESET_EMAIL_ATTEMPTS = (10, 60 * 60)    # password submissions per account's email address
 
-_FORGOT_MESSAGE = ("If an account exists for that email, we've sent a link to reset your "
+_FORGOT_MESSAGE = ("If an account exists for that email, we’ve sent a link to reset your "
                    f"password. It expires in {password_reset.MINUTES} minutes.")
 
 
@@ -1050,7 +1095,7 @@ def _refuse_reset_link(status):
     code = 410 if status == "expired" else 400
     if request.method == "POST" and wants_json():
         message = ("This link has expired. Request a new one." if status == "expired"
-                   else "This link isn't valid anymore. Request a new one.")
+                   else "This link isn’t valid anymore. Request a new one.")
         return api_error(message, "TOKEN_" + status.upper(), code)
     return make_response(render_template("reset_password.html", state=status, minutes=password_reset.MINUTES), code)
 
@@ -1155,7 +1200,7 @@ def dashboard(user_id):
     user_tz = zone(prefs.get("timezone"), timezone.utc)
     now = datetime.now(user_tz)
     greeting_time = "morning" if now.hour < 12 else "afternoon" if now.hour < 18 else "evening"
-    current_date_str = now.strftime("%A, %b %d")
+    current_date_str = f"{now:%A, %B} {now.day}"
     today_str = now.strftime("%Y-%m-%d")
 
     start_utc, end_utc = day_bounds(now.date(), user_tz)
@@ -1171,15 +1216,6 @@ def dashboard(user_id):
     ).fetchall()
     active_tasks = [dict(task) for task in tasks if not task["completed"]]
 
-    today_events_count = conn.execute(
-        """SELECT COUNT(*) AS n
-             FROM events
-            WHERE user_id = %s AND is_deleted = 0
-              AND ((is_all_day = 0 AND start_time >= %s AND start_time < %s)
-                   OR (is_all_day = 1 AND start_time <= %s AND end_time > %s))""",
-        (user_id, start_utc, end_utc, today_str, today_str),
-    ).fetchone()["n"]
-
     focus_today = conn.execute(
         """SELECT COALESCE(SUM(duration_minutes), 0) AS minutes
            FROM focus_sessions
@@ -1191,23 +1227,18 @@ def dashboard(user_id):
     total = len(tasks)
     completed = total - len(active_tasks)
     completion_rate = round(completed / total * 100, 1) if total else 0.0
-    next_up_task = min(
-        active_tasks, default=None,
-        key=lambda task: (task.get("priority", 2), task.get("due_date") or "9999-12-31", task["id"]),
-    )
+    next_up_task = next(iter(focus_cockpit.queue_of(conn, user_id, user_tz, now, prefs.get("time_format") == "24h")), None)
 
     # Workspace data (adaptive schedule canvas, 72h pressure, focus velocity).
     # Additive and failure-tolerant: the classic dashboard values below must still
     # render if this block ever has a problem.
     try:
-        workspace = dashboard_data.build(
-            conn, user_id, user_tz, now, prefs, active_tasks,
-            show_events=bool(prefs.get("dashboard_show_events", True)),
-        )
+        workspace = dashboard_data.build(conn, user_id, user_tz, now, prefs, active_tasks)
     except Exception:
         conn.rollback()
         app.logger.exception("Could not build dashboard workspace data")
-        workspace = {"week": [], "timeline": None, "pressure": None, "velocity": None, "unscheduled": [], "waiting": []}
+        workspace = {"week": [], "pressure": None, "velocity": None, "unscheduled": [], "waiting": []}
+    today_events_count = workspace["week"][0]["event_count"] if workspace["week"] else 0
     who = prefs.get("display_name") or session.get("username") or "there"
     first_name = str(who).strip().split(" ")[0][:24] or "there"
 
@@ -1264,7 +1295,7 @@ def dashboard(user_id):
         today_events_count=today_events_count,
         pending_tasks_count=len(active_tasks),
         today_focus_mins=focus_today,
-        current_streak=streaks.calculate_streaks(user_id)["current_streak"],
+        current_streak=streaks.of_student(conn, user_id, now)["current"],
         completion_rate=completion_rate,
         ai_suggestion_text=_dashboard_suggestion(next_up_task, today_events_count, focus_today),
     )
@@ -1305,28 +1336,11 @@ def subscribe():
         return redirect(target)
 
     if not _subscribe_email(email):
-        flash("We couldn't save your subscription. Please try again.", "error")
+        flash("We couldn’t save your subscription. Please try again.", "error")
         return redirect(target)
 
-    flash("Thanks for subscribing! We'll keep you posted.", "success")
+    flash("Thanks for subscribing! We’ll keep you posted.", "success")
     return redirect(target)
-
-
-@app.route("/api/newsletter", methods=["POST"])
-def api_newsletter():
-    data = sent_fields()
-    email = str(data.get("email", "")).strip().lower()
-
-    wait = throttle.acquire(("newsletter_ip", throttle.client_ip(), *NEWSLETTER_ATTEMPTS))
-    if wait:
-        return throttle.refusal(wait)
-
-    if not email_is_plausible(email):
-        return api_error("Please enter a valid email address.", "VALIDATION_FAILED", 400)
-    if not _subscribe_email(email):
-        return api_error("We couldn't save your subscription. Please try again.",
-                         "NEWSLETTER_FAILED", 500)
-    return jsonify({"success": True, "message": "You're subscribed."})
 
 
 # ---------------------------------------------------------------------------
@@ -1357,90 +1371,6 @@ def calendar_page(user_id):
 @require_auth_page
 def analytics_page(user_id):
     return render_template("analytics.html")
-
-
-@app.route("/api/analytics", methods=["GET"])
-@require_auth
-def get_analytics_data(user_id):
-    conn = db.get_db()
-    user_tz = user_zone(conn, user_id)
-
-    tasks = conn.execute(
-        """SELECT id, subject, priority, due_date, estimated_minutes, completed, completed_at
-           FROM planner_tasks
-          WHERE user_id = %s AND is_deleted = 0""",
-        (user_id,),
-    ).fetchall()
-    sessions = conn.execute(
-        """SELECT task_id, completed_at, duration_minutes
-           FROM focus_sessions
-          WHERE user_id = %s AND status = 'completed'""",
-        (user_id,),
-    ).fetchall()
-
-    today_user = datetime.now(user_tz).date()
-    today_iso = today_user.isoformat()
-    total = len(tasks)
-    completed = sum(1 for task in tasks if task["completed"])
-    overdue = sum(
-        1 for task in tasks
-        if not task["completed"] and task["due_date"] and task["due_date"] < today_iso
-    )
-    estimated = sum(task["estimated_minutes"] or 0 for task in tasks)
-    actual = sum(item["duration_minutes"] or 0 for item in sessions)
-
-    priority_distribution = {"high": 0, "medium": 0, "low": 0}
-    subject_breakdown = {}
-    actual_by_task = {}
-    for item in sessions:
-        if item["task_id"] is not None:
-            actual_by_task[item["task_id"]] = actual_by_task.get(item["task_id"], 0) + (item["duration_minutes"] or 0)
-    for task in tasks:
-        priority_distribution[{1: "high", 2: "medium", 3: "low"}.get(task["priority"], "medium")] += 1
-        subject = task["subject"] or "General"
-        bucket = subject_breakdown.setdefault(subject, {"est_min": 0, "actual_min": 0})
-        bucket["est_min"] += task["estimated_minutes"] or 0
-        bucket["actual_min"] += actual_by_task.get(task["id"], 0)
-
-    # 7-day trends bucketed according to user's localized date boundary
-    trend_dates = []
-    trend_completed = []
-    trend_focus = []
-    
-    for offset in range(6, -1, -1):
-        day = today_user - timedelta(days=offset)
-        start_utc, end_utc = day_bounds(day, user_tz)
-        
-        trend_dates.append(day.strftime("%a"))
-        
-        trend_completed.append(sum(
-            1 for task in tasks
-            if task["completed"] and task["completed_at"] and start_utc <= str(task["completed_at"]) < end_utc
-        ))
-        
-        trend_focus.append(sum(
-            item["duration_minutes"] or 0
-            for item in sessions
-            if item["completed_at"] and start_utc <= str(item["completed_at"]) < end_utc
-        ))
-
-    payload = {
-        "summary": {
-            "total_tasks": total,
-            "completed_tasks": completed,
-            "incomplete_tasks": total - completed,
-            "completion_rate": round(completed / total * 100, 1) if total else 0.0,
-            "overdue_tasks": overdue,
-            "total_estimated_minutes": estimated,
-            "total_actual_focus_minutes": actual,
-            "streak": streaks.calculate_streaks(user_id)["current_streak"],
-        },
-        "priority_distribution": priority_distribution,
-        "subject_breakdown": subject_breakdown,
-        "trends": {"dates": trend_dates, "completed": trend_completed, "focus_minutes": trend_focus},
-        "achievements": achievements.get_user_achievements(user_id),
-    }
-    return jsonify({"success": True, "data": payload})
 
 
 if __name__ == "__main__":

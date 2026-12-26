@@ -11,6 +11,7 @@
     // ------------------------------------------------------------------
     // Boot data and tiny helpers
     // ------------------------------------------------------------------
+    const TEXT = window.SPText;                       // prefs.js: numbers, lengths and dates as on every page
     const boot = JSON.parse(document.getElementById("settings-data").textContent);
     let server = Object.assign({}, boot.settings);   // last saved values
     const draft = Object.assign({}, boot.settings);  // what the controls show now
@@ -49,19 +50,15 @@
         try {
             response = await fetch(url, options);
         } catch (_) {
-            throw new ApiError("Can't reach the server. Check your connection and try again.", 0);
+            throw new ApiError("Syllabix can’t be reached. Check your connection.", 0);
         }
 
         let payload = {};
         try { payload = await response.json(); } catch (_) { /* non-JSON error page */ }
 
-        if (response.status === 401) {
-            window.location.href = "/login";
-            throw new ApiError("Your session has ended. Please sign in again.", 401);
-        }
-        if (!response.ok) {
+        if (!response.ok) {                          // (logged out in another tab: toast.js says so, and nothing typed here is lost)
             throw new ApiError(
-                payload.error || payload.message || `Something went wrong (HTTP ${response.status}).`,
+                payload.error || payload.message || "That didn’t work. Please try again.",
                 response.status,
                 payload.fields
             );
@@ -180,13 +177,6 @@
         return Number.isFinite(n) && value !== "" ? n : fallback;
     }
 
-    function formatDuration(minutes) {
-        const h = Math.floor(minutes / 60);
-        const m = Math.round(minutes % 60);
-        if (!h) return `${m} min`;
-        return m ? `${h} h ${m} min` : `${h} h`;
-    }
-
     function formatClock(hhmm, format) {
         const match = /^(\d{2}):(\d{2})$/.exec(hhmm || "");
         if (!match) return hhmm || "";
@@ -222,7 +212,7 @@
 
         $("#cycleSummary").textContent =
             `${NUMBER_WORDS[every]} ${focus}-minute sessions with ${short}-minute breaks, ` +
-            `then a ${long}-minute long break. One full cycle takes ${formatDuration(total)}.`;
+            `then a ${long}-minute long break. One full cycle takes ${TEXT.duration(total)}.`;
     }
 
     function renderPlannerPreview() {
@@ -244,7 +234,7 @@
         const minutes = (eh * 60 + em) - (sh * 60 + sm);
         el.textContent =
             `Study blocks between ${formatClock(start, draft.time_format)} and ${formatClock(end, draft.time_format)} ` +
-            `(${formatDuration(minutes)}).`;
+            `(${TEXT.duration(minutes)}).`;
     }
 
     function renderAboutCount() {
@@ -292,22 +282,23 @@
     }
 
     function previewDisplayPrefs() {
-        if (window.AppPrefs) {
-            window.AppPrefs.apply({
-                authenticated: true,
-                theme: draft.theme,
-                interface_size: draft.interface_size,
-                reduce_motion: draft.reduce_motion
-            });
-        }
+        if (window.AppTheme.get() !== draft.theme) window.AppTheme.set(draft.theme, { persist: false });          // the button at the top follows
+        window.AppPrefs.apply({ interface_size: draft.interface_size, reduce_motion: draft.reduce_motion });
     }
+    /* The button at the top saves a theme by itself, so for this page it is the saved one. */
+    document.addEventListener("themechange", event => {
+        if (!event.detail.kept) return;
+        server.theme = draft.theme = event.detail.theme;
+        writeControl("theme", draft.theme);
+        refreshEverything();
+    });
 
     function renderTimezonePreview() {
         const el = $("#tzPreview");
         const zone = String(draft.timezone || "").trim();
         if (!zone) { el.textContent = ""; return; }
         try {
-            const text = new Intl.DateTimeFormat([], {
+            const text = new Intl.DateTimeFormat("en-US", {
                 timeZone: zone,
                 weekday: "short",
                 hour: "numeric",
@@ -315,9 +306,9 @@
                 hour12: draft.time_format !== "24h",
                 timeZoneName: "short"
             }).format(new Date());
-            el.textContent = `It's ${text} there right now.`;
+            el.textContent = `It’s ${text} there right now.`;
         } catch (_) {
-            el.textContent = "That timezone isn't recognised. Start typing a city, like America/New_York.";
+            el.textContent = "That time zone isn’t known. Start typing a city, like America/New_York.";
         }
     }
 
@@ -325,7 +316,7 @@
         const date = new Date(server.member_since);
         $("#memberSince").textContent = isNaN(date.getTime())
             ? "—"
-            : date.toLocaleDateString([], { year: "numeric", month: "long", day: "numeric" });
+            : TEXT.date(date, { year: "numeric", month: "long", day: "numeric" });
     }
 
     function refreshEverything() {
@@ -395,11 +386,11 @@
                 showError(key, "Enter a valid email address.");
                 ok = false;
             } else if (key === "default_subject" && !String(draft.default_subject).trim()) {
-                showError(key, "This can't be empty.");
+                showError(key, "This can’t be empty.");
                 ok = false;
             } else if (key === "timezone") {
                 try { new Intl.DateTimeFormat([], { timeZone: String(draft.timezone).trim() }); }
-                catch (_) { showError(key, "That timezone isn't recognised."); ok = false; }
+                catch (_) { showError(key, "That time zone isn’t known."); ok = false; }
             }
         });
         const startKey = keys.includes("work_start") || keys.includes("work_end");
@@ -421,6 +412,7 @@
     // ------------------------------------------------------------------
     function adoptServerSettings(settings, keysToSync) {
         server = Object.assign({}, settings);
+        if ($("#loggedInAs")) $("#loggedInAs").textContent = settings.email || settings.username;
         (keysToSync || Array.from(controls.keys())).forEach(key => { draft[key] = settings[key]; });
 
         // Mirror display-related values into the global prefs used on other pages.
@@ -431,9 +423,11 @@
         }
     }
 
-    async function save() {
+    /** Whoever has the address can have the account, so a new one needs the password: then a window asks for it first, and calls
+     *  this again. */
+    async function save(password) {
         if (saving) return;
-        const keys = dirtyKeys();
+        const keys = dirtyKeys(), newAddress = keys.includes("email");
         if (!keys.length) return;
 
         clearAllErrors($("#settingsMain"));
@@ -443,17 +437,31 @@
             return;
         }
 
+        if (newAddress && !password) {
+            askForPassword(String(draft.email).trim());
+            return;
+        }
+
         const changes = {};
         keys.forEach(key => { changes[key] = typeof draft[key] === "string" ? draft[key].trim() : draft[key]; });
 
         saving = true;
         renderDirtyMarkers();
         try {
-            const result = await api("/api/settings", { changes });
+            const result = await api("/api/settings", newAddress ? { changes, password } : { changes });
             adoptServerSettings(result.settings, keys);
             writeAll();
-            toast(keys.length === 1 ? "Setting saved." : `${keys.length} settings saved.`, "success");
+            if (newAddress) addressDialog.close();
+            toast(!newAddress ? (keys.length === 1 ? "Setting saved." : `${keys.length} settings saved.`)
+                : `Your address is ${server.email} now. ` + (result.confirmation_sent ? "Open the link we’ve sent there to confirm it." : "Please confirm it: the top of the next page has a link for that."),
+                  "success");
         } catch (error) {
+            if ((error.fields || {}).email_password) {       // the window stays, for another try
+                showError("email_password", error.fields.email_password);
+                $("#address-password").select();
+                return;
+            }
+            addressDialog.close();
             Object.entries(error.fields || {}).forEach(([key, message]) => {
                 if (controls.has(key)) showError(key, message);
             });
@@ -464,6 +472,23 @@
             renderDirtyMarkers();
         }
     }
+
+    const addressDialog = $("#addressDialog");
+    function askForPassword(address) {
+        $("#addressNew").textContent = address;
+        $("#address-password").value = "";
+        clearError("email_password");
+        addressDialog.showModal();
+    }
+    $("#addressForm").addEventListener("submit", event => {
+        event.preventDefault();
+        clearError("email_password");
+        const password = $("#address-password").value;
+        if (password) save(password);
+        else showError("email_password", "Enter your password.");
+    });
+    $("#address-password").addEventListener("input", () => clearError("email_password"));
+    $("#addressCancel").addEventListener("click", () => addressDialog.close());
 
     function discard() {
         controls.forEach((_, key) => { draft[key] = server[key]; });
@@ -476,8 +501,8 @@
         const section = document.getElementById(sectionId);
         const title = $("h2", section).textContent;
         const approved = await confirmDialog({
-            title: `Restore ${title.toLowerCase()} defaults?`,
-            body: "These settings go back to their original values and save immediately. Settings in other sections aren't affected.",
+            title: `Restore the defaults for “${title}”?`,
+            body: "These settings go back to how they were at the beginning, and that is saved at once. The other sections stay as they are.",
             okLabel: "Restore defaults",
             danger: false
         });
@@ -489,13 +514,13 @@
             adoptServerSettings(result.settings, sectionKeys);
             clearAllErrors(section);
             writeAll();
-            toast(`${title} restored to defaults.`, "success");
+            toast(`“${title}” is back to the defaults.`, "success");
         } catch (error) {
             toast(error.message, "error");
         }
     }
 
-    $("#saveBtn").addEventListener("click", save);
+    $("#saveBtn").addEventListener("click", () => save());
     $("#discardBtn").addEventListener("click", discard);
     $$("[data-reset-section]").forEach(button =>
         button.addEventListener("click", () => resetSection(button.dataset.resetSection)));
@@ -523,7 +548,7 @@
             onDraftChanged("timezone");
             toast(`Detected ${detected}. Save to keep it.`);
         } catch (_) {
-            toast("Your browser didn't report a timezone. Type one in instead.", "error");
+            toast("Your browser doesn’t say which time zone this is. Please type it.", "error");
         }
     });
     setInterval(renderTimezonePreview, 30000);
@@ -554,7 +579,7 @@
             });
             setTimeout(() => ctx.close(), 1500);
         } catch (_) {
-            toast("Your browser couldn't play the sound.", "error");
+            toast("Your browser couldn’t play the sound.", "error");
         }
     }
     $("#testChime").addEventListener("click", playChime);
@@ -563,7 +588,7 @@
         const status = $("#notifyStatus");
         const toggle = controls.get("notify_timer_end");
         if (!("Notification" in window)) {
-            status.textContent = "This browser doesn't support notifications.";
+            status.textContent = "This browser has no notifications.";
             toggle.disabled = true;
             return;
         }
@@ -584,7 +609,7 @@
             }
             if (permission !== "granted") {
                 toggle.checked = false;
-                toast("Notifications weren't allowed, so this stays off.", "error");
+                toast("Notifications aren’t allowed, so this stays off.", "error");
             }
         }
         onDraftChanged("notify_timer_end");
@@ -594,12 +619,12 @@
     // Password
     // ------------------------------------------------------------------
     const passwordForm = $("#passwordForm");
-    const pwRules = {
+    const pwRules = {            // as in settings_store.password_is_secure and auth.js: letters of every alphabet count
         len: value => value.length >= 12,
-        upper: value => /[A-Z]/.test(value),
-        lower: value => /[a-z]/.test(value),
-        digit: value => /\d/.test(value),
-        symbol: value => /[^A-Za-z0-9]/.test(value)
+        upper: value => /\p{Lu}/u.test(value),
+        lower: value => /\p{Ll}/u.test(value),
+        digit: value => /\p{Nd}/u.test(value),
+        symbol: value => /[^\p{L}\p{N}]/u.test(value)
     };
 
     $("#pw-new").addEventListener("input", event => {
@@ -632,7 +657,7 @@
             showError("new_password", "Use 12+ characters with upper and lower case letters, a number and a symbol.");
             return;
         }
-        if (next !== confirm) { showError("confirm_password", "The new passwords don't match."); return; }
+        if (next !== confirm) { showError("confirm_password", "The new passwords don’t match."); return; }
 
         const submit = $("#passwordSubmit");
         submit.disabled = true;
@@ -642,7 +667,7 @@
             });
             passwordForm.reset();
             $$("#pwRules li").forEach(item => item.classList.remove("met"));
-            toast(result.message || "Password updated.", "success");
+            toast(result.message, "success");
         } catch (error) {
             Object.entries(error.fields || {}).forEach(([key, message]) => showError(key, message));
             toast(error.message, "error");
@@ -653,14 +678,14 @@
 
     $("#revokeSessions").addEventListener("click", async () => {
         const approved = await confirmDialog({
-            title: "Sign out other devices?",
-            body: "Every other browser and device will need to sign in again. You'll stay signed in here.",
-            okLabel: "Sign out others"
+            title: "Log out other devices?",
+            body: "Every other browser and device has to log in again. You stay logged in here.",
+            okLabel: "Log out others"
         });
         if (!approved) return;
         try {
             const result = await api("/api/settings/sessions/revoke", {});
-            toast(result.message || "Other devices were signed out.", "success");
+            toast(result.message, "success");
         } catch (error) {
             toast(error.message, "error");
         }
@@ -674,25 +699,19 @@
             const usage = await api("/api/settings/usage");
             $$("[data-usage]").forEach(el => {
                 const value = usage[el.dataset.usage];
-                el.textContent = Number.isFinite(value) ? value.toLocaleString() : "—";
+                el.textContent = Number.isFinite(value) ? TEXT.number(value) : "—";
             });
 
             const meter = $("#aiMeter");
-            const used = usage.ai_requests_today || 0;
-            const limit = usage.ai_daily_limit;
-            if (limit) {
-                const percent = Math.min(100, Math.round((used / limit) * 100));
-                $("#aiMeterFill").style.width = percent + "%";
-                meter.setAttribute("aria-valuenow", String(percent));
-                meter.classList.toggle("is-high", percent >= 80 && percent < 100);
-                meter.classList.toggle("is-full", percent >= 100);
-                $("#aiUsageText").textContent = `${used} of ${limit} requests used today.`;
-            } else {
-                $("#aiMeterFill").style.width = "0";
-                $("#aiUsageText").textContent = `${used} request${used === 1 ? "" : "s"} today.`;
-            }
+            const used = usage.ai_requests_today, limit = usage.ai_daily_limit;
+            const percent = Math.min(100, Math.round((used / limit) * 100));
+            $("#aiMeterFill").style.width = percent + "%";
+            meter.setAttribute("aria-valuenow", String(percent));
+            meter.classList.toggle("is-high", percent >= 80 && percent < 100);
+            meter.classList.toggle("is-full", percent >= 100);
+            $("#aiUsageText").textContent = `${used} of ${limit} requests used today. You get new ones at midnight.`;
         } catch (error) {
-            $("#aiUsageText").textContent = "Usage isn't available right now.";
+            $("#aiUsageText").textContent = "That can’t be shown right now.";
         }
     }
 
@@ -703,6 +722,7 @@
         } catch (_) { /* a browser that stores nothing has nothing left either */ }
     }
 
+    const WHAT = { "completed-tasks": "task", "focus-history": "focus session", "achievements": "badge", "chat-history": "conversation" };
     $$("[data-clear]").forEach(button => {
         button.addEventListener("click", async () => {
             const approved = await confirmDialog({
@@ -715,7 +735,7 @@
             try {
                 const result = await api(`/api/settings/data/${button.dataset.clear}`, { confirm: true });
                 if (button.dataset.clear === "chat-history") forgetOldChats();
-                toast(result.removed === 1 ? "Removed 1 item." : `Removed ${result.removed} items.`, "success");
+                toast(result.removed ? `${TEXT.count(result.removed, WHAT[button.dataset.clear])} deleted.` : "There was nothing to delete.", "success");
                 loadUsage();
             } catch (error) {
                 toast(error.message, "error");
@@ -780,23 +800,38 @@
         gcal.disconnect.hidden = !buttons.includes("disconnect");
     }
 
-    async function loadGoogle() {
+    /** "Synced Dec 25, 5:28 PM", or what is wrong with it. */
+    function calendarState(connection) {
+        const at = connection.last_synced_at && new Date(connection.last_synced_at);
+        if (connection.status !== "connected") return connection.last_error || "Needs your attention";
+        return at ? `${connection.is_file ? "Imported" : "Synced"} ${TEXT.date(at, { month: "short", day: "numeric" })}, ${TEXT.time(at)}` : "Not synced yet";
+    }
+
+    async function loadCalendars() {
+        const list = $("#otherCalendars"), line = (cls, ...parts) => { const li = document.createElement("li"); li.className = cls; li.append(...parts); return li; };
+        let found;
         try {
-            const status = await api("/api/calendar/google/status");
-            if (!status.configured) {
-                setGcalState("off", "Unavailable", "Google Calendar sync hasn't been set up on this server.", []);
-            } else if (status.connected) {
-                const synced = status.last_synced_at ? new Date(status.last_synced_at) : null;
-                const detail = synced && !isNaN(synced.getTime())
-                    ? `Last synced ${synced.toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}.`
-                    : "Connected, but not synced yet.";
-                setGcalState("on", "Connected", detail, ["sync", "disconnect"]);
-            } else {
-                setGcalState("off", "Not connected", "You'll be sent to Google to approve access.", ["connect"]);
-            }
+            found = await api("/api/calendar/connections");
         } catch (error) {
-            setGcalState("warn", "Unknown", "Couldn't check the connection. Try again in a moment.", []);
+            setGcalState("warn", "Unknown", "That couldn’t be checked. Try again in a moment.", []);
+            list.replaceChildren(line("hint", "They can’t be shown right now."));
+            return;
         }
+        const google = found.connections.find(c => c.provider === "google"), others = found.connections.filter(c => c.provider !== "google");
+        if (google) {
+            const fine = google.status === "connected";
+            setGcalState(fine ? "on" : "warn", fine ? "Connected" : "Needs attention", calendarState(google), fine ? ["sync", "disconnect"] : ["connect", "disconnect"]);
+        } else if (!found.providers.some(p => p.id === "google" && p.configured)) {
+            setGcalState("off", "Unavailable", "Google Calendar can’t be connected here yet.", []);
+        } else {
+            setGcalState("off", "Not connected", "Google asks you whether that’s all right.", ["connect"]);
+        }
+        list.replaceChildren(...(others.length ? others.map(c => {
+            const name = document.createElement("strong"), state = document.createElement("span");
+            name.textContent = c.name;
+            state.textContent = calendarState(c);
+            return line(c.status === "connected" ? "" : "is-off", name, state);
+        }) : [line("hint", "None yet.")]));
     }
 
     gcal.connect.addEventListener("click", () => { window.location.href = "/api/calendar/google/connect"; });
@@ -806,21 +841,21 @@
         gcal.sync.textContent = "Syncing…";
         try {
             const result = await api("/api/calendar/google/sync", {});
-            toast(result.message || "Calendar synced.", "success");
+            toast(result.message, "success");
             loadUsage();
         } catch (error) {
             toast(error.message, "error");
         } finally {
             gcal.sync.disabled = false;
             gcal.sync.textContent = "Sync now";
-            loadGoogle();
+            loadCalendars();
         }
     });
 
     gcal.disconnect.addEventListener("click", async () => {
         const approved = await confirmDialog({
             title: "Disconnect Google Calendar?",
-            body: "Syllabix stops syncing. Events already imported stay in your calendar.",
+            body: "What came from Google goes from Syllabix, what you made here stays. In Google Calendar nothing changes.",
             okLabel: "Disconnect"
         });
         if (!approved) return;
@@ -830,7 +865,7 @@
         } catch (error) {
             toast(error.message, "error");
         }
-        loadGoogle();
+        loadCalendars();
     });
 
     // ------------------------------------------------------------------
@@ -907,6 +942,7 @@
     $$("[data-nav]").forEach(link =>
         link.addEventListener("click", () => markCurrent(link.dataset.nav)));
     markCurrent((window.location.hash || "#profile").slice(1));
+    window.addEventListener("load", () => setTimeout(() => document.documentElement.classList.add("is-open")));
 
     // ------------------------------------------------------------------
     // Go
@@ -914,9 +950,8 @@
     writeAll();
     renderMemberSince();
     loadUsage();
-    loadGoogle();
+    loadCalendars();
     $$(".is-demo [data-own-account]").forEach(el => el.remove());      // everything above has what it needs, and the search won't find them
-    if (window.lucide) window.lucide.createIcons({ attrs: { "aria-hidden": "true" } });
 })();
 
 

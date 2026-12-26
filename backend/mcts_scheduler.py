@@ -85,21 +85,21 @@ def profile_meta(name):
 PROFILES = {
     "recommended": {
         "label": "Recommended",
-        "description": "Best overall balance of deadlines, energy and stability.",
+        "description": "The best mix of deadlines, your best hours and few changes.",
         "weights": {"deadline": 0.36, "prereq": 0.15, "peak": 0.10, "balance": 0.12,
                     "churn": 0.13, "earliness": 0.08, "calibration": 0.06},
         "strategy_bias": {"earliest": 0.4, "peak": 0.3, "balanced": 0.3},
     },
     "balanced_pacing": {
-        "label": "Balanced Pacing",
-        "description": "Spreads work evenly across days to prevent cramming.",
+        "label": "Even days",
+        "description": "Spreads the work evenly, so that no day gets too full.",
         "weights": {"deadline": 0.37, "prereq": 0.15, "peak": 0.08, "balance": 0.27,
                     "churn": 0.05, "earliness": 0.03, "calibration": 0.05},
         "strategy_bias": {"earliest": 0.15, "peak": 0.15, "balanced": 0.7},
     },
     "front_loaded": {
-        "label": "Front-Loaded Before Exams",
-        "description": "Finishes work as early as possible to leave slack before deadlines.",
+        "label": "Early finish",
+        "description": "Finishes work as early as possible, with time to spare before deadlines.",
         "weights": {"deadline": 0.36, "prereq": 0.15, "peak": 0.08, "balance": 0.04,
                     "churn": 0.03, "earliness": 0.28, "calibration": 0.06},
         "strategy_bias": {"earliest": 0.7, "peak": 0.2, "balanced": 0.1},
@@ -857,7 +857,7 @@ def build_problem(tasks: Sequence[TaskSpec], events: Sequence[CalendarEvent], cf
             estimate=t.estimate,
         )
         if deadline is not None and deadline <= now_abs:
-            warnings.append(f"'{t.title}' is already past its deadline.")
+            warnings.append(f"“{t.title}” is already past its deadline.")
     # Prerequisites that need no more work are satisfied; drop them as deps.
     for t in internal.values():
         t.deps = tuple(d for d in t.deps if d in internal)
@@ -921,17 +921,15 @@ def optimize(tasks: Sequence[TaskSpec], events: Sequence[CalendarEvent], cfg: Sc
     best = options[0]["key"]
     unscheduled = options[0]["unscheduled"]
     if unscheduled:
-        warnings.append(
-            f"{len(unscheduled)} task(s) could not be fully scheduled in the "
-            f"{cfg.horizon_days}-day window."
-        )
+        n = len(unscheduled)
+        warnings.append(f"{n} task{' doesn’t' if n == 1 else 's don’t'} fit completely into the next {cfg.horizon_days} days.")
     symbolic = None
     if problem.policy is not None:
         def describe_slot(abs_min):
             return _abs_to_dt(abs_min, cfg, day0).isoformat()
         symbolic = problem.policy.summary(describe_slot)
         for err in symbolic["errors"]:
-            warnings.append(f"Rule '{err['rule']}' was skipped because it failed: {err['error']}")
+            warnings.append(f"Your rule “{err['rule'].replace('-', ' ')}” was left out, because it doesn’t work: {err['error']}")
     elapsed_ms = int((_time.perf_counter() - started) * 1000)
     return ScheduleResult(options=options, best=best, iterations=total_iterations,
                           elapsed_ms=elapsed_ms, reward=options[0]["reward"], warnings=warnings,

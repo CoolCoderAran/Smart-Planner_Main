@@ -89,7 +89,7 @@
             overlay.hidden = false;
             document.body.classList.add("ob-lock");
             ws.setAttribute("inert", "");           // the workspace is unreachable while asking
-            ($(".ob-card.is-current", overlay) || cards[0]).focus();
+            ($(".ob-card.is-current", overlay) || dialog).focus();       // (a card with the focus looks as if it were chosen)
         };
 
         var close = function () {
@@ -170,7 +170,7 @@
             finishBtn.hidden = n !== steps.length;
             say("");
             if (n === 3) preview();
-            (n === 3 ? task : $(".ob-card.is-current", steps[n - 1]) || $(".ob-card", steps[n - 1])).focus();
+            (n === 3 ? task : $(".ob-card.is-current", steps[n - 1]) || dialog).focus();
         }
 
         /* ---- time zone ---- */
@@ -211,12 +211,11 @@
             var text = task.value.trim(), p = parse(text || task.placeholder), labels = [p.title];
             if (p.mode === "rule") labels = ["Rules go in the Planner’s bar. Type a task here."];
             else {
-                if (p.due_date) labels.push(new Date(p.due_date + "T12:00:00Z")
-                    .toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }));
+                if (p.due_date) labels.push(window.SPText.date(new Date(p.due_date + "T12:00:00Z"), { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }));
                 if (p.due_time) labels.push(window.AppPrefs.formatTime(new Date("2000-01-01T" + p.due_time)));
                 if (p.priority) labels.push("P" + p.priority);
                 if (p.subject) labels.push("#" + p.subject);
-                if (p.estimated_minutes) labels.push(p.estimated_minutes + " min");
+                if (p.estimated_minutes) labels.push(window.SPText.duration(p.estimated_minutes));
                 if (p.recurrence) labels.push("Repeats");
             }
             var box = $("#obPreview");

@@ -1,4 +1,4 @@
-"""One-shot proposals (rebalance, Rescue My Week, syllabus import): a preview is written at most
+"""One-shot proposals (rebalance, Rescue my week, syllabus import): a preview is written at most
 once however many tabs press Apply at the same moment, expires, costs quota, and never survives a
 crash inside the optimizer. (What each plan contains is tested in test_rebalance_api.py,
 test_cognitive_api.py and test_syllabus_api.py.)"""
@@ -11,7 +11,6 @@ import crisis_recovery
 import focus_drift
 import intelligence
 import mcts_scheduler
-import rules_api
 import syllabus_ingest
 from support.fakes import completion
 from support.samples import SYLLABUS_EXTRACTION
@@ -96,7 +95,6 @@ def test_only_options_and_items_that_are_in_the_preview_can_be_applied(student, 
 @pytest.mark.parametrize("url, body, broken, code", [
     ("/api/intelligence/rebalance", {}, (mcts_scheduler, "optimize"), "SCHEDULER_ERROR"),
     ("/api/rescue/propose", {}, (mcts_scheduler, "optimize"), "SCHEDULER_ERROR"),
-    ("/api/rules/dry-run", {"lisp_code": "(defrule ok :hard (task) t)"}, (mcts_scheduler, "optimize"), "SCHEDULER_ERROR"),
     ("/focus/drift/shift", None, (focus_drift, "plan_shift"), "SCHEDULER_ERROR"),
     ("/api/risk/summary", "GET", (crisis_recovery, "forecast"), "RISK_ERROR"),
 ])
@@ -120,9 +118,7 @@ def test_a_crash_in_the_optimizer_is_a_clean_error_that_saves_nothing(student, s
 HEAVY = pytest.mark.parametrize("url, body, what, per_minute, per_day", [
     ("/api/intelligence/rebalance", {}, "rebalances", intelligence.REBALANCE_PER_MINUTE, intelligence.REBALANCE_PER_DAY),
     ("/api/rescue/propose", {}, "rescue plans", cognitive_api.RESCUE_PER_MINUTE, cognitive_api.RESCUE_PER_DAY),
-    ("/api/rules/dry-run", {"lisp_code": "(defrule ok :hard (task) t)"}, "rule previews",
-     rules_api.DRY_RUN_PER_MINUTE, rules_api.DRY_RUN_PER_DAY),
-], ids=["rebalance", "rescue", "rule preview"])
+], ids=["rebalance", "rescue"])
 
 
 @HEAVY

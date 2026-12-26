@@ -1,0 +1,11 @@
+The background sounds of Focus Mode. All of them are equally loud (-23 LUFS) and run in a circle without a seam.
+
+pink.mp3    made for Syllabix by a computer: random noise that gets 3 dB quieter per octave, soft above 417 Hz
+brown.mp3   made for Syllabix by a computer: the same with 6 dB per octave, soft above 528 Hz
+beta.mp3    made for Syllabix by a computer: a tone of 700 Hz on the left and one of 714 Hz on the right
+rain.mp3    a recording that was uploaded with the project ("copyright-free rain sounds" by dragon-studio, as far as the history tells)
+cafe.mp3    a recording that was uploaded with the project; where it comes from isn't written down
+fire.mp3    a recording that was uploaded with the project; where it comes from isn't written down
+
+A new sound needs a license that allows it on a public website. ("Personal use only" doesn't.) Bring it to -23 LUFS, or it will be
+much louder or quieter than the others: ffmpeg -i in.mp3 -af loudnorm=I=-23:TP=-1.5 -b:a 128k out.mp3

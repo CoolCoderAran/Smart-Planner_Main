@@ -173,14 +173,18 @@ def _save_items(conn, revision_id, items, state="applied", is_cascade=False):
          for entity_type, entity_id, action, before, after, live in items])
 
 
-def _revive_events(conn, user_id, event_ids):
+def revive_events(conn, user_id, event_ids):
     """An undone delete brings an event back. If the remote copy was already deleted
     (tombstone pushed), drop the stale remote identity so the outbox re-creates it on the same
-    connection instead of PATCHing a 404. If the delete was still queued, the remote copy
-    still exists and a normal update reconciles it."""
+    connection instead of PATCHing a 404. Otherwise the remote copy still exists and a normal update
+    reconciles it: the delete is still queued, was refused, or is never sent, because we may only read that calendar or
+    it isn't connected any more."""
     conn.execute(
         """UPDATE events SET external_id = NULL, etag = NULL, google_event_id = NULL, remote_modified_at = NULL
-            WHERE user_id = %s AND id = ANY(%s) AND external_id <> '' AND sync_status <> 'pending'""",
+            WHERE user_id = %s AND id = ANY(%s) AND external_id <> '' AND sync_status NOT IN ('pending', 'error')
+              AND connection_id IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM calendar_connections c
+                               WHERE c.id = events.connection_id AND NOT c.can_write)""",
         (user_id, event_ids))
     conn.execute("UPDATE events SET deleted_at = NULL WHERE user_id = %s AND id = ANY(%s)", (user_id, event_ids))
 
@@ -316,7 +320,7 @@ def _write_targets(conn, user_id, steps):
             f"UPDATE {table} SET is_deleted = 1, updated_at = CURRENT_TIMESTAMP WHERE user_id = %s AND id = ANY(%s)",
             (user_id, [i for i, s in todo.items() if s["target"] is None]))
         if entity_type == "event":
-            _revive_events(conn, user_id, [i for i, s in todo.items()
+            revive_events(conn, user_id, [i for i, s in todo.items()
                                            if s["current"]["is_deleted"] and not _removes(s["target"])])
         conn.execute(
             f"""UPDATE {table} SET {', '.join(f'{f} = target.{f}' for f in fields)}, updated_at = CURRENT_TIMESTAMP

@@ -26,8 +26,6 @@ SCOPES = "offline_access User.Read Calendars.ReadWrite"
 CREATION_KEY = "String {6f0a3c52-9d1e-4b7a-8c55-2e4f7b1d90a3} Name SyllabixCreationKey"         # a property of the event that only apps see
 PREFER_READ = 'outlook.timezone="UTC", odata.maxpagesize=100, outlook.body-content-type="text"'
 PREFER_WRITE = 'outlook.timezone="UTC"'
-SETUP_HINT = ("Outlook sync isn't set up on this server. An admin needs to set MS_CLIENT_ID and "
-              "MS_CLIENT_SECRET (Azure app registration).")
 
 
 def _auth_url_base() -> str:
@@ -118,9 +116,9 @@ class MicrosoftProvider(OAuthProvider):
         except (ValueError, AttributeError):
             err_code, message = "", ""
         if code == 401:
-            raise ProviderError("Microsoft rejected the saved sign-in. Please reconnect your calendar.", "reauth", needs_reauth=True, status=401)
+            raise ProviderError("Microsoft doesn’t accept the saved login any more. Please reconnect your calendar.", "reauth", needs_reauth=True, status=401)
         if code == 403:
-            raise ProviderError("Microsoft didn't grant permission to edit your calendar. Reconnect and allow calendar access.",
+            raise ProviderError("Microsoft didn’t grant permission to edit your calendar. Reconnect and allow calendar access.",
                                 "scope", needs_reauth=True, status=403)
         if code == 410 or err_code in ("syncStateNotFound", "ResyncRequired"):
             raise SyncTokenExpired(status=code)
@@ -129,7 +127,7 @@ class MicrosoftProvider(OAuthProvider):
         if code == 412:
             raise RemoteConflict()
         if code == 429 or code >= 500:
-            raise ProviderError("Microsoft is busy right now. We'll retry shortly.", "rate_limited", retryable=True, status=code)
+            raise ProviderError("Microsoft is busy right now. We’ll retry shortly.", "rate_limited", retryable=True, status=code)
         raise ProviderError(f"Microsoft rejected the request: {sanitize_error(message or err_code or code, conn.access_token)}",
                             "bad_request", status=code)
 

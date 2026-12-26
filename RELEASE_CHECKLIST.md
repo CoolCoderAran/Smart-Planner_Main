@@ -4,7 +4,7 @@ Ten steps from a green `main` to students on the site. Steps 1 to 6 are for the 
 The commands are for Docker Compose; for Render see the notes in [README.md](README.md#deploy).
 
 - [ ] **1. Secrets.** `cp .env.example .env`, then fill in `SECRET_KEY`, `POSTGRES_PASSWORD` and `CALENDAR_ENCRYPTION_KEY`, each a new
-      one (the file has the commands). Keep a copy in a password manager: with another `SECRET_KEY` everyone is signed out,
+      one (the file has the commands). Keep a copy in a password manager: with another `SECRET_KEY` everyone is logged out,
       and without the calendar key every calendar has to be connected again. `.env` never goes into Git.
 - [ ] **2. Address and HTTPS.** Set `APP_BASE_URL=https://...`. The site listens on `127.0.0.1:8000`; put a reverse proxy with a
       certificate in front (Caddy, nginx). The session cookie needs HTTPS. The proxy has to set `X-Forwarded-For`, must not buffer
@@ -12,7 +12,7 @@ The commands are for Docker Compose; for Render see the notes in [README.md](REA
 - [ ] **3. Mail.** Set `EMAIL_FROM` and `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` (or `RESEND_API_KEY`), and publish the SPF and
       DKIM records your mail provider gives you. Then use "Forgot password?" with your own address: the mail has to arrive, and
       not in the spam folder.
-- [ ] **4. Sign-in, calendars and AI**, as far as you offer them. Register `/auth/google/callback`, `/api/calendar/google/callback` and
+- [ ] **4. Login with Google, calendars and AI**, as far as you offer them. Register `/auth/google/callback`, `/api/calendar/google/callback` and
       `/api/calendar/microsoft/callback` with Google and Microsoft. Connect one real calendar of each kind, then create, move
       and delete an event on both sides. Set `OPENAI_API_KEY` and a monthly spending limit at OpenAI.
       For the microphone in the chat, set `ASSEMBLYAI_API_KEY`. The key's account should be on a paid plan with *Data Controls* set to
@@ -25,7 +25,7 @@ The commands are for Docker Compose; for Render see the notes in [README.md](REA
 - [ ] **8. Back up, then release:** `git pull && docker compose up -d --build`. The schema is brought up to date before the first
       request. If that fails, it is rolled back and the site doesn't start: go back to the last version (step 10) and read the log.
 - [ ] **9. Look at it:** `curl -s localhost:8000/healthz` says `{"database":"up","engine":"up","status":"ok"}`. Sign up with a new address,
-      add a task, press Rebalance, pick a level under "Energy today?" and undo it, start a focus session. Say a task into the
+      add a task, press “Rebalance week”, pick a level under "Energy today?" and undo it, start a focus session. Say a task into the
       microphone, also on a phone: the tests only have a stand-in for speech recognition. In a private window: "Try Live Demo",
       then "Exit Demo".
 - [ ] **10. Know the way back:** see below. Watch `docker compose logs -f web` for the first hour.
@@ -63,7 +63,7 @@ With a hosted database, use the backups of the host, or `pg_dump` with its URL.
 
 | What is wrong | What to do | How long |
 |---|---|---|
-| Plans or rules look odd, `"engine": "down"` | `USE_GO_ENGINE=0 docker compose up -d web`, and the same line in `.env`. Python gives the same results, only slower. | about 10 seconds; nobody is signed out |
+| Plans or rules look odd, `"engine": "down"` | `USE_GO_ENGINE=0 docker compose up -d web`, and the same line in `.env`. Python gives the same results, only slower. | about 10 seconds; nobody is logged out |
 | The new version is broken | `git checkout <last good commit> && docker compose up -d --build web`. All migrations so far only add things, so the previous version works with the new schema. | a minute or two |
 | Data is damaged | Restore the last backup, as above. | minutes |
 | The database is away | Nothing. Pages say "Back in a moment" (503), and the site is back a few seconds after the database. | |

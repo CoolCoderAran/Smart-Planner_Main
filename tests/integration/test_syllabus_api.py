@@ -48,7 +48,7 @@ def test_pdf_upload_preview_then_apply_with_prerequisites(client, use_ai, sql):
     assert sql("SELECT endpoint, status, total_tokens FROM ai_request_metrics WHERE user_id = %s ORDER BY id",
                client.user_id)[-1] == {"endpoint": "ingest", "status": "ok", "total_tokens": 200}
 
-    r = client.post("/api/intelligence/ingest/apply", json={"proposal_id": body["proposal_id"], "refs": ["t3"]})
+    r = client.post("/api/intelligence/ingest/apply", json={"proposal_id": body["proposal_id"], "refs": ["t1", "t2", "t3"]})
     applied = r.get_json()
     assert r.status_code == 201 and set(applied["task_ids"]) == {"t1", "t2", "t3"} and applied["dependencies"] == 2
     tasks = sql("SELECT title, origin FROM planner_tasks WHERE user_id = %s", client.user_id)
@@ -60,6 +60,16 @@ def test_pdf_upload_preview_then_apply_with_prerequisites(client, use_ai, sql):
     assert deps == {(ids["t3"], ids["t1"]), (ids["t3"], ids["t2"])}
     again = client.post("/api/intelligence/ingest/apply", json={"proposal_id": body["proposal_id"]})
     assert again.status_code == 409                                                    # a proposal applies once
+
+
+def test_only_what_was_ticked_is_added(client, use_ai, sql):
+    """What the ticked items build on used to be added as well, also if it was unticked because it is done."""
+    use_ai(completion(parsed=syllabus_ingest.SyllabusExtraction.model_validate(REALISTIC)))
+    preview = client.post("/api/intelligence/ingest", json={"text": "PSYC 101. The midterm is in week 3."}).get_json()
+    applied = client.post("/api/intelligence/ingest/apply", json={"proposal_id": preview["proposal_id"], "refs": ["t3"]}).get_json()
+    assert set(applied["task_ids"]) == {"t3"} and applied["dependencies"] == 0
+    assert applied["summary"] == "Imported 1 task with 2 steps from a syllabus (PSYC 101 — Intro to Psychology)"
+    assert sql.scalar("SELECT COUNT(*) FROM planner_tasks WHERE user_id = %s", client.user_id) == 3
 
 
 def test_a_proposal_belongs_to_its_owner(make_client, use_ai):

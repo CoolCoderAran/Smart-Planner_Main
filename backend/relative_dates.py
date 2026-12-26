@@ -14,8 +14,8 @@ Conventions (documented so results are predictable):
   ``"Monday of week 3"`` to the named day.
 * ``"end of month"`` / ``"end of next month"``: the month's last day;
   ``"end of week"``: Friday of the current week (or today if past Friday).
-* ``"Dec 5"``, ``"5 December"``, ``"12/5"`` (US month/day): the next
-  occurrence no earlier than one week before the semester start (or anchor).
+* ``"Dec 5"``, ``"5 December"``, ``"12/5"`` (US month/day): the first one from
+  ``earliest`` on, which is a week before the anchor unless the caller knows better.
 """
 
 import calendar
@@ -118,10 +118,10 @@ def _year_for(month, day, threshold):
     return None
 
 
-def resolve_relative_date(expression, anchor, semester_start=None):
+def resolve_relative_date(expression, anchor, semester_start=None, earliest=None):
     """Resolve ``expression`` to a :class:`ResolvedDate`, or None if not understood.
 
-    ``anchor`` is "today" in the user's timezone (a ``date``).
+    ``anchor`` is "today" in the user's timezone (a ``date``). ``semester_start`` counts the weeks.
     """
     if not expression or not isinstance(anchor, date):
         return None
@@ -129,7 +129,6 @@ def resolve_relative_date(expression, anchor, semester_start=None):
     text = _normalize(raw)
     clock, text = _extract_time(text)
     text = re.sub(r"\s+", " ", text).strip(" ,.;:-@")
-    year_threshold = (semester_start or anchor) - timedelta(days=7)
 
     def done(d, rule):
         return ResolvedDate(d, clock, rule)
@@ -213,8 +212,8 @@ def resolve_relative_date(expression, anchor, semester_start=None):
                 year = "20" + year
     try:
         if year:
-            return done(date(int(year), month, day), "month_day")
-        resolved = _year_for(month, day, year_threshold)
+            return done(date(int(year), month, day), "full_date")
+        resolved = _year_for(month, day, earliest or anchor - timedelta(days=7))
         return done(resolved, "month_day") if resolved else None
     except ValueError:
         return None

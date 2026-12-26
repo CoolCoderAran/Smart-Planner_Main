@@ -64,7 +64,8 @@ def test_course_segments_and_explanation():
     calc, hist = te.calibrate(p, 60, "calc"), te.calibrate(p, 60, "History")
     assert calc["multiplier"] > 1.2 > 1.0 > 0.92 > hist["multiplier"]
     assert calc["basis"] == "course" and calc["samples"] == 6
-    assert calc["text"] == f"Est 60m -> Adjusted {calc['minutes']}m based on your last 6 #calc sessions ({calc['multiplier']:.2f}x)"
+    assert calc["text"] == "You usually need 1 h 20 min for this, not 1 h (6 focus sessions in calc)."
+    assert te.calibrate(te.Profile(), 60, "calc")["text"].startswith("After a few focus sessions")
     new_course = te.calibrate(p, 60, "Chemistry")
     assert new_course["basis"] in ("size", "global")
     assert abs(new_course["multiplier"] - p.global_.multiplier) < 0.05       # starts at the student's overall pace
@@ -94,7 +95,7 @@ def test_energy_curve_and_sustainable_load():
     assert p.energy[3] == te.ENERGY_PRIOR                                        # no data -> prior
     rel = p.relative_energy()
     assert rel is not None and rel[9] == 1.0 and rel[22] == 0.0
-    assert te.profile_to_dict(p)["best_hours"][0] == 9
+    assert max(range(24), key=lambda hour: p.energy[hour]) == 9
     assert 110 <= p.sustainable_daily_minutes <= 130                                 # p75 of 110/120/130 days
 
 

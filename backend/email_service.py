@@ -54,8 +54,10 @@ logger = logging.getLogger("syllabix.email")
 # every link already sent (including newsletter unsubscribe links).
 VERIFY_SALT = "smartplanner-email-verify-v1"
 UNSUBSCRIBE_SALT = "smartplanner-newsletter-unsubscribe-v1"
+RESTORE_SALT = "syllabix-address-restore-v1"
 
 VERIFY_MAX_AGE_SECONDS = 48 * 60 * 60   # verification links: 48 hours
+RESTORE_DAYS = 7                        # so long the old address can take a change of address back
 NOWHERE = ".invalid"                    # no mail can reach such an address (RFC 2606): what guests of the demo have
 SEND_TIMEOUT_SECONDS = 5
 SMTP_TIMEOUT_SECONDS = 15               # for each step; many mail servers let new clients wait a few seconds
@@ -272,6 +274,17 @@ def verification_url(email: str) -> str:
     return f"{_base_url()}/verify-email/{make_verification_token(email)}"
 
 
+# -- "this wasn't me", from the old address after a change of address
+
+def make_restore_token(user_id: int, email: str) -> str:
+    return _serializer(RESTORE_SALT).dumps({"id": user_id, "email": email.strip().lower()})
+
+
+def read_restore_token(token: str) -> Tuple[str, Optional[dict]]:
+    """``("ok", {id, email})``, else "expired" or "invalid" and None."""
+    return _load(RESTORE_SALT, token, RESTORE_DAYS * 24 * 60 * 60)
+
+
 # -- newsletter unsubscribe (no expiry: an old email must still opt out)
 
 def make_unsubscribe_token(email: str) -> str:
@@ -287,7 +300,7 @@ def unsubscribe_url(email: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# The three transactional emails
+# The transactional emails
 # ---------------------------------------------------------------------------
 
 def send_welcome_and_verification_email(user_email: str, *, newsletter: bool = False) -> bool:
@@ -310,6 +323,29 @@ def send_welcome_and_verification_email(user_email: str, *, newsletter: bool = F
                             html, text, link=link)
     except Exception:  # noqa: BLE001
         logger.warning("Could not prepare welcome/verification email.", exc_info=True)
+        return False
+
+
+def send_verification_email(email: str) -> bool:
+    """The link that confirms an address, for an account that exists already. Never raises. True if it was queued."""
+    try:
+        link = verification_url(email)
+        html, text = _render("verify_address", cta_url=link)
+        return _queue_email("verify", email, "Confirm your email address", html, text, link=link)
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not prepare verification email.", exc_info=True)
+        return False
+
+
+def send_address_changed_email(user_id: int, old: str, new: str) -> bool:
+    """Tells the old address that the account has a new one, with a link for somebody who didn't do that. Never raises, and never
+    logs the link."""
+    try:
+        html, text = _render("address_changed", new_address=new, days=RESTORE_DAYS,
+                             cta_url=f"{_base_url()}/restore-address/{make_restore_token(user_id, old)}")
+        return _queue_email("address-changed", old, "Your Syllabix email address was changed", html, text)
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not prepare the notice about a new address.", exc_info=True)
         return False
 
 
