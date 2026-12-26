@@ -154,7 +154,7 @@
                 </div>
                 <div class="metric">
                     <span class="metric-label">{{ icon('clock', 'ic ic-sm') }} <span>Focus<span class="wide-only"> today</span></span></span>
-                    <span class="metric-value"><span class="wide-only">{{ figure(today_focus_mins) }}<small>of {{ user_prefs.daily_goal_mins | duration }}</small></span><span class="slim-only">{{ today_focus_mins }}<small> min</small></span></span>
+                    <span class="metric-value"><span class="wide-only metric-pair"><span>{{ figure(today_focus_mins) }}</span> <small>of {{ user_prefs.daily_goal_mins | duration }}</small></span><span class="slim-only">{{ today_focus_mins }}<small> min</small></span></span>
                 </div>
                 <div class="metric">
                     <span class="metric-label">{{ icon('flame', 'ic ic-sm') }} Streak</span>
