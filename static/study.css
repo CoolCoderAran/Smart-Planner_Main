@@ -112,8 +112,8 @@ select.glass-input option {
 /* the task's title comes first: a long course name gives way, then what the task is needed for, never a time */
 .fx-qmeta { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: none; max-width: 58%; font-size: 12px; color: var(--text-muted); }
 .fx-qmeta > span { flex: none; white-space: nowrap; }
-.fx-qmeta > .fx-course { flex: 0 100 auto; min-width: 48px; }
-.fx-qmeta > .fx-qlabel { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.fx-qmeta > .fx-course { flex: 0 99999 auto; min-width: 48px; }          /* the name of the course gives way first, and all of it: */
+.fx-qmeta > .fx-qlabel { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }          /* a share of half a pixel would cut the time off */
 .fx-qlabel.is-mcts { color: var(--accent-text); font-weight: 600; }
 .fx-qempty { font-size: 13px; color: var(--text-muted); padding: 6px 2px; }
 .fx-qempty a { color: var(--accent-text); font-weight: 600; }

@@ -14,17 +14,18 @@ const API = JSON.parse(fs.readFileSync(OUT + "planner_api.json", "utf8"));
 const PAGE = fs.readFileSync(OUT + "planner_page.html", "utf8").replace(/<script src="[^"]*"><\/script>/g, "");
 const IDS = API.ids, copy = (x) => JSON.parse(JSON.stringify(x));
 
-function load({ view = "active", search = "", speech = false } = {}) {
+function load({ view = "active", search = "", speech = false, renamed = {} } = {}) {
+  const rename = (text) => Object.entries(renamed).reduce((t, [from, to]) => t.split(from).join(to), text);
   const errors = [], vc = new VirtualConsole();
   vc.on("jsdomError", e => errors.push(e.message));
-  const dom = new JSDOM(PAGE, { runScripts: "outside-only", url: "http://localhost/planner" + search, pretendToBeVisual: true, virtualConsole: vc });
+  const dom = new JSDOM(rename(PAGE), { runScripts: "outside-only", url: "http://localhost/planner" + search, pretendToBeVisual: true, virtualConsole: vc });
   const w = dom.window;
   w.__errors = errors;
   w.matchMedia = (q) => ({ matches: q.includes("min-width: 1280px") || q.includes("hover: hover"), addEventListener() {}, removeEventListener() {} });
   w.Element.prototype.scrollIntoView = function () {};
   w.confirm = (text) => { w.__asked = text; return true; };
   w.localStorage.setItem("sp_planner_view", view);
-  w.server = copy(API.view);                                       // what GET /planner/view answers: tests change it
+  w.server = JSON.parse(rename(JSON.stringify(API.view)));                                       // what GET /planner/view answers: tests change it
   heldPosts(w, (url) => url === "/planner/view" ? copy(w.server) : url === "/planner/insights/rules" ? API.rules
     : url === "/api/rules" ? { rules: [] } : url === "/api/risk/summary" ? API.risk
       : /\/details$/.test(url) ? API.details[url.split("/")[3]] : { error: "unexpected " + url });
@@ -318,6 +319,9 @@ const undoOf = (action, ids, created = []) => ({ action, task_ids: ids, created_
     ok("search: a task that isn't in this view is found all the same", group("Plain task") === "elsewhere" && /Not here, but in your planner/.test(list()), list());
     type(w, bar, "step two");
     ok("search: so is a step, which says why its task is there", group("Project") === "elsewhere" && row(w, "Project").querySelector(".pl-step").textContent === "Step two", rowText(w, "Project"));
+    { const w2 = load({ view: "today", renamed: { "Step one": "Worksheet p1", "Step two": "Worksheet p2" } }); await settle(w2);
+      const shown = (text) => { type(w2, $(w2, "#plInput"), text); return row(w2, "Project") && row(w2, "Project").querySelector(".pl-step").textContent; };
+      ok("search: and it is the step that was typed, although p2 is a priority elsewhere", shown("worksheet p2") === "Worksheet p2" && shown("worksheet p1") === "Worksheet p1" && shown("worksh") === "Worksheet p1", rowText(w2, "Project")); }
     type(w, bar, "#english");
     ok("search: a course on its own shows its tasks", !!row(w, "Essay") && $$(w, ".pl-row").length === 1, list());
     type(w, bar, "#unheard-of");

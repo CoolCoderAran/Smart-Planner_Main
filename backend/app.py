@@ -243,11 +243,8 @@ app.add_template_filter(duration, "duration")          # 45 min, 1 h 15 min
 def inject_running_session():
     """``running_session()``: the focus session that is going on, for the top bar of every signed-in page."""
     def running_session():
-        user_id = get_authenticated_user_id()
-        if user_id is None:
-            return None
         try:
-            return focus.running(db.get_db(), user_id)
+            return focus.running(db.get_db(), get_authenticated_user_id())
         except Exception:
             db.get_db().rollback()
             app.logger.exception("Could not look for a running focus session")

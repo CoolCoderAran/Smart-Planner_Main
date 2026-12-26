@@ -56,7 +56,7 @@ def test_it_counts_the_week_that_is_over_on_the_students_own_days(student, seed)
                                 (utc(3, 11, 12), 0, {}), (utc(3, 11, 12), 0, {"status": "abandoned"})):
         seed.focus_session(uid, **{"status": "completed", "completed_at": when, "started_at": when, "duration_minutes": minutes, **more})
     text = text_of(student)
-    assert "Done 3 tasks and 1 step of bigger ones" in text and "Focus 1 h 45 min 60 min more than the week before" in text
+    assert "Done 3 tasks and 1 subtask of bigger ones" in text and "Focus 1 h 45 min 1 h more than the week before" in text
     assert "Days you studied 4 of 7" in text and "A good rhythm." in text
     assert "Tue Tuesday: 75 minutes of focus" in text and "Sat Saturday: something done" in text and "Mon Monday Tue" in text
     assert re.search(r"Last minute .*Essay .*First minute", text) and "Week before" not in text and "Outline" not in text

@@ -33,10 +33,10 @@
         <dl class="rs-figures">
             <div><dt>{{ icon('circle-check', 'ic ic-sm') }} Done</dt>
                 <dd>{{ back.tasks_done }} <small>task{{ '' if back.tasks_done == 1 else 's' }}</small></dd>
-                {% if back.steps_done %}<dd class="rs-note">and {{ back.steps_done }} step{{ '' if back.steps_done == 1 else 's' }} of bigger ones</dd>{% endif %}</div>
+                {% if back.steps_done %}<dd class="rs-note">and {{ back.steps_done }} subtask{{ '' if back.steps_done == 1 else 's' }} of bigger ones</dd>{% endif %}</div>
             <div><dt>{{ icon('timer', 'ic ic-sm') }} Focus</dt>
                 <dd>{% if back.focus_minutes >= 60 %}{{ back.focus_minutes // 60 }} <small>h</small> {% endif %}{% if back.focus_minutes % 60 or not back.focus_minutes %}{{ back.focus_minutes % 60 }} <small>min</small>{% endif %}</dd>
-                {% if back.more_focus %}<dd class="rs-note">{{ back.more_focus }} min more than the week before</dd>{% endif %}</div>
+                {% if back.more_focus %}<dd class="rs-note">{{ back.more_focus | duration }} more than the week before</dd>{% endif %}</div>
             <div><dt>{{ icon('calendar-check', 'ic ic-sm') }} Days you studied</dt>
                 <dd>{{ back.days_active }} <small>of 7</small></dd>
                 {% if back.streak > 1 %}<dd class="rs-note">{{ back.streak }} days in your current rhythm</dd>{% endif %}</div>

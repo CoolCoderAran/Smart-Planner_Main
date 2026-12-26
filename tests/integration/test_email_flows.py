@@ -364,3 +364,14 @@ def test_the_about_page_contract(anon, app):
     assert 'x-data="newsletter"' in b and 'action="/subscribe"' in b and 'name="csrf_token"' in b
     assert all(f'href="/{x}"' in b for x in ("login", "signup", "about", "privacy", "terms"))
     assert "resend_verification" in app.view_functions and "verify_email" in app.view_functions
+
+
+def test_a_mail_that_cannot_be_written_keeps_nobody_from_changing_the_address(moved, monkeypatch, caplog):
+    def broken(*_args, **_kw):
+        raise RuntimeError("a template with a mistake in it")
+    monkeypatch.setattr(email_service, "_render", broken)
+    new = unique("new")
+    assert moved.to(new).status_code == 200 and moved.account() == {"email": new, "email_verified": False}
+    assert moved.mails() == []
+    for what in "Could not prepare the notice about a new address.", "Could not prepare verification email.":
+        assert what in log_lines(caplog)

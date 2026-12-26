@@ -27,7 +27,7 @@
         sort: store("sp_planner_sort") in SORTS ? store("sp_planner_sort") : "mcts",
         allRules: [], risk: null,
         filters: { priority: new Set(), course: new Set(), rule: new Set() },
-        query: "", tag: "", parsed: null, aiParsed: null, aiText: "",
+        query: "", typed: "", tag: "", parsed: null, aiParsed: null, aiText: "",
         selectedId: null, details: null, drafts: {}, saved: null,             // drafts: what was typed into the details and isn't saved yet, by task
         rules: [], rulesByTask: {}, rulesLoaded: false,
         dragId: null, showWaiting: false
@@ -302,7 +302,8 @@
     }
     function renderRow(t) {
         var why = t.next_block && !t.completed && t.next_block.why, age = fresh.id === t.id ? Date.now() - fresh.at : Infinity;
-        var step = state.query && !found(t.title + " " + t.subject) && (t.steps || []).filter(found)[0];         // it was found because of this
+        var steps = state.query && !found(t.title + " " + t.subject) ? (t.steps || []).filter(found) : [];       // it was found because of these
+        var step = steps.filter(function (s) { return s.toLowerCase().indexOf(state.typed) >= 0; })[0] || steps[0];         // ("Worksheet p2": there p2 is no priority)
         var badges = el("span", { class: "pl-badges" },
             step ? el("span", { class: "pl-chip pl-step", title: "Subtask: " + step }, icon("list-checks"), el("span", { text: step })) : null,
             t.subtask_total ? ring(t.subtask_done, t.subtask_total) : null,
@@ -1118,6 +1119,7 @@
         state.parsed = p;
         renderChips(state.aiParsed || p, !!state.aiParsed);
         state.query = p.mode === "rule" ? "" : p.title;
+        state.typed = text.trim().toLowerCase();
         state.tag = p.mode === "rule" ? "" : p.subject || "";
         render();
     }

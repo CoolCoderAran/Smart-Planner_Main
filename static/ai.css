@@ -99,6 +99,7 @@
 /* Chat Messages */
 .chat-messages[data-loading] > * { visibility: hidden; }       /* no greeting for the moment until the last conversation is there */
 [data-ai-configured="false"] .suggestion-chips { display: none; }
+.suggestion-chips .chip { text-align: left; }
 .chat-messages {
     flex: 1;
     overflow-y: auto;

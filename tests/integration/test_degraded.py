@@ -1,6 +1,9 @@
 """One part of a page fails, the rest still works. The failures are real: PostgreSQL cancels the query (fixture
 ``times_out``) or refuses the write (``refuses_writes``), so the transaction is aborted, and each test also shows that
 the request goes on from a clean one. Where the failed part is all there is, the answer is a clean error."""
+import html
+import json
+import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -54,6 +57,16 @@ def test_the_dashboard_without_its_schedule(student, sql, times_out, caplog):
     assert r.status_code == 200 and "Could not build dashboard workspace data" in caplog.text
     assert "Essay" in page and "Start with Essay" in page                                  # next task and suggestion are still there
     assert 'data-required="true"' in page and "/resend-verification" in page               # and so is what comes later: the welcome steps, the banner
+
+
+def test_a_page_without_knowing_about_the_running_session(student, session, times_out, caplog):
+    def pill():
+        page = student.raw.get("/planner")
+        return page.status_code, html.unescape(re.search(r'id="focusPill" data-session="([^"]*)"', page.get_data(as_text=True))[1])
+    status, shown = pill()
+    assert status == 200 and json.loads(shown)["id"] == session
+    times_out("s.pause_count, s.extended_minutes, s.est_minutes")
+    assert pill() == (200, "null") and "Could not look for a running focus session" in caplog.text
 
 
 def test_the_dashboard_without_knowing_whether_the_address_is_verified(student, times_out):

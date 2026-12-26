@@ -285,7 +285,8 @@
 
 /* ------------------------------------------- responsive (dashboard content only) */
 @media (max-width: 899px) {
-    .week { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: minmax(124px, 1fr); overflow-x: auto; }
+    .week { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: minmax(102px, 1fr); overflow-x: auto; }     /* all seven on a tablet */
+    .week-day { padding-inline: 14px 10px; }
     .day-grid { grid-template-columns: minmax(0, 1fr); }
     .timeline-col { padding-right: 0; border-right: 0; border-bottom: 1px solid var(--border-hairline); }
     .tasks-col { padding-left: 0; }
@@ -293,6 +294,7 @@
     .dict-send { width: 100%; }
 }
 @media (max-width: 480px) {
+    .week { grid-auto-columns: 28.5%; }                         /* three and a half: there are more */
     .section-actions, .section-actions .btn { width: 100%; }
 }
 
