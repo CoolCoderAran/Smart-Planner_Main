@@ -18,7 +18,7 @@ def test_what_a_page_loads_is_kept_for_a_year(app, client, path):
     page = browser.get(path).get_data(as_text=True)
     addresses = set(re.findall(r'(?:src|href)="(/static/[^"]+)"', page))
     if not os.path.exists(os.path.join(app.static_folder, "landing-tailwind.css")):               # build.sh makes it; the server tests on GitHub run without
-        addresses.remove("/static/landing-tailwind.css")
+        addresses.discard("/static/landing-tailwind.css")
     assert len(addresses) >= 7 and [a for a in addresses if not re.fullmatch(r"/static/[\w./-]+\?v=[0-9a-f]{12}", a)] == []
     for address in addresses:
         answer = browser.get(address)
