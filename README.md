@@ -2,7 +2,7 @@
 
 <p align="center"><b>Turn a messy syllabus into a conflict-free week.</b></p>
 
-<p align="center"><a href="https://github.com/CoolCoderAran/Smart-Planner_Main/actions/workflows/ci.yml"><img src="https://github.com/CoolCoderAran/Smart-Planner_Main/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a></p>
+<p align="center"><a href="https://github.com/CoolCoderAran/Syllabix_Main_Code/actions/workflows/ci.yml"><img src="https://github.com/CoolCoderAran/Syllabix_Main_Code/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a></p>
 
 Syllabix is a planner for students: type tasks the way you say them, import a syllabus, and let the scheduler find study times
 around your calendar. You see why every block is where it is, and every change can be undone.
