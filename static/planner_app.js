@@ -19,7 +19,7 @@
 
     var CAN_DRAG = window.matchMedia("(hover: hover) and (pointer: fine)").matches;   // HTML5 drag-and-drop needs a mouse
     var VIEWS = { today: "Today", next7: "Next 7 days", blocked: "Blocked", active: "All active", completed: "Completed" };
-    var SORTS = { mcts: "Study plan", due: "Due date", priority: "Priority" };
+    var SORTS = { mcts: "Best Fit", due: "Due date", priority: "Priority" };
     var FORM = ["title", "priority", "subject", "due_date", "due_time", "estimated_minutes", "recurrence", "notes"];
     var MOST_ELSEWHERE = 30;                                    // what a search shows from the other views
     var state = {
@@ -745,7 +745,7 @@
         }
         var res = await change(order, "/planner/reorder", body);
         if (!res.ok) refused("Couldn’t save the new order", res);
-        else status(state.sort === "mcts" && t.next_block ? "Order saved. Tasks with a study block follow the study plan in this order; sort by priority or due date to arrange them freely."
+        else status(state.sort === "mcts" && t.next_block ? "Order saved. “Best Fit” keeps tasks with a study block in the order of your plan; sort by priority or due date to arrange them freely."
             : "Order saved.", "success");
         refresh(true);
     }

@@ -56,6 +56,7 @@ was taken back. So the first rule is about looking.
     | Syllabix AI (the chat, and what uses a language model); Syllabix (everything else) | Terra, Syllabix Intelligence |
     | log in, log out | sign in, sign out |
     | Rebalance week, Rescue my week, Start focus | Rebalance Week, Start Focus |
+    | Best Fit (the order of the plan, in the Planner) | MCTS order |
     | done, course, badge, time zone, scheduling rules | complete, subject, achievement, timezone, Lisp rules |
     | 45 min, 1 h 15 min | 45m, 1.25 h |
 
