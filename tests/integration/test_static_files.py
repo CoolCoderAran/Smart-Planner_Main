@@ -10,13 +10,15 @@ PAGES = ["/", "/login", "/about", "/privacy", "/dashboard", "/planner", "/calend
 
 
 @pytest.mark.parametrize("path", PAGES)
-def test_what_a_page_loads_is_kept_for_a_year(client, path):
+def test_what_a_page_loads_is_kept_for_a_year(app, client, path):
     """Browsers used to ask again for each of about twenty files with every page, and for a sound of 24 megabytes every time."""
     browser = client.other_device().raw if path == "/login" else client.raw
     if path in ("/", "/login"):
         browser.delete_cookie("session")
     page = browser.get(path).get_data(as_text=True)
     addresses = set(re.findall(r'(?:src|href)="(/static/[^"]+)"', page))
+    if not os.path.exists(os.path.join(app.static_folder, "landing-tailwind.css")):               # build.sh makes it; the server tests on GitHub run without
+        addresses.remove("/static/landing-tailwind.css")
     assert len(addresses) >= 7 and [a for a in addresses if not re.fullmatch(r"/static/[\w./-]+\?v=[0-9a-f]{12}", a)] == []
     for address in addresses:
         answer = browser.get(address)
