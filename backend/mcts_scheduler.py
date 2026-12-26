@@ -44,6 +44,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import engine_client
+from symbolic_policy import left_out
 from timezones import utc_text
 
 DAY = 1440
@@ -929,7 +930,7 @@ def optimize(tasks: Sequence[TaskSpec], events: Sequence[CalendarEvent], cfg: Sc
             return _abs_to_dt(abs_min, cfg, day0).isoformat()
         symbolic = problem.policy.summary(describe_slot)
         for err in symbolic["errors"]:
-            warnings.append(f"Your rule “{err['rule'].replace('-', ' ')}” was left out, because it doesn’t work: {err['error']}")
+            warnings.append(left_out(err["rule"]))
     elapsed_ms = int((_time.perf_counter() - started) * 1000)
     return ScheduleResult(options=options, best=best, iterations=total_iterations,
                           elapsed_ms=elapsed_ms, reward=options[0]["reward"], warnings=warnings,

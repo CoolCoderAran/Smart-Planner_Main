@@ -1012,7 +1012,7 @@
         });
         var ul = el("ul", { class: "pl-rule-list" });
         grouped.forEach(function (r) {
-            var detail = r.error ? "Left out, because it doesn’t work: " + r.error
+            var detail = r.error ? "Left out, because Syllabix couldn’t follow it."
                 : r.kind === "hard" ? (r.blocked === r.checked ? "Leaves no time for this in the next 7 days." : "Rules out " + r.blocked + " of " + r.checked + " possible times.")
                 : r.delta_min === r.delta_max ? "Counts the same for every time, so it doesn’t move this."
                 : r.delta_min >= 0 ? "Prefers some times." : r.delta_max <= 0 ? "Avoids some times if it can." : "Prefers some times and avoids others.";
@@ -1217,16 +1217,29 @@
     }
 
     function isLisp(text) { return text.charAt(0) === "("; }
+    var OTHER_WORDS = "Try it in other words, such as “no math after 7pm” or “keep Sunday mornings free”.";
+    function ruleCode(title, code, open) { return el("details", { class: "pl-code", open: open }, el("summary", { text: title }), el("pre", { class: "pl-lisp", text: code })); }
+    /* replaceChildren() writes the word "null" for a part that isn't there, so those are left out. */
+    function showRuleBox(parts) {
+        ruleBox.hidden = false;
+        ruleBox.replaceChildren.apply(ruleBox, parts.filter(Boolean).concat(
+            el("button", { type: "button", class: "pl-linkbtn", onclick: function () { ruleBox.hidden = true; } }, "Close")));
+    }
     /* A finished (defrule …), e.g. from /docs: the server checks it before it saves it, no AI involved. */
     async function saveLispRule(code) {
         var res = await request("/api/rules", "POST", { lisp_code: code });
-        if (!res.ok) { status(res.data.error || "Couldn’t save the rule.", "error"); return; }
+        if (!res.ok) {
+            status(res.data.error || "Couldn’t save the rule.", "error");
+            if (res.data.detail) showRuleBox([ruleCode("For people who write code: what exactly is wrong", res.data.detail)]);
+            return;
+        }
         if (parseLocal(input.value).rule_text === code) input.value = "";      // otherwise the next thing is being typed already
         onBarInput();
         status("“" + res.data.rule.words + "” counts from the next plan on.", "success");
         loadRuleInsights();
     }
     async function compileRule(text) {
+        ruleBox.hidden = true;
         if (isLisp(text)) return saveLispRule(text);
         if (!text) { status("Describe the rule after /rule, e.g. “/rule no math after 7pm”.", "info"); return; }
         ruleBox.hidden = false;
@@ -1242,8 +1255,8 @@
             var saveBtn = r.valid ? el("button", { type: "button", class: "btn btn-primary btn-sm" }, "Save rule") : null;
             var card = el("div", { class: "pl-rulecard" + (r.valid ? "" : " is-invalid") },
                 el("div", { class: "pl-rule-head" }, el("span", { class: "pl-kind", text: KIND[r.kind] }), el("strong", { text: r.summary })),
-                el("details", { class: "pl-code", open: !r.valid }, el("summary", { text: "Show the code" }), el("pre", { class: "pl-lisp", text: r.valid ? r.compiled.canonical : r.lisp_code })),
-                r.valid ? null : el("p", { class: "pl-status is-error", text: "Not saved: " + r.error }),
+                ruleCode("Show the code", r.valid ? r.compiled.canonical : r.lisp_code, !r.valid),
+                r.valid ? null : el("p", { class: "pl-muted", text: "Syllabix AI made a mistake in this one, so it can’t be saved. " + OTHER_WORDS }),
                 saveBtn);
             if (saveBtn) saveBtn.addEventListener("click", async function () {
                 saveBtn.disabled = true;
@@ -1255,9 +1268,9 @@
             });
             return card;
         });
-        var unsupported = (res.data.unsupported || []).length ? el("p", { class: "pl-muted", text: "Not possible as a rule: " + res.data.unsupported.join("; ") }) : null;
-        ruleBox.replaceChildren.apply(ruleBox, cards.concat([unsupported,
-            el("button", { type: "button", class: "pl-linkbtn", onclick: function () { ruleBox.hidden = true; } }, "Close")]));
+        var cant = (res.data.unsupported || []).join("; ").replace(/\.$/, "");
+        showRuleBox(cards.concat(cant ? el("p", { class: "pl-muted", text: "Syllabix can’t do this with a rule: " + cant + "." })
+            : cards.length ? null : el("p", { class: "pl-muted", text: "Syllabix couldn’t make a rule out of that. " + OTHER_WORDS })));
     }
 
     /* ------------------------------------------------------------------ voice */

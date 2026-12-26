@@ -258,6 +258,11 @@ class SymbolicPolicy:
         }
 
 
+def left_out(name):
+    """What a plan says about a rule that can't be used. The engine's own message helps nobody but a programmer."""
+    return f"Your rule “{name.replace('-', ' ')}” was left out, because Syllabix couldn’t follow it."
+
+
 def rule_events(events, cfg, day0, to_abs):
     """Calendar events as rules see them. Movable study blocks are left out; hidden and transparent
     events stay in (rules can test calendar-visible? / all-day-busy?)."""
