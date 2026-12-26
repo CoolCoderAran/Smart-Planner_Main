@@ -135,6 +135,35 @@
             </header>
             <ul class="an-ret" id="anRetList"></ul>
         </section>
+
+        <!-- as high as the side column leaves room for -->
+        <section class="an-card an-ahead" aria-labelledby="anAheadTitle">
+            <header class="an-card-head">
+                <h2 id="anAheadTitle">What’s coming up</h2>
+                <p class="an-card-meta" id="anAheadMeta"></p>
+            </header>
+            <ol class="an-week" id="anWeek" aria-label="Study time planned for the next seven days"></ol>
+            <p class="an-caption" id="anWeekText"></p>
+            <ul class="an-ret an-due" id="anDue" aria-label="Due next"></ul>
+            <div class="an-ahead-foot" id="anAheadFoot" hidden>
+                <p id="anAheadText" role="status"></p>
+                <a class="btn btn-ghost" id="anRescue" href="/planner?rescue=1"><svg class="ic" aria-hidden="true"><use href="#i-wand-sparkles"/></svg>Rescue my week</a>
+                <button type="button" class="btn btn-primary" id="anRebalance"><svg class="ic" aria-hidden="true"><use href="#i-scale"/></svg>Rebalance week</button>
+            </div>
+            <div class="an-steps" id="anSteps" hidden>
+                <p id="anStepsText"></p>
+                {% if ai_configured %}
+                <a class="an-step" href="/ai#syllabus"><span class="an-badge-ic"><svg class="ic" aria-hidden="true"><use href="#i-file-text"/></svg></span>
+                    <span><strong>Import a syllabus</strong> Its assignments and exams become tasks with dates.</span><svg class="ic" aria-hidden="true"><use href="#i-arrow-right"/></svg></a>
+                {% endif %}
+                <a class="an-step" href="/planner"><span class="an-badge-ic"><svg class="ic" aria-hidden="true"><use href="#i-list-checks"/></svg></span>
+                    <span><strong>Add what’s due next</strong> One line is enough, such as “Essay friday 5pm 2h”.</span><svg class="ic" aria-hidden="true"><use href="#i-arrow-right"/></svg></a>
+                {% if not user_prefs.demo %}
+                <a class="an-step" href="/calendar?calendars=1"><span class="an-badge-ic"><svg class="ic" aria-hidden="true"><use href="#i-calendar-days"/></svg></span>
+                    <span><strong>Connect your calendar</strong> Study time then goes around your classes.</span><svg class="ic" aria-hidden="true"><use href="#i-arrow-right"/></svg></a>
+                {% endif %}
+            </div>
+        </section>
     </div>
 
     <aside class="an-side" id="anSide" aria-label="Weekly goal, badges and wins">

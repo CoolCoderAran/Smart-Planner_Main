@@ -244,3 +244,22 @@ def test_syllabix_does_not_criticize_its_own_plan(student, sql):
     student.block(student.task("Reading by hand"), (start - NOW).total_seconds() / 3600, 300)
     summary = student.get("/api/risk/summary").get_json()["summary"]
     assert summary["spike_days"] == 1 and "1 day over your limit" in summary["headline"]
+
+
+def test_what_analytics_says_is_missing_is_what_rebalance_week_plans(student, sql):
+    """One source: the minutes, the blocks and the deadlines are those of the scheduler, also for one course alone."""
+    for title, subject, minutes, days in (("Essay", "English", 60, 3), ("Lab", "Biology", 45, 4), ("Poster", "Biology", 30, 30)):
+        assert student.post("/planner/add", json={"title": title, "subject": subject, "estimated_minutes": minutes,
+                                                  "due_date": day(days).isoformat()}).status_code == 201
+    ahead = lambda query="": student.get(f"/api/analytics/summary{query}").get_json()["ahead"]
+    before = ahead()
+    assert [t["title"] for t in before["tasks"]] == ["Essay", "Lab"] and before["this_week"]                 # the poster has time
+    assert (before["needed_minutes"], before["unplanned_minutes"], before["late_minutes"]) == (105, 105, 0)
+    plan = student.post("/api/intelligence/rebalance", json={"horizon_days": 7}).get_json()
+    assert student.post("/api/intelligence/rebalance/apply", json={"proposal_id": plan["proposal_id"], "option": plan["best"]}).status_code == 200
+    after, blocks = ahead(), sql("SELECT start_time, end_time FROM events WHERE user_id = %s AND planner_task_id IS NOT NULL", student.user_id)
+    assert (after["unplanned_minutes"], after["late_minutes"]) == (0, 0)
+    minutes = sum((datetime.fromisoformat(b["end_time"]) - datetime.fromisoformat(b["start_time"])).total_seconds() / 60 for b in blocks)
+    assert sum(d["planned_minutes"] for d in after["days"]) == minutes >= 135
+    biology = ahead("?course=biology")
+    assert [t["title"] for t in biology["tasks"]] == ["Lab"] and 0 < sum(d["planned_minutes"] for d in biology["days"]) < minutes

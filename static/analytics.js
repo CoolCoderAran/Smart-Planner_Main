@@ -59,16 +59,16 @@
         node.replaceChildren.apply(node, duration(minutes).split(" ").map(function (part, i) { return i % 2 ? el("small", { text: " " + part + " " }) : part; }));
     }
 
-    async function getJSON(url, signal) {
-        var res = await fetch(url, { headers: { "X-Requested-With": "XMLHttpRequest" }, signal: signal });
+    async function answer(res) {
         var data = {};
         try { data = await res.json(); } catch (e) { /* non-JSON */ }
         if (!res.ok) throw new Error(data.error || "Request failed (" + res.status + ")");
         return data;
     }
-    function postJSON(url, body) {
-        return fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf,
-                                                      "X-Requested-With": "XMLHttpRequest" }, body: JSON.stringify(body) });
+    async function getJSON(url, signal) { return answer(await fetch(url, { headers: { "X-Requested-With": "XMLHttpRequest" }, signal: signal })); }
+    async function postJSON(url, body) {
+        return answer(await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf,
+                                                                    "X-Requested-With": "XMLHttpRequest" }, body: JSON.stringify(body) }));
     }
 
     // ------------------------------------------------------------------ tooltip
@@ -152,6 +152,7 @@
         renderCalibration(d.calibration);
         renderEnergy(d.energy);             // after the card beside it: the chart is as high as that one leaves room for
         renderRetention(d.retention);
+        renderAhead(d.ahead);
         renderGoal(d.goal);
         renderWins(d.wins);
     }
@@ -376,6 +377,64 @@
         }));
     }
 
+    // ------------------------------------------------------------------ what's coming up
+    /* What a new plan has just found no place for doesn't fit: trying it again wouldn't help. */
+    function tried(x) { return Object.assign({}, x, { late_minutes: x.late_minutes + x.unplanned_minutes, unplanned_minutes: 0 }); }
+    function renderAhead(a) {
+        if (state.rebalanced) a = Object.assign(tried(a), { tasks: a.tasks.map(tried) });
+        var any = a.tasks.length > 0, planned = a.days.some(function (d) { return d.planned_minutes; }), late = a.late_minutes, unplanned = a.unplanned_minutes;
+        $("anAheadMeta").textContent = any ? (a.this_week ? "Next 7 days · " : "") + count(a.due, "task") + " · " + duration(a.needed_minutes) + " of work" : "";
+        $("anWeek").hidden = $("anWeekText").hidden = !any && !planned;
+        $("anWeek").replaceChildren.apply($("anWeek"), a.days.map(function (d, i) {
+            return el("li", { class: "an-day" + (d.planned_minutes > a.limit_minutes ? " is-over" : ""), "aria-current": i ? null : "date", title: d.due.length ? "Due: " + d.due.join(", ") : null },
+                el("span", { class: "an-day-min", text: d.planned_minutes ? duration(d.planned_minutes) : "" }),
+                el("span", { class: "an-day-track", "aria-hidden": "true" },
+                    el("span", { class: "an-day-fill", style: "height:" + Math.min(100, Math.round(d.planned_minutes / a.limit_minutes * 100)) + "%" })),
+                el("span", { class: "an-day-name", text: d.label }),
+                el("span", { class: "an-day-due", text: d.due.length ? d.due.length + " due" : "" }));
+        }));
+        $("anWeekText").textContent = "Planned study time. A full bar is your daily limit of " + duration(a.limit_minutes).replace(/ /g, "\u00a0") + ".";
+        $("anDue").hidden = !any;
+        $("anDue").replaceChildren.apply($("anDue"), a.tasks.map(function (t) {
+            var open = t.unplanned_minutes + t.late_minutes;
+            return el("li", { class: "an-ret-row" },
+                el("div", { class: "an-ret-head" },
+                    el("span", { class: "an-ret-title", text: t.title }),
+                    el("span", { class: "an-ret-val", text: duration(t.needed_minutes) }),
+                    el("a", { class: "icon-btn", href: "/focus?task_id=" + t.id, "aria-label": "Start focus: " + t.title, title: "Start focus" }, icon("play"))),
+                el("div", { class: "an-ret-track" }, el("div", { class: "an-ret-fill" + (open ? "" : " is-strong"), style: "width:" + Math.round((1 - open / t.needed_minutes) * 100) + "%" })),
+                el("p", { class: "an-ret-next", text: t.due_label + " · " + (t.unplanned_minutes ? duration(t.unplanned_minutes) + " not planned yet"
+                    : t.late_minutes ? duration(t.late_minutes) + " doesn’t fit before" : "all planned") }));
+        }));
+        $("anAheadFoot").hidden = !any;
+        $("anAheadText").textContent = [unplanned ? duration(unplanned) + " isn’t planned yet." : "", late ? duration(late) + " doesn’t fit before its deadline." : ""].join(" ").trim() ||
+            "All of it is planned before it’s due.";
+        $("anRebalance").hidden = !unplanned;
+        $("anRescue").hidden = !late;
+        $("anSteps").hidden = any;
+        $("anStepsText").textContent = a.undated ? count(a.undated, "open task") + (a.undated === 1 ? " has" : " have") + " no date yet. With one, you see here whether there is enough time for everything."
+            : "Nothing is due. Once Syllabix knows what comes next, you see here how long it takes you and whether it fits into your week.";
+    }
+    /* The same as on the dashboard: a new plan for seven days, saved at once, with Undo. */
+    async function rebalance() {
+        var button = $("anRebalance");
+        button.disabled = true;
+        $("anAheadText").textContent = "Rebalancing your week…";
+        try {
+            var plan = await postJSON("/api/intelligence/rebalance", { horizon_days: 7 });
+            if (plan.empty) window.SPToast.show(plan.message);
+            else {
+                var saved = await postJSON("/api/intelligence/rebalance/apply", { proposal_id: plan.proposal_id, option: plan.best });
+                state.rebalanced = true;
+                window.SPToast.applied(saved.summary + ".", saved.revision_id, function () { state.rebalanced = false; loadSummary(); });
+            }
+        } catch (e) {
+            window.SPToast.error(e.message);
+        }
+        await loadSummary();
+        button.disabled = false;
+    }
+
     // ------------------------------------------------------------------ right rail
     function renderGoal(g) {
         $("anGoalBar").style.strokeDasharray = g.percent + " 100";
@@ -526,6 +585,7 @@
         state.course = params.get("course") || store(COURSE_KEY) || "";
         document.querySelectorAll(".an-range-btn").forEach(function (b) { b.addEventListener("click", function () { setRange(b.dataset.range); }); });
         $("anCourseSelect").addEventListener("change", function (e) { setCourse(e.target.value); });
+        $("anRebalance").addEventListener("click", rebalance);
         $("anExportBtn").addEventListener("click", function () { setExportMenu($("anExportMenu").hidden); });
         $("anCopyWeek").addEventListener("click", function () { setExportMenu(false); copyWeek(); });
         document.querySelectorAll("#anExportMenu a").forEach(function (a) { a.addEventListener("click", function () { setExportMenu(false); }); });
