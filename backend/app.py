@@ -55,6 +55,7 @@ import feedback
 import intelligence
 import rules_api
 import onboarding
+import openai_client
 import password_reset
 import planner
 import planner_view
@@ -1370,7 +1371,7 @@ def calendar_page(user_id):
 @app.route("/analytics")
 @require_auth_page
 def analytics_page(user_id):
-    return render_template("analytics.html")
+    return render_template("analytics.html", ai_configured=openai_client.is_configured())
 
 
 if __name__ == "__main__":

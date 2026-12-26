@@ -37,7 +37,7 @@
 
 /* ------------------------------------------------ page grid */
 .an-hub { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 20px; align-items: start; }
-.an-center { display: flex; flex-direction: column; gap: 18px; min-width: 0; transition: opacity 0.2s; }
+.an-center { align-self: stretch; display: flex; flex-direction: column; gap: 18px; min-width: 0; transition: opacity 0.2s; }
 .an-hub.is-loading .an-center { opacity: 0.6; }
 .an-side { position: sticky; top: 96px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .an-side-body { display: flex; flex-direction: column; gap: 14px; }
@@ -144,7 +144,7 @@
 .an-insights .ic { width: 14px; height: 14px; flex: none; margin-top: 2px; color: var(--accent-text); }
 
 /* ------------------------------------------------ retention */
-.an-ret { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px 24px; }
+.an-ret { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 14px 24px; }
 .an-ret-head { display: flex; align-items: baseline; gap: 8px; }
 .an-ret-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .an-ret-course { font-size: 11.5px; color: var(--text-muted); }
@@ -154,6 +154,34 @@
 .an-ret-fill.is-strong { background: var(--success); }
 .an-ret-fill.is-fading { background: var(--warning); }
 .an-ret-next { margin: 5px 0 0; font-size: 11.5px; color: var(--text-muted); }
+
+/* ------------------------------------------------ what's coming up: the last card fills the column */
+.an-ahead { flex: 1 0 auto; display: flex; flex-direction: column; }
+.an-ahead [hidden] { display: none; }
+.an-week { flex: 1; min-height: 190px; list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 12px; }
+.an-day { line-height: 1.4; display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 0; text-align: center; font-size: 11.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.an-day-min { min-height: 1.4em; font-weight: 700; color: var(--text-primary); }
+.an-day-track { flex: 1; width: 100%; min-height: 60px; display: flex; align-items: flex-end; border-radius: 9px; background: var(--bg-elevated); overflow: hidden; }
+.an-day-fill { width: 100%; border-radius: 9px; background: var(--accent-primary); opacity: 0.45; transition: height 0.4s; }
+.an-day[aria-current] .an-day-fill, .an-day.is-over .an-day-fill { opacity: 1; }
+.an-day.is-over .an-day-fill { background: var(--warning); }
+.an-day-name { font-size: 12.5px; font-weight: 600; color: var(--text-secondary); }
+.an-day[aria-current] .an-day-name { color: var(--accent-text); }
+.an-day-due { min-height: 1.4em; font-weight: 600; color: var(--accent-text); }
+.an-due { margin-top: 16px; }
+.an-due .an-ret-head { align-items: center; }
+.an-due .icon-btn { width: 28px; height: 28px; }
+.an-due .an-ret-track { margin-top: 3px; }
+.an-ahead-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; min-height: 40px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border-hairline); }
+.an-ahead-foot p { flex: 1 1 240px; margin: 0; font-size: 13px; color: var(--text-secondary); }
+.an-steps { flex: 1; display: flex; flex-direction: column; gap: 10px; }
+.an-steps p { margin: 0 0 4px; font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
+.an-step { flex: 1; min-height: 68px; display: flex; align-items: center; gap: 14px; padding: 12px 16px; border: 1px solid var(--border-hairline); border-radius: 14px; background: var(--bg-elevated); color: var(--text-secondary); font-size: 12.5px; line-height: 1.45; text-decoration: none; }
+.an-step:hover { border-color: var(--accent-primary); }
+.an-step > span:nth-child(2) { flex: 1; min-width: 0; }
+.an-step strong { display: block; font-size: 14px; color: var(--text-primary); }
+.an-step .an-badge-ic { background: var(--accent-soft); color: var(--accent-text); }
+.an-step > .ic { width: 16px; height: 16px; flex: none; color: var(--text-muted); }
 
 /* ------------------------------------------------ right rail */
 .an-goal-row { position: relative; width: 132px; height: 132px; margin: 12px auto 6px; }
@@ -240,5 +268,7 @@
     .an-card { padding: 16px; }
     .an-kpi { padding: 14px 12px 12px; }
     .an-starter { flex-wrap: wrap; }
+    .an-week { gap: 6px; }
+    .an-day-min { min-height: 2.8em; display: flex; align-items: flex-end; }      /* two lines for everybody, or the bars differ in height */
     .an-toast { right: 16px; bottom: 16px; }
 }

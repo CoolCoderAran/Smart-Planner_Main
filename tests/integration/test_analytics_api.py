@@ -42,6 +42,7 @@ def test_a_brand_new_account_gets_a_complete_empty_state(client):
     assert s["heatmap"]["empty"] and len(s["heatmap"]["cells"]) == 84
     assert not s["energy"]["ready"] and s["calibration"]["empty"] and s["retention"]["empty"]
     assert s["wins"]["starter"] and len(s["wins"]["items"]) == 3
+    assert not s["ahead"]["tasks"] and not s["ahead"]["undated"] and not any(d["planned_minutes"] for d in s["ahead"]["days"])
     days_left = 7 - (datetime.now(timezone.utc).weekday() + 1) % 7                    # of the week, which begins on Sunday
     assert s["goal"]["target_minutes"] == 120 * days_left and s["goal"]["percent"] == 0
     a = client.get("/api/achievements").get_json()
@@ -292,3 +293,11 @@ def test_saving_the_profile_and_the_badges_takes_a_handful_of_statements(client,
     assert sql.scalar("SELECT COUNT(*) FROM user_energy_curves WHERE user_id = %s", client.user_id) == 24
     assert sql.scalar("SELECT COUNT(*) FROM user_velocity_profiles WHERE user_id = %s AND scope_type = 'course'", client.user_id) == 4
     assert sql.scalar("SELECT COUNT(*) FROM user_achievements WHERE user_id = %s", client.user_id) > 3
+
+
+@pytest.mark.parametrize("ai, guest", [(True, False), (False, False), (True, True)])
+def test_the_first_steps_only_lead_where_somebody_can_go(client, start_demo, monkeypatch, ai, guest):
+    """No syllabus import without a language model, and no calendars for a guest."""
+    monkeypatch.setattr("openai_client.is_configured", lambda: ai)
+    page = (start_demo() if guest else client).raw.get("/analytics").get_data(as_text=True)
+    assert ('href="/ai#syllabus"' in page, 'href="/calendar?calendars=1"' in page, 'class="an-step" href="/planner"' in page) == (ai, not guest, True)

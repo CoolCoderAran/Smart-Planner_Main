@@ -54,9 +54,9 @@
                 if (tab.dataset.tab === "rebalance") loadPreferences();
             });
         });
-        const openHistory = () => { if (window.location.hash === "#history") document.getElementById("history").click(); };       // from a message
-        openHistory();
-        window.addEventListener("hashchange", openHistory);
+        const openLinked = () => { if (["#history", "#syllabus"].includes(window.location.hash)) document.getElementById(window.location.hash.slice(1)).click(); };       // from a message or another page
+        openLinked();
+        window.addEventListener("hashchange", openLinked);
     }
 
     // --------------------------------------------------------------

@@ -13,6 +13,8 @@ Definitions (shown to students, so kept simple and honest):
 * **Estimate accuracy**: for top-level tasks completed in the range with an estimate and
   focus time, ``min(actual, estimate) / max(actual, estimate)`` averaged (1.25x or 0.8x both
   score 80%). "Calibrated" uses Syllabix's learned velocity instead of the raw estimate.
+* **What's coming up**: the minutes that Rebalance week plans for what is due next (the estimate, corrected by the learned
+  velocity, minus what is done), and how many of them have a study block before the deadline, one after it, or none.
 * **Energy curve**: per start hour, the telemetry engine's score (completed vs abandoned,
   active vs paused). The peak window is the best 2 consecutive hours with data.
 """
@@ -26,12 +28,14 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 from streaks import grace_streak
-from timezones import count, duration, hour_label, parse_utc, to_local, user_zone, week_start
+from timezones import count, day_label, duration, hour_label, moment_label, parse_utc, to_local, user_zone, week_start
 
 HEATMAP_WEEKS = 12
 RANGES = ("7d", "30d", "term", "all")
 MIN_ENERGY_SESSIONS = 3
 COURSE_LIMIT = 6
+DUE_SHOWN = 6
+LEFT_OVER = 10          # minutes. Less than that is no study block of its own, so it doesn't count as unplanned
 DAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 
@@ -339,6 +343,47 @@ def goal_pacing(done_minutes, daily_minutes, today, first, work_days=range(7), s
             "week_start": first.isoformat()}
 
 
+def coming_up(specs, blocks, tasks, root_of, now, limit, use_24h=False):
+    """What is due in the next seven days, how long it still takes, and whether that is planned in time. ``specs`` and ``blocks`` are
+    what Rebalance week works with (scheduling_data.load_inputs), ``tasks`` the top-level tasks to look at, ``root_of``: the task that
+    a step belongs to. If nothing is due that soon, it is about what is due next."""
+    today, ids, still_open = now.date(), {t.id for t in tasks}, {t.id: t for t in tasks if t.completed_at is None}
+    planned = [(tid, start.astimezone(now.tzinfo), end, (end - start).total_seconds() / 60) for tid, start, end in blocks]
+    rows = {}
+    for spec in specs:
+        task = still_open.get(root_of(spec.id))
+        if task is None:                                      # of another course, or a review
+            continue
+        row = rows.setdefault(task.id, {"task": task, "due": task.due, "needed": 0, "unplanned": 0, "late": 0})
+        if task.due is None and spec.deadline is not None:    # only its steps have dates
+            row["due"] = min(filter(None, (row["due"], spec.deadline)))
+        mine = [(end, m) for tid, _start, end, m in planned if tid == spec.id]
+        in_time = sum(m for end, m in mine if spec.deadline is None or end <= spec.deadline)
+        missing = int(round(spec.remaining_minutes - in_time))
+        late = min(missing, int(round(sum(m for _end, m in mine) - in_time)))
+        row["needed"] += spec.remaining_minutes
+        if missing >= LEFT_OVER:
+            row["late"] += late
+            row["unplanned"] += missing - late if missing - late >= LEFT_OVER else 0
+    dated = sorted((r for r in rows.values() if r["due"] is not None and r["due"] > now), key=lambda r: (r["due"], r["task"].id))
+    week = [today + timedelta(days=n) for n in range(7)]
+    soon = [r for r in dated if r["due"].date() <= week[-1]]
+    shown = soon or dated[:3]
+
+    def due_label(due):
+        text = day_label(due.date(), today) if (due.hour, due.minute) == (23, 59) else moment_label(due, today, use_24h)
+        return "Due " + (text[0].lower() + text[1:] if text.startswith("To") else text)              # today, tomorrow
+    return {
+        "days": [{"date": day.isoformat(), "label": day.strftime("%a"),
+                  "planned_minutes": int(round(sum(m for tid, start, _end, m in planned if start.date() == day and root_of(tid) in ids))),
+                  "due": [r["task"].title for r in dated if r["due"].date() == day]} for day in week],
+        "limit_minutes": limit, "this_week": bool(soon), "due": len(shown), "undated": sum(1 for r in rows.values() if r["due"] is None),
+        **{f"{key}_minutes": sum(r[key] for r in shown) for key in ("needed", "unplanned", "late")},
+        "tasks": [{"id": r["task"].id, "title": r["task"].title, "due_label": due_label(r["due"]), "needed_minutes": r["needed"],
+                   "unplanned_minutes": r["unplanned"], "late_minutes": r["late"]} for r in shown[:DUE_SHOWN]],
+    }
+
+
 def weekly_wins(sessions, tasks, today, streak, reviews=0, peak=None):
     """2-3 encouraging, data-backed takeaways from the last 7 days (or starter prompts)."""
     start = today - timedelta(days=6)
@@ -470,6 +515,7 @@ def prepare(conn, user_id, range_key="7d", course=None, now=None):
 
 def build_summary(conn, user_id, range_key="7d", course=None, now=None):
     import fsrs_scheduler
+    import scheduling_data
     import settings_store
     import telemetry_engine
     ctx = prepare(conn, user_id, range_key, course, now)
@@ -508,6 +554,9 @@ def build_summary(conn, user_id, range_key="7d", course=None, now=None):
                       "retrievability": d["retrievability"], "reps": d["reps"],
                       "next_review_at": to_local(row["next_review_at"], tz),
                       "last_reviewed_at": row["last_reviewed_at"]})
+    specs, _events, blocks, cfg, _meta = scheduling_data.load_inputs(conn, user_id, now=now, overrides={"horizon_days": 14})
+    parents = {r["id"]: r["parent_id"] for r in conn.execute("SELECT id, parent_id FROM planner_tasks WHERE user_id = %s", (user_id,)).fetchall()}
+
     week_ago = now - timedelta(days=7)
     reviews_week = sum(1 for u in units if u["last_reviewed_at"] and parse_utc(u["last_reviewed_at"]) >= week_ago)
 
@@ -523,6 +572,8 @@ def build_summary(conn, user_id, range_key="7d", course=None, now=None):
         "energy": energy_data,
         "calibration": course_breakdown(tasks, sessions, rng.contains, names, learned),
         "retention": retention(units, now),
+        "ahead": coming_up(specs, blocks, tasks, lambda tid: scheduling_data.top_level(parents, tid), now, cfg.max_daily_minutes,
+                           use_24h=settings.get("time_format") == "24h"),
         "goal": goal_pacing(week_minutes, settings.get("daily_goal_mins") or 120, today, first, work_days, ctx["first_day"] or today),
         "wins": weekly_wins(sessions, tasks, today, streak, reviews_week, energy_data["peak"]),
         "new_account": not all_sessions and not all_tasks,
