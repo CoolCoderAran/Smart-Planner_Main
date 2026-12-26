@@ -62,6 +62,8 @@ was taken back. So the first rule is about looking.
 
     Buttons and headings are written like sentences; only pages (Focus Mode), themes and badges have names. American spelling, and
     ’ instead of '. No jargon: “the time you really need”, not “calibrated estimate”. The guide (`/docs`) may explain how things work.
+    When a rule doesn’t work, the page says in plain words what happened and what to try. The engine’s own message is only for people who
+    write code, and folded away.
 18. **What a page says is true.** No promise that the app doesn't keep, no direction that leads nowhere, no sample whose numbers don't
     add up. When the code changes what is stored or sent, the privacy policy changes with it.
 

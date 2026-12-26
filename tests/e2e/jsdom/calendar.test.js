@@ -103,7 +103,8 @@ const titleOf = (el) => (el.querySelector(".ev-title, .ag-title") || el).textCon
   const A = $$(w, ".ev").find(e => titleOf(e) === "Overlap A"), B = $$(w, ".ev").find(e => titleOf(e) === "Overlap B");
   ok("overlapping events render in two lanes (50% width each, different left)", A && B && /50%/.test(A.style.width) && /50%/.test(B.style.width) && A.style.left !== B.style.left, A && B && [A.style.cssText, B.style.cssText]);
 
-  /* ===== left rail ===== */
+  /* ===== left rail: it counts what is in view, and on a Saturday today is not in tomorrow's week ===== */
+  await goto(w, today, "agenda");
   const rows = $$(w, "#calList .cal-row").map(r => r.textContent.replace(/\s+/g, " ").trim());
   ok("rail lists Syllabix, Tasks, Sample data and each connection", ["Syllabix", "Tasks", "Sample data", "Google Calendar", "iCloud Home", "Canvas"].every(n => rows.some(r => r.includes(n))), rows);
   ok("status badges: 'Synced 2m ago', 'Error', 'Synced 3h ago'", rows.some(r => /Google Calendar\s*Synced [0-9]m ago/.test(r)) && rows.some(r => /iCloud Home\s*Error/.test(r)) && rows.some(r => r.includes("Synced 3h ago")), rows);
@@ -115,7 +116,7 @@ const titleOf = (el) => (el.querySelector(".ev-title, .ag-title") || el).textCon
   const gSwitch = $(w, '[data-conn-visible="' + API.ids.conn_google + '"]');
   click(w, gSwitch); await settle(w);
   const patch = calls(w, "PATCH", "/api/calendar/connections/")[0];
-  ok("toggling a calendar PATCHes visibility and hides its events immediately", patch && JSON.parse(patch.body).visible === false && !$$(w, ".ev").some(e => titleOf(e) === "Google dentist"));
+  ok("toggling a calendar PATCHes visibility and hides its events immediately", patch && JSON.parse(patch.body).visible === false && !ag("Google dentist") && !!ag("Study group"));
   click(w, $(w, '[data-conn-visible="' + API.ids.conn_google + '"]')); await settle(w);
   await goto(w, today, "agenda");
   click(w, $(w, '[data-filter="sample"]')); await settle(w);
@@ -234,7 +235,7 @@ const titleOf = (el) => (el.querySelector(".ev-title, .ag-title") || el).textCon
   const st = API.stats;
   ok("stats: scheduled hours this week match the PostgreSQL payload", $(w, '[data-stat="week"] .stat-big').textContent.startsWith(String(st.week.scheduled_hours)), $(w, '[data-stat="week"] .stat-big').textContent);
   ok("stats: overlap count, busiest day, 72h load, sync health sections all render", !!$(w, '[data-stat="overlaps"]') && /Busiest|Nothing scheduled/.test($(w, '[data-stat="shape"]').textContent) && !!$(w, '[data-stat="load"] .meter') && !!$(w, '[data-stat="sync"]'));
-  ok("stats: overlap chip reflects the server's conflict count", $(w, '[data-stat="overlaps"]').textContent.startsWith(String(st.overlap_conflicts)));
+  ok("stats: overlap chip reflects the server's conflict count", $(w, '[data-stat="overlaps"]').textContent === (st.overlap_conflicts ? st.overlap_conflicts + " to resolve" : "None"), $(w, '[data-stat="overlaps"]').textContent);      // none on a Saturday: tomorrow's is next week's
   ok("sync health shows connection state + recent history area", /connected/.test($(w, '[data-stat="sync"]').textContent));
   if (st.focus_windows.length) { click(w, $(w, "[data-window='0']")); await settle(w); ok("a free focus window opens a pre-filled 'Focus block' editor", !$(w, "#eventModal").hidden && $(w, "#evTitle").value === "Focus block" && $(w, "#evDate").value === st.focus_windows[0].date); key(w, "Escape"); }
   else ok("(no free focus windows at this time of day: window click skipped)", true);

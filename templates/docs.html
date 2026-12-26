@@ -50,18 +50,19 @@
 
     <section class="doc-section" id="rules" aria-labelledby="rulesTitle" data-keywords="lisp s-expression defrule">
         <h2 id="rulesTitle">Rules with <code>/rule</code></h2>
-        <p class="doc-lead">In the same bar, <code>/rule no math after 7pm</code> lets Syllabix AI write the rule. Or paste a finished one from here: no AI needed.
-            <code>:hard</code> rules forbid a time. <code>:soft</code> rules add or take points.</p>
+        <p class="doc-lead">Tell Syllabix what your week should look like. In the same bar, type <code>/rule no math after 7pm</code>, and Syllabix AI turns it into a rule. Or copy a finished one
+            from here and paste it into the bar: no AI needed, and you don’t have to understand the code. A <strong>rule</strong> always counts (<code>:hard</code> in the code).
+            A <strong>wish</strong> counts unless something more important is in the way (<code>:soft</code>).</p>
         <div class="doc-rules">
             {% for rule in rules %}
             {% set line = '/rule ' ~ rule.code %}
             <article class="doc-rule" data-doc>
-                <header><h3>{{ rule.title }}</h3><span class="doc-kind is-{{ rule.kind }}">:{{ rule.kind }}</span>{{ copy(line, 'the rule “' ~ rule.title ~ '”') }}</header>
+                <header><h3>{{ rule.title }}</h3><span class="doc-kind is-{{ rule.kind }}">{{ {'hard': 'Rule', 'soft': 'Wish'}[rule.kind] }}</span>{{ copy(line, 'the rule “' ~ rule.title ~ '”') }}</header>
                 <pre tabindex="0" aria-label="{{ rule.title }}"><code>{{ line }}</code></pre>
             </article>
             {% endfor %}
         </div>
-        <p class="doc-note" data-doc>Change <code>"Math"</code>, <code>19.0</code> (7 PM) or <code>:sun</code> to fit your week. Switch rules on and off in the Planner’s sidebar.</p>
+        <p class="doc-note" data-doc>To make one fit your week, change only the part that is different: <code>"Math"</code> is the course, <code>19.0</code> is 7 PM, <code>:sun</code> is Sunday. Switch rules on and off in the Planner’s sidebar.</p>
     </section>
 
     <section class="doc-section" id="thinking" aria-labelledby="thinkingTitle">
@@ -74,7 +75,7 @@
             </article>
             <article data-doc data-keywords="lisp defrule hard soft sandbox">
                 <h3>Your rules come first</h3>
-                <p>A rule is a tiny Lisp program that answers one question: may this task go here? A <code>:hard</code> no removes the slot before it is ever scored. A <code>:soft</code> rule only nudges the score. Rules can look at your tasks and calendar, but can’t change them, and a plan tells you which rules shaped it.</p>
+                <p>For every time it tries, Syllabix asks your rules: may this task go here? If a <strong>rule</strong> says no, that time is out, however good it looks. A <strong>wish</strong> only makes a time more or less likely. The code behind them is written in Lisp, a small language that is good at such questions. Rules can look at your tasks and calendar, but can’t change them, and a plan tells you which rules shaped it.</p>
             </article>
             <article data-doc data-keywords="why here reason trust explain undo">
                 <h3>It says why, and takes it back</h3>

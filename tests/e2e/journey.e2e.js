@@ -58,6 +58,8 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     await page.press("#plInput", "Enter");
     await page.waitForSelector("#plRuleBox .pl-rulecard", { timeout: 10000 });
     check("/rule turns the sentence into a rule, in words", /No math after 7 PM/.test(await page.locator("#plRuleBox").innerText()) && !/defrule/.test(await page.locator("#plRuleBox").innerText()));
+    const ruleBox = (await page.locator("#plRuleBox").innerText()).split("\n").filter(Boolean);
+    check("...and nothing else stands in the box", ruleBox.slice(-3).join("|") === "Show the code|Save rule|Close", ruleBox);
     await page.click("#plRuleBox .pl-code summary");
     check("...the code is there for those who want it", /defrule no-late-math/.test(await page.locator("#plRuleBox").innerText()));
     await page.click("#plRuleBox .pl-rulecard button.btn-primary");

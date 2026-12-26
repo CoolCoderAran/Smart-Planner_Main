@@ -1,10 +1,12 @@
 """Symbolic rules over HTTP + PostgreSQL: CRUD, versioning and ownership, validation before
 saving (every Lisp error class), the per-student limit, rebalance honouring active rules and
 saying what they did, and natural language -> Lisp via Structured Outputs with one repair round."""
+import re
 from datetime import datetime
 
 import pytest
 
+import guide
 import rules_api
 from support.fakes import FakeOpenAI, completion
 from support.samples import RULES
@@ -181,8 +183,30 @@ def test_a_stored_rule_the_engine_no_longer_accepts_is_skipped_and_reported_neve
     sql("""UPDATE symbolic_rules SET lisp_code = '(defrule no-morning-math :hard (task) (eval task))', version = version + 1
             WHERE id = %s""", student.rule_id)
     plan = student.post("/api/intelligence/rebalance", json={"time_budget_ms": 250}).get_json()
-    assert plan["options"][0]["blocks"] and any(w.startswith("Your rule “no morning math” was left out, because it doesn’t work: ") for w in plan["warnings"])
+    assert plan["options"][0]["blocks"] and "Your rule “no morning math” was left out, because Syllabix couldn’t follow it." in plan["warnings"]
     (listed,) = student.get("/api/rules").get_json()["rules"]
     assert listed["name"] == "no-morning-math" and listed["words"] == "no morning math"
     detail = student.get(f"/api/rules/{student.rule_id}").get_json()["rule"]
     assert detail["compiled"] is None and "not allowed" in detail["compile_error"]
+
+
+# --------------------------------------------------------------------------- explanations for people who have never seen code
+@pytest.mark.parametrize("code, says", [
+    ("(defrule x :hard (task)", "can’t read"), ("(defrule x :hard (task) (undefined-thing task))", "doesn’t understand"),
+    ("(defrule x :hard (task prev-task) (null prev-task 3))", "doesn’t understand"), ("(defun f (n) (f n)) (defrule x :hard (task) (f 1))", "takes too long"),
+])
+def test_what_is_wrong_with_a_rule_is_said_in_plain_words(client, code, says):
+    """The engine's own message ("null expects 1 arguments, got 2") is there for those who write code, under its own name."""
+    body = client.post("/api/rules", json={"lisp_code": code}).get_json()
+    assert says in body["error"] and not re.search(r"\bnull\b|\bnil\b|argument|undefined|recursion|defrule|unexpected", body["error"])
+    assert body["detail"] and body["detail"] not in body["error"]
+
+
+def test_a_rule_that_is_there_already_is_named_in_words(client):
+    assert client.post("/api/rules", json={"lisp_code": guide.RULES[0]["code"]}).status_code == 201
+    again = client.post("/api/rules", json={"lisp_code": guide.RULES[0]["code"]})
+    assert again.status_code == 409 and "“No math after 7 PM”" in again.get_json()["error"] and "no-late-math" not in again.get_json()["error"]
+
+
+def test_the_ai_is_told_that_students_have_never_seen_code():
+    assert "never seen code" in rules_api.COMPILER_PROMPT

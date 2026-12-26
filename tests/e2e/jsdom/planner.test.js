@@ -626,6 +626,34 @@ const undoOf = (action, ids, created = []) => ({ action, task_ids: ids, created_
     ok("archive: no script errors", !names() && !w.__errors.length, w.__errors);
   }
 
+  /* ===== the box under the bar that shows a new rule: code for those who want it, and words that need no code ===== */
+  {
+    const CODE = '(defrule no-late-math :hard "No math after 7 PM." (task slot) (null prev-task 3))', WHY = "null expects 1 arguments, got 2 in (null prev-task 3)";
+    const good = { name: "no-late-math", kind: "hard", summary: "No math after 7 PM.", valid: true, lisp_code: CODE, compiled: { canonical: CODE } };
+    const bad = { ...good, valid: false, error: WHY, lisp_error: "COMPILE_ERROR", compiled: undefined };
+    const w = load({ renamed: { '"ai_configured": false': '"ai_configured": true', '"ai_configured":false': '"ai_configured":true' } }); await settle(w);
+    const box = $(w, "#plRuleBox"), code = () => $$(w, "#plRuleBox pre").map(p => p.textContent);
+    /** What stands in the box, piece by piece, without the code. */
+    const words = () => { const walk = w.document.createTreeWalker(box, 4), out = []; while (walk.nextNode()) if (walk.currentNode.parentNode.tagName !== "PRE") out.push(walk.currentNode.data); return out; };
+    const ask = async (rules, unsupported = []) => { add(w, "/rule something"); const sent = await post(w); sent.answer({ rules, unsupported }); await until(() => /Close/.test(box.textContent)); return words(); };
+    const works = await ask([good]);
+    ok("rule: what works is shown without a stray word", JSON.stringify(works) === JSON.stringify(["Rule", "No math after 7 PM.", "Show the code", "Save rule", "Close"]), works);
+    ok("rule: ...with its code folded away, unchanged", code()[0] === CODE && !box.querySelector("details").open);
+    const fails = await ask([bad]);
+    ok("rule: what failed is explained without code", /can’t be saved/.test(fails.join(" ")) && /other words/.test(fails.join(" ")) && !/null|argument|undefined|[()]/.test(fails.join(" ")), fails);
+    ok("rule: ...below the code, which stays as it was", code()[0] === CODE && box.querySelector("details").open && !box.querySelector(".btn-primary"));
+    const partly = await ask([good, bad], ["play music", "a nap"]);
+    ok("rule: what a rule can't do is said in one sentence", partly.includes("Syllabix can’t do this with a rule: play music; a nap."), partly);
+    const nothing = await ask([]);
+    ok("rule: no answer at all is explained too", nothing.length === 2 && /other words/.test(nothing[0]), nothing);
+    add(w, "/rule " + CODE); let sent = await post(w);
+    sent.answer({ error: "Syllabix doesn’t understand this rule.", detail: WHY }, 400); await until(() => /understand/.test(status(w)));
+    ok("typed code: refused in words, the exact reason is folded away", !/null/.test(status(w)) && !box.hidden && !box.querySelector("details").open && code()[0] === WHY && !/null/.test(words().join(" ")), words());
+    add(w, "/rule " + CODE); sent = await post(w);
+    sent.answer({ success: true, rule: { words: "No math after 7 PM" } }, 201); await until(() => /counts from the next plan/.test(status(w)));
+    ok("typed code: ...and is gone once the rule is right", box.hidden && !w.__errors.length, w.__errors);
+  }
+
   /* ===== export menu ===== */
   {
     const w = load(); await settle(w);

@@ -24,11 +24,13 @@ import config
 import db
 import milestones
 import openai_client
+import symbolic_policy
 import trust
 from ai_metrics import Timer, log_request
 from api import api_error, json_body
 from auth import require_auth
-from lisp_engine import LispError, RuleBinding, compile_cached, rule_for, validate_program
+from lisp_engine import LispError, LispSyntaxError, RuleBinding, compile_cached, rule_for, validate_program
+from lisp_engine.errors import BudgetExceeded
 
 rules_bp = Blueprint("rules", __name__, url_prefix="/api/rules")
 
@@ -38,7 +40,14 @@ _COLUMNS = "id, name, kind, source_nl, lisp_code, is_active, priority, version, 
 
 
 def _invalid(exc):
-    return api_error(f"This rule isn’t valid: {exc}", "RULE_INVALID", 400, lisp_error=exc.code)
+    """In words for everybody. ``detail`` is the engine's own message, for those who write code; the page keeps it folded away."""
+    if isinstance(exc, BudgetExceeded):
+        message = "This rule takes too long to check. Try a simpler one."
+    elif isinstance(exc, LispSyntaxError):
+        message = "Syllabix can’t read this rule. Copy it again, from the first “(” to the last “)”."
+    else:
+        message = "Syllabix doesn’t understand this rule. The Quick start has rules that work."
+    return api_error(message, "RULE_INVALID", 400, lisp_error=exc.code, detail=str(exc))
 
 
 def _priority(value):
@@ -92,8 +101,8 @@ def active_rules(conn, user_id):
     for r in rows:
         try:
             rule = rule_for(user_id, r["id"], r["version"], r["lisp_code"])
-        except LispError as exc:
-            warnings.append(f"Your rule “{r['name'].replace('-', ' ')}” was left out, because it doesn’t work: {exc}")
+        except LispError:
+            warnings.append(symbolic_policy.left_out(r["name"]))
             continue
         bindings.append(RuleBinding(r["id"], rule.name, rule.kind, r["priority"], rule))
     return bindings, warnings
@@ -150,7 +159,8 @@ def create_rule(user_id):
     source_nl = (str(data.get("source_nl") or "").strip()[:1000]) or None
     row = _insert(conn, user_id, rule, code, source_nl, priority, data.get("is_active", True) is not False)
     if row is None:
-        return api_error(f"You already have a rule named {rule.name}.", "RULE_EXISTS", 409)
+        same = conn.execute(f"SELECT {_COLUMNS} FROM symbolic_rules WHERE user_id = %s AND name = %s", (user_id, rule.name)).fetchone()
+        return api_error(f"You already have a rule for this: “{_row(same)['words']}”.", "RULE_EXISTS", 409)
     conn.commit()
     return jsonify({"success": True, "rule": _row(row, detail=True)}), 201
 
@@ -231,13 +241,13 @@ class _Strict(BaseModel):
 class RuleDraft(_Strict):
     name: str = Field(description="kebab-case rule name, e.g. no-late-math")
     kind: Literal["hard", "soft"]
-    summary: str = Field(description="one plain-English sentence describing the rule")
+    summary: str = Field(description="one short, friendly sentence for a student who has never seen code: what the rule does to their week")
     lisp_code: str = Field(description="exactly one (defrule ...) form, optionally preceded by (defun ...) helpers")
 
 
 class RuleCompileReply(_Strict):
     rules: List[RuleDraft] = Field(max_length=5)
-    unsupported: List[str] = Field(description="parts of the request that cannot be expressed as rules")
+    unsupported: List[str] = Field(description="parts of the request that cannot be expressed as rules, in the student's own words")
 
 
 COMPILER_PROMPT = r"""You compile a student's scheduling preferences into rules for Syllabix's sandboxed Common Lisp rule engine. A rule is evaluated for ONE candidate study block: TASK placed in SLOT.
@@ -277,6 +287,7 @@ GUIDANCE
 - "Not after 7 PM" and "until 7 PM" are about when a block ENDS (slot-end-hour); "not before 9 AM" and "from 9 AM on" are about when it starts (slot-hour).
 - Match courses case-insensitively. When the student names a kind of work ("problem sets"), you may also test the title with (search "problem set" (string-downcase (task-title task))).
 - Find exams with (search "exam" (string-downcase (event-title e))).
+- The student has never seen code. "summary" and "unsupported" are for them: short, plain words about their week, such as "No math after 7 PM." Never mention code, Lisp, nil, null, slots, scores or points there.
 - One rule per independent preference, at most 5. Anything you cannot express goes in "unsupported"; never guess.
 
 EXAMPLES

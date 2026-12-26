@@ -35,6 +35,8 @@ def test_docs_renders_in_every_theme(make_client, theme):
     assert copies == [text for text, _meaning in guide.QUICK_ADD] + ["/rule " + rule["code"] for rule in guide.RULES]
     for word in ("MCTS", "Lisp", "FSRS", ":hard", ":soft"):
         assert word in body
+    kinds = re.findall(r'<span class="doc-kind[^>]*>([^<]*)</span>', body)
+    assert kinds == [{"hard": "Rule", "soft": "Wish"}[rule["kind"]] for rule in guide.RULES]           # the Planner's words, not the code's
 
 
 def test_every_link_on_docs_leads_somewhere(client):

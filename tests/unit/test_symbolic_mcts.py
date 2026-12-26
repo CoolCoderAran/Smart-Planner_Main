@@ -239,7 +239,7 @@ def test_a_slow_rule_is_dropped_before_it_can_hold_the_server(monkeypatch):
         assert limit < clock[0] < limit + 0.1
         assert res.symbolic["errors"] == [{"rule": "slow", "error": "EvalTimeout: rule is too slow to check for every possible time"}]
         assert {r["name"]: r["disabled"] for r in res.symbolic["rules"]} == {"slow": True, "cheap": False}
-        assert any(w.startswith("Your rule “slow” was left out, because it doesn’t work: ") for w in res.warnings) and not res.options[0]["unscheduled"]
+        assert "Your rule “slow” was left out, because Syllabix couldn’t follow it." in res.warnings and not res.options[0]["unscheduled"]
 
 
 def test_a_busy_server_does_not_cost_a_student_their_rules(monkeypatch):
