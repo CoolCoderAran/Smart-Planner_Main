@@ -1,5 +1,4 @@
-{%- from 'partials/brand.html' import mark, wordmark -%}
-{# Landing-page footer + newsletter capture, shared by /about. Needs landing-home.js (newsletter component) and Alpine. #}
+{# The end of the landing page and of About, with the newsletter form. Needs the sprite (partials/icons.html), landing-home.js and Alpine. #}
     <footer class="border-t border-hair px-4 pb-10 pt-16 sm:px-6 sm:pt-20">
         <div class="mx-auto max-w-6xl">
 
@@ -28,7 +27,7 @@
                             <input id="newsletter-email" type="email" name="email" x-model="email"
                                    placeholder="you@school.edu" autocomplete="email" required
                                    :aria-invalid="state === 'error'" aria-describedby="newsletter-status"
-                                   class="h-11 min-w-0 flex-1 rounded-lg border border-hair bg-ink px-3.5 text-sm text-fg placeholder:text-mute focus:border-indigo-400/60 focus:outline-none focus:ring-2 focus:ring-indigo-500/30">
+                                   class="h-11 w-full min-w-0 shrink-0 rounded-lg border border-hair bg-ink px-3.5 text-base text-fg sm:w-auto sm:flex-1 sm:shrink sm:text-sm placeholder:text-mute focus:border-indigo-400/60 focus:outline-none focus:ring-2 focus:ring-indigo-500/30">
                             <button type="submit" :disabled="state === 'loading'"
                                     class="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-fg px-5 text-sm font-semibold text-ink transition-colors hover:bg-white disabled:cursor-wait disabled:opacity-80">
                                 <span x-show="state === 'loading'" x-cloak class="sp-spinner !border-zinc-400/40 !border-t-ink" aria-hidden="true"></span>
@@ -36,42 +35,23 @@
                             </button>
                         </form>
 
-                        <div x-show="state === 'success'" x-cloak class="flex items-start gap-3 rounded-xl border border-emerald-300/20 bg-emerald-300/[0.06] p-4">
-                            <span class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-400/20 text-emerald-300">
-                                <i data-lucide="check" class="h-3 w-3"></i>
-                            </span>
-                            <div>
-                                <p class="text-sm text-emerald-50" x-text="message"></p>
-                                <button type="button" @click="reset()" class="mt-1 text-xs text-emerald-200/80 underline underline-offset-2 hover:text-emerald-100">Use a different email</button>
+                        {# Always there, so that a screen reader hears what comes into it. #}
+                        <div role="status">
+                            <div x-show="state === 'success'" x-cloak class="flex items-start gap-3 rounded-xl border border-emerald-300/20 bg-emerald-300/[0.06] p-4">
+                                <span class="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-400/20 text-emerald-300">
+                                    <svg class="h-3 w-3" aria-hidden="true" focusable="false"><use href="#i-check"/></svg>
+                                </span>
+                                <div>
+                                    <p class="text-sm text-emerald-50" x-text="state === 'success' ? message : ''"></p>
+                                    <button type="button" @click="reset()" class="mt-1 inline-flex min-h-6 items-center text-xs text-emerald-200/80 underline underline-offset-2 hover:text-emerald-100">Use a different email</button>
+                                </div>
                             </div>
+                            <p id="newsletter-status" x-show="state === 'error'" x-cloak x-text="state === 'error' ? message : ''" class="mt-2.5 text-sm text-rose-300"></p>
                         </div>
-
-                        <p id="newsletter-status" role="status" aria-live="polite"
-                           x-show="state === 'error'" x-cloak x-text="message"
-                           class="mt-2.5 text-sm text-rose-300"></p>
                     </div>
                 </div>
             </div>
 
-            <div class="mt-12 flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
-                <a href="/" class="flex items-center gap-2.5" aria-label="Syllabix home">
-                    {{ mark(20) }}
-                    {{ wordmark('text-sm') }}
-                </a>
-
-                <nav class="flex flex-wrap gap-x-6 gap-y-2 text-sm" aria-label="Footer">
-                    <a href="/login" class="text-mute transition-colors hover:text-fg">Log in</a>
-                    <a href="/signup" class="text-mute transition-colors hover:text-fg">Sign up</a>
-                    <a href="/about" class="text-mute transition-colors hover:text-fg">About</a>
-                    <a href="/privacy" class="text-mute transition-colors hover:text-fg">Privacy</a>
-                    <a href="/terms" class="text-mute transition-colors hover:text-fg">Terms</a>
-                </nav>
-            </div>
-
-            <p class="mt-8 border-t border-hair pt-6 text-xs text-mute">&copy; 2026 Syllabix. All rights reserved.</p>
+            <div class="mt-12">{% include 'partials/site_links.html' %}</div>
         </div>
     </footer>
-
-
-
-

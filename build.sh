@@ -45,7 +45,8 @@ fi
 # own, it 500s a page later (this is how /about and every email silently broke),
 # so check them here.
 REQUIRED_FILES="
-templates/partials/site_header.html templates/partials/site_footer.html
+templates/partials/site_header.html templates/partials/site_footer.html templates/partials/site_links.html
+static/site.js static/vendor/alpine/alpine.min.js
 templates/partials/verify_banner.html templates/partials/icons.html
 templates/partials/brand.html templates/partials/head_icons.html templates/partials/app_rail.html
 templates/partials/page_open.html templates/partials/page_close.html templates/partials/theme_pill.html
@@ -64,6 +65,7 @@ backend/sample_seeder.py backend/terra_context.py backend/onboarding.py
 templates/docs.html static/docs.css static/docs.js backend/guide.py
 templates/partials/shortcuts.html templates/partials/shortcut_groups.html static/shortcuts.js
 templates/partials/demo_banner.html templates/partials/demo_button.html static/demo.js backend/demo.py
+templates/partials/focus_pill.html static/ticker.js
 templates/calendar.html static/calendar.js static/calendar.css static/shell.js
 backend/calendar_engine.py backend/calendar_hub.py backend/calendar_stats.py backend/secret_box.py
 backend/calendar_providers/__init__.py backend/calendar_providers/base.py backend/calendar_providers/google.py

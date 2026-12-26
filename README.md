@@ -14,7 +14,7 @@ around your calendar. You see why every block is where it is, and every change c
 - **Energy today**: low, okay or high. One tap on the dashboard makes the day lighter or gets ahead, within deadlines, rules and the
   student's daily limit. Only the latest level is stored.
 - **Rules** of one's own ("No math after 7 PM") in a small sandboxed Lisp
-- **Syllabus import** from a PDF or text, and **Terra**, a chat that proposes schedules (both need an OpenAI key). With an
+- **Syllabus import** from a PDF or text, and **Syllabix AI**, a chat that proposes schedules (both need an OpenAI key). With an
   AssemblyAI key the chat also has a microphone that turns what you say into a clean message.
 - **Calendars**: two-way sync with Google, Outlook and iCloud, and .ics links
 - **Weekly Reset**: a minute to see what got done and to move or archive the rest, without a word about what was missed

@@ -1,7 +1,7 @@
 {# On top of every page of the workspace, for guests of the demo only (backend/demo.py). Works without JavaScript. #}
 {% if user_prefs.demo %}
 <div class="demo-bar" role="region" aria-label="Demo Mode">
-    <p><strong>Demo Mode</strong> — changes reset automatically <span aria-hidden="true">•</span> <a href="/signup">Create a free account</a> to save.</p>
+    <p><strong>Demo Mode</strong> — changes reset automatically <span aria-hidden="true">•</span> <a href="/signup">Create a free account</a> for your own tasks.</p>
     <form action="/demo/exit" method="POST">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button type="submit" class="btn btn-ghost">Exit Demo</button>

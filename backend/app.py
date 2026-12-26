@@ -217,7 +217,7 @@ _NAV_SECTIONS = (
 @app.context_processor
 def inject_user_prefs():
     """Expose the signed-in user's display preferences to every template."""
-    return {"user_prefs": settings_store.request_prefs()}
+    return {"user_prefs": settings_store.request_prefs(), "this_year": datetime.now(timezone.utc).year}
 
 
 @app.template_filter("clock")

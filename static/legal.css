@@ -6,6 +6,8 @@
    which utility classes happen to be compiled.
    ========================================================================== */
 
+html { scroll-padding-top: 112px; }          /* the header and, on small screens, the table of contents below it */
+
 .lg-glow {
     position: absolute;
     inset: 0 0 auto 0;
@@ -110,14 +112,14 @@
     position: sticky;
     top: 56px;
     z-index: 40;
-    margin: 0 -16px;
+    margin: 0 -16px 20px;
     border-bottom: 1px solid var(--hair);
     background: rgba(9, 9, 11, 0.88);
     -webkit-backdrop-filter: blur(14px);
             backdrop-filter: blur(14px);
 }
 
-@media (min-width: 640px) { .lg-mtoc { margin: 0 -24px; } }
+@media (min-width: 640px) { .lg-mtoc { margin-inline: -24px; } }
 @media (min-width: 1024px) { .lg-mtoc { display: none; } }
 
 .lg-mtoc summary {
@@ -167,7 +169,6 @@
     font-size: 1.375rem;
     line-height: 1.25;
     font-weight: 700;
-    scroll-margin-top: 112px;
 }
 
 .lg-doc h2:first-of-type {
@@ -321,7 +322,8 @@
 
 /* ---- Small screens -------------------------------------------------------- */
 @media (max-width: 639px) {
-    .lg-doc h2 { font-size: 1.25rem; scroll-margin-top: 120px; }
+    html { scroll-padding-top: 120px; }
+    .lg-doc h2 { font-size: 1.25rem; }
     .lg-doc p.c, .lg-doc div.c { padding-left: 2.6rem; }
     .lg-doc .n { width: 2.2rem; }
     .lg-doc div.c ul, .lg-doc p.c + ul { margin-left: 2.6rem; }

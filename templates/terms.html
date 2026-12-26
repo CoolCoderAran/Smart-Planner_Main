@@ -23,7 +23,7 @@
 {% block title %}Terms of Service{% endblock %}
 {% block description %}The terms that govern your use of Syllabix: accounts, AI-generated schedules, your content, acceptable use, and liability.{% endblock %}
 {% block heading %}Terms of Service{% endblock %}
-{% block version %}3.1{% endblock %}
+{% block version %}3.2{% endblock %}
 
 {% block related %}
 <a href="/privacy" class="lg-btn">Read the Privacy Policy</a>
@@ -47,7 +47,7 @@
         <dt>“Account”</dt>
         <dd>the registration through which you access the Service, including its credentials and settings.</dd>
         <dt>“AI Features”</dt>
-        <dd>the automated scheduling logic and generative tools in the Service, including Syllabix Intelligence and the Syllabix AI assistant, and the task breakdowns, duration estimates, deadline risk scores, and automated schedules they produce.</dd>
+        <dd>the automated scheduling logic and generative tools in the Service, including the scheduler and the Syllabix AI assistant, and the task breakdowns, duration estimates, deadline risk scores, and automated schedules they produce.</dd>
         <dt>“Output”</dt>
         <dd>anything the AI Features generate for you.</dd>
         <dt>“Third-Party Services”</dt>
@@ -60,7 +60,7 @@
 
 <!-- 2 -->
 <h2 id="overview">2. Service Overview</h2>
-<p class="c"><span class="n">2.1</span>Syllabix provides a productivity suite featuring intelligent task scheduling, calendar synchronization, focus timers, performance analytics, and automated assistance through our proprietary Syllabix Intelligence engine.</p>
+<p class="c"><span class="n">2.1</span>Syllabix provides a productivity suite featuring intelligent task scheduling, calendar synchronization, focus timers, performance analytics, and automated assistance through our own scheduler and Syllabix AI.</p>
 <p class="c"><span class="n">2.2</span>The Service is hosted as a web application accessible through supported, modern web browsers. We may refine, update, or change the features of the Service to maintain performance and security.</p>
 
 <!-- 3 -->
@@ -76,7 +76,7 @@
 <div class="c"><span class="n">4.1</span>
     <p><strong>Prohibited conduct.</strong> To protect the integrity and security of the platform, you agree that you will not:</p>
     <ul>
-        <li>reverse engineer, decompile, inspect, or attempt to extract the source code or underlying architecture of the web application;</li>
+        <li>attack the running Service, or test its security without our written permission (its source code is open: see Section 8);</li>
         <li>bypass or attempt to exploit rate limits, usage quotas, security filters, or access controls enforced on server endpoints;</li>
         <li>introduce malicious code or scripts, or use automated scrapers, bots, or other mechanisms to harvest data from the Service;</li>
         <li>use the Service to distribute spam, unsolicited messages, or unlawful material;</li>
@@ -98,7 +98,7 @@
 <h2 id="ai-terms">5. AI Features &amp; No Academic Guarantee</h2>
 <p class="c"><span class="n">5.1</span><strong>Assistive tools only.</strong> The Service includes automated scheduling algorithms and generative artificial intelligence powered by large language models. The AI Features are provided strictly for organization and recommendation. Output relies on statistical models and may be inaccurate, incomplete, out of date, or unsuitable for your situation.</p>
 <p class="c"><span class="n">5.2</span><strong>Voice input.</strong> Text made from your voice can contain mistakes, and in Syllabix AI it is tidied up automatically, so it may not match what you said word for word. Check it before you send or save it, above all names, dates, and times. Record only yourself, not other people.</p>
-<p class="c"><span class="n">5.3</span><strong>No academic guarantee.</strong> Syllabix Intelligence, Syllabix AI, deadline risk scores (including any “on-track” percentage), and automated schedules are assistive planning tools. They are estimates, not facts, and they only know what you tell them. <strong>You remain solely responsible for verifying your actual course syllabi, exam dates and times, assignment requirements, and submission deadlines</strong> directly with your instructor or institution, and for completing and submitting your work on time. We do not guarantee any grade, outcome, or that a schedule will keep you “on track.”</p>
+<p class="c"><span class="n">5.3</span><strong>No academic guarantee.</strong> Syllabix AI, the scheduler, deadline risk scores (including any “on-track” percentage), and automated schedules are assistive planning tools. They are estimates, not facts, and they only know what you tell them. <strong>You remain solely responsible for verifying your actual course syllabi, exam dates and times, assignment requirements, and submission deadlines</strong> directly with your instructor or institution, and for completing and submitting your work on time. We do not guarantee any grade, outcome, or that a schedule will keep you “on track.”</p>
 <p class="c"><span class="n">5.4</span><strong>User autonomy.</strong> You acknowledge that AI-suggested schedules and task proposals are suggestions only, and you decide whether to accept them. To the maximum extent permitted by law, Syllabix is not responsible for missed deadlines, inaccurate time allocations, scheduling conflicts, or academic consequences that result from Output or from relying on it.</p>
 <p class="c"><span class="n">5.5</span><strong>Academic integrity.</strong> The Service is a planning tool. You are responsible for following your school’s rules on the use of AI tools and for the work you submit.</p>
 <p class="c"><span class="n">5.6</span><strong>Not professional advice.</strong> Output, including anything about workload, rest, or burnout, is general information. It is not medical, mental-health, or other professional advice.</p>
@@ -116,22 +116,24 @@
 <div class="c"><span class="n">7.1</span>
     <p><strong>Services we connect to.</strong> The Service works with Third-Party Services, including:</p>
     <ul>
-        <li><strong>Google Calendar</strong>, only if you choose to connect it, through Google’s OAuth consent screen;</li>
+        <li><strong>Google</strong>, only if you choose to log in with your Google Account;</li>
+        <li><strong>Google Calendar, Outlook, and iCloud Calendar</strong>, each only if you choose to connect it, and any calendar link that you add;</li>
         <li>an <strong>AI model provider</strong> (currently OpenAI) that processes requests made to the AI Features;</li>
         <li><strong>AssemblyAI</strong>, which turns your voice into text if you use the microphone in Syllabix AI;</li>
         <li>your <strong>browser’s own speech recognition</strong>, provided by the company that makes the browser, if you use the microphone on the dashboard or in the Planner;</li>
         <li><strong>hosting and database infrastructure</strong> (currently Render); and</li>
-        <li>where a feature that uses them is made available and you choose to use it: <strong>email delivery providers</strong> (for example, Resend), and <strong>wellness or wearable-data providers</strong>.</li>
+        <li><strong>email delivery providers</strong> (for example, Resend).</li>
     </ul>
 </div>
 <p class="c"><span class="n">7.2</span><strong>Their terms apply.</strong> Each Third-Party Service is governed by its own terms and privacy policy, not by these Terms. We do not control Third-Party Services and are not responsible for their content, availability, accuracy, or practices. Connecting one is your choice and your relationship with that provider.</p>
-<p class="c"><span class="n">7.3</span><strong>Disconnecting.</strong> You can disconnect Google Calendar in the Service at any time and can also revoke Syllabix’s access in your Google Account permissions. Features that depend on an integration may stop working when you disconnect it.</p>
+<p class="c"><span class="n">7.3</span><strong>Disconnecting.</strong> You can remove a connected calendar in the Service at any time and can also take Syllabix’s access back in your Google, Microsoft, or Apple account. Features that depend on an integration may stop working when you disconnect it.</p>
 <p class="c"><span class="n">7.4</span><strong>Changes outside our control.</strong> Providers may change, limit, or discontinue their services. We are not liable for any resulting loss of functionality.</p>
 
 <!-- 8 -->
 <h2 id="platform-ip">8. Platform Intellectual Property</h2>
-<p class="c"><span class="n">8.1</span>The visual interfaces, UI elements, branding, design systems, algorithms, database architectures, animations, and source code that make up Syllabix are the exclusive property of Syllabix and its licensors. You may not copy, duplicate, or adapt any portion of our visual design or code without our prior written authorization.</p>
-<p class="c"><span class="n">8.2</span>Subject to these Terms, we grant you a limited, revocable, non-exclusive, non-transferable right to use the Service for your own personal planning.</p>
+<p class="c"><span class="n">8.1</span><strong>Open source.</strong> The source code of Syllabix is <a href="https://github.com/CoolCoderAran/Smart-Planner_Main" target="_blank" rel="noopener noreferrer">public</a> under the GNU Affero General Public License, version 3. You may use, study, share, and change it under the conditions of that license, and nothing in these Terms limits the rights that it gives you.</p>
+<p class="c"><span class="n">8.2</span><strong>Our name.</strong> That license does not cover the name “Syllabix” and its logo as signs of our Service. Do not use them for a service of your own, or in a way that suggests that we stand behind it, without our prior written permission.</p>
+<p class="c"><span class="n">8.3</span><strong>The hosted Service.</strong> Subject to these Terms, we grant you a limited, revocable, non-exclusive, non-transferable right to use the Service for your own personal planning.</p>
 
 <!-- 9 -->
 <h2 id="dmca">9. Copyright &amp; DMCA</h2>
@@ -150,11 +152,11 @@
 <!-- 10 -->
 <h2 id="availability">10. Service Availability</h2>
 <p class="c"><span class="n">10.1</span>We work to keep the Service available, but we do not guarantee uninterrupted or error-free operation. The platform may undergo scheduled maintenance, infrastructure upgrades, or emergency security patching that causes temporary interruptions.</p>
-<p class="c"><span class="n">10.2</span>We may add, change, or remove features, including AI Features, at any time. Because the Service may be unavailable or change, we encourage you to keep your own copy of anything important. You can export your tasks, events, and focus history from your account settings.</p>
+<p class="c"><span class="n">10.2</span>We may add, change, or remove features, including AI Features, at any time. Because the Service may be unavailable or change, we encourage you to keep your own copy of anything important. You can export your tasks, events, focus history, rules, and Syllabix AI conversations from your account settings.</p>
 
 <!-- 11 -->
 <h2 id="termination">11. Suspension &amp; Termination</h2>
-<p class="c"><span class="n">11.1</span><strong>By you.</strong> You may stop using the Service and delete your Account at any time from your account settings. You will be asked to confirm with your password and by typing DELETE. You can export your data first.</p>
+<p class="c"><span class="n">11.1</span><strong>By you.</strong> You may stop using the Service and delete your Account at any time from your account settings. You will be asked to confirm by typing DELETE and, if your Account has a password, by entering it. You can export your data first.</p>
 <p class="c"><span class="n">11.2</span><strong>By us.</strong> We may suspend or terminate your access immediately, without prior notice, if we determine that you have violated these Terms, compromised platform security, abused usage limits, or attempted to misuse our API endpoints. Where it is practical and lawful, and no security or legal reason prevents it, we will give you a reasonable opportunity to export your data.</p>
 <p class="c"><span class="n">11.3</span><strong>What happens to your data.</strong> When an Account is deleted, your personal task records and account credentials are permanently purged from our active production databases, as described in the <a href="/privacy#retention">Privacy Policy</a>. Copies that exist only in provider-managed backups are overwritten in the ordinary backup cycle.</p>
 <p class="c"><span class="n">11.4</span><strong>Survival.</strong> Sections that by their nature should survive termination will survive, including Sections 5, 6.1, 8, 12, 13, 14, 15, and 16.</p>

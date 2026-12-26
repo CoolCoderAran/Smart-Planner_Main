@@ -21,7 +21,7 @@ import throttle
 from support.fakes import completion
 from support.mailbox import MailServer
 
-BANNER = "Demo Mode — changes reset automatically • Create a free account to save."
+BANNER = "Demo Mode — changes reset automatically • Create a free account for your own tasks."
 PAGES = ["/dashboard", "/planner", "/calendar", "/ai", "/focus", "/analytics", "/weekly-reset", "/docs", "/settings"]
 # Every address that is closed to guests. A new one belongs into demo.OPEN if it only touches the account that asks, else here.
 CLOSED = {

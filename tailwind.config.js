@@ -24,6 +24,7 @@ module.exports = {
     './templates/partials/brand.html',
     './templates/partials/site_header.html',
     './templates/partials/site_footer.html',
+    './templates/partials/site_links.html',
     // Dashboard workspace
     './templates/dashboard.html',
     './templates/calendar.html',

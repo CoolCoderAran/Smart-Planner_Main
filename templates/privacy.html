@@ -19,7 +19,7 @@
 {% block title %}Privacy Policy{% endblock %}
 {% block description %}What Syllabix collects, how it is used, and the controls you have. Your syllabi, schedules, and voice transcripts are never sold or used to train public AI models.{% endblock %}
 {% block heading %}Privacy Policy{% endblock %}
-{% block version %}3.1{% endblock %}
+{% block version %}3.2{% endblock %}
 
 {% block related %}
 <a href="/terms" class="lg-btn">Read the Terms of Service</a>
@@ -37,7 +37,7 @@
 <!-- 1 -->
 <h2 id="overview">1. Overview &amp; Scope</h2>
 <p class="c"><span class="n">1.1</span>This Privacy Policy applies to information collected through the Syllabix web platform. By creating an account or using our web services, you acknowledge that you have read and understood how your personal information is handled as described here. Our <a href="/terms">Terms of Service</a> govern your use of the Service.</p>
-<p class="c"><span class="n">1.2</span>Some features described below, such as the microphone in Syllabix AI, wellness integrations, and email delivery, are optional and may not be available in your account yet. Where that is the case, the text tells you how we will handle the data <em>if and when you use</em> the feature.</p>
+<p class="c"><span class="n">1.2</span>Some features described below, such as the microphone in Syllabix AI, connected calendars, and email delivery, are optional and may not be available in your account yet. Where that is the case, the text tells you how we will handle the data <em>if and when you use</em> the feature.</p>
 
 <!-- 2 -->
 <h2 id="data-collection">2. Information We Collect</h2>
@@ -45,17 +45,17 @@
 
 <h3>2.1 Account &amp; authentication data</h3>
 <ul>
-    <li><strong>Account details:</strong> username, email address, display name, timezone, and your profile and display preferences.</li>
+    <li><strong>Account details:</strong> username, email address, display name, time zone, and your profile and display preferences.</li>
     <li><strong>Credentials:</strong> your password, stored only as a salted hash. We never store or see your password in readable form.</li>
     <li><strong>Verification status:</strong> whether your email address has been verified, where email verification is enabled.</li>
-    <li><strong>Connected-account identifiers:</strong> if you connect a Google account, the identifiers and tokens Google issues for that connection (see 2.5). We do not use Google to sign you in.</li>
+    <li><strong>Google login</strong> (only if you choose “Continue with Google”): Google tells us your name, your email address, and the number of your Google Account. We ask for nothing else, and Google does not tell us your password. This login gives us no access to your Google Calendar: that is a separate permission (see 2.5).</li>
     <li><strong>The demo:</strong> if you try the demo, we create a temporary account with a random name and sample data. We do not ask for your name or email address (see Section 8).</li>
 </ul>
 
 <h3>2.2 Academic &amp; planner data</h3>
 <ul>
-    <li><strong>User Content:</strong> tasks, subtasks, notes, course or subject titles, assignment deadlines, estimated durations, priorities, calendar events, and any syllabus text you enter or paste.</li>
-    <li><strong>Focus sessions:</strong> session start and end times, durations, modes, and any note you add.</li>
+    <li><strong>User Content:</strong> tasks, subtasks, notes, course or subject titles, assignment deadlines, estimated durations, priorities, calendar events, scheduling rules, how well you remembered something in a review, and any syllabus you upload or paste.</li>
+    <li><strong>Focus sessions:</strong> session start and end times, durations, modes, any note you add, and your notepad in Focus Mode.</li>
     <li><strong>Schedule history:</strong> completion status and timestamps, and the schedules and task proposals you accept or change.</li>
     <li><strong>Deleted items:</strong> when you delete a task or event, it may be hidden from you before it is permanently removed. See Section 8.</li>
 </ul>
@@ -77,9 +77,12 @@
 
 <h3>2.5 Optional context &amp; integrations</h3>
 <ul>
-    <li><strong>Google Calendar</strong> (only if you connect it): with your permission we read your calendar events and, when you ask us to, create, update, or delete events. We request read access and event-editing access only. The access and refresh tokens Google provides are stored in our database and used only to act on your behalf.</li>
+    <li><strong>Google Calendar and Outlook</strong> (only if you connect them): with your permission we read your calendar events and, when you ask us to, create, update, or delete events. From Google we request read access and event-editing access only. From Microsoft we request access to your calendars and to your basic profile, which tells us the address of the account.</li>
+    <li><strong>iCloud Calendar</strong> (only if you connect it): we store your Apple Account address and the app-specific password that you create for Syllabix. Do not give us your normal Apple password: we never ask for it.</li>
+    <li><strong>Calendar links and files</strong> (only if you add them): the address of a calendar link, for example from your school, and the events in it or in the .ics file you upload.</li>
+    <li><strong>Your own calendar link</strong> (only if you create one): anyone who has this private link can see the events in it, without an account. You can replace it or switch it off at any time.</li>
+    <li>The access keys that Google and Microsoft give us, your app-specific password, and the addresses of calendar links are <strong>encrypted</strong> in our database and used only to act on your behalf.</li>
     <li><strong>Today’s energy</strong> (only if you pick a level on the dashboard): low, okay, or high. We use it to plan your study blocks for that day and for nothing else. Only your latest choice is stored, not a history of them, and it is not sent to any third party.</li>
-    <li><strong>Wellness or readiness data</strong> (optional, and only if the feature is offered and you enable it): information such as sleep or readiness indicators from a provider you connect, used only to adjust your plans. You can disconnect it at any time.</li>
 </ul>
 
 <h3>2.6 Newsletter &amp; transactional email</h3>
@@ -127,9 +130,9 @@
 
 <!-- 4 -->
 <h2 id="ai-data">4. AI Processing</h2>
-<p class="c"><span class="n">4.1</span>Our AI tools (Syllabix AI and Syllabix Intelligence) analyze the text you submit, your deadlines, and your task constraints to generate automated schedules and prioritize your workload.</p>
+<p class="c"><span class="n">4.1</span>Two different tools help you plan. <strong>Syllabix AI</strong> (the chat, the syllabus import, and, when you ask for it, rules and tasks that you describe in your own words) uses a language model. The <strong>scheduler</strong> behind “Rebalance week” and “Rescue my week” is our own program. It runs on our own servers, and nothing it uses is sent to an AI provider.</p>
 <p class="c"><span class="n">4.2</span><strong>Processing scope.</strong> The messages and task context you submit for AI analysis are processed exclusively to generate contextual schedules, task estimates, and insights for you.</p>
-<p class="c"><span class="n">4.3</span><strong>Model provider.</strong> To do this we send the relevant request to a third-party AI model provider (currently OpenAI) through its business API. That provider processes the data under its API terms, which at the time of writing state that data sent through the API is not used to train its models by default. We do not opt in to any training or data-sharing program.</p>
+<p class="c"><span class="n">4.3</span><strong>Model provider.</strong> When you use Syllabix AI, we send the relevant request to a third-party AI model provider (currently OpenAI) through its business API. That provider processes the data under its API terms, which at the time of writing state that data sent through the API is not used to train its models by default. We do not opt in to any training or data-sharing program.</p>
 <p class="c"><span class="n">4.4</span><strong>Voice provider.</strong> If you use the microphone in Syllabix AI, AssemblyAI turns your recording into text, as described in Section 2.4. It receives neither your chat history nor your tasks.</p>
 <p class="c"><span class="n">4.5</span><strong>No ad targeting.</strong> Data processed through AI Features is never used for targeted advertising, marketing profiles, or data-broker distribution.</p>
 
@@ -137,7 +140,7 @@
 <h2 id="data-sharing">5. Information Sharing &amp; Disclosure</h2>
 <p class="c"><span class="n">5.1</span>Syllabix does not sell, rent, or trade your personal data. We disclose personal data only in these limited circumstances:</p>
 <ul>
-    <li><strong>Service providers:</strong> we share what is necessary with vetted infrastructure and technology partners so that we can host and deliver the Service: cloud and database hosting (currently Render), the AI model provider (Section 4), and, when you use the related feature, Google (Calendar), AssemblyAI (the microphone in Syllabix AI), or an email delivery provider. They may use the data only to provide their service to us.</li>
+    <li><strong>Service providers:</strong> we share what is necessary with vetted infrastructure and technology partners so that we can host and deliver the Service: cloud and database hosting (currently Render), the AI model provider (Section 4), and, when you use the related feature, Google (login and Calendar), Microsoft (Outlook), Apple (iCloud Calendar), AssemblyAI (the microphone in Syllabix AI), or an email delivery provider. They may use the data only to provide their service to us.</li>
     <li><strong>Legal obligations:</strong> we may disclose data if required by a court order, subpoena, or lawful government investigation.</li>
     <li><strong>Platform protection:</strong> we may disclose information when necessary to enforce our Terms of Service or to protect the security and safety of our servers and users.</li>
 </ul>
@@ -147,7 +150,7 @@
 <p class="c"><span class="n">6.1</span><strong>What we use.</strong> Syllabix uses essential HTTP cookies and browser storage (such as sessionStorage and localStorage) to keep you signed in, store your theme and display preferences, and remember interface state, such as a focus session in progress, on your own device.</p>
 <p class="c"><span class="n">6.2</span><strong>Session cookie.</strong> Our session cookie is marked HttpOnly and SameSite=Lax, and Secure in production.</p>
 <p class="c"><span class="n">6.3</span><strong>No tracking.</strong> We do not use advertising cookies or third-party analytics or tracking scripts.</p>
-<p class="c"><span class="n">6.4</span><strong>Content delivery.</strong> Our public pages load fonts and open-source scripts from content delivery networks (such as Google Fonts, jsDelivr, and unpkg). Those providers receive your IP address and browser details when your browser fetches those files.</p>
+<p class="c"><span class="n">6.4</span><strong>Fonts.</strong> All our pages load their typeface from Google Fonts. Google receives your IP address and browser details when your browser fetches it. Everything else on our pages, including all scripts, comes from our own server.</p>
 <p class="c"><span class="n">6.5</span><strong>Your controls.</strong> You can manage cookies in your browser settings, though blocking essential cookies will stop the Service from working properly.</p>
 
 <!-- 7 -->
@@ -158,8 +161,10 @@
         <li>encryption in transit (HTTPS/TLS);</li>
         <li>salted hashing of passwords, so they are never stored in readable form;</li>
         <li>access-controlled PostgreSQL database storage, with privileges restricted to backend operations;</li>
-        <li>CSRF protection, hardened session cookies, and per-user rate limits on AI requests; and</li>
-        <li>per-user scoping so that your data is only returned to your own signed-in session.</li>
+        <li>encryption of the keys and passwords of connected calendars;</li>
+        <li>CSRF protection, hardened session cookies, and per-user rate limits on AI requests;</li>
+        <li>your password as a condition for changing your email address, and a message to the old address with a link that undoes the change for seven days; and</li>
+        <li>per-user scoping so that your data is only returned to your own logged-in session.</li>
     </ul>
 </div>
 <p class="c"><span class="n">7.2</span>No method of transmission or storage is completely secure, and we cannot guarantee absolute security. Please use a strong, unique password. If you believe your account has been compromised, contact us right away.</p>
@@ -167,10 +172,10 @@
 <!-- 8 -->
 <h2 id="retention">8. Data Retention &amp; Deletion</h2>
 <p class="c"><span class="n">8.1</span><strong>While your account is active.</strong> We keep your account data and User Content for as long as your account remains active.</p>
-<p class="c"><span class="n">8.2</span><strong>Delete your account yourself.</strong> You can permanently delete your account from your account settings. You will be asked to confirm with your password and by typing DELETE. Deletion removes your account, tasks, events, focus history, Syllabix AI conversations, preferences, connected Google Calendar tokens, and your newsletter subscription from our primary database. If you would rather we do it for you, contact us using Section 13 and we will verify your request and complete it.</p>
+<p class="c"><span class="n">8.2</span><strong>Delete your account yourself.</strong> You can permanently delete your account from your account settings. You will be asked to confirm by typing DELETE and, if your account has a password, by entering it. Deletion removes your account, tasks, events, rules, focus history, notes, Syllabix AI conversations, preferences, connected calendars with their keys and passwords, and your newsletter subscription from our primary database. If you would rather we do it for you, contact us using Section 13 and we will verify your request and complete it.</p>
 <p class="c"><span class="n">8.3</span><strong>Items you delete along the way.</strong> Tasks and events you delete inside the app may be retained in a hidden state until your account is deleted. If you want something removed sooner, contact us. Syllabix AI conversations are not kept that way: the ones you delete in the assistant, or all at once in your account settings, are removed from our primary database immediately.</p>
 <p class="c"><span class="n">8.4</span><strong>Backups and logs.</strong> Copies that exist only in provider-managed backups are overwritten in the ordinary backup cycle. We may retain limited records where needed to meet legal obligations, resolve disputes, or keep the Service secure.</p>
-<p class="c"><span class="n">8.5</span><strong>Disconnecting an integration.</strong> Disconnecting Google Calendar in the Service removes the stored access tokens from our database. You can also revoke access in your Google Account permissions.</p>
+<p class="c"><span class="n">8.5</span><strong>Disconnecting a calendar.</strong> When you remove a calendar (Google, Outlook, iCloud, or a calendar link) in the Service, we delete its access keys, password, or address from our database, and with them the events that came from it. What you made in Syllabix stays. You can also take the permission back in your Google, Microsoft, or Apple account.</p>
 <p class="c"><span class="n">8.6</span><strong>Voice recordings.</strong> We do not store them. A recording made in Syllabix AI is in our server’s memory only until AssemblyAI has answered. The text is stored only if you send it, as part of your chat history.</p>
 <p class="c"><span class="n">8.7</span><strong>The demo.</strong> “Exit Demo” deletes the temporary account and everything you entered in it immediately. Otherwise the demo ends after 24 hours, and its account is deleted the next time our cleanup runs.</p>
 
@@ -180,13 +185,13 @@
     <p>Depending on where you live, you may have specific rights over your personal data. Whatever your location, we give you these controls:</p>
     <dl>
         <dt>Access and export</dt>
-        <dd>See the data we hold about you and download your tasks, events, focus sessions, profile, and settings as a JSON or CSV file from your account settings.</dd>
+        <dd>See the data we hold about you and download your tasks, events, focus sessions, rules, reviews, notes, Syllabix AI conversations, badges, feedback, profile, and settings as a JSON or CSV file from your account settings.</dd>
         <dt>Correction</dt>
         <dd>Update inaccurate account details in your settings.</dd>
         <dt>Deletion</dt>
         <dd>Permanently delete your account and associated planner data (Section 8).</dd>
         <dt>Revoke third-party access</dt>
-        <dd>Disconnect Google Calendar or any other integration at any time, in the Service and in the third party’s own permission settings.</dd>
+        <dd>Remove a connected calendar at any time, in the Service and in the third party’s own permission settings.</dd>
         <dt>Email choices</dt>
         <dd>Unsubscribe from our newsletter at any time, or ask us to remove your address.</dd>
     </dl>

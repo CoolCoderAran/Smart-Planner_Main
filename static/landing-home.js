@@ -53,8 +53,8 @@
             constraints: ['No mornings', 'Work Sat 10\u20134'],
             risk: 98,
             unplanned: 41,
-            summary: '5 tasks became 14 subtasks across 18.5 hours, with 2 recovery blocks.',
-            more: 8,
+            summary: '5 tasks became 14 subtasks across 19 hours, with 2 recovery blocks.',
+            more: 10,
             week: [
                 { d: 'M', h: 3.5 },
                 { d: 'T', h: 3.5 },
@@ -90,15 +90,15 @@
                 { t: 'STAT 110 PS7',        w: 'Mon 11:59 PM' },
                 { t: 'Reflection post',     w: 'Tue 9:00 AM' },
                 { t: 'Ch. 14 reading',      w: 'Before Wed' },
-                { t: 'Peer reviews (2)',    w: 'Wed' },
+                { t: 'Peer reviews (2)',    w: 'Wed 10:00 AM' },
                 { t: 'Midterm II',          w: 'Thu' },
                 { t: 'Research proposal',   w: 'Fri' }
             ],
-            constraints: ['Class Mon/Wed/Fri 10\u201311:30', 'Gym Tue/Thu 5\u20136 PM'],
+            constraints: ['Class Mon/Wed/Fri 10\u201311:30 (calendar)', 'Gym Tue/Thu 5\u20136 PM (calendar)'],
             risk: 96,
             unplanned: 37,
-            summary: '6 tasks became 17 subtasks across 22 hours, with 2 recovery blocks.',
-            more: 11,
+            summary: '6 tasks became 17 subtasks across 21.5 hours, with 2 recovery blocks.',
+            more: 13,
             week: [
                 { d: 'M', h: 3.5, due: true },
                 { d: 'T', h: 4,   due: true },
@@ -112,8 +112,8 @@
                 { day: 'Mon', time: '4:00\u20134:45 PM', title: 'Ch. 14 reading, pp. 402\u2013431',     parent: 'PSYC 201', course: 'psyc', split: '1/2', load: 'moderate' },
                 { day: 'Mon', time: '7:00\u20138:00 PM', title: 'PS7 problems 4\u20136, then submit',   parent: 'STAT 110', course: 'stat', split: '3/3', load: 'deep' },
                 { day: 'Tue', time: '7:45\u20138:30 AM', title: 'Reflection post, submit by 9:00',     parent: 'PSYC 201', course: 'psyc', split: '1/1', load: 'moderate' },
+                { day: 'Tue', time: '3:00\u20134:00 PM', title: 'Peer review: proposal 1 of 2',        parent: 'PSYC 201', course: 'psyc', split: '1/2', load: 'moderate' },
                 { day: 'Tue', time: '7:00\u20138:30 PM', title: 'Midterm II: Ch. 9\u201310 active recall', parent: 'PSYC 201', course: 'psyc', split: '1/4', load: 'deep' },
-                { day: 'Wed', time: '3:00\u20134:00 PM', title: 'Peer review: proposal 1 of 2',        parent: 'PSYC 201', course: 'psyc', split: '1/2', load: 'moderate' },
                 { day: 'Wed', time: '7:00\u20138:30 PM', title: 'Midterm II: mock exam, timed',        parent: 'PSYC 201', course: 'psyc', split: '3/4', load: 'deep' }
             ]
         },
@@ -136,7 +136,7 @@
             constraints: ['Practice until 6 PM daily', 'Sat night blocked'],
             risk: 94,
             unplanned: 29,
-            summary: '3 tasks became 11 subtasks across 16 hours, with a catch-up buffer.',
+            summary: '3 tasks became 10 subtasks across 13 hours, with a catch-up buffer.',
             more: 5,
             week: [
                 { d: 'M', h: 1.75 },
@@ -144,8 +144,8 @@
                 { d: 'W', h: 2.5 },
                 { d: 'T', h: 1, due: true },
                 { d: 'F', h: 2.5 },
-                { d: 'S', h: 2.5 },
-                { d: 'S', h: 3.5 }
+                { d: 'S', h: 0 },
+                { d: 'S', h: 3.25 }
             ],
             blocks: [
                 { day: 'Mon', time: '6:30\u20136:45 PM', title: 'Email Prof. Okafor about the extension', parent: 'History', course: 'hist', split: '1/1', load: 'light' },
@@ -153,7 +153,7 @@
                 { day: 'Tue', time: '6:30\u20138:00 PM', title: 'Midterm review: stoichiometry sets',     parent: 'Chem',    course: 'chem', split: '1/4', load: 'deep' },
                 { day: 'Wed', time: '6:30\u20138:00 PM', title: 'Mock midterm, timed',                    parent: 'Chem',    course: 'chem', split: '3/4', load: 'deep' },
                 { day: 'Wed', time: '8:30\u20139:00 PM', title: 'Catch-up buffer, nothing assigned',      parent: 'Buffer',  course: 'life', split: '',    load: 'recovery' },
-                { day: 'Sun', time: '2:00\u20134:00 PM', title: 'Draft pages 1\u20135',                   parent: 'History', course: 'hist', split: '3/5', load: 'deep' }
+                { day: 'Sun', time: '6:30\u20138:30 PM', title: 'Draft pages 1\u20135',                   parent: 'History', course: 'hist', split: '3/5', load: 'deep' }
             ]
         }
     ];
@@ -211,7 +211,6 @@
                         self.run += 1;
                         self.running = false;
                         self.tweenRisk(self.current.risk);
-                        if (window.lucide) { window.lucide.createIcons(); }
                     }, 420);
                 },
 
@@ -315,24 +314,9 @@
                     } catch (err) {
                         this.state = 'error';
                         this.message = 'Couldn\u2019t reach the server. Check your connection and try again.';
-                    } finally {
-                        this.$nextTick(function () {
-                            if (window.lucide) { window.lucide.createIcons(); }
-                        });
                     }
                 }
             };
         });
     });
-
-    /* ----------------------------------------------------------------------
-       Lucide icons (static ones). Runs after all deferred scripts have loaded.
-       ---------------------------------------------------------------------- */
-    document.addEventListener('DOMContentLoaded', function () {
-        if (window.lucide) { window.lucide.createIcons(); }
-    });
 })();
-
-
-
-

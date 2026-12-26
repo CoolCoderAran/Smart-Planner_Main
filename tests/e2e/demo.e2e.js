@@ -10,7 +10,7 @@ setTimeout(() => { console.log("FAIL watchdog: the demo checks hung"); process.e
 const THEMES = ["obsidian", "modern", "glass", "midnight"];
 const DESKTOP = { width: 1440, height: 900 }, PHONE = { width: 375, height: 812 };
 const PAGES = ["/planner", "/dashboard", "/calendar", "/ai", "/focus", "/analytics", "/weekly-reset", "/docs", "/settings"];
-const BANNER = "Demo Mode — changes reset automatically • Create a free account to save.";
+const BANNER = "Demo Mode — changes reset automatically • Create a free account for your own tasks.";
 const calm = "*, *::before, *::after { transition: none !important; animation: none !important; }";
 const none = (name, list) => check(name, list.length === 0, list.slice(0, 4).join(" | "));
 const wear = (page, theme) => page.evaluate(t => document.documentElement.setAttribute("data-theme", t), theme);

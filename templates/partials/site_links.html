@@ -1,0 +1,17 @@
+{%- from 'partials/brand.html' import mark, wordmark -%}
+{# The last lines of every public page: who this is, where to go, whose work it is. #}
+<div class="flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
+    <a href="/" class="flex items-center gap-2.5" aria-label="Syllabix home">
+        {{ mark(20) }}
+        {{ wordmark('text-sm') }}
+    </a>
+
+    <nav class="flex flex-wrap gap-x-6 gap-y-2 text-sm" aria-label="Footer">
+        {% for href, label in ([('/dashboard', 'Dashboard'), ('/settings', 'Settings')] if user_prefs.authenticated and not user_prefs.demo else [('/login', 'Log in'), ('/signup', 'Sign up')])
+            + [('/about', 'About'), ('/contact', 'Contact'), ('/privacy', 'Privacy'), ('/terms', 'Terms')] %}
+        <a href="{{ href }}" class="inline-flex min-h-6 items-center text-mute transition-colors hover:text-fg">{{ label }}</a>
+        {% endfor %}
+    </nav>
+</div>
+
+<p class="mt-8 border-t border-hair pt-6 text-xs text-mute">&copy; {{ this_year }} Syllabix. Open source under the <a href="https://github.com/CoolCoderAran/Smart-Planner_Main" target="_blank" rel="noopener noreferrer" class="underline decoration-white/25 underline-offset-2 hover:text-fg">AGPL-3.0</a>.</p>

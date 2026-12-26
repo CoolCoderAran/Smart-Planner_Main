@@ -5,7 +5,7 @@
     {% include 'partials/head_icons.html' %}
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>About — Syllabix</title>
-    <meta name="description" content="Why static to-do lists and rigid calendars fail students in crunch weeks, and the three principles behind Syllabix Intelligence.">
+    <meta name="description" content="Why static to-do lists and rigid calendars fail students in crunch weeks, and the three principles behind Syllabix.">
     <meta name="theme-color" content="#09090B">
     <meta name="color-scheme" content="dark">
 
@@ -20,13 +20,14 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='about.css') }}">
 
     <!-- Order matters: the footer's newsletter component must register before Alpine boots -->
+    <script defer src="{{ url_for('static', filename='site.js') }}"></script>
     <script defer src="{{ url_for('static', filename='landing-home.js') }}"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
-    <script defer src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+    <script defer src="{{ url_for('static', filename='vendor/alpine/alpine.min.js') }}"></script>
 </head>
 <body class="bg-ink font-sans text-mute antialiased">
 
-{% include "partials/site_header.html" %}
+{% include 'partials/icons.html' %}
+{% include 'partials/site_header.html' %}
 
 <main>
 
@@ -43,8 +44,8 @@
             <p class="ab-lede mt-7 max-w-2xl">
                 To-do lists treat every task as the same size. Calendars treat every hour as the same hour.
                 In a crunch week, neither survives contact with reality.
-                <strong>Syllabix Intelligence</strong> treats your time, energy, and deadlines as one living system,
-                and re-plans the moment it moves.
+                <strong>Syllabix</strong> treats your time, energy, and deadlines as one living system.
+                When it moves, one click plans it again.
             </p>
         </div>
     </section>
@@ -70,14 +71,14 @@
             </div>
 
             <p class="ab-system mt-16 max-w-4xl sm:mt-20">
-                A living system re-balances when a block runs long or a deadline moves.
+                A living system finds its balance again when a block runs long or a deadline moves.
                 <span>It shows its reasoning, and it never moves anything without you.</span>
             </p>
         </div>
     </section>
 
     <!-- ===================== 2. THE THREE PRINCIPLES ===================== -->
-    <section id="principles" class="scroll-mt-14 px-4 py-24 sm:px-6 sm:py-32">
+    <section id="principles" class="px-4 py-24 sm:px-6 sm:py-32">
         <div class="mx-auto max-w-6xl">
             <h2 class="max-w-2xl text-balance text-3xl font-bold leading-tight sm:text-5xl">Three principles we won’t trade away</h2>
             <p class="mt-4 max-w-xl text-base leading-relaxed text-mute sm:text-lg">
@@ -87,7 +88,7 @@
             <div class="ab-principles mt-12 sm:mt-16">
 
                 <article class="ab-principle">
-                    <span class="ab-glyph" aria-hidden="true"><i data-lucide="inbox" class="h-[18px] w-[18px]"></i></span>
+                    <span class="ab-glyph" aria-hidden="true"><svg class="h-[18px] w-[18px]" aria-hidden="true" focusable="false"><use href="#i-inbox"/></svg></span>
                     <h3>Zero-Friction Capture</h3>
                     <p>Planning dies at the input box. If getting a task in takes effort, students stop doing it. So Syllabix is built to take the mess as it comes: a pasted syllabus, a spoken brain-dump, a deadline that changed at 11 PM.</p>
                     <ul>
@@ -97,9 +98,9 @@
                 </article>
 
                 <article class="ab-principle">
-                    <span class="ab-glyph" aria-hidden="true"><i data-lucide="activity" class="h-[18px] w-[18px]"></i></span>
-                    <h3>Context-Aware Pacing (Syllabix Intelligence)</h3>
-                    <p>Syllabix Intelligence schedules around how you really work: the energy you have today, how fast you actually finish things, and the risk of burning out before the deadline does. Wishful thinking is not a planning input.</p>
+                    <span class="ab-glyph" aria-hidden="true"><svg class="h-[18px] w-[18px]" aria-hidden="true" focusable="false"><use href="#i-activity"/></svg></span>
+                    <h3>Context-Aware Pacing</h3>
+                    <p>Syllabix schedules around how you really work: the energy you have today, how fast you actually finish things, and the risk of burning out before the deadline does. Wishful thinking is not a planning input.</p>
                     <ul>
                         <li>Pacing follows your velocity, not your optimism.</li>
                         <li>Burnout risk is a constraint, not an afterthought.</li>
@@ -107,9 +108,9 @@
                 </article>
 
                 <article class="ab-principle">
-                    <span class="ab-glyph" aria-hidden="true"><i data-lucide="shield-check" class="h-[18px] w-[18px]"></i></span>
+                    <span class="ab-glyph" aria-hidden="true"><svg class="h-[18px] w-[18px]" aria-hidden="true" focusable="false"><use href="#i-shield-check"/></svg></span>
                     <h3>Deterministic Control</h3>
-                    <p>The schedule is never a black box. Every placement has a reason you can read, every suggestion waits for your approval, and every change should be one click to reverse. Your data stays yours: never sold, never used to train public models.</p>
+                    <p>The schedule is never a black box. Every placement has a reason you can read. Nothing is planned before you ask for it, what Syllabix AI suggests waits for your approval, and one click takes a plan back. Your data stays yours: never sold, never used to train public models.</p>
                     <ul>
                         <li>Transparent by default, reversible by design.</li>
                         <li>Private by commitment. <a href="/privacy">Read the policy</a>.</li>
@@ -125,18 +126,19 @@
             <div class="ab-cta px-6 py-14 text-center sm:px-12 sm:py-20">
                 <h2 class="mx-auto max-w-2xl text-balance text-3xl font-bold leading-tight sm:text-5xl">See your own week, simulated.</h2>
                 <p class="mx-auto mt-4 max-w-lg text-base leading-relaxed text-mute sm:text-lg">
-                    Paste a messy list into the live demo and watch it become a schedule. No account needed.
+                    Pick a messy list in the live demo and watch it become a schedule. No account needed.
                 </p>
 
                 <div class="mt-8 flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:items-center">
                     <a href="/#demo"
                        class="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-hair bg-white/[0.03] px-5 text-sm font-semibold text-fg transition-colors hover:bg-white/[0.07]">
-                        <i data-lucide="play" class="h-3.5 w-3.5"></i>
+                        <svg class="h-3.5 w-3.5" aria-hidden="true" focusable="false"><use href="#i-play"/></svg>
                         Try the live demo
                     </a>
-                    <a href="/signup"
+                    {% set member = user_prefs.authenticated and not user_prefs.demo %}
+                    <a href="{{ '/dashboard' if member else '/signup' }}"
                        class="inline-flex h-11 items-center justify-center rounded-lg bg-fg px-6 text-sm font-semibold text-ink transition-colors hover:bg-white">
-                        Create a free workspace
+                        {{ 'Open your dashboard' if member else 'Create a free workspace' }}
                     </a>
                 </div>
 
@@ -149,11 +151,7 @@
     </section>
 </main>
 
-{% include "partials/site_footer.html" %}
+{% include 'partials/site_footer.html' %}
 
 </body>
 </html>
-
-
-
-
