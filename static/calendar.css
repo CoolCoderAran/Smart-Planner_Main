@@ -137,6 +137,11 @@ button.wk-dayhead:hover { background: var(--bg-elevated); }
 .wk-now { position: absolute; left: 0; right: 0; height: 0; border-top: 2px solid var(--danger); z-index: 4; pointer-events: none; }
 .wk-now::before { content: ""; position: absolute; left: -5px; top: -6px; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); }
 .wk-ghost { position: absolute; left: 3px; right: 3px; border-radius: 7px; background: var(--accent-soft); border: 1px dashed var(--accent-primary); pointer-events: none; z-index: 5; font-size: 11px; padding: 3px 7px; color: var(--accent-text); font-weight: 600; }
+.is-dragging .wk-ghost { background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg-canvas); }      /* over the text of other events */
+.is-dragging .wk-ghost.is-taken { background: linear-gradient(var(--warning-soft), var(--warning-soft)), var(--bg-canvas); border-color: var(--warning); color: var(--warning); }
+.is-dragging .wk-col { cursor: grabbing; }
+.is-dragging .ev { pointer-events: none; }
+.ev.is-held { opacity: 0.4; }
 
 /* ----------------------------------------------------------------- month */
 .mo { display: flex; flex-direction: column; min-height: 100%; }
