@@ -1,6 +1,6 @@
 /* /calendar workspace.
  *
- * Views      Day / Week / Month / Agenda, overlap lanes, click or drag to create, inline editor.
+ * Views      Day / Week / Month / Agenda, overlap lanes, click or drag to create, drag to move, inline editor.
  * Rail       connected calendars with visibility switches, sync status, Sync now.
  * Inspector  PostgreSQL-computed stats (/api/calendar/stats), sync health, connect + feed controls.
  * Keys       T today . <- -> navigate . D W M A switch view . N new event . Esc close.
@@ -321,6 +321,7 @@
     }
 
     function renderView(keepScroll) {
+        if (held && held.on) return;                             // what is being dragged stays in the hand; letting go draws everything
         var scroll = view.scrollTop, left = view.scrollLeft, focus = focused();
         var html;
         if (state.view === "month") html = renderMonth();
@@ -836,6 +837,86 @@
         openEditor({ date: day, start: startMs, end: Math.max(endMs, startMs + MIN_SNAP * 60000), at: true });
     });
 
+    /* Drag an event to another time. It only lands where nothing else is. Deadlines, whole days and read-only calendars stay put.
+       A finger has to rest on it first: otherwise the page is scrolled. */
+    var held = null, HOLD_MS = 350, STILL_PX = 6, EDGE_PX = 40;
+    function movedBy(ev, days, minutes) {
+        var p = parts(ev.start), k = keyParts(addDays(ev.startKey, days)), m = Math.max(0, Math.min(1440 - MIN_SNAP, p.h * 60 + p.mi + minutes));
+        var start = zonedToMs(k[0], k[1], k[2], Math.floor(m / 60), m % 60);
+        return Object.assign({}, ev, { start: start, end: start + ev.end - ev.start, startKey: keyOf(start), why: null });
+    }
+    /** What an event would overlap with, counted as in the statistics: not whole days, not hidden calendars. */
+    function inTheWayOf(ev) {
+        return state.events.filter(function (other) {
+            return other.kind === "event" && !other.allDay && !same(ev)(other) && (!other.connectionId || isVisible(other)) && other.start < ev.end && other.end > ev.start;
+        })[0];
+    }
+    function pickUp() {
+        held.on = true; held.ghost = document.createElement("div");
+        view.classList.add("is-dragging");
+        $$('.ev[data-kind="event"][data-id="' + held.item.id + '"]', view).forEach(function (n) { n.classList.add("is-held"); });
+        showWhere(); scrollAtEdge();
+    }
+    function showWhere() {
+        var cols = $$(".wk-col", view), col = cols.filter(function (c) { return c.getBoundingClientRect().right > held.x; })[0] || cols[cols.length - 1], day = col.getAttribute("data-day");
+        var minutes = Math.round((held.y - col.getBoundingClientRect().top - held.top) / HOUR_PX * 60 / MIN_SNAP) * MIN_SNAP;
+        var to = held.to = movedBy(held.item, (dayMinutes(day) - dayMinutes(held.day)) / 1440, minutes), taken = held.taken = inTheWayOf(to);
+        if (!segment(to, day)) day = to.startKey;                // one that goes on after midnight was taken by its end
+        var part = segment(to, day), at = $('.wk-col[data-day="' + day + '"]', view), top = hourOf(part.start, day) * HOUR_PX;
+        held.ghost.className = "wk-ghost" + (taken ? " is-taken" : "");
+        held.ghost.style.top = top + "px"; held.ghost.style.height = Math.max(hourOf(part.end, day) * HOUR_PX - top, MIN_PX) + "px";
+        held.ghost.textContent = (taken ? "Not free: " : "") + whenLabel(to);
+        if (at) at.appendChild(held.ghost); else held.ghost.remove();
+    }
+    function scrollAtEdge() {
+        if (!held || !held.on) return;
+        var r = view.getBoundingClientRect(), top = r.top + $(".wk-head", view).offsetHeight, left = r.left + $(".wk-gutter", view).offsetWidth, was = view.scrollTop + view.scrollLeft;
+        view.scrollTop += held.y > r.bottom - EDGE_PX ? 6 : held.y < top + EDGE_PX ? -6 : 0;
+        view.scrollLeft += held.x > r.right - EDGE_PX ? 6 : held.x < left + EDGE_PX ? -6 : 0;
+        if (view.scrollTop + view.scrollLeft !== was) showWhere();
+        requestAnimationFrame(scrollAtEdge);
+    }
+    function letGo(there) {
+        var h = held; held = null;
+        if (!h) return;
+        clearTimeout(h.timer);
+        if (!h.on) return;
+        view.classList.remove("is-dragging");
+        renderView(true);
+        if (!there || h.to.start === h.item.start) return;
+        if (h.taken) window.SPToast.show("“" + h.item.title + "” stays where it was: “" + h.taken.title + "” is at that time.");
+        else moveEvent(h.item, h.to);
+    }
+    async function moveEvent(from, to) {
+        async function put(ev) {
+            var res = await change(function (events) { return events.map(function (x) { return same(ev)(x) ? ev : x; }); }, "Couldn’t move “" + ev.title + "”", "/api/calendar/events/update/" + ev.id,
+                                   { title: ev.title, start_time: keyOf(ev.start) + "T" + hhmm(ev.start), end_time: keyOf(ev.end) + "T" + hhmm(ev.end) });
+            setTimeout(loadConnections, 1500);                   // another calendar may have refused it
+            return res.ok;
+        }
+        var toast = window.SPToast.show("Moved “" + to.title + "” to " + shortDay(to.start) + " " + timeLabel(to.start) + ".", { undo: function () { put(from); } });
+        if (!(await put(to))) toast.close();
+    }
+    view.addEventListener("pointerdown", function (e) {
+        var block = e.target.closest(".wk-col .ev"), item = block && findItem(+block.getAttribute("data-id"), block.getAttribute("data-kind"));
+        if (held || !item || item.kind === "task" || item.readOnly || e.button !== 0 || !e.isPrimary) return;
+        var col = block.closest(".wk-col"), finger = e.pointerType !== "mouse";
+        held = { item: item, day: col.getAttribute("data-day"), top: e.clientY - col.getBoundingClientRect().top, x: e.clientX, y: e.clientY, fromX: e.clientX, fromY: e.clientY,
+                 pointer: e.pointerId, finger: finger, timer: finger ? setTimeout(pickUp, HOLD_MS) : null, on: false };
+    });
+    document.addEventListener("pointermove", function (e) {
+        if (!held || e.pointerId !== held.pointer) return;
+        if (!e.buttons) return letGo(false);                     // let go where nobody saw it, for example over a menu of the browser
+        held.x = e.clientX; held.y = e.clientY;
+        if (held.on) return showWhere();
+        if (Math.abs(held.x - held.fromX) < STILL_PX && Math.abs(held.y - held.fromY) < STILL_PX) return;
+        if (held.finger) letGo(false); else pickUp();
+    });
+    document.addEventListener("pointerup", function (e) { if (held && e.pointerId === held.pointer) letGo(true); });
+    document.addEventListener("pointercancel", function (e) { if (held && e.pointerId === held.pointer) letGo(false); });
+    view.addEventListener("touchmove", function (e) { if (held && held.on) e.preventDefault(); }, { passive: false });
+    view.addEventListener("contextmenu", function (e) { if (held && held.finger) e.preventDefault(); });
+
     /* rail + inspector + alerts: one delegated handler each */
     $("#calList").addEventListener("click", async function (e) {
         var f = e.target.closest("[data-filter]");
@@ -908,6 +989,7 @@
 
     /* keyboard */
     document.addEventListener("keydown", function (e) {
+        if (held && held.on) { if (e.key === "Escape") letGo(false); return; }
         if (openModal || e.metaKey || e.ctrlKey || e.altKey) return;
         var t = e.target; if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
         var k = e.key;

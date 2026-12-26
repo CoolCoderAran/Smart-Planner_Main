@@ -98,6 +98,7 @@ was taken back. So the first rule is about looking.
 | Rules | Where |
 | --- | --- |
 | 5, 6, 8, 9 | `tests/e2e/energy.e2e.js` measures the page in a browser, from 320 to 1920 pixels |
+| 15, 16 | `tests/e2e/calendar_drag.e2e.js` moves events with a mouse and with a finger |
 | 6 | `tests/e2e/jsdom/dashboard_rebalance.test.js`, and `tests/e2e/journey.e2e.js` compares both bars |
 | 8, 9, 10 | `tests/e2e/jsdom/dashboard_panel.test.js` |
 | 11, 12 | `tests/unit/test_energy.py`, and `tests/property/test_energy_invariants.py` for hundreds of awkward weeks |
