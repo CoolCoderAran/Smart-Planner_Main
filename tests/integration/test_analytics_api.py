@@ -285,7 +285,7 @@ def test_saving_the_profile_and_the_badges_takes_a_handful_of_statements(client,
     sql("DELETE FROM user_velocity_profiles WHERE user_id = %s", client.user_id)
     sql("DELETE FROM user_achievements WHERE user_id = %s", client.user_id)
     statements.clear()
-    client.get("/api/telemetry/profile")
+    client.get("/api/analytics/summary")
     client.post("/planner/add", json={"title": "One more"})
     written = [s for s in statements if "INSERT INTO user_" in s]
     assert len(written) <= 4, written

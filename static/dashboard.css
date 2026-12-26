@@ -376,7 +376,8 @@ body.ob-lock { overflow: hidden; }
 @media (max-width: 700px) {
     .ob-cards, .ob-cards-2 { grid-template-columns: minmax(0, 1fr); gap: 10px; }
     .ob-card { flex-direction: row; align-items: center; gap: 14px; padding: 14px 16px; }
-    .ob-card .chip { position: static; margin-left: auto; }
+    .ob-card .chip { top: 10px; right: 10px; }
+    .ob-card:has(.chip) strong { padding-right: 56px; }          /* the name makes room for it, the sentence below goes on under it */
 }
 @media (prefers-reduced-motion: reduce) { .ob-overlay, .ob-dialog { animation: none; } }
 [data-reduce-motion="true"] .ob-overlay, [data-reduce-motion="true"] .ob-dialog { animation: none !important; }

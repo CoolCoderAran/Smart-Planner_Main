@@ -13,7 +13,7 @@
     --s-focus-ring: 0 0 0 3px var(--accent-soft);
 }
 
-html { scroll-behavior: smooth; }
+html.is-open { scroll-behavior: smooth; }               /* from section to section; a page that opens at one is there at once (settings.js) */
 
 body.settings-page {
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -639,7 +639,7 @@ textarea.field { resize: vertical; min-height: 110px; line-height: 1.5; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    html { scroll-behavior: auto; }
+    html.is-open { scroll-behavior: auto; }
     .cycle-strip .seg, .meter span, .switch-track, .switch-track::after { transition: none; }
 }
 

@@ -603,7 +603,7 @@ def _placement_reasons(rc, prefs, task_row, start, end, tz, constraining=None):
                 if verdict:
                     reasons.append(f"Fits your wish {words}." if verdict > 0 else f"Not what you wished for, {words}, but other reasons weighed more.")
             elif not verdict:
-                reasons.append(f"Breaks your rule {words}. It was planned before you had the rule. Rebalance week moves it.")
+                reasons.append(f"Breaks your rule {words}. It was planned before you had the rule. “Rebalance week” moves it.")
             elif b.name in constraining:
                 f = constraining[b.name]
                 reasons.append(f"Keeps your rule {words}, which rules out {f['blocked']} of {f['checked']} possible times.")

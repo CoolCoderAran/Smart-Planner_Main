@@ -3,9 +3,9 @@
    Later "Change focus" reopens the first step alone, so it is always rendered; `hidden` once the account is set up.
    Needs: show_onboarding, study_mode, first_rule. Expects the sprite from partials/icons.html on the page. #}
 {% set ob_modes = [
-    ('finals_crunch', 'Finals Crunch', 'Prioritize high-weight exams and urgent deadlines.', 'graduation-cap'),
-    ('daily_flow', 'Daily Homework Flow', 'Steady pacing across classes and assignments.', 'book-open-check'),
-    ('balanced', 'Balanced Campus Life', 'Protect recovery buffers alongside coursework.', 'sprout'),
+    ('finals_crunch', 'Finals crunch', 'Prioritize high-weight exams and urgent deadlines.', 'graduation-cap'),
+    ('daily_flow', 'Daily homework flow', 'Steady pacing across classes and assignments.', 'book-open-check'),
+    ('balanced', 'Balanced campus life', 'Keep time to recover alongside coursework.', 'sprout'),
 ] %}
 <div class="ob-overlay" id="onboarding" {% if not show_onboarding %}hidden{% endif %}
      data-required="{{ 'true' if show_onboarding else 'false' }}" data-current="{{ study_mode or '' }}">
@@ -13,13 +13,13 @@
         <button type="button" class="icon-btn ob-close" id="obClose" aria-label="Close" {% if show_onboarding %}hidden{% endif %}>
             <svg class="ic" aria-hidden="true" focusable="false"><use href="#i-x"/></svg>
         </button>
-        <p class="eyebrow">{% if show_onboarding %}Welcome to Syllabix · <span id="obProgress">1 of 3</span>{% else %}Recalibrate Syllabix Intelligence{% endif %}</p>
+        <p class="eyebrow">{% if show_onboarding %}Welcome to Syllabix · <span id="obProgress">1 of 3</span>{% else %}Change focus{% endif %}</p>
 
         <section class="ob-step" data-step="1">
             <h2 id="obTitle">What’s your focus right now?</h2>
             <p id="obDesc" class="ob-sub">
-                {% if show_onboarding %}Pick one and Syllabix Intelligence tunes your plan and pacing to it. You can change it any time.
-                {% else %}Pick a new focus and Syllabix Intelligence adjusts your pacing advice and Syllabix AI planning right away.{% endif %}
+                {% if show_onboarding %}Pick one, and the advice you get here and from Syllabix AI goes by it. You can change it any time.
+                {% else %}Pick a new focus, and the advice you get here and from Syllabix AI follows it right away.{% endif %}
             </p>
             {% if show_onboarding %}
             <div class="ob-zone">

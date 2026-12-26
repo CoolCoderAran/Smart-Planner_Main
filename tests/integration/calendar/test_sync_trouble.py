@@ -213,7 +213,7 @@ def test_the_history_says_what_was_sent(linked, add_event):
     linked.client.post(f"/api/calendar/events/delete/{event}")          # sends that by itself
     sent.append(linked.push())
     assert sent == [{linked.cid: {**eng._new_stats(), "pushed": 1}}] * 2 + [{}] and linked.titles_there() == []
-    history = linked.client.get("/api/calendar/sync-history").get_json()["history"]
+    history = linked.client.get("/api/calendar/stats").get_json()["sync"]["history"]
     assert [(h["status"], h["pushed"], h["deleted"]) for h in history] == [("ok", 0, 1), ("ok", 1, 0), ("ok", 1, 0)]
 
 
@@ -395,7 +395,7 @@ def test_a_conflict_with_an_icloud_event_that_cannot_be_read_is_not_a_deletion(c
     linked.rename(linked.event(rid)["id"], "Rowing practice")
     linked.push()
     event = linked.event(rid)
-    assert (event["is_deleted"], event["title"], event["sync_status"]) == (0, "Rowing practice", "error") and "couldn't be read" in event["sync_error"]
+    assert (event["is_deleted"], event["title"], event["sync_status"]) == (0, "Rowing practice", "error") and "couldn’t be read" in event["sync_error"]
 
 
 @pytest.mark.parametrize("damage", ["DTEND:soon", "LAST-MODIFIED:soon"])
@@ -748,7 +748,7 @@ def test_one_event_that_breaks_something_does_not_hold_up_the_others(linked, add
     rows = [linked.sql.one("SELECT sync_status, sync_error FROM events WHERE id = %s", i) for i in ids]
     assert [r["sync_status"] for r in rows] == ["synced", "error", "synced"] and "a bug of ours" in caplog.text
     assert rows[1]["sync_error"] == "Something unexpected went wrong while syncing an event."
-    history = linked.client.get("/api/calendar/sync-history").get_json()["history"][0]
+    history = linked.client.get("/api/calendar/stats").get_json()["sync"]["history"][0]
     assert (history["status"], history["pushed"], history["error"]) == ("partial", 2, rows[1]["sync_error"])
     linked.push()                                               # tried again with the next sync
     assert sorted(linked.titles_there()) == sorted(titles)
@@ -793,7 +793,7 @@ def test_every_event_of_a_queue_gets_its_own_result(linked, add_event, monkeypat
         "SELECT title, is_deleted, sync_status, sync_error FROM events WHERE user_id = %s", linked.client.user_id)} == {
             "Gone 2": (1, "synced", None), "Refused": (0, "error", "No more events today."), "Database 2": (0, "error", unexpected),
             "Conflict 2": (0, "error", "Not like this."), "Fine": (0, "synced", None)}
-    history = linked.client.get("/api/calendar/sync-history").get_json()["history"][0]
+    history = linked.client.get("/api/calendar/stats").get_json()["sync"]["history"][0]
     assert (history["status"], history["pushed"], history["conflicts"], history["error"]) == ("partial", 1, 2, "Not like this.")
 
 

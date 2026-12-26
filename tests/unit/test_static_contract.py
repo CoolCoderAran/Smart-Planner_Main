@@ -191,6 +191,12 @@ def test_everything_but_the_typeface_comes_from_our_own_server():
     assert loaded > 100 and {host for _path, host in outside} == {"fonts.googleapis.com", "fonts.gstatic.com"}, sorted(outside)
 
 
+def test_nobody_counts_versions_by_hand():
+    """url_for writes what is in the file into its address (backend/static_files.py)."""
+    for path in files_of("templates", ".html"):
+        assert not re.search(r"[?&]v=|[\"'(]/static/", read(path)), path
+
+
 def test_every_icon_is_in_the_sprite_and_every_symbol_is_an_icon_somewhere():
     sprite = read("templates/partials/icons.html")
     symbols = re.findall(r'<symbol id="i-([a-z0-9-]+)"', sprite)

@@ -219,7 +219,7 @@ def test_following_a_link_that_does_not_work_says_why(client, monkeypatch, sql):
     monkeypatch.setenv("ICS_ALLOW_PRIVATE_HOSTS", "1")
     monkeypatch.setattr(base.http, "request", lambda *a, **kw: FakeResp(404))
     r = client.post("/api/calendar/ics/import", json={"url": "https://school.example/typo.ics", "subscribe": True, "name": "School"})
-    assert (r.status_code, r.get_json()["code"]) == (400, "ICS_FETCH_FAILED") and "wasn't found" in r.get_json()["error"]
+    assert (r.status_code, r.get_json()["code"]) == (400, "ICS_FETCH_FAILED") and "wasn’t found" in r.get_json()["error"]
     assert sql.scalar("SELECT status FROM calendar_connections WHERE user_id = %s", client.user_id) == "error"        # it can be tried again
 
 

@@ -12,8 +12,8 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.8">
-    <link rel="stylesheet" href="{{ url_for('static', filename='ai.css') }}?v=2.2">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='ai.css') }}">
 </head>
 {% macro icon(name, cls='ic') -%}<svg class="{{ cls }}" aria-hidden="true" focusable="false"><use href="#i-{{ name }}"/></svg>{%- endmacro %}
 <body class="ws-body ai-body" data-ai-configured="{{ 'true' if ai_configured else 'false' }}" data-timezone="{{ user_timezone }}">
@@ -194,7 +194,7 @@
             <!-- HISTORY / UNDO -->
             <section class="intel-panel" data-panel="history" role="tabpanel" hidden>
                 <p class="proposal-intro">
-                    Everything Syllabix has planned, moved or added for you. You can undo each of it. If you’ve changed something since, it asks first.
+                    Everything Syllabix has planned, moved or added for you. You can undo every change. If you’ve edited something since, Syllabix asks first.
                 </p>
                 <div id="revisionList" class="intel-result" aria-live="polite"></div>
             </section>
@@ -204,8 +204,8 @@
 
     <!-- FRONTEND LOGIC SCRIPT -->
     {% include 'partials/page_close.html' %}
-    <script src="{{ url_for('static', filename='ai.js') }}?v=2.2"></script>
-    {% if voice %}<script src="{{ url_for('static', filename='voice.js') }}?v=1.0"></script>{% endif %}
+    <script src="{{ url_for('static', filename='ai.js') }}"></script>
+    {% if voice %}<script src="{{ url_for('static', filename='voice.js') }}"></script>{% endif %}
     <script src="{{ url_for('static', filename='intelligence.js') }}"></script>
 </body>
 </html>

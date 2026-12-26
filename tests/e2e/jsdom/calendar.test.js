@@ -36,7 +36,7 @@ function load(opts = {}) {
     if (p === "/api/calendar/default-target") return json(API.connections);
     if (p === "/api/calendar/subscription/enable" || p === "/api/calendar/subscription/regenerate") return json({ enabled: true, url: "https://sp.example.com/calendar/feed/TOKEN" + (p.endsWith("regenerate") ? "2" : "1") + ".ics" });
     if (p === "/api/calendar/subscription/disable") return json({ enabled: false });
-    if (p === "/api/calendar/apple/connect") return w.__flags.appleFail ? json({ error: "Apple rejected the Apple ID or app-specific password." }, 401) : json({ created: 1, ...API.connections }, 201);
+    if (p === "/api/calendar/apple/connect") return w.__flags.appleFail ? json({ error: "Apple rejected the email or the app-specific password." }, 401) : json({ created: 1, ...API.connections }, 201);
     if (p === "/api/calendar/ics/import") return json({ result: w.__flags.imported || { subscribed: true, total: 3, created: 3, updated: 0, unchanged: 0, skipped: 0 }, ...API.connections }, 201);
     return json({ message: "ok", success: true });
   });
@@ -186,7 +186,7 @@ const titleOf = (el) => (el.querySelector(".ev-title, .ag-title") || el).textCon
   const tk = calls(w, "POST", "/planner/add")[0]; ok("a task is due when its form says so", JSON.parse(tk.body).due_date === plus(w, 1) && JSON.parse(tk.body).due_time === "23:59", tk.body); ok("tasks are created through the existing planner endpoint", tk && JSON.parse(tk.body).title === "Read ch. 5" && JSON.parse(tk.body).estimated_minutes === 45);
   await goto(w, today, "agenda");
   click(w, ag("Lab report")); await settle(w);
-  ok("clicking a task opens it as a task with a complete button", !$(w, "#evToggle").hidden && /Mark complete/.test($(w, "#evToggle").textContent) && $(w, "#tkSubject").value === "Chem" && $(w, "#tkPriority").value === "1");
+  ok("clicking a task opens it as a task with a complete button", !$(w, "#evToggle").hidden && /Mark done/.test($(w, "#evToggle").textContent) && $(w, "#tkSubject").value === "Chem" && $(w, "#tkPriority").value === "1");
   click(w, $(w, "#evToggle")); await settle(w); ok("complete posts to /planner/toggle", calls(w, "POST", "/planner/toggle/").length === 1);
   /* delete at once, with Undo */
   click(w, ag("Study group")); await settle(w); click(w, $(w, "#evDelete"));
@@ -364,6 +364,9 @@ const titleOf = (el) => (el.querySelector(".ev-title, .ag-title") || el).textCon
     ok("Remove says first what happens", /Its events go from Syllabix/.test(row().textContent) && calls(w6, "DELETE", "/api/calendar/connections/").length === 0 && w6.document.activeElement.hasAttribute("data-keep"), row().textContent);
     click(w6, row().querySelector("[data-keep]")); await settle(w6);
     ok("Keep keeps it", !/Its events go/.test(row().textContent) && calls(w6, "DELETE", "/api/calendar/connections/").length === 0 && w6.document.activeElement === row().querySelector("[data-remove]"));
+    { const google = () => $$(w6, ".conn-list li").find(l => l.matches(".p-google")); click(w6, google().querySelector("[data-remove]")); await settle(w6);
+      ok("...and of a calendar that our events are sent to, that these stay", /What came from it goes from Syllabix, what you made here stays\. In Google Calendar nothing changes\./.test(google().textContent), google().textContent);
+      click(w6, google().querySelector("[data-keep]")); await settle(w6); }
     w6.__flags.remaining = { ...API.connections, connections: API.connections.connections.filter(c => c.id !== id) };
     click(w6, row().querySelector("[data-remove]")); await settle(w6); click(w6, row().querySelector("[data-remove-now]")); await settle(w6);
     ok("Remove removes it, and says so", calls(w6, "DELETE", "/api/calendar/connections/" + id).length === 1 && !row() && $$(w6, ".toast-text").some(t => t.textContent === "Removed “Canvas”."), $$(w6, ".toast-text").map(t => t.textContent)); }

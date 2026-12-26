@@ -340,7 +340,7 @@ def complete_focus(user_id):
             "session_id": session_id,
             "message": (
                 "This Focus session was already abandoned "
-                "and can't be completed."
+                "and can’t be completed."
             ),
         }), 409
 
@@ -579,53 +579,6 @@ def save_focus_notes(user_id):
     conn.commit()
 
     return jsonify({"success": True, "note": note})
-
-
-@focus_bp.route(
-    "/focus/session/<int:session_id>/note",
-    methods=["GET", "POST"],
-)
-@require_auth_json
-def focus_session_note(user_id, session_id):
-    conn = db.get_db()
-    row = conn.execute(
-        """SELECT id, note
-             FROM focus_sessions
-            WHERE id = %s AND user_id = %s""",
-        (session_id, user_id),
-    ).fetchone()
-
-    if not row:
-        return api_error(
-            "Focus session not found.",
-            "SESSION_NOT_FOUND",
-            404,
-        )
-
-    if request.method == "GET":
-        return jsonify({
-            "session_id": session_id,
-            "note": row["note"] or "",
-        })
-
-    note = str(sent_fields().get("note", ""))
-    refusal = _note_refusal(note)
-    if refusal:
-        return refusal
-
-    conn.execute(
-        """UPDATE focus_sessions
-              SET note = %s
-            WHERE id = %s AND user_id = %s""",
-        (note, session_id, user_id),
-    )
-    conn.commit()
-
-    return jsonify({
-        "success": True,
-        "session_id": session_id,
-        "note": note,
-    })
 
 
 @focus_bp.route("/get_study_stats")

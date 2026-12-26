@@ -210,7 +210,7 @@ setTimeout(() => { console.log("FAIL watchdog: the guide hung"); process.exit(2)
     clean("docs");
     await page.fill("#plInput", '/rule (defrule oops :hard "x" (slot) (slot-hour');
     await press("Enter");
-    check("planner: a broken rule is refused with the reason, and stays in the bar", await until(() => /isn't valid/.test(document.querySelector("#plStatus").textContent)) && /oops/.test(await page.inputValue("#plInput")));
+    check("planner: a broken rule is refused with the reason, and stays in the bar", await until(() => /isn’t valid/.test(document.querySelector("#plStatus").textContent)) && /oops/.test(await page.inputValue("#plInput")));
     drain(problems);                                                            // the browser logs that 400
   } catch (err) {
     check("the guide ran to the end", false, err.stack || err);

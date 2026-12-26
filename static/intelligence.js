@@ -317,7 +317,7 @@
         });
         out.appendChild(list);
         out.appendChild(el("button", {
-            type: "button", class: "glass-btn primary full-width", text: "Add to my Planner",
+            type: "button", class: "glass-btn primary full-width", text: "Add to my planner",
             onclick: applyIngest,
         }));
     }

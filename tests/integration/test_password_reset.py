@@ -400,8 +400,8 @@ def test_a_mail_catcher_on_the_own_computer_needs_neither_password_nor_encryptio
 def test_the_other_mails_take_the_same_way(app, outbox, resend_fake):
     """The long address for unsubscribing has to arrive in one piece, and Resend is not asked for anything."""
     c = browser(app)
-    r = post(c, "/api/newsletter", {"email": f"{uuid.uuid4().hex[:12]}@school.edu"})
-    assert r.status_code == 200 and len(outbox) == 1
+    r = post(c, "/subscribe", {"email": f"{uuid.uuid4().hex[:12]}@school.edu"})
+    assert r.status_code == 302 and len(outbox) == 1
     link = re.search(rf"{re.escape(SITE)}/unsubscribe/[\w.-]+", outbox[0].message.get_body(("plain",)).get_content())[0]
     assert f"List-Unsubscribe: <{link}>\r\n".encode() in outbox[0].raw and max(map(len, outbox[0].raw.split(b"\r\n"))) < 998
     assert resend_fake.emails == resend_fake.contacts == resend_fake.updates == []

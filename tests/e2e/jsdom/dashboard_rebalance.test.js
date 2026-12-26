@@ -1,4 +1,4 @@
-/* Dashboard "Rebalance Week" button: the real dashboard.js in jsdom against real rendered pages and the
+/* Dashboard "Rebalance week" button: the real dashboard.js in jsdom against real rendered pages and the
  * real recorded rebalance responses.   pytest tests/e2e -k jsdom   (needs: npm ci --prefix tests/e2e)        */
 const { JSDOM, VirtualConsole } = require("jsdom");
 const fs = require("fs"), path = require("path");
@@ -94,7 +94,7 @@ const studyTitles = (w) => [...w.document.querySelectorAll(".tl-event strong")].
     const w = load({ ...happy, "POST /api/intelligence/rebalance/apply": (j) => j({ error: "stale", code: "PLAN_STALE" }, 409) });
     const btn = w.document.getElementById("rebalanceBtn");
     btn.click(); await until(() => !btn.disabled);
-    ok("stale plan: tells the student to try again", status(w).classList.contains("is-error") && /Press Rebalance Week again/.test(status(w).textContent));
+    ok("stale plan: tells the student to try again", status(w).classList.contains("is-error") && /Press “Rebalance week” again/.test(status(w).textContent));
   }
   {
     const w = load({ ...happy, "POST /api/intelligence/rebalance": () => Promise.reject(new TypeError("Failed to fetch")) });

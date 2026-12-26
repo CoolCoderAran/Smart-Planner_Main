@@ -471,7 +471,7 @@ def _create(provider, c, c_row, ev):
     try:
         return provider.push_create(c, {**ev, "creation_key": _creation_key(c_row["id"], ev)})
     except (RemoteConflict, RemoteGone) as exc:         # not the event, there is none yet: the calendar was deleted there
-        raise ProviderError(f"{PROVIDER_LABELS.get(c_row['provider'], c_row['provider'])} can't find the calendar for new events. "
+        raise ProviderError(f"{PROVIDER_LABELS.get(c_row['provider'], c_row['provider'])} can’t find the calendar for new events. "
                             "Please choose another one.", "no_calendar", status=exc.status) from None
 
 

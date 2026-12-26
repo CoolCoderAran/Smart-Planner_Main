@@ -56,11 +56,11 @@ def validate_public_url(url: str) -> str:
         parts = urlsplit(url)
         host, port = parts.hostname, parts.port
     except ValueError:                      # "http://[::1" or port 99999
-        raise ProviderError("That link isn't a valid web address.", "bad_url") from None
+        raise ProviderError("That link isn’t a valid web address.", "bad_url") from None
     if parts.scheme not in ("http", "https") or not host:
         raise ProviderError("Enter a link that starts with https:// or webcal://.", "bad_url")
     if parts.username or parts.password:
-        raise ProviderError("Calendar links with a username or password aren't supported.", "bad_url")
+        raise ProviderError("Calendar links with a username or password aren’t supported.", "bad_url")
     if port not in (None, 80, 443):
         raise ProviderError("That link uses an unsupported port.", "bad_url")
     if config.private_hosts_allowed():
@@ -71,10 +71,10 @@ def validate_public_url(url: str) -> str:
         try:
             found = socket.getaddrinfo(host, port or 443, type=socket.SOCK_STREAM)
         except (socket.gaierror, UnicodeError):
-            raise ProviderError("We couldn't find that calendar address.", "bad_url") from None
+            raise ProviderError("We couldn’t find that calendar address.", "bad_url") from None
         public = all(is_public(entry[4][0]) for entry in found)
     if not public:
-        raise ProviderError("That address isn't a public calendar link.", "bad_url")
+        raise ProviderError("That address isn’t a public calendar link.", "bad_url")
     return url
 
 
@@ -87,7 +87,7 @@ def safe_fetch(url: str) -> str:
         except ProviderError:
             raise
         except Exception:  # noqa: BLE001 - requests exceptions; never echo the URL (may hold a secret token)
-            raise ProviderError("We couldn't reach that calendar link.", "network", retryable=True) from None
+            raise ProviderError("We couldn’t reach that calendar link.", "network", retryable=True) from None
 
 
 def _fetch(current, adapter):
@@ -101,7 +101,7 @@ def _fetch(current, adapter):
         if response.status_code in (401, 403):
             raise ProviderError("That calendar link needs a login or has expired.", "auth")
         if response.status_code == 404:
-            raise ProviderError("That calendar link wasn't found. Check it and try again.", "not_found")
+            raise ProviderError("That calendar link wasn’t found. Check it and try again.", "not_found")
         if response.status_code != 200:
             raise ProviderError(f"The calendar server answered with an error ({response.status_code}).",
                                 "http", retryable=response.status_code >= 500, status=response.status_code)
@@ -174,7 +174,7 @@ def parse_ics(text: str, user_tz=timezone.utc, window: Window = None, unreadable
     De-dup key (RemoteEvent.external_id): the UID, or UID#<start> for instances of a recurring
     series so each occurrence is its own row. The same UID in a later upload updates in place."""
     if not text or "BEGIN:VCALENDAR" not in text.upper():
-        raise ProviderError("That doesn't look like an .ics calendar file.", "invalid_ics")
+        raise ProviderError("That doesn’t look like an .ics calendar file.", "invalid_ics")
     window = window or Window.default()
     text = _drop_far_events(text, window)
     if text.count("\n") > MAX_LINES:
@@ -222,7 +222,7 @@ def _read_events(text, user_tz, window, unreadable):
         calendar = icalendar.Calendar.from_ical(text)
         series, broken = _series(calendar)
     except Exception:  # noqa: BLE001 - the parser raises assorted exception types on bad input
-        raise ProviderError("We couldn't read that calendar file.", "invalid_ics") from None
+        raise ProviderError("We couldn’t read that calendar file.", "invalid_ics") from None
     unreadable.update(map(_uid, broken))
     recurring_uids = {
         str(c.get("UID")) for c in calendar.walk("VEVENT")

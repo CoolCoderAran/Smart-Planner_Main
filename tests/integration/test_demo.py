@@ -25,7 +25,7 @@ BANNER = "Demo Mode — changes reset automatically • Create a free account fo
 PAGES = ["/dashboard", "/planner", "/calendar", "/ai", "/focus", "/analytics", "/weekly-reset", "/docs", "/settings"]
 # Every address that is closed to guests. A new one belongs into demo.OPEN if it only touches the account that asks, else here.
 CLOSED = {
-    "resend_verification", "subscribe", "api_newsletter",                                                                   # mail
+    "resend_verification", "subscribe",                                                                   # mail
     "settings_api.change_password", "settings_api.revoke_other_sessions", "settings_api.delete_account",                    # the account
     "calendar_hub.google_connect", "calendar_hub.google_callback", "calendar_hub.google_disconnect", "calendar_hub.google_sync",
     "calendar_hub.microsoft_connect", "calendar_hub.microsoft_callback", "calendar_hub.apple_connect", "calendar_hub.ics_import",
@@ -334,7 +334,7 @@ def test_a_guest_cannot_make_the_site_write_to_anybody(guest, client, sql, post_
         for changes in {"email": email}, {"email": email, "theme": "glass"}:
             r = guest.post("/api/settings", json={"changes": changes})
             assert r.status_code == 400 and r.get_json()["fields"] == {"email": "The demo has no email address. Create a free account to use yours."}
-        for path in "/api/newsletter", "/subscribe", "/resend-verification":
+        for path in "/subscribe", "/resend-verification":
             assert guest.post(path, json={"email": email}).status_code == 403
     assert post_office.commands == [] and resend_fake.contacts == []
     assert sql.one("SELECT email LIKE '%%@demo.invalid' AS same, preferences FROM users WHERE id = %s", guest.user_id) == {"same": True, "preferences": {}}
@@ -466,7 +466,7 @@ def test_guests_have_a_small_share_of_the_ai_budget(start_demo, client, cheap_ai
     def ask(who):
         r = who.post("/api/ai/chat", json={"query": "Plan my week"})
         return r.status_code if r.status_code == 200 else r.get_json()["error"]
-    used_up = "The demo's AI requests for today are used up. A free account has its own."
+    used_up = "The demo’s AI requests for today are used up. A free account has its own."
     one, two, elsewhere = start_demo("203.0.113.12"), start_demo("203.0.113.12"), start_demo("203.0.113.13")
     assert [ask(one), ask(two), ask(two), ask(one)] == [200, 200, used_up, used_up]             # one place, however many demos
     assert [ask(elsewhere), ask(elsewhere)] == [200, used_up]                                   # and that is all for everybody

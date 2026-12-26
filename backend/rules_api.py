@@ -38,7 +38,7 @@ _COLUMNS = "id, name, kind, source_nl, lisp_code, is_active, priority, version, 
 
 
 def _invalid(exc):
-    return api_error(f"This rule isn't valid: {exc}", "RULE_INVALID", 400, lisp_error=exc.code)
+    return api_error(f"This rule isn’t valid: {exc}", "RULE_INVALID", 400, lisp_error=exc.code)
 
 
 def _priority(value):

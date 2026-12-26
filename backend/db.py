@@ -494,7 +494,7 @@ def ensure_calendar_schema() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Syllabix Intelligence v2: scheduling prefs, prerequisite DAG, chat history, proposals,
+# Planning and the chat: scheduling prefs, prerequisite DAG, chat history, proposals,
 # revisions and metrics. Additive only.
 #
 # Not created here on purpose (the calendar migration already has them):

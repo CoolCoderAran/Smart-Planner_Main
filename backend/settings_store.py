@@ -191,7 +191,7 @@ def _coerce(key, value):
     if kind == "timezone":
         text = str(value).strip()
         if zone(text) is None:
-            return None, "That timezone isn't recognised. Try a name like America/New_York."
+            return None, "That time zone isn’t known. Try a name like America/New_York."
         return text, None
 
     if kind == "email":
@@ -207,7 +207,7 @@ def _coerce(key, value):
     if len(text) > spec["maxlen"]:
         return None, f"Keep this under {spec['maxlen']} characters."
     if not text and spec.get("allow_empty", True) is False:
-        return None, "This can't be empty."
+        return None, "This can’t be empty."
     return text, None
 
 
@@ -585,16 +585,16 @@ def change_password(user_id):
         return refusal
 
     if new_password != confirm_password:
-        return api_error("The new passwords don't match.", "PASSWORD_MISMATCH", 400,
-                         fields={"confirm_password": "The new passwords don't match."})
+        return api_error("The new passwords don’t match.", "PASSWORD_MISMATCH", 400,
+                         fields={"confirm_password": "The new passwords don’t match."})
 
     if not password_is_secure(new_password):
         rule = "Use 12+ characters with upper and lower case letters, a number and a symbol."
         return api_error(rule, "WEAK_PASSWORD", 400, fields={"new_password": rule})
 
     if check_password_hash(stored_hash, new_password):
-        return api_error("Choose a password you haven't used here.", "PASSWORD_REUSED", 400,
-                         fields={"new_password": "Choose a password you haven't used here."})
+        return api_error("Choose a password you haven’t used here.", "PASSWORD_REUSED", 400,
+                         fields={"new_password": "Choose a password you haven’t used here."})
 
     conn.execute(
         "UPDATE users SET password_hash = %s WHERE id = %s",
@@ -603,14 +603,14 @@ def change_password(user_id):
     password_reset.withdraw(conn, user_id)
     # Sign every other device out; keep this one.
     session["sv"] = _bump_session_version(conn, user_id)
-    return jsonify({"success": True, "message": "Password updated. Other devices were signed out."})
+    return jsonify({"success": True, "message": "Password updated. Other devices were logged out."})
 
 
 @settings_bp.route("/api/settings/sessions/revoke", methods=["POST"])
 @require_auth
 def revoke_other_sessions(user_id):
     session["sv"] = _bump_session_version(db.get_db(), user_id)
-    return jsonify({"success": True, "message": "All other devices were signed out."})
+    return jsonify({"success": True, "message": "All other devices were logged out."})
 
 
 # ---------------------------------------------------------------------------
@@ -714,7 +714,7 @@ def _collect_export(conn, user_id):
     settings = get_settings(conn, user_id) or {}
     return {
         "exported_at": utc_iso(datetime.now(timezone.utc)),
-        "note": "All timestamps are UTC. Task due dates/times are in your own timezone.",
+        "note": "All times are in UTC, except when tasks are due: that is in your own time zone.",
         "profile": {
             key: settings.get(key)
             for key in ("username", "email", "display_name", "timezone", "member_since")

@@ -47,7 +47,7 @@ class AIError(Exception):
 class AIRefusal(Exception):
     def __init__(self, refusal, usage=None):
         super().__init__(refusal)
-        self.refusal = refusal or "Syllabix AI can't help with that request."
+        self.refusal = refusal or "Syllabix AI can’t help with that request."
         self.usage = usage or {}
 
 

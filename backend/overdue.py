@@ -4,7 +4,7 @@ A wall of red "Overdue" badges tells a student who fell behind only that they fe
 
 * a late task that has a study block coming up is taken care of. It belongs to the day it is planned for, not to today;
 * up to three tasks that are one or two days late are shown among the others;
-* everything that is later than that waits behind a single line that offers Rescue My Week. If more than three are a day
+* everything that is later than that waits behind a single line that offers Rescue my week. If more than three are a day
   or two late, those wait there as well.
 
 The Planner and the dashboard both ask this module, so they always agree.

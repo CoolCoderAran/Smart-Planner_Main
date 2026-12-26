@@ -1,5 +1,5 @@
 """The sample semester (backend/sample_seeder.py with ``semester=True``) on real PostgreSQL: whatever day a
-student signs up, the Planner, Focus Mode, Rescue My Week and Analytics have something to show; seeding is
+student signs up, the Planner, Focus Mode, Rescue my week and Analytics have something to show; seeding is
 idempotent and atomic; clearing takes all of it and nothing of the student's own; it earns no badges, stays
 out of connected calendars and hands over to the student's own focus history; ``flask seed-demo``.
 

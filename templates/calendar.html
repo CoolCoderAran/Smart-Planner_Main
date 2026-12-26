@@ -13,9 +13,9 @@
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='landing-tailwind.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.8">
-    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}?v=4.2">
-    <link rel="stylesheet" href="{{ url_for('static', filename='calendar.css') }}?v=4.0">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='calendar.css') }}">
 </head>
 <body class="ws-body cal-body">
 {% include 'partials/icons.html' %}
@@ -74,7 +74,7 @@
                 {% include 'partials/theme_pill.html' %}
                 <a class="icon-btn hide-phone" href="/calendar/export.ics" download aria-label="Download your calendar (.ics)" title="Download as .ics: your events, study blocks and deadlines">{{ icon('download') }}</a>
                 <button type="button" class="btn btn-primary" id="newEventBtn" aria-label="New event" title="New event (N)">{{ icon('plus') }} <span class="hide-compact">New</span></button>
-                <button type="button" class="icon-btn" id="inspectorToggle" aria-label="Toggle stats panel" aria-expanded="false" aria-controls="inspector" title="Calendar stats">
+                <button type="button" class="icon-btn" id="inspectorToggle" aria-label="Toggle calendar stats" aria-expanded="false" aria-controls="inspector" title="Calendar stats">
                     {{ icon('panel-right-open') }}
                 </button>
             </div>
@@ -141,7 +141,7 @@
             <p class="cal-meta" id="evWhy" hidden></p>
             <div class="cal-dialog-foot">
                 <button type="button" class="btn btn-ghost btn-danger-ghost" id="evDelete" hidden>{{ icon('trash-2', 'ic ic-sm') }} Delete</button>
-                <button type="button" class="btn btn-ghost" id="evToggle" hidden>{{ icon('check', 'ic ic-sm') }} <span>Mark complete</span></button>
+                <button type="button" class="btn btn-ghost" id="evToggle" hidden>{{ icon('check', 'ic ic-sm') }} <span>Mark done</span></button>
                 <span class="grow"></span>
                 <button type="button" class="btn btn-ghost" data-close>Cancel</button>
                 <button type="submit" class="btn btn-primary" id="evSave">Save</button>
@@ -161,9 +161,9 @@
         <div id="cnApple" hidden>
             <button type="button" class="link link-btn" data-back>{{ icon('chevron-left', 'ic ic-sm') }} All calendars</button>
             <h3 class="cn-sub">Apple iCloud</h3>
-            <p class="cal-note">Use an <strong>app-specific password</strong>, not your Apple ID password. Create one at appleid.apple.com → Sign-In and Security → App-Specific Passwords. It’s encrypted and never shown again.</p>
+            <p class="cal-note">Use an <strong>app-specific password</strong>, not the password of your Apple Account. Create one at account.apple.com → Sign-In and Security → App-Specific Passwords. It’s encrypted and never shown again.</p>
             <form id="appleForm" novalidate autocomplete="off">
-                <label class="f-label" for="apAppleId">Apple ID</label>
+                <label class="f-label" for="apAppleId">Email of your Apple Account</label>
                 <input id="apAppleId" class="f-input" type="email" autocomplete="off" required>
                 <label class="f-label" for="apPassword">App-specific password</label>
                 <input id="apPassword" class="f-input" type="password" autocomplete="new-password" placeholder="xxxx-xxxx-xxxx-xxxx" required>
@@ -201,9 +201,9 @@
 <script type="application/json" id="app-prefs">{{ user_prefs | tojson }}</script>
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <script src="{{ url_for('static', filename='prefs.js') }}"></script>
-<script src="{{ url_for('static', filename='shell.js') }}?v=2.0"></script>
-<script src="{{ url_for('static', filename='toast.js') }}?v=1.0"></script>
-<script src="{{ url_for('static', filename='calendar.js') }}?v=4.0"></script>
+<script src="{{ url_for('static', filename='shell.js') }}"></script>
+<script src="{{ url_for('static', filename='toast.js') }}"></script>
+<script src="{{ url_for('static', filename='calendar.js') }}"></script>
 </body>
 </html>
 

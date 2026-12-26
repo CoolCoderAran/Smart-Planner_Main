@@ -177,7 +177,7 @@ def add_blocks(conn, user_id, blocks):
            VALUES (%s, %s, %s, %s, '', 'AI Schedule', %s, %s, 0, %s, 'opaque',
                    EXISTS (SELECT 1 FROM planner_tasks WHERE id = %s AND is_sample))
            RETURNING id""",
-        [(user_id, int(b["task_id"]), _title(b), "Scheduled by Syllabix Intelligence",
+        [(user_id, int(b["task_id"]), _title(b), "Planned by Syllabix",
           b["start_utc"], b["end_utc"], NEW_BLOCK_SOURCE, int(b["task_id"])) for b in blocks])]
 
 

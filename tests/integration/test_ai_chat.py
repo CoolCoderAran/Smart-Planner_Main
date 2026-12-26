@@ -45,7 +45,6 @@ def test_without_a_key_chat_is_a_clear_503_and_spends_nothing(client, sql):
     assert r.status_code == 503 and r.get_json()["code"] == "AI_NOT_CONFIGURED" and r.get_json()["ai_configured"] is False
     assert r.get_json()["error"] == "Syllabix AI isn’t available right now."
     assert client.post("/api/ai/chat/stream", json={"query": "Plan my week"}).status_code == 503
-    assert client.get("/api/intelligence/status").get_json()["ai_configured"] is False
     assert sql.scalar("SELECT COUNT(*) FROM ai_request_log WHERE user_id = %s", client.user_id) == before
     assert client.get("/api/ai/threads").get_json()["threads"] == []
 

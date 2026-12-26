@@ -1,7 +1,7 @@
 /* The whole student journey in headless Chromium against a live Syllabix (tests/e2e/test_browser_journey.py):
  * sign up -> onboarding -> Planner NLP quick-add + /rule -> view tabs -> course filter + Lisp toggle ->
- * slide-over inspector (row click, Esc, click outside) -> hover Start Focus -> Focus session + FSRS check-in
- * -> Rescue My Week -> Syllabix AI and "Clear chat history" -> Analytics (heatmap, energy chart, badges), with zero
+ * slide-over inspector (row click, Esc, click outside) -> hover Start focus -> Focus session + FSRS check-in
+ * -> Rescue my week -> Syllabix AI and "Clear chat history" -> Analytics (heatmap, energy chart, badges), with zero
  * console errors throughout.
  *   node tests/e2e/journey.e2e.js <base-url> <email> <password>                                          */
 const { open, check, drain, api, finish } = require("./lib");
@@ -148,7 +148,7 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     check("the planner shows today's date", /^\w+day, \w+ \d{1,2}$/.test(await page.locator("#current-date").innerText()));
     check("two tasks for the batch bar", await quickAdd("Old worksheet in 5 days 20m p3") === 201 && await quickAdd("Spare reading in 5 days 20m p3") === 201);
     const bar = page.locator("#batchBar"), selected = () => page.locator("#selectedCount").innerText();
-    // Rows show their tick box and "Start Focus" only under the mouse. A notice that arrives late moves the rows: then point again.
+    // Rows show their tick box and "Start focus" only under the mouse. A notice that arrives late moves the rows: then point again.
     const pointAndUse = async (title, selector, action) => {
       for (const end = Date.now() + 20000; ;) {
         await rowFor(title).hover();
@@ -214,9 +214,9 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     await page.click('.pl-view[data-view="active"]');
     clean("several tasks at once");
 
-    /* ---- hover Start Focus -> Focus session + FSRS check-in ---- */
+    /* ---- hover Start focus -> Focus session + FSRS check-in ---- */
     await Promise.all([page.waitForURL(/\/focus\?task_id=\d+/), pointAndUse("Bio quiz flashcards", ".pl-focus", "click")]);
-    check("hovering a row reveals Start Focus", true);                          // while it is collapsed, a click doesn't get through
+    check("hovering a row reveals Start focus", true);                          // while it is collapsed, a click doesn't get through
     await page.waitForFunction(() => /Bio quiz flashcards/.test(document.querySelector("#fxTitle")?.textContent || ""), null, { timeout: 10000 });
     check("Focus opens on that task", true);
     const started = page.waitForResponse(r => r.url().endsWith("/focus/start") && r.request().method() === "POST");
@@ -237,7 +237,7 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     await page.waitForSelector("#fxCheckin", { state: "hidden", timeout: 10000 });
     clean("focus + FSRS");
 
-    /* ---- Rescue My Week ---- */
+    /* ---- Rescue my week ---- */
     await page.goto(base + "/planner");
     const rescueBtn = page.locator("#plRisk button", { hasText: "Rescue my week" });
     await rescueBtn.waitFor({ timeout: 15000 });
@@ -339,7 +339,7 @@ setTimeout(() => { console.log("FAIL watchdog: the journey hung"); process.exit(
     clean("AI chat");
     await page.goto(base + "/ai#history");
     await page.locator('[data-panel="history"]').getByText("Rescued").first().waitFor();
-    check("“Open History” in a message leads to what can be undone", await page.locator('[data-panel="history"]').isVisible());
+    check("“Open history” in a message leads to what can be undone", await page.locator('[data-panel="history"]').isVisible());
     clean("history");
 
     /* ---- Settings: "Clear chat history", while the assistant is open in another tab ---- */

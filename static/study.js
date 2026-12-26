@@ -569,7 +569,7 @@ async function resetTimer() {
     if (activeSessionId && !isBreak) {
         try {
             const res = await postOrQueue("/focus/abandon", { session_id: activeSessionId });
-            setStatus(res.queued ? "Abandoned. The server hears about it when you’re back online." : "Session abandoned. That’s fine, the next one counts again.");
+            setStatus(res.queued ? "Abandoned. That’s saved as soon as you’re back online." : "Session abandoned. That’s fine, the next one counts again.");
         } catch (error) {
             setStatus(error.message, true);
         }

@@ -322,7 +322,7 @@ class TestCalendarRoutes:
             "WHERE id = %s", w.uid)
         sql("UPDATE calendar_connections SET is_visible = FALSE WHERE user_id = %s", w.uid)
         assert w.jget("/api/calendar/stats").get_json()["week"]["scheduled_hours"] == 5.0      # local events unaffected
-        history = w.jget("/api/calendar/sync-history").get_json()["history"]
+        history = w.jget("/api/calendar/stats").get_json()["sync"]["history"]
         assert isinstance(history, list) and all("error" in x for x in history)
 
     def test_no_secret_in_any_response_body(self, w):

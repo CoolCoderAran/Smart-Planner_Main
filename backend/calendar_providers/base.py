@@ -174,7 +174,7 @@ def tokens_from(resp, company):
     except ValueError:
         tokens = None
     if not isinstance(tokens, dict):
-        raise ProviderError(f"{company} didn't accept the sign-in. Please try connecting again.", "oauth", status=resp.status_code)
+        raise ProviderError(f"{company} didn’t accept the login. Please try connecting again.", "oauth", status=resp.status_code)
     return tokens
 
 
@@ -208,7 +208,7 @@ class OAuthProvider(Provider):
             reason = ""
         if resp.status_code in (400, 401) and reason in self.revoked:
             raise ProviderError(self.revoked_message, "reauth", needs_reauth=True, status=resp.status_code)
-        raise ProviderError(f"Couldn't refresh the {self.company} sign-in right now.", "refresh_failed",
+        raise ProviderError(f"The login at {self.company} couldn’t be renewed just now.", "refresh_failed",
                             retryable=resp.status_code >= 500 or resp.status_code == 429, status=resp.status_code)
 
     def _request(self, conn: Connection, method: str, url: str, *, params=None, json=None, headers=None):

@@ -942,6 +942,7 @@
     $$("[data-nav]").forEach(link =>
         link.addEventListener("click", () => markCurrent(link.dataset.nav)));
     markCurrent((window.location.hash || "#profile").slice(1));
+    window.addEventListener("load", () => setTimeout(() => document.documentElement.classList.add("is-open")));
 
     // ------------------------------------------------------------------
     // Go

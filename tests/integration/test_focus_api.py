@@ -468,26 +468,11 @@ def test_a_note_that_is_too_long_does_not_end_the_session(client, sql):
     assert sql.scalar("SELECT status FROM focus_sessions WHERE id = %s", sid) == "active"
 
 
-@pytest.mark.parametrize("path", ["/focus/notes", "/focus/session/{sid}/note"])
-def test_notes_over_10k_characters_are_refused_and_change_nothing(client, sql, path):
-    sid = client.post("/focus/start", json={"planned_minutes": 25}).get_json()["session_id"]
-    url = path.format(sid=sid)
-    client.post(url, json={"note": "keep me"})
-    r = client.post(url, json={"note": "y" * 10_001})
+def test_a_notepad_over_10k_characters_is_refused_and_changes_nothing(client):
+    client.post("/focus/notes", json={"note": "keep me"})
+    r = client.post("/focus/notes", json={"note": "y" * 10_001})
     assert (r.status_code, r.get_json()["code"]) == (400, "NOTE_TOO_LONG")
-    assert client.get(url).get_json()["note"] == "keep me"
-
-
-def test_a_session_note_is_saved_read_back_and_never_reachable_by_another_student(client, make_client, sql):
-    sid = client.post("/focus/start", json={"planned_minutes": 25}).get_json()["session_id"]
-    assert client.get(f"/focus/session/{sid}/note").get_json() == {"session_id": sid, "note": ""}
-    assert client.post(f"/focus/session/{sid}/note", json={"note": "Stuck on Q4"}).status_code == 200
-    assert client.get(f"/focus/session/{sid}/note").get_json()["note"] == "Stuck on Q4"
-    other = make_client()
-    for method in ("get", "post"):
-        r = getattr(other, method)(f"/focus/session/{sid}/note", **({"json": {"note": "pwned"}} if method == "post" else {}))
-        assert (r.status_code, r.get_json()["code"]) == (404, "SESSION_NOT_FOUND")
-    assert sql.scalar("SELECT note FROM focus_sessions WHERE id = %s", sid) == "Stuck on Q4"
+    assert client.get("/focus/notes").get_json()["note"] == "keep me"
 
 
 # --------------------------------------------------------------------------- two tabs at the same moment

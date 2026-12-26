@@ -7,7 +7,7 @@
 * Low: about half of the study time stays, first of all what is due today. The heaviest of the rest moves to the next days, never
   closer than an hour to its deadline and never behind a task that needs it. Long blocks that stay become short ones with breaks
   in between. Half an hour of study is no more than a low day can take, so it stays.
-* Okay: the day stays as it is planned. Without any plan, it gets what Rebalance Week would put there.
+* Okay: the day stays as it is planned. Without any plan, it gets what Rebalance week would put there.
 * High: everything stays, and the most important open work is added in free gaps: half as much again, at least an hour, within
   the student's own daily limit. What is pulled into today is taken off the later blocks of the task.
 
@@ -130,7 +130,7 @@ class _Plan:
 
     # ------------------------------------------------------------------ levels
     def usual(self):
-        """There is no plan yet: what Rebalance Week would put on today."""
+        """There is no plan yet: what Rebalance week would put on today."""
         result, _cfg = pace.plan(list(self.tasks.values()), self.events, replace(self.cfg, profiles=("recommended",)), rules=self.rules,
                                  usual=self.usual_minutes)
         self.blocks = [b for b in _blocks(result.options[0]) if b.start < self.night]

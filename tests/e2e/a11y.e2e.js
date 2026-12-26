@@ -190,7 +190,7 @@ async function touch() {
     check(`${size}: a tap on the title opens the task, which can be deleted there`, (await page.locator("#inspector .pl-insp-title").inputValue()) === title && await page.isVisible("#inspector .pl-delete"));
     await page.locator("#inspectorClose").tap();
     await Promise.all([page.waitForURL(/\/focus\?task_id=\d+/), row.locator(".pl-focus").tap()]);
-    check(`${size}: Start Focus is one tap away`, true);
+    check(`${size}: Start focus is one tap away`, true);
 
     page = await visit("analytics");
     await page.locator("#railOpen").tap();
@@ -228,7 +228,7 @@ async function keyboard() {
     await page.keyboard.press("Space");
     check("...Space ticks it", (await page.locator("#selectedCount").innerText()) === "1 task selected");
     await page.keyboard.press("Space");
-    for (const [stop, selector] of [["the check mark", ".pl-check"], ["the rules", ".pl-rulechip"], ["Start Focus", ".pl-focus"], ["Details", "[data-action=open]"], ["Delete", "[data-action=delete]"]]) {
+    for (const [stop, selector] of [["the check mark", ".pl-check"], ["the rules", ".pl-rulechip"], ["Start focus", ".pl-focus"], ["Details", "[data-action=open]"], ["Delete", "[data-action=delete]"]]) {
       await page.keyboard.press("Tab");
       check(`...then ${stop}, in sight`, await at(selector).evaluate(e => { const r = e.getBoundingClientRect(); return e === document.activeElement && r.width >= 22 && +getComputedStyle(e.parentElement).opacity === 1; }), await now(page));
     }

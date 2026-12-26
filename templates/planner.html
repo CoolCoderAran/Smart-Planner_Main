@@ -12,8 +12,8 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.8">
-    <link rel="stylesheet" href="{{ url_for('static', filename='planner-workspace.css') }}?v=1.8">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='planner-workspace.css') }}">
 </head>
 <body class="ws-body planner-body pl-body">
 {% include 'partials/icons.html' %}
@@ -27,7 +27,7 @@
     {% set rail_extra %}
     <section class="pl-rail rail-label" aria-label="Planner context">
         <details class="pl-mod" data-mod="pulse" open>
-            <summary class="pl-mod-head"><span class="pl-rail-h">Today's capacity</span><span class="pl-mod-dot" id="plPulseDot" aria-hidden="true"></span></summary>
+            <summary class="pl-mod-head"><span class="pl-rail-h">Today’s capacity</span><span class="pl-mod-dot" id="plPulseDot" aria-hidden="true"></span></summary>
             <div class="pl-pulse" id="plPulse" aria-live="polite"></div>
         </details>
         <details class="pl-mod" data-mod="courses" open>
@@ -173,10 +173,10 @@
 <script type="application/json" id="app-prefs">{{ user_prefs | tojson }}</script>
 <script src="{{ url_for('static', filename='theme.js') }}"></script>
 <script src="{{ url_for('static', filename='prefs.js') }}"></script>
-<script src="{{ url_for('static', filename='shell.js') }}?v=2.0"></script>
-<script src="{{ url_for('static', filename='planner_nlp.js') }}?v=1.0"></script>
-<script src="{{ url_for('static', filename='quick_add.js') }}?v=1.0"></script>
-<script src="{{ url_for('static', filename='toast.js') }}?v=1.0"></script>
-<script src="{{ url_for('static', filename='planner_app.js') }}?v=1.9"></script>
+<script src="{{ url_for('static', filename='shell.js') }}"></script>
+<script src="{{ url_for('static', filename='planner_nlp.js') }}"></script>
+<script src="{{ url_for('static', filename='quick_add.js') }}"></script>
+<script src="{{ url_for('static', filename='toast.js') }}"></script>
+<script src="{{ url_for('static', filename='planner_app.js') }}"></script>
 </body>
 </html>

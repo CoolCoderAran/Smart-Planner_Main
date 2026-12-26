@@ -69,9 +69,9 @@ def test_new_accounts_start_un_onboarded_and_see_the_walk_in_modal(signup, sql):
     assert re.search(r'id="onboarding"\s+data-required="true"', html) and not re.search(r'id="onboarding"\s+hidden', html)
     assert "What’s your focus right now?" in html
     assert re.findall(r'data-study-mode="(\w+)"', html) == ["finals_crunch", "daily_flow", "balanced"]
-    for text in ("Finals Crunch", "Prioritize high-weight exams and urgent deadlines.", "Daily Homework Flow",
-                 "Steady pacing across classes and assignments.", "Balanced Campus Life",
-                 "Protect recovery buffers alongside coursework."):
+    for text in ("Finals crunch", "Prioritize high-weight exams and urgent deadlines.", "Daily homework flow",
+                 "Steady pacing across classes and assignments.", "Balanced campus life",
+                 "Keep time to recover alongside coursework."):
         assert text in html
     assert all(x in html for x in ('id="tourBtn"', "vendor/driver/driver.js.iife.js", "vendor/driver/driver.css",
                                    "tour.css", "tour.js", "onboarding.js"))
@@ -113,7 +113,7 @@ def test_finals_crunch_seeds_a_tagged_sample_week_once(signup, sql):
     assert re.search(r'id="onboarding"\s+hidden', html) and 'data-onboarding="done"' in html
     assert 'id="sampleBar"' in html and "Clear sample data &amp; start fresh" in html and 'id="sampleDismiss"' in html
     assert all(x in html for x in ("Chemistry final: study guide", "AP Chemistry final review", "Focus block: Calculus practice"))
-    assert 'data-slot="pacing"' in html and "Finals Crunch" in html and "Pacing advice" in html
+    assert 'data-slot="pacing"' in html and "Finals crunch" in html and "Pacing advice" in html
     assert 'data-study-mode="finals_crunch"' in html and 'data-has-sample="true"' in html
 
 
@@ -344,7 +344,7 @@ def test_the_terra_context_is_a_structured_compact_summary(signup, sql, app):
     want = {"study_mode", "study_mode_label", "has_sample_data", "due_72h", "overdue", "pressure", "focus", "week", "empty",
             "pacing_advice", "prompt", "timezone", "now_local"}
     assert want <= set(ctx)
-    assert ctx["study_mode"] == "finals_crunch" and ctx["study_mode_label"] == "Finals Crunch" and ctx["has_sample_data"] is True
+    assert ctx["study_mode"] == "finals_crunch" and ctx["study_mode_label"] == "Finals crunch" and ctx["has_sample_data"] is True
     dues = ctx["due_72h"]
     assert len(dues) >= 2 and [d["due_at"] for d in dues] == sorted(d["due_at"] for d in dues)
     assert all(0 <= d["hours_left"] <= 72.01 or d["status"] == "past_due_today" for d in dues)
@@ -360,7 +360,7 @@ def test_the_terra_context_is_a_structured_compact_summary(signup, sql, app):
     assert w["scheduled_hours_remaining"] > 0 and w["open_tasks"] == 8 and w["open_task_hours"] > 0
     assert ctx["pressure"]["level"] in ("light", "steady", "tight", "over")
     p = ctx["prompt"]
-    assert all(x in p for x in ("Finals Crunch", "Chemistry final: study guide", "Overdue backlog: 1", "Focus (Pomodoro) velocity",
+    assert all(x in p for x in ("Finals crunch", "Chemistry final: study guide", "Overdue backlog: 1", "Focus (Pomodoro) velocity",
                                 "Week ahead", "SAMPLE data"))
     assert len(p) < 3000 and json.dumps(ctx)
     J(c, "/api/onboarding/clear-sample")
@@ -400,7 +400,7 @@ def test_chat_carries_the_live_context_and_survives_its_failure(signup, sql, use
     r = J(c, "/api/ai/chat", {"query": "What should I work on tonight?"})
     assert r.status_code == 200 and r.get_json()["message"] == "ok"
     system = captured["input"][0]["content"]
-    assert "LIVE STUDENT CONTEXT" in system and "Finals Crunch" in system and "Chemistry final: study guide" in system
+    assert "LIVE STUDENT CONTEXT" in system and "Finals crunch" in system and "Chemistry final: study guide" in system
     assert "LIVE CONTEXT (use it, never expose it)" in system and "SAMPLE data" in system
     assert "CURRENT DATE & TIME ANCHOR" in system and "USER_TASKS_CONTEXT" in system
     assert [m["role"] for m in captured["input"]].count("system") == 1

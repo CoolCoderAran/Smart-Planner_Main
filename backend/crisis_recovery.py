@@ -1,4 +1,4 @@
-"""Predictive risk engine + "Rescue My Week" (Cognitive Engine v3).
+"""Predictive risk engine + "Rescue my week" (Cognitive Engine v3).
 
 Forecast (deterministic, ~ms): built on the optimizer's own model (``mcts_scheduler.build_problem``:
 free time after calendar events and buffers, working hours, daily cap, calibrated chunks,
@@ -240,7 +240,7 @@ def fingerprint(tasks, events, existing, cfg, sustainable):
 
 
 # ---------------------------------------------------------------------------
-# Rescue My Week
+# Rescue my week
 # ---------------------------------------------------------------------------
 
 def due_in(tasks, cfg):

@@ -44,7 +44,7 @@ def summary(user_id):
     except Exception:  # noqa: BLE001
         conn.rollback()
         current_app.logger.exception("Analytics summary failed; user_id=%s", user_id)
-        return api_error("Couldn't load your analytics. Try again in a moment.", "ANALYTICS_ERROR", 500)
+        return api_error("Couldn’t load your analytics. Try again in a moment.", "ANALYTICS_ERROR", 500)
     return jsonify(payload)
 
 
@@ -85,7 +85,7 @@ def list_achievements(user_id):
     except Exception:  # noqa: BLE001
         conn.rollback()
         current_app.logger.exception("Mastery badges failed; user_id=%s", user_id)
-        return api_error("Couldn't load your badges.", "ACHIEVEMENTS_ERROR", 500)
+        return api_error("Couldn’t load your badges.", "ACHIEVEMENTS_ERROR", 500)
     return jsonify(payload)
 
 

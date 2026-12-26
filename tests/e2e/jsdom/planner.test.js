@@ -479,8 +479,8 @@ const undoOf = (action, ids, created = []) => ({ action, task_ids: ids, created_
     undo.answer({ success: true }); await until(() => /as it was before/.test(status(w)));
     ok("rescue undo: says so", !$$(w, ".toast.error:not(.leaving)").some(t => /undo/.test(t.textContent)));
     w.SPToast.applied("Saved.", 5, () => {}); press(w, button(w, "Undo"));
-    (await post(w)).answer({ error: "Some items were edited after the AI change. Choose what to keep." }, 409); await until(() => button(w, "Open History"));
-    ok("rescue undo refused: leads to the history, where both can be compared", /Choose what to keep/.test(toasts(w).pop()));
+    (await post(w)).answer({ error: "Some items were edited after the AI change. Choose what to keep." }, 409); const led = await until(() => button(w, "Open history"));
+    ok("rescue undo refused: leads to the history, where both can be compared", led && /Choose what to keep/.test(toasts(w).pop()), toasts(w));
     w.SPToast.applied("Nothing had to change.", null, () => {});
     ok("a plan that changed nothing has nothing to undo", toasts(w).pop() === "Nothing had to change." && !button(w, "Undo"));
     ok("rescue: no script errors", !w.__errors.length, w.__errors);

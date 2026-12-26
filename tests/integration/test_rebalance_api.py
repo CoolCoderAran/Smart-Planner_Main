@@ -1,7 +1,7 @@
 """MCTS rebalance end to end (HTTP + PostgreSQL): preferences, hidden calendars, prerequisite
 ordering, buffers around real events, minimal churn, stale plans (calendar change, hand-moved
 block, plan in the past), two tabs applying at once, focus velocity, rate limiting + retention,
-the search-budget clamp, and the Dashboard "Rebalance Week" button's backend path."""
+the search-budget clamp, and the Dashboard "Rebalance week" button's backend path."""
 import os
 import threading
 from datetime import datetime, timedelta, timezone

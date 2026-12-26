@@ -53,7 +53,7 @@
             body: JSON.stringify({ changes: changes })
         }).then(function (response) {
             return response.json().catch(function () { return {}; }).then(function (data) {
-                if (!response.ok) throw new Error(data.error || "Could not save your settings.");
+                if (!response.ok) throw new Error(data.error || "Couldn’t save your settings.");
                 if (data.settings) {
                     Object.keys(window.APP_PREFS).forEach(function (key) {
                         if (key in data.settings) window.APP_PREFS[key] = data.settings[key];

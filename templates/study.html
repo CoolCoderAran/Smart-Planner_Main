@@ -12,8 +12,8 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.8">
-    <link rel="stylesheet" href="{{ url_for('static', filename='study.css') }}?v=3.0">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='study.css') }}">
 </head>
 <body class="ws-body focus-body">
 {% set shell_title = 'Focus Mode' %}
@@ -24,7 +24,7 @@
     
     <!-- EXECUTION COCKPIT: one task, one ring, four controls. Everything else is one click away. -->
     <main class="fx" id="focusCockpit" data-state="idle" data-kind="pomodoro"
-          data-task-id="{{ selected_task_id or '' }}" aria-label="Focus cockpit">
+          data-task-id="{{ selected_task_id or '' }}" aria-label="Focus timer">
         <section class="fx-stage timer-card">
             <div class="fx-top">
                 <span id="phaseLabel" class="phase-badge">Focus time</span>
@@ -161,7 +161,7 @@
                 <h4>Notes</h4>
                 <p class="fx-notes" id="fxNotes"></p>
             </section>
-            <p class="fx-ctx-empty" id="fxCtxEmpty">Pick a task to see its subtasks, notes and why it's scheduled now.</p>
+            <p class="fx-ctx-empty" id="fxCtxEmpty">Pick a task to see its subtasks, its notes and why it’s up now.</p>
         </aside>
     </main>
 
@@ -228,7 +228,7 @@
                 </div>
             </div>
             <label class="fx-reflect"><span>Quick reflection <em>(optional, saved to the task notes)</em></span>
-                <input type="text" class="glass-input" id="fxReflection" maxlength="280" placeholder="One line: what clicked, what's next"></label>
+                <input type="text" class="glass-input" id="fxReflection" maxlength="280" placeholder="One line: what clicked, what’s next"></label>
             <p class="fx-modal-err" id="fxCheckinErr" role="alert"></p>
             <div class="fx-modal-actions">
                 <button type="button" class="btn btn-ghost" id="fxCheckinSkip">Skip</button>
@@ -237,6 +237,6 @@
         </form>
     </div>
 
-    <script src="{{ url_for('static', filename='study.js') }}?v=3.0"></script>
+    <script src="{{ url_for('static', filename='study.js') }}"></script>
 </body>
 </html>

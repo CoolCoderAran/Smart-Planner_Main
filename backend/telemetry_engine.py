@@ -252,22 +252,6 @@ def to_rule_profile(profile: Profile):
                        {k: v.log_mean for k, v in profile.size.items()}, profile.energy)
 
 
-def profile_to_dict(profile: Profile):
-    """JSON for the API: chart-ready arrays for Analytics and the Dashboard panel."""
-    def seg(s):
-        return {"multiplier": round(s.multiplier, 3), "samples": s.sample_count, "spread": s.log_std}
-    return {
-        "global": seg(profile.global_),
-        "courses": sorted(({"course": k, **seg(v)} for k, v in profile.course.items()),
-                          key=lambda x: (-x["samples"], x["course"])),
-        "sizes": [{"size": k, **seg(profile.size[k])} for k, _ in SIZE_BUCKETS if k in profile.size],
-        "energy_curve": [{"hour": h, "efficiency": profile.energy[h], "samples": profile.energy_samples[h]} for h in range(24)],
-        "energy_ready": profile.relative_energy() is not None,
-        "best_hours": sorted(range(24), key=lambda h: (-profile.energy[h], h))[:3] if profile.energy_sessions else [],
-        "sustainable_daily_minutes": profile.sustainable_daily_minutes,
-    }
-
-
 # ---------------------------------------------------------------------------
 # PostgreSQL: load, persist, refresh on change
 # ---------------------------------------------------------------------------

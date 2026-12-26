@@ -47,13 +47,48 @@ was taken back. So the first rule is about looking.
     Everything works with a finger, with a keyboard and from 320 pixels on. Nothing depends on hovering, and hovering never looks
     like a choice.
 
+## Words
+
+17. **One word for one thing.** The same thing has the same name on every page, in every message and in every mail:
+
+    | We say | not |
+    | --- | --- |
+    | Syllabix AI (the chat, and what uses a language model); Syllabix (everything else) | Terra, Syllabix Intelligence |
+    | log in, log out | sign in, sign out |
+    | Rebalance week, Rescue my week, Start focus | Rebalance Week, Start Focus |
+    | done, course, badge, time zone, scheduling rules | complete, subject, achievement, timezone, Lisp rules |
+    | 45 min, 1 h 15 min | 45m, 1.25 h |
+
+    Buttons and headings are written like sentences; only pages (Focus Mode), themes and badges have names. American spelling, and
+    ’ instead of '. No jargon: “the time you really need”, not “calibrated estimate”. The guide (`/docs`) may explain how things work.
+18. **What a page says is true.** No promise that the app doesn't keep, no direction that leads nowhere, no sample whose numbers don't
+    add up. When the code changes what is stored or sent, the privacy policy changes with it.
+
+## One question, one answer
+
+19. **Every page answers alike,** because each answer is worked out in one place, and a page asks there:
+
+    | Question | Where |
+    | --- | --- |
+    | How long is the streak? | `backend/streaks.py` (one missed day a week is forgiven) |
+    | What comes next? | `focus_cockpit.next_up` |
+    | How full does a day get? | `backend/pace.py` (the usual pace; the daily limit only if a deadline needs it) |
+    | When does the week begin? | `timezones.week_start` |
+    | How is a time, a length, a day written? | `backend/timezones.py` for the server, `SPText` in `static/prefs.js` for the scripts |
+    | What did somebody type? | `backend/planner_nlp.py` and its twin `static/planner_nlp.js` |
+
+    Always in the student's time zone and with the clock they chose, never by the clock or the language of the device.
+20. **From our own server.** Scripts, styles, icons and sounds are ours, only the typeface comes from Google Fonts. Schools block the
+    rest, and it is nobody's business who opens a page. A sound or a picture needs a license for public websites, and sounds are all
+    equally loud (`static/audio/SOURCES.txt`).
+
 ## Voice
 
-17. **Two ears.** In the bars on the dashboard and in the Planner the browser itself recognises speech. In Syllabix AI, and only there,
+21. **Two ears.** In the bars on the dashboard and in the Planner the browser itself recognizes speech. In Syllabix AI, and only there,
     AssemblyAI does, which also tidies the text up. Without a key for it, the chat simply has no microphone.
-18. **An honest microphone.** It listens only while its button is lit, and says where the recording goes. What was understood can be
+22. **An honest microphone.** It listens only while its button is lit, and says where the recording goes. What was understood can be
     read before anything is saved or sent. Nothing is read aloud while it listens, or it would hear that.
-19. **Nobody says it twice.** If something goes wrong, the recording is still there for “Try again”. Cancel throws it away.
+23. **Nobody says it twice.** If something goes wrong, the recording is still there for “Try again”. Cancel throws it away.
 
 ## What is tested
 
@@ -64,7 +99,11 @@ was taken back. So the first rule is about looking.
 | 8, 9, 10 | `tests/e2e/jsdom/dashboard_panel.test.js` |
 | 11, 12 | `tests/unit/test_energy.py`, and `tests/property/test_energy_invariants.py` for hundreds of awkward weeks |
 | 12, 13, 15 | `tests/integration/test_energy_api.py` |
-| 16 | `tests/e2e/a11y.e2e.js`, and `tests/unit/test_static_contract.py` for the colors |
-| 17, 18, 19 | `tests/integration/test_voice.py`, `tests/e2e/voice.e2e.js` (with a real recorder), and the suites of the bars |
+| 16 | `tests/e2e/a11y.e2e.js`, `tests/e2e/public.e2e.js` for the pages before the login, and `tests/unit/test_static_contract.py` for the colors |
+| 17 | `tests/unit/test_wording.py` reads every text a student can see |
+| 18 | `tests/integration/test_public_pages.py` compares the legal pages with the code, `tests/integration/calendar/test_removing.py` a question with what then happens |
+| 19 | `tests/integration/test_pages_agree.py` asks several pages the same question |
+| 20 | `tests/unit/test_static_contract.py`, `tests/integration/test_static_files.py` |
+| 21, 22, 23 | `tests/integration/test_voice.py`, `tests/e2e/voice.e2e.js` (with a real recorder), and the suites of the bars |
 
 How the levels plan a day is in `backend/energy.py`, and what is stored in `backend/energy_api.py`.

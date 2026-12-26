@@ -344,7 +344,7 @@ def extend(user_id):
     if not row["planned_minutes"]:
         return api_error("Flowtime sessions have no end to extend.", "NOT_TIMED", 409)
     if row["planned_minutes"] + minutes > 600:
-        return api_error("A session can't run longer than 10 hours.", "VALIDATION_ERROR", 400)
+        return api_error("A session can’t run longer than 10 hours.", "VALIDATION_ERROR", 400)
     updated = conn.execute(
         f"""UPDATE focus_sessions SET planned_minutes = planned_minutes + %s, extended_minutes = extended_minutes + %s
              WHERE id = %s AND user_id = %s AND status = 'active' RETURNING {_SESSION_COLS}""",

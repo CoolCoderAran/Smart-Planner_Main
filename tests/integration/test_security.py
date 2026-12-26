@@ -194,9 +194,8 @@ PAYLOADS = ["' OR '1'='1", "1; DROP TABLE users; --", "1' UNION SELECT password_
             "%' OR 1=1 --", "\\'; SELECT pg_sleep(5); --", "../../etc/passwd", "1e309", "-1", "😀", "x" * 3000]
 QUERIES = ["/api/analytics/summary?range={p}&course={p}", "/api/analytics/export?format=csv&range={p}&course={p}",
            "/api/calendar/feed?start={p}&end={p}", "/focus/cockpit?task_id={p}", "/focus/drift?session_id={p}&extended={p}",
-           "/api/risk/summary?compact={p}&refresh={p}", "/api/calendar/sync-history?limit={p}",
-           "/api/intelligence/revisions?direction={p}", "/planner?json={p}", "/settings/export?format={p}",
-           "/api/telemetry/profile?task_id={p}"]
+           "/api/risk/summary?compact={p}&refresh={p}",
+           "/api/intelligence/revisions?direction={p}", "/planner?json={p}", "/settings/export?format={p}"]
 
 
 @pytest.fixture
@@ -352,7 +351,6 @@ ATTACKS = [
     ("POST", "/planner/restore/{task}", {}),
     ("POST", "/planner/quick-add", {"title": "pwned", "depends_on": ["{task}"]}),
     ("GET", "/api/intelligence/tasks/{task}/dependencies", None),
-    ("GET", "/api/telemetry/profile?task_id={task}", None),
     ("POST", "/api/intelligence/tasks/{task}/dependencies", {"depends_on": []}),
     ("POST", "/api/telemetry/override", {"task_id": "{task}", "use_my_estimate": True}),
     ("POST", "/api/fsrs/review", {"task_id": "{task}", "rating": "good"}), ("POST", "/api/fsrs/units", {"task_id": "{task}", "enabled": False}),
@@ -363,8 +361,8 @@ ATTACKS = [
     ("POST", "/focus/pause", {"session_id": "{session}"}), ("POST", "/focus/complete", {"session_id": "{session}"}),
     ("POST", "/focus/abandon", {"session_id": "{session}"}), ("POST", "/focus/heartbeat", {"session_id": "{session}"}),
     ("POST", "/focus/extend", {"session_id": "{session}", "minutes": 15}), ("GET", "/focus/drift?session_id={session}", None),
-    ("POST", "/focus/drift/shift", {"session_id": "{session}"}), ("GET", "/focus/session/{session}/note", None),
-    ("POST", "/focus/session/{session}/note", {"note": "pwned"}), ("GET", "/focus/cockpit?task_id={task}", None),
+    ("POST", "/focus/drift/shift", {"session_id": "{session}"}),
+    ("GET", "/focus/cockpit?task_id={task}", None),
     ("GET", "/api/ai/threads/{thread}/messages", None), ("POST", "/api/ai/threads/{thread}/delete", None),
     ("DELETE", "/api/ai/threads/{thread}", None), ("POST", "/api/ai/chat", {"query": "hi", "thread_id": "{thread}"}),
     ("GET", "/api/intelligence/revisions/{revision}/check", None), ("POST", "/api/intelligence/revisions/{revision}/undo", {}),
@@ -423,7 +421,7 @@ def test_nobody_else_can_ever_read_or_change_my_data(owned, stranger, method, pa
 def test_listings_only_ever_show_my_own_rows(owned, stranger):
     b = stranger
     for url in ("/planner", "/planner/view", "/api/rules", "/api/fsrs/units", "/api/ai/threads", "/api/intelligence/revisions",
-                "/api/calendar/connections", "/api/calendar/sync-history", "/planner/insights/rules", "/api/analytics/summary",
+                "/api/calendar/connections", "/api/calendar/stats", "/planner/insights/rules", "/api/analytics/summary",
                 "/api/achievements", "/focus/active", "/get_recent_sessions", "/settings/export", "/planner/export"):
         text = b.get(url).get_data(as_text=True)
         assert "A's essay" not in text and "A's event" not in text and "a-rule" not in text and "A's feed event" not in text, url

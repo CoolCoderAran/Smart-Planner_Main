@@ -58,7 +58,7 @@ class CalDAVClient:
         if code < 300:
             return resp
         if code == 401:
-            raise ProviderError("Apple rejected the Apple ID or app-specific password. Create an app-specific "
+            raise ProviderError("Apple rejected the email or the app-specific password. Create an app-specific "
                                 "password at appleid.apple.com and enter it here (not your normal password).",
                                 "auth", needs_reauth=True, status=401)
         if code == 403:
@@ -68,7 +68,7 @@ class CalDAVClient:
         if code in (409, 412):
             raise RemoteConflict(status=code)
         if code == 429 or code >= 500:
-            raise ProviderError("iCloud is busy right now. We'll retry shortly.", "rate_limited", retryable=True, status=code)
+            raise ProviderError("iCloud is busy right now. We’ll retry shortly.", "rate_limited", retryable=True, status=code)
         raise ProviderError(f"iCloud rejected the request (HTTP {code}).", "bad_request", status=code)
 
     # -- parsing ---------------------------------------------------------------
@@ -77,7 +77,7 @@ class CalDAVClient:
         try:
             root = SafeET.fromstring(resp.content)
         except Exception:  # noqa: BLE001 - malformed/hostile XML
-            raise ProviderError("iCloud sent a response we couldn't read.", "bad_response") from None
+            raise ProviderError("iCloud sent a response we couldn’t read.", "bad_response") from None
         out = []
         for r in root.findall("d:response", NS):
             href = (r.findtext("d:href", default="", namespaces=NS) or "").strip()
@@ -104,14 +104,14 @@ class CalDAVClient:
         principal = next((self._href_in(p, "{DAV:}current-user-principal") for _, p in self._multistatus(resp)
                           if self._href_in(p, "{DAV:}current-user-principal")), "")
         if not principal:
-            raise ProviderError("Couldn't find your iCloud account's calendars.", "discovery")
+            raise ProviderError("Couldn’t find your iCloud account’s calendars.", "discovery")
         home_req = ('<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
                     "<d:prop><c:calendar-home-set/></d:prop></d:propfind>")
         resp = self._request("PROPFIND", principal, body=home_req, headers={**XML_HEADERS, "Depth": "0"})
         home = next((self._href_in(p, "{%s}calendar-home-set" % NS["c"]) for _, p in self._multistatus(resp)
                      if self._href_in(p, "{%s}calendar-home-set" % NS["c"])), "")
         if not home:
-            raise ProviderError("Couldn't find your iCloud calendar home.", "discovery")
+            raise ProviderError("Couldn’t find your iCloud calendar home.", "discovery")
         list_req = ('<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
                     "<d:prop><d:resourcetype/><d:displayname/><c:supported-calendar-component-set/></d:prop></d:propfind>")
         resp = self._request("PROPFIND", home, body=list_req, headers={**XML_HEADERS, "Depth": "1"})

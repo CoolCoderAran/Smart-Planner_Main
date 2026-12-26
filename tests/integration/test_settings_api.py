@@ -65,10 +65,10 @@ def test_valid_values_are_normalised(user, key, raw, stored):
     ("sound_volume", 101, "Enter a number from 0 to 100."), ("default_focus_mins", 0, "Enter a number from 1 to 240."),
     ("theme", "neon", "Pick one of the available options."), ("week_start", "", "Pick one of the available options."),
     ("default_due_time", "9:30", "Enter a time like 09:30."), ("default_due_time", "24:00", "Enter a time like 09:30."),
-    ("timezone", "Mars/Olympus_Mons", "That timezone isn't recognised. Try a name like America/New_York."),
-    ("timezone", "../../etc/passwd", "That timezone isn't recognised. Try a name like America/New_York."),
+    ("timezone", "Mars/Olympus_Mons", "That time zone isn’t known. Try a name like America/New_York."),
+    ("timezone", "../../etc/passwd", "That time zone isn’t known. Try a name like America/New_York."),
     ("email", "not-an-email", "Enter a valid email address."), ("email", "a@" + "b" * 250 + ".com", "Enter a valid email address."),
-    ("display_name", "x" * 101, "Keep this under 100 characters."), ("default_subject", "   ", "This can't be empty."),
+    ("display_name", "x" * 101, "Keep this under 100 characters."), ("default_subject", "   ", "This can’t be empty."),
     ("no_such_setting", 1, "Unknown setting."),
 ])
 def test_invalid_values_are_refused_with_a_field_message(user, key, raw, message):

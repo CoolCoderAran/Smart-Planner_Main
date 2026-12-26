@@ -197,11 +197,6 @@ def test_signup_with_the_newsletter_box_sends_exactly_one_email(app, sql, config
     assert anon.get("/unsubscribe/nope").status_code == 400 and anon.post("/unsubscribe/nope").status_code == 400
 
 
-def test_the_api_newsletter_endpoint_also_welcomes(app, configured, mail):
-    r = post(fresh(app), "/api/newsletter", {"email": unique("api")}, ip="8.8.8.6")
-    assert r.status_code == 200 and len(mail.emails) == 1
-
-
 # --------------------------------------------------------------------------- delivery off the request thread
 def test_forgot_password_answers_before_a_slow_provider_delivers(app, configured, monkeypatch, mail):
     email = unique("slow")
@@ -226,7 +221,7 @@ def test_a_server_without_a_free_thread_loses_the_mail_not_the_sign_up(app, sql,
         busy.setattr(threading.Thread, "start", no_thread)
         c = fresh(app)
         assert post(c, "/signup", {"email": email, "password": PW, "newsletter": "true"}, ip="4.4.0.1").status_code == 200
-        assert post(fresh(app), "/api/newsletter", {"email": reader}, ip="4.4.0.2").status_code == 200
+        assert post(fresh(app), "/subscribe", {"email": reader}, ip="4.4.0.2").status_code == 302
     assert c.get("/dashboard").status_code == 200 and sql.one("SELECT 1 AS x FROM newsletter_subscribers WHERE email = %s", reader)
     assert mail.emails == mail.contacts == []
     for lost in ("welcome/verification email", "newsletter welcome email", "change of the Resend contacts"):

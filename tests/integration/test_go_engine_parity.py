@@ -194,7 +194,7 @@ def test_tasks_that_wait_for_each_other_are_reported_and_left_out(both):
     assert both.replies[0]["cycles"] == [[2, 3], [5]]
 
 
-# --------------------------------------------------------------------------- Rescue My Week
+# --------------------------------------------------------------------------- Rescue my week
 @pytest.mark.parametrize("seed", range(-1, 14))
 def test_rescue_proposes_the_same_three_plans(both, monkeypatch, seed):
     monkeypatch.setattr(crisis_recovery, "RESCUE_ITERATIONS", 40)

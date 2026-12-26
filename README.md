@@ -9,7 +9,7 @@ around your calendar. You see why every block is where it is, and every change c
 
 - **Planner** with natural quick add (`Essay draft p1 tomorrow 45m`), typed or spoken, there and on the dashboard; subtasks,
   prerequisites and recurring tasks
-- **Rebalance** and **Rescue my week**: a tree search plans study blocks around busy times, buffers and prerequisites. A student's
+- **Rebalance week** and **Rescue my week**: a tree search plans study blocks around busy times, buffers and prerequisites. A student's
   own events are never moved.
 - **Energy today**: low, okay or high. One tap on the dashboard makes the day lighter or gets ahead, within deadlines, rules and the
   student's daily limit. Only the latest level is stored.
@@ -91,7 +91,7 @@ real containers on half a processor, stops the database, kills the engine and re
 **Render:** a Web Service with the runtime *Docker* and the health check path `/healthz`; Render sets `PORT`. (With the Python runtime: build with
 `./build.sh`, start with `./start.sh`.)
 
-**Back to Python alone:** set `USE_GO_ENGINE=0` and restart, about 10 seconds. Nobody is signed out.
+**Back to Python alone:** set `USE_GO_ENGINE=0` and restart, about 10 seconds. Nobody is logged out.
 
 **More processors:** one process for each, for example `WEB_CONCURRENCY=4` and `WEB_CPUS=4`, and about 100 MB for each. PostgreSQL has to allow
 `WEB_CONCURRENCY` x (`DB_POOL_SIZE` + 4) connections, twice that during a deploy.
@@ -146,7 +146,7 @@ A milestone holds the account's number and the time, nothing that was typed. Acc
 
 ## Security
 
-- Every query is bound to the signed-in student, every change needs a CSRF token, and sessions end everywhere when a password changes.
+- Every query is bound to the logged-in student, every change needs a CSRF token, and sessions end everywhere when a password changes.
 - Password reset links work once and for 30 minutes; the database only has their hashes, and the logs leave them out.
 - Stored calendar logins are encrypted. Calendar links can't reach the server's own network.
 - The engine listens on loopback only. The container runs without root, without capabilities and with a read-only file system.

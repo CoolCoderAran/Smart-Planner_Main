@@ -182,7 +182,7 @@ def test_a_pace_that_cannot_be_saved_is_still_used(student, seed, sql, refuses_w
                            started_at=utc(ended - timedelta(minutes=90)), completed_at=utc(ended))
     sql("UPDATE planner_tasks SET completed = 1, completed_at = %s WHERE id = %s", utc(NOW), student.essay)
     refuses_writes("user_velocity_profiles")
-    r = student.get("/api/telemetry/profile")
+    r = student.get("/api/analytics/summary")
     assert r.status_code == 200 and "Could not persist the velocity profile" in caplog.text
     assert sql("SELECT 1 FROM user_velocity_profiles WHERE user_id = %s", student.user_id) == []
 

@@ -312,5 +312,5 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; border: 1px soli
 .why { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; font-size: 12px; font-weight: 500; line-height: 1.35; color: var(--text-secondary); }
 .why .ic { flex: none; width: 12px; height: 12px; color: var(--accent-text); }
 .why > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.why-late .ic { color: var(--danger); }
+.why-late .ic { color: var(--warning); }                    /* DESIGN_RULES 14: late is not an alarm */
 .why-rule .ic, .why-memory .ic { color: var(--success); }

@@ -12,8 +12,8 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="{{ url_for('static', filename='hub.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}?v=3.8">
-    <link rel="stylesheet" href="{{ url_for('static', filename='docs.css') }}?v=1.1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='shell.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='docs.css') }}">
 </head>
 <body class="ws-body">
 {% set shell_title = 'Quick start' %}
@@ -70,7 +70,7 @@
         <div class="doc-prose">
             <article data-doc data-keywords="mcts monte carlo tree search schedule plan">
                 <h3>It plays your week out before you live it</h3>
-                <p><strong>Rebalance Week</strong> cuts your open tasks into study blocks and tries out hundreds of ways to place them around your calendar. Good starts are explored further, bad ones are dropped. That is Monte Carlo Tree Search (MCTS), the idea behind strong Go programs. Every try gets a score: deadlines met, first things first, hard work in your best hours, no overloaded day, few changes. The dashboard button applies the best plan at once; <a href="/ai">Syllabix AI</a> → Rebalance lets you compare plans first. Your own events never move, and History undoes any plan.</p>
+                <p><strong>Rebalance week</strong> cuts your open tasks into study blocks and tries out hundreds of ways to place them around your calendar. Good starts are explored further, bad ones are dropped. That is Monte Carlo Tree Search (MCTS), the idea behind strong Go programs. Every try gets a score: deadlines met, first things first, hard work in your best hours, no overloaded day, few changes. The dashboard button applies the best plan at once; <a href="/ai">Syllabix AI</a> → Rebalance lets you compare plans first. Your own events never move, and History undoes any plan.</p>
             </article>
             <article data-doc data-keywords="lisp defrule hard soft sandbox">
                 <h3>Your rules come first</h3>
@@ -98,7 +98,7 @@
             </article>
             <article data-doc data-keywords="fsrs spaced repetition memory retention exam review flashcards">
                 <h3>It reviews just before you forget</h3>
-                <p>Open an exam or a set of flashcards in the Planner and switch on <strong>Plan short reviews before I forget it</strong>. After each review you say how well you remembered. A forgetting model called FSRS turns that into the day your recall would drop below 90%, and Rebalance Week books a short review right before it.</p>
+                <p>Open an exam or a set of flashcards in the Planner and switch on <strong>Plan short reviews before I forget it</strong>. After each review you say how well you remembered. A forgetting model called FSRS turns that into the day your recall would drop below 90%, and <strong>Rebalance week</strong> books a short review right before it.</p>
             </article>
         </div>
     </section>
@@ -128,6 +128,6 @@
 </main>
 
 {% include 'partials/page_close.html' %}
-<script src="{{ url_for('static', filename='docs.js') }}?v=1.0"></script>
+<script src="{{ url_for('static', filename='docs.js') }}"></script>
 </body>
 </html>

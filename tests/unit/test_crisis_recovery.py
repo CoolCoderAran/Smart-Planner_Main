@@ -1,4 +1,4 @@
-"""Predictive risk engine + Rescue My Week (backend/crisis_recovery.py): breach probabilities,
+"""Predictive risk engine + Rescue my week (backend/crisis_recovery.py): breach probabilities,
 forecasts, DAG bottlenecks, the three Pareto plans and their invariants. (The solver hooks it
 relies on, release times and energy curves, live in test_mcts_scheduler.py.)"""
 import copy

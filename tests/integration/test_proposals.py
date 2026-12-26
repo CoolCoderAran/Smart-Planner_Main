@@ -1,4 +1,4 @@
-"""One-shot proposals (rebalance, Rescue My Week, syllabus import): a preview is written at most
+"""One-shot proposals (rebalance, Rescue my week, syllabus import): a preview is written at most
 once however many tabs press Apply at the same moment, expires, costs quota, and never survives a
 crash inside the optimizer. (What each plan contains is tested in test_rebalance_api.py,
 test_cognitive_api.py and test_syllabus_api.py.)"""

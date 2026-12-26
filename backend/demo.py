@@ -51,7 +51,6 @@ OPEN = frozenset({
     "settings_api.read_settings", "settings_api.write_settings", "settings_api.reset_settings", "settings_api.usage_summary",
     "settings_api.clear_data", "settings_api.export_data",
     "calendar_hub.list_connections", "calendar_hub.subscription_info", "calendar_hub.stats",
-    "calendar_hub.sync_history",
 })
 
 

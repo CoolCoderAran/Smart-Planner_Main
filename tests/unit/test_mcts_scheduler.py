@@ -288,7 +288,7 @@ def test_two_or_three_distinct_named_alternatives():
     labels = [o["label"] for o in result.options]
     signatures = {tuple((b["task_id"], b["start"]) for b in o["blocks"]) for o in result.options}
     assert labels[0] == "Recommended" and 2 <= len(labels) <= 3
-    assert set(labels[1:]) <= {"Balanced Pacing", "Front-Loaded Before Exams"} and len(signatures) == len(labels), labels
+    assert set(labels[1:]) <= {"Even days", "Early finish"} and len(signatures) == len(labels), labels
 
 
 @pytest.mark.parametrize("minutes, block, cap, chunks", [

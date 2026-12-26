@@ -138,7 +138,7 @@ def extract_pdf_text(data: bytes) -> str:
     if len(data) > MAX_PDF_BYTES:
         raise IngestInputError("PDF is larger than 10 MB.")
     if not data.lstrip()[:5] == b"%PDF-":
-        raise IngestInputError("That file doesn't look like a PDF.")
+        raise IngestInputError("That file doesn’t look like a PDF.")
     import pypdf
     try:
         with pypdf.apply_configuration(stream_parsing_work_maximum_count=MAX_PDF_OPERATIONS, **{
@@ -147,7 +147,7 @@ def extract_pdf_text(data: bytes) -> str:
             text = cpu_limit.run(PDF_SECONDS, _read_pdf, data)
     except Exception as exc:  # noqa: BLE001 - a damaged, locked or hostile file can fail anywhere in the library
         log.warning("Unreadable PDF: %s: %s", type(exc).__name__, exc)
-        raise IngestInputError("Couldn't read that PDF. Try pasting the text instead.") from exc
+        raise IngestInputError("Couldn’t read that PDF. Try pasting the text instead.") from exc
     if not text:
         raise IngestInputError("No selectable text found in the PDF (it may be scanned). Paste the text instead.")
     return text[:MAX_SOURCE_CHARS]

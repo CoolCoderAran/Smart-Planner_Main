@@ -82,7 +82,7 @@
             } catch (e) { /* no connection, or an error page instead of an answer */ }
             if (res && res.ok) restored();
             else show("Couldn’t undo that: " + (data.error || "the server can’t be reached."), {
-                kind: "error", label: "Open History", run: function () { window.location.href = "/ai#history"; } });
+                kind: "error", label: "Open history", run: function () { window.location.href = "/ai#history"; } });
         } } : {});
     }
 

@@ -165,7 +165,7 @@ const posted = (w, url) => until(() => w.__calls.some(c => c.url === url));
     pop.querySelector(".driver-popover-prev-btn").click(); await until(() => /1 of 3/.test(progress(w) || ""));
     ok("B: Back returns to step 1", /Capture anything/.test($(".driver-popover .driver-popover-title").textContent));
     await next(w); await next(w); pop = $(".driver-popover");
-    ok("B: step 3 = Terra Context drawer (#inspector), '3 of 3'", /Syllabix Intelligence context/.test(pop.querySelector(".driver-popover-title").textContent) && $("#inspector").classList.contains("driver-active-element") && /3 of 3/.test(pop.querySelector(".driver-popover-progress-text").textContent));
+    ok("B: step 3 = the panel on the right (#inspector), '3 of 3'", /^Energy & advice$/.test(pop.querySelector(".driver-popover-title").textContent) && $("#inspector").classList.contains("driver-active-element") && /3 of 3/.test(pop.querySelector(".driver-popover-progress-text").textContent));
     ok("B: drawer is open for step 3", w.SPShell.isInspectorOpen());
     ok("B: step 3 primary CTA is 'Keep exploring'", /Keep exploring/.test(pop.querySelector(".driver-popover-next-btn").textContent), pop.querySelector(".driver-popover-next-btn").textContent);
     const cta = pop.querySelector(".sp-tour-clear");

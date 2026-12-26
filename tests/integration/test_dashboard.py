@@ -78,7 +78,7 @@ class TestDashboard:
         assert "nordic" not in html.lower()
         assert re.findall(r'data-theme-choice="(\w+)"', html) == ["obsidian", "modern", "glass", "midnight"]
         assert 'id="dictMic"' in html and 'data-slot="transcript"' in html
-        assert 'data-action="rebalance-week"' in html and "Rebalance Week" in html
+        assert 'data-action="rebalance-week"' in html and "Rebalance week" in html
         assert all(x in html for x in ("Deadline pressure · 3 days", 'data-slot="focus-velocity"', 'data-slot="pacing"', "Next up"))
         assert re.findall(r'data-level="(\w+)"', html) == ["low", "okay", "high"] and "wearable" not in html.lower()
         assert html.count('<div class="metric">') == 5 and "New task" not in html          # tasks go into the bar below

@@ -402,7 +402,7 @@ def update_calendar_event(user_id, event_id):
         )
     if existing["read_only"]:
         return api_error(
-            "This event comes from a read-only calendar, so it can't be edited here. "
+            "This event comes from a read-only calendar, so it can’t be edited here. "
             "You can hide it by deleting it.",
             "EVENT_READ_ONLY",
             403,

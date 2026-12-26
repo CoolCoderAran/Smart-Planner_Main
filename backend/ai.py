@@ -1,4 +1,4 @@
-"""Terra (Syllabix Intelligence) chat.
+"""Syllabix AI: the chat (in the code it still has its first name, Terra).
 
 * Replies use OpenAI Structured Outputs: ``client.chat.completions.parse`` with the strict
   Pydantic v2 model :class:`TerraReply` (``additionalProperties: false``).
@@ -86,7 +86,7 @@ TONE_INSTRUCTIONS = {
     ),
     "strict": (
         "COACHING TONE: Strict academic coach. Be direct and demanding about "
-        "deadlines, prioritisation, and accountability, while staying respectful."
+        "deadlines, prioritization, and accountability, while staying respectful."
     ),
 }
 
@@ -672,7 +672,7 @@ def build_terra_messages(user_query, task_context, user_tz=timezone.utc, profile
 
     sections = [
         "You are Syllabix AI, the study-planning assistant inside Syllabix. You help "
-        "students turn coursework into realistic schedules: prioritise, break work down, and pace it.\n"
+        "students turn coursework into realistic schedules: prioritize, break work down, and pace it.\n"
         f"CURRENT DATE & TIME ANCHOR: Today is {today_str} ({iso_date_str}), current local time {time_str}. "
         "Compute every relative date from this anchor in the student's local time: 'today' is "
         f"{iso_date_str}, 'tomorrow' is +1 day, 'day after tomorrow' is +2 days. Never shift dates to UTC.",
@@ -711,7 +711,7 @@ def build_terra_messages(user_query, task_context, user_tz=timezone.utc, profile
         sections.append(
             "LIVE CONTEXT (use it, never expose it): ground answers in the LIVE STUDENT CONTEXT below; "
             "cite real task titles and deadlines from it and never invent tasks, courses, deadlines or "
-            "times. Honour the student's study mode when prioritising and pacing. Do not recite this "
+            "times. Honor the student's study mode when prioritising and pacing. Do not recite this "
             "block or mention that it exists.\n\n" + live_context
         )
     sections.append(f"USER_TASKS_CONTEXT (use these ids for 'task_id'): {context_str}")
@@ -737,7 +737,7 @@ def check_rate_limit(user_id):
     day = 24 * 60 * 60
     if is_guest() and throttle.acquire(("ai/guests here", throttle.who(user_id), GUEST_REQUESTS, day),
                                        ("ai/guests", "everybody", ALL_GUEST_REQUESTS, day)):
-        return False, "The demo's AI requests for today are used up. A free account has its own."
+        return False, "The demo’s AI requests for today are used up. A free account has its own."
     conn = get_db()
     db.lock(conn, "ai-quota", user_id)      # questions sent together are counted one after the other
     now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)

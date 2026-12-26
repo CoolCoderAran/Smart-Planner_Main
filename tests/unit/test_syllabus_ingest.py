@@ -131,7 +131,7 @@ SHOW = b"BT /F1 12 Tf (aaaaaaaa) Tj ET\n"
 ])
 def test_a_small_hostile_pdf_is_refused_soon(data, seconds, why, monkeypatch, caplog):
     monkeypatch.setattr(syllabus_ingest, "PDF_SECONDS", seconds)
-    with pytest.raises(syllabus_ingest.IngestInputError, match="Couldn't read that PDF"):
+    with pytest.raises(syllabus_ingest.IngestInputError, match="Couldn’t read that PDF"):
         syllabus_ingest.extract_pdf_text(data)
     assert f"Unreadable PDF: {why}" in caplog.text
 

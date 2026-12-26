@@ -1,9 +1,8 @@
-"""Syllabix Intelligence v2 HTTP API.
+"""Planning: preferences, rebalance, syllabus import and the history (HTTP API).
 
 All routes are JSON, authenticated, user-scoped and CSRF-protected (POSTs go through
 app.protect_state_changes).
 
-    GET  /api/intelligence/status
     GET  /api/intelligence/preferences          POST same (partial update)
     GET  /api/intelligence/calendars            POST /calendars/<id>  {is_hidden}
     GET  /api/intelligence/tasks/<id>/dependencies
@@ -33,7 +32,6 @@ import db
 import energy_api
 from api import api_error, json_body, sent_fields, truthy, whole_number
 from auth import is_guest, require_auth
-import mcts_scheduler
 import openai_client
 import pace
 import planner
@@ -118,25 +116,8 @@ def _consume(conn, user_id, proposal_id, kind):
 
 
 # ---------------------------------------------------------------------------
-# Status + preferences + calendars
+# Preferences + calendars
 # ---------------------------------------------------------------------------
-
-@intelligence_bp.route("/status", methods=["GET"])
-@require_auth
-def status(user_id):
-    configured = openai_client.is_configured()
-    return jsonify({
-        "ai_configured": configured,
-        "model": config.openai_model() if configured else None,
-        "scheduler": {
-            "engine": "mcts-uct",
-            "profiles": list(mcts_scheduler.PROFILES),
-            "iterations": [scheduling_data.MIN_ITERATIONS, scheduling_data.MAX_ITERATIONS],
-            "time_budget_ms": [scheduling_data.MIN_BUDGET_MS, scheduling_data.MAX_BUDGET_MS],
-        },
-        "pdf_ingest": True,
-    })
-
 
 @intelligence_bp.route("/preferences", methods=["GET", "POST"])
 @require_auth
@@ -206,7 +187,7 @@ def task_dependencies(user_id, task_id):
     except (TypeError, ValueError):
         return api_error("depends_on must contain task ids.", "VALIDATION_ERROR", 400)
     if task_id in wanted:
-        return api_error("A task can't depend on itself.", "CYCLE_DETECTED", 400)
+        return api_error("A task can’t depend on itself.", "CYCLE_DETECTED", 400)
 
     all_ids = {r["id"] for r in conn.execute(
         "SELECT id FROM planner_tasks WHERE user_id = %s AND is_deleted = 0", (user_id,)

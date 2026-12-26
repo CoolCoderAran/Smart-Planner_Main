@@ -99,7 +99,7 @@ class AppleProvider(Provider):
         calendar = icalendar.Calendar.from_ical(text)
         vevent = next((c for c in calendar.walk("VEVENT")), None)
         if vevent is None:
-            raise ProviderError("That iCloud event couldn't be read.", "bad_response")
+            raise ProviderError("That iCloud event couldn’t be read.", "bad_response")
         _apply(vevent, event)
         new_etag = client.put(event["external_id"], calendar.to_ical(), etag=event.get("etag") or remote_etag)
         return PushResult(external_id=event["external_id"], etag=new_etag, modified_at=naive_utc(datetime.now(timezone.utc)))
@@ -124,5 +124,5 @@ class AppleProvider(Provider):
                 remote.external_id, remote.etag = external_id, etag or remote.etag
                 return remote
         if skipped:
-            raise ProviderError("That iCloud event couldn't be read.", "bad_response")
+            raise ProviderError("That iCloud event couldn’t be read.", "bad_response")
         return None

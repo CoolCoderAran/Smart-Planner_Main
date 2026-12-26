@@ -412,7 +412,7 @@
         if (counts.sample) rows.push('<li class="cal-row p-sample"><span class="dot"></span><span class="cal-row-main rail-label"><span class="cal-row-name">Sample data</span><span class="cal-row-sub">' + counts.sample + " in view</span></span>" + sw(filters.sample, "Show sample events", 'data-filter="sample"') + "</li>");
         state.connections.forEach(function (c) {
             var sub, cls = "";
-            if (c.status === "needs_reauth") { sub = "Needs reconnect"; cls = "is-error"; }
+            if (c.status === "needs_reauth") { sub = "Reconnect needed"; cls = "is-error"; }
             else if (c.status === "error") { sub = "Error"; cls = "is-error"; }
             else sub = syncedLabel(c);
             rows.push('<li class="cal-row p-' + esc(c.provider) + '" data-conn="' + c.id + '" title="' + esc(c.last_error || c.account || "") + '"><span class="dot"></span><span class="cal-row-main rail-label"><span class="cal-row-name">' + esc(c.name) + '</span><span class="cal-row-sub ' + cls + '" data-sub>' + esc(sub) + "</span></span>" +
@@ -619,7 +619,7 @@
         syncAllDay();
         $$("#evForm input, #evForm textarea, #evForm select").forEach(function (n) { n.disabled = readOnly; });
         $("#evSave").hidden = readOnly; $("#evDelete").hidden = !item;
-        var tog = $("#evToggle"); tog.hidden = !(item && item.kind === "task"); if (item && item.kind === "task") $("span", tog).textContent = item.done ? "Mark incomplete" : "Mark complete";
+        var tog = $("#evToggle"); tog.hidden = !(item && item.kind === "task"); if (item && item.kind === "task") $("span", tog).textContent = item.done ? "Mark not done" : "Mark done";
         showModal(evModal);
     }
 
@@ -736,7 +736,7 @@
         e.preventDefault();
         var id = $("#apAppleId").value.trim(), pw = $("#apPassword").value.trim(), err = $("#apError"), btn = $("#apSubmit");
         err.hidden = true;
-        if (!id || !pw) { err.textContent = "Enter your Apple ID and an app-specific password."; err.hidden = false; return; }
+        if (!id || !pw) { err.textContent = "Enter the email of your Apple Account and an app-specific password."; err.hidden = false; return; }
         btn.disabled = true; btn.textContent = "Connecting…";
         var res = await api("POST", "/api/calendar/apple/connect", { apple_id: id, app_password: pw });
         btn.disabled = false; btn.textContent = "Connect iCloud";

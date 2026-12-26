@@ -41,16 +41,16 @@
                 popover: {
                     title: "Your adaptive schedule",
                     description: "See overlapping blocks side by side, jump between the next 7 days with the tabs, " +
-                        "and use Rebalance Week to let Syllabix Intelligence fix a crowded week in one click.",
+                        "and sort out a crowded week with one click on “Rebalance week”.",
                     side: "top", align: "start"
                 }
             },
             {
                 element: "#inspector",
                 popover: {
-                    title: "Syllabix Intelligence context",
+                    title: "Energy & advice",
                     description: "Tell Syllabix how much energy you have today, and your day follows. Below it: your deadline " +
-                        "pressure, pacing advice and focus velocity, all built from your real tasks, events and focus sessions.",
+                        "pressure, pacing advice and your focus time, all built from your real tasks, events and focus sessions.",
                     side: "left", align: "start",
                     doneBtnText: "Keep exploring"
                 },

@@ -91,14 +91,14 @@ PROFILES = {
         "strategy_bias": {"earliest": 0.4, "peak": 0.3, "balanced": 0.3},
     },
     "balanced_pacing": {
-        "label": "Balanced Pacing",
+        "label": "Even days",
         "description": "Spreads the work evenly, so that no day gets too full.",
         "weights": {"deadline": 0.37, "prereq": 0.15, "peak": 0.08, "balance": 0.27,
                     "churn": 0.05, "earliness": 0.03, "calibration": 0.05},
         "strategy_bias": {"earliest": 0.15, "peak": 0.15, "balanced": 0.7},
     },
     "front_loaded": {
-        "label": "Front-Loaded Before Exams",
+        "label": "Early finish",
         "description": "Finishes work as early as possible, with time to spare before deadlines.",
         "weights": {"deadline": 0.36, "prereq": 0.15, "peak": 0.08, "balance": 0.04,
                     "churn": 0.03, "earliness": 0.28, "calibration": 0.06},

@@ -372,7 +372,7 @@ def weekly_wins(sessions, tasks, today, streak, reviews=0, peak=None):
     if wins:
         return {"items": wins[:3], "starter": False}
     return {"starter": True, "items": [
-        "Finish one focus session to light up your first square on the heatmap.",
+        "Finish one focus session, and your first study day lights up here.",
         "Give a task an estimate: Syllabix learns your real pace from there.",
         "Even 15 minutes counts toward your streak.",
     ]}

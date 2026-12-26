@@ -86,7 +86,7 @@ def clear_sample(user_id):
     except Exception:  # noqa: BLE001
         db.get_db().rollback()
         current_app.logger.exception("Clearing sample data failed; user_id=%s", user_id)
-        return api_error("We couldn't clear the sample data. Please try again.", "CLEAR_FAILED", 500)
+        return api_error("We couldn’t clear the sample data. Please try again.", "CLEAR_FAILED", 500)
     if not result.get("cleared"):
         return api_error("Account not found.", "USER_NOT_FOUND", 404)
     return jsonify({"success": True, **{k: v for k, v in result.items() if k != "cleared"}})

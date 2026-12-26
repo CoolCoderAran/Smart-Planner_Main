@@ -95,7 +95,7 @@ def test_energy_curve_and_sustainable_load():
     assert p.energy[3] == te.ENERGY_PRIOR                                        # no data -> prior
     rel = p.relative_energy()
     assert rel is not None and rel[9] == 1.0 and rel[22] == 0.0
-    assert te.profile_to_dict(p)["best_hours"][0] == 9
+    assert max(range(24), key=lambda hour: p.energy[hour]) == 9
     assert 110 <= p.sustainable_daily_minutes <= 130                                 # p75 of 110/120/130 days
 
 

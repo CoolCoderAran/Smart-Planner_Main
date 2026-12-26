@@ -65,6 +65,7 @@ import sample_seeder
 import task_export
 import terra_context
 import settings_store
+import static_files
 import streaks
 import throttle
 import voice
@@ -85,6 +86,7 @@ app = Flask(
     static_folder=BASE_DIR / "static",
 )
 
+static_files.register(app)
 logging.getLogger("werkzeug").addFilter(password_reset.hide_links)      # the development server logs every address
 
 app.debug = config.debug()          # Flask would take FLASK_DEBUG at its word
@@ -345,13 +347,13 @@ def add_security_headers(response):
 # ---------------------------------------------------------------------------
 
 _ERROR_COPY = {
-    400: ("That didn't work", "Something in this request isn't valid. Head back and try again."),
-    404: ("Page not found", "That page doesn't exist or has moved. Check the address, or head back and pick up where you left off."),
-    403: ("Access denied", "You don't have permission to open this page."),
-    405: ("That didn't work", "This page can't be used that way. Head back and try again."),
-    429: ("Slow down a little", "You're making requests faster than we can keep up with. Wait a moment and try again."),
-    500: ("Something went wrong", "That one's on us. Your work is safe. Try again in a moment, and tell us if it keeps happening."),
-    503: ("Back in a moment", "We can't reach our database right now. Your work is safe. Try again in a few seconds."),
+    400: ("That didn’t work", "Something in this request isn’t valid. Head back and try again."),
+    404: ("Page not found", "That page doesn’t exist or has moved. Check the address, or head back and pick up where you left off."),
+    403: ("Access denied", "You don’t have permission to open this page."),
+    405: ("That didn’t work", "This page can’t be used that way. Head back and try again."),
+    429: ("Slow down a little", "You’re making requests faster than we can keep up with. Wait a moment and try again."),
+    500: ("Something went wrong", "That one’s on us. Your work is safe. Try again in a moment, and tell us if it keeps happening."),
+    503: ("Back in a moment", "We can’t reach our database right now. Your work is safe. Try again in a few seconds."),
 }
 
 
@@ -382,7 +384,7 @@ def handle_unexpected_error(e):
         # A value PostgreSQL can't hold: a number or a date out of range, a NUL character in a form or an address.
         app.logger.warning("Refused a value that can't be stored", exc_info=True)
         if wants_json():
-            return api_error("One of the values isn't valid.", "INVALID_VALUE", 400)
+            return api_error("One of the values isn’t valid.", "INVALID_VALUE", 400)
         return _error_page(400), 400
 
     if db.unreachable(e):
@@ -635,7 +637,7 @@ def signup():
 
     if user_id is None:
         return _auth_failure("signup.html",
-                             "We couldn't create your account. Please try again.",
+                             "We couldn’t create your account. Please try again.",
                              "SIGNUP_FAILED", 500, **ctx)
 
     _start_session(user_id, username, 0)
@@ -742,7 +744,7 @@ def google_signin():
     if has_account():
         return redirect(url_for("dashboard"))
     if not config.google_client().configured:
-        return _google_fail("Google sign-in isn't available right now. Please use your email and password.")
+        return _google_fail("You can’t log in with Google right now. Please use your email and password.")
 
     state = secrets.token_urlsafe(24)
     nonce = secrets.token_urlsafe(24)
@@ -842,16 +844,16 @@ def google_signin_callback():
     pending = session.pop("google_signin", None)
 
     if request.args.get("error"):
-        return _google_fail("Google sign-in was cancelled. You can try again or use your email and password.")
+        return _google_fail("The login with Google was canceled. You can try again or use your email and password.")
 
     state = request.args.get("state", "")
     code = request.args.get("code", "")
     if (not pending or not code
             or not same_secret(state, pending.get("state"))
             or time.time() - pending.get("ts", 0) > GOOGLE_FLOW_MAX_AGE):
-        return _google_fail("That Google sign-in link expired. Please try again.")
+        return _google_fail("That took too long. Please try again.")
     if not config.google_client().configured:
-        return _google_fail("Google sign-in isn't available right now. Please use your email and password.")
+        return _google_fail("You can’t log in with Google right now. Please use your email and password.")
 
     wait = throttle.acquire(("google_ip", throttle.client_ip(), *GOOGLE_SIGNIN_ATTEMPTS))
     if wait:
@@ -859,12 +861,12 @@ def google_signin_callback():
 
     claims = _google_claims(code, pending)
     if claims is None:
-        return _google_fail("We couldn't complete Google sign-in. Please try again.")
+        return _google_fail("The login with Google didn’t work. Please try again.")
 
     email = str(claims.get("email", "")).strip().lower()
     email_verified = claims.get("email_verified") in (True, "true")
     if not email or not email_verified or not email_is_plausible(email):
-        return _google_fail("Google didn't confirm that email address, so we can't use it to sign you in.")
+        return _google_fail("Google didn’t confirm that email address, so we can’t log you in with it.")
     sub = str(claims["sub"])
 
     conn = db.get_db()
@@ -890,7 +892,7 @@ def google_signin_callback():
                     # Account pre-hijacking guard: someone may have registered this
                     # address with a password they chose. Never merge silently.
                     return _google_fail(
-                        "An account for this email already exists but hasn't been verified yet. "
+                        "An account for this email already exists but hasn’t been verified yet. "
                         "Open the verification email we sent (or log in and choose “Resend "
                         "verification email”), then you can continue with Google."
                     )
@@ -914,7 +916,7 @@ def google_signin_callback():
             break
 
     if user_id is None:
-        return _google_fail("We couldn't create your account. Please try again.")
+        return _google_fail("We couldn’t create your account. Please try again.")
 
     _start_session(user_id, username, session_version)
     return redirect(url_for("dashboard"))
@@ -986,7 +988,7 @@ def resend_verification():
     sent = email_service.send_verification_email(row["email"])
     if wants_json():
         if not sent:
-            return api_error("Email isn't available right now. Please try again later.",
+            return api_error("Email isn’t available right now. Please try again later.",
                              "EMAIL_UNAVAILABLE", 503)
         return jsonify({"success": True, "message": "Verification email sent. Check your inbox."})
     return _verify_page("sent" if sent else "send_failed")
@@ -1049,7 +1051,7 @@ FORGOT_EMAIL_ATTEMPTS = (3, 60 * 60)    # reset requests per email address
 RESET_IP_ATTEMPTS = (10, 60 * 60)       # password submissions per client IP
 RESET_EMAIL_ATTEMPTS = (10, 60 * 60)    # password submissions per account's email address
 
-_FORGOT_MESSAGE = ("If an account exists for that email, we've sent a link to reset your "
+_FORGOT_MESSAGE = ("If an account exists for that email, we’ve sent a link to reset your "
                    f"password. It expires in {password_reset.MINUTES} minutes.")
 
 
@@ -1096,7 +1098,7 @@ def _refuse_reset_link(status):
     code = 410 if status == "expired" else 400
     if request.method == "POST" and wants_json():
         message = ("This link has expired. Request a new one." if status == "expired"
-                   else "This link isn't valid anymore. Request a new one.")
+                   else "This link isn’t valid anymore. Request a new one.")
         return api_error(message, "TOKEN_" + status.upper(), code)
     return make_response(render_template("reset_password.html", state=status, minutes=password_reset.MINUTES), code)
 
@@ -1337,28 +1339,11 @@ def subscribe():
         return redirect(target)
 
     if not _subscribe_email(email):
-        flash("We couldn't save your subscription. Please try again.", "error")
+        flash("We couldn’t save your subscription. Please try again.", "error")
         return redirect(target)
 
-    flash("Thanks for subscribing! We'll keep you posted.", "success")
+    flash("Thanks for subscribing! We’ll keep you posted.", "success")
     return redirect(target)
-
-
-@app.route("/api/newsletter", methods=["POST"])
-def api_newsletter():
-    data = sent_fields()
-    email = str(data.get("email", "")).strip().lower()
-
-    wait = throttle.acquire(("newsletter_ip", throttle.client_ip(), *NEWSLETTER_ATTEMPTS))
-    if wait:
-        return throttle.refusal(wait)
-
-    if not email_is_plausible(email):
-        return api_error("Please enter a valid email address.", "VALIDATION_FAILED", 400)
-    if not _subscribe_email(email):
-        return api_error("We couldn't save your subscription. Please try again.",
-                         "NEWSLETTER_FAILED", 500)
-    return jsonify({"success": True, "message": "You're subscribed."})
 
 
 # ---------------------------------------------------------------------------

@@ -68,7 +68,7 @@ setTimeout(() => { console.log("FAIL watchdog: the day hung"); process.exit(2); 
     check("the keyboard can do it, too, and stays there", (await study()) === LIGHT && await page.evaluate(() => document.activeElement.dataset.level === "low" && document.activeElement.getAttribute("aria-pressed") === "true"));
     await page.click("#rebalanceBtn");
     await page.waitForFunction(() => document.querySelector("#rebalanceStatus.is-success, #rebalanceStatus.is-error"));
-    check("Rebalance Week plans the big task, but not into a low day", (await study()) === LIGHT && /is-success/.test(await page.getAttribute("#rebalanceStatus", "class")), await study());
+    check("Rebalance week plans the big task, but not into a low day", (await study()) === LIGHT && /is-success/.test(await page.getAttribute("#rebalanceStatus", "class")), await study());
     await page.reload();
     await settled(page);
     check("after a reload the panel is as the student left it, and so is the level", (await panel()) === "open" && (await page.getAttribute('[data-level="low"]', "aria-pressed")) === "true" && /^Lighter now/.test(await note()));
